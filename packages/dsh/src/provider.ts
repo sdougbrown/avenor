@@ -55,7 +55,13 @@ export type AvenorSelection = Pick<
  * testable without a running `avenor`; the defaults are core's tools.
  */
 export interface CoreTools {
-  spawn(request: { readonly prompt: string; readonly dir?: string; readonly label?: string } & AvenorSelection): Promise<{
+  spawn(request: {
+    readonly prompt: string
+    readonly dir?: string
+    readonly label?: string
+    readonly messaging?: boolean
+    readonly parent_run_id?: string
+  } & AvenorSelection): Promise<{
     readonly run_id: string
   }>
   result(request: {
@@ -90,6 +96,10 @@ export interface CoreSeamOptions {
   readonly tools?: CoreTools
   readonly pollIntervalMs?: number
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
+  /** Make the child addressable as `parentRunId` in the broker. */
+  readonly messaging?: boolean
+  /** The run id a messaging-enabled child addresses; the harness is `supervisor`. */
+  readonly parentRunId?: string
 }
 
 /** Mirrors core's sleep: the abort listener is removed when the timer
@@ -155,6 +165,12 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
         ...(request.cwd === undefined ? {} : { dir: request.cwd }),
         ...(request.label === undefined ? {} : { label: request.label }),
         ...selection,
+        ...(options.messaging === true
+          ? {
+              messaging: true,
+              ...(options.parentRunId === undefined ? {} : { parent_run_id: options.parentRunId }),
+            }
+          : {}),
       })
 
       const runId = spawned.run_id

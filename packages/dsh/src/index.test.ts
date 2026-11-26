@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test'
 import { apply, inject, register, type HostConfig } from './index.js'
-import type { AvenorSeam, AvenorSelection } from './provider.js'
+import type { AvenorSeam, SeamRequest } from './provider.js'
+import type { MessagingHost } from './messaging.js'
 import type { HostContext, SubagentProvider } from './types.js'
 
 function fakeContext() {
@@ -23,37 +24,66 @@ function fakeContext() {
   return { ctx, providers, tools }
 }
 
-/** A seam that never runs anything, recording the selection it was built with. */
+/** A seam that never runs anything, recording the request it was built from. */
 function recordingSeamFactory() {
-  const selections: AvenorSelection[] = []
+  const requests: SeamRequest[] = []
   const seam: AvenorSeam = {
     async spawn() {
       throw new Error('not used in this test')
     },
   }
   return {
-    selections,
-    makeSeam(selection: AvenorSelection) {
-      selections.push(selection)
+    requests,
+    makeSeam(request: SeamRequest) {
+      requests.push(request)
       return seam
     },
   }
 }
+
+function fakeMessagingHost() {
+  const calls: string[] = []
+  const host: MessagingHost = {
+    hostRunId: 'supervisor',
+    async message() {
+      calls.push('message')
+      return { outcome: 'sent' }
+    },
+    async peers() {
+      calls.push('peers')
+      return { outcome: 'listed' }
+    },
+  }
+  return { host, calls, getMessagingHost: async () => host }
+}
+
+const toolNames = (tools: unknown[]) =>
+  tools.map((tool) => (tool as { name: string }).name)
 
 describe('plugin entry', () => {
   it('waits for the subagent registry and the tool registry', () => {
     expect(inject).toEqual(['subagents', 'tools'])
   })
 
-  it('registers the avenor provider and the answer tool', () => {
+  it('registers the provider and the three tools', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
-    register(fake.ctx, {}, { answer: async () => ({ ok: true }) }, seams.makeSeam)
+    const messaging = fakeMessagingHost()
+    register(
+      fake.ctx,
+      {},
+      { answer: async () => ({ ok: true }) },
+      seams.makeSeam,
+      messaging.getMessagingHost,
+    )
 
     expect(fake.providers.map((provider) => provider.name)).toEqual(['avenor'])
     expect(fake.providers[0].inheritsParentContext).toBe(false)
-    expect(fake.tools).toHaveLength(1)
-    expect((fake.tools[0] as { name: string }).name).toBe('avenor_answer_permission')
+    expect(toolNames(fake.tools)).toEqual([
+      'avenor_answer_permission',
+      'avenor_message',
+      'avenor_peers',
+    ])
   })
 
   it('passes the row config through to the child selection', () => {
@@ -68,7 +98,9 @@ describe('plugin entry', () => {
 
     register(fake.ctx, config, { answer: async () => ({ ok: true }) }, seams.makeSeam)
 
-    expect(seams.selections).toEqual([{ backend: 'dsh', model: 'grace/qwen' }])
+    expect(seams.requests).toEqual([
+      { selection: { backend: 'dsh', model: 'grace/qwen' }, messaging: false, parentRunId: 'supervisor' },
+    ])
   })
 
   it('passes a roster-only row through to the child selection', () => {
@@ -81,8 +113,18 @@ describe('plugin entry', () => {
 
     register(fake.ctx, config, { answer: async () => ({ ok: true }) }, seams.makeSeam)
 
-    expect(seams.selections).toEqual([
-      { rosterFile: '/roster.json', rosterEntry: 'reviewer' },
+    expect(seams.requests).toEqual([
+      { selection: { rosterFile: '/roster.json', rosterEntry: 'reviewer' }, messaging: false, parentRunId: 'supervisor' },
+    ])
+  })
+
+  it('binds messaging to the supervisor by default when enabled', () => {
+    const fake = fakeContext()
+    const seams = recordingSeamFactory()
+    register(fake.ctx, { messaging: true }, { answer: async () => ({ ok: true }) }, seams.makeSeam)
+
+    expect(seams.requests).toEqual([
+      { selection: {}, messaging: true, parentRunId: 'supervisor' },
     ])
   })
 
@@ -90,7 +132,8 @@ describe('plugin entry', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
     register(fake.ctx, { agent: 'planner' }, { answer: async () => ({ ok: true }) }, seams.makeSeam)
-    expect(seams.selections).toEqual([{ agent: 'planner' }])
+
+    expect(seams.requests[0]?.selection).toEqual({ agent: 'planner' })
   })
 
   it('rejects an invalid selection at activation time', () => {
@@ -108,6 +151,6 @@ describe('plugin entry', () => {
     const fake = fakeContext()
     apply(fake.ctx)
     expect(fake.providers).toHaveLength(1)
-    expect(fake.tools).toHaveLength(1)
+    expect(fake.tools).toHaveLength(3)
   })
 })
