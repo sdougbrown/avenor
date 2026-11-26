@@ -2,9 +2,17 @@ import { describe, it, expect } from 'bun:test'
 import {
   createLazyMessagingHost,
   createMessagingHost,
+  createMessagingRuntime,
+  deliverFrame,
   HOST_RUN_ID,
+  startInboundLoop,
+  type BoundConversation,
+  type BrokerFrame,
   type MessagingClient,
-} from './messaging.js' 
+  type MessagingRuntime,
+} from './messaging.js'
+import type { MessageProvider } from '@dougbots/avenor-core'
+import type { ParentAgent, UserMessageLike } from './types.js'
 
 function fakeClient() {
   const calls: string[] = []
@@ -161,7 +169,6 @@ describe('lazy messaging host', () => {
     expect(preflights).toBe(2)
   })
 })
-
 function frame(): BrokerFrame {
   return {
     id: 'msg-1',
@@ -267,8 +274,7 @@ describe('messaging runtime', () => {
           calls.push('peers')
           return { outcome: 'listed' }
         },
-      }),
-      poll: async () => [],
+      }),      poll: async () => [],
     })
     await runtime.peers({ action: 'list' })
     expect(calls).toEqual(['peers'])
