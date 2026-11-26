@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test'
-import { apply, inject, register, type HostConfig } from './index.js'
-import type { AvenorSeam, SeamRequest } from './provider.js'
+import { apply, inject, register, type HostConfig, type SeamRequest } from './index.js'
+import type { AvenorSeam } from './provider.js'
 import type { MessagingHost } from './messaging.js'
 import type { HostContext, SubagentProvider } from './types.js'
 
@@ -84,6 +84,23 @@ describe('plugin entry', () => {
       'avenor_message',
       'avenor_peers',
     ])
+  })
+
+  it('publishes output schemas the tool registry accepts', () => {
+    const fake = fakeContext()
+    register(
+      fake.ctx,
+      {},
+      { answer: async () => ({ ok: true }) },
+      recordingSeamFactory().makeSeam,
+      fakeMessagingHost().getMessagingHost,
+    )
+    // tools.register asserts the raw JSON Schema subset; an authoring-only type
+    // such as 'json' throws there and takes the plugin's other tools with it.
+    const allowed = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null', undefined]
+    for (const tool of fake.tools as Array<{ name: string; output: { schema: { type?: string } } }>) {
+      expect(allowed).toContain(tool.output.schema.type)
+    }
   })
 
   it('passes the row config through to the child selection', () => {
