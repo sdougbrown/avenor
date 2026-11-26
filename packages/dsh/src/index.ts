@@ -3,8 +3,12 @@ import {
   validateSpawnSelection,
 } from '@dougbots/avenor-core'
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
-import { messageToolDefinition, peersToolDefinition, type LazyMessagingHost } from './message-tools.js'
-import { createLazyMessagingHost, HOST_RUN_ID } from './messaging.js'
+import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
+import {
+  createMessagingRuntime,
+  HOST_RUN_ID,
+  type MessagingRuntime,
+} from './messaging.js'
 import {
   createAvenorProvider,
   createCoreSeam,
@@ -60,17 +64,28 @@ const defaultSeamFactory: SeamFactory = ({ selection, messaging, parentRunId }) 
     ...(messaging ? { messaging: true, parentRunId } : {}),
   })
 
+export interface RegisterDeps {
+  readonly answer?: AnswerDeps
+  readonly makeSeam?: SeamFactory
+  readonly runtime?: MessagingRuntime
+}
+
 /**
- * Register the provider and the answer tool. Kept separate from `apply` so
- * tests can supply an answerer and a seam without a running broker.
+ * Register the provider, the answer tool, and the messaging tools. Kept
+ * separate from `apply` so tests can supply an answerer, a seam, and a runtime
+ * without a running broker.
  */
 export function register(
   ctx: HostContext,
   config: HostConfig = {},
-  answer: AnswerDeps = defaultAnswer,
-  makeSeam: SeamFactory = defaultSeamFactory,
-  getMessagingHost: LazyMessagingHost = createLazyMessagingHost(),
-): void {
+  deps: RegisterDeps = {},
+): MessagingRuntime {
+  const answer = deps.answer ?? defaultAnswer
+  const makeSeam = deps.makeSeam ?? defaultSeamFactory
+  const messaging = config.messaging === true
+  const parentRunId = config.parentRunId || HOST_RUN_ID
+  const runtime = deps.runtime ?? createMessagingRuntime()
+
   // Fail activation, not the first delegation: the same selection check core's
   // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.
   validateSpawnSelection({
@@ -82,23 +97,25 @@ export function register(
   })
   ctx.subagents.registerProvider(
     createAvenorProvider(
-      makeSeam({
-        selection: selectionOf(config),
-        messaging: config.messaging === true,
-        parentRunId: config.parentRunId || HOST_RUN_ID,
-      }),
+      makeSeam({ selection: selectionOf(config), messaging, parentRunId }),
+      runtime,
     ),
   )
   ctx.tools.register(answerToolDefinition(answer))
 
-  ctx.tools.register(messageToolDefinition(getMessagingHost))
-  ctx.tools.register(peersToolDefinition(getMessagingHost))
+  // The tools take the runtime's lazy host getter: activation starts no broker
+  // work, and the host (and with it the receive loop) builds on first use.
+  ctx.tools.register(messageToolDefinition(() => runtime.host()))
+  ctx.tools.register(peersToolDefinition(() => runtime.host()))
+  return runtime
 }
 
 /**
  * Cordis entry point. `config` is the patch row's `config` object, so a profile
  * chooses the delegated child's route in YAML rather than in code.
  */
-export function apply(ctx: HostContext, config: HostConfig = {}): void {
-  register(ctx, config)
+export function apply(ctx: HostContext, config: HostConfig = {}, deps: RegisterDeps = {}): void {
+  const runtime = register(ctx, config, deps)
+  // Cordis runs the effect callback now and its returned disposer on unload.
+  if (ctx.effect) ctx.effect(() => () => runtime.stop())
 }
