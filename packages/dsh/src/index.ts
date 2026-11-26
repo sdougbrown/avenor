@@ -11,7 +11,7 @@ import {
   type AvenorSeam,
   type AvenorSelection,
 } from './provider.js'
-import type { HostContext } from './types.js'
+import type { HostContext, ParentAgent } from './types.js'
 
 /** Wait for both services this plugin registers into. */
 export const inject = ['subagents', 'tools']
@@ -90,6 +90,7 @@ export function register(
     deps.runtime ??
     // The host context offers no logger, so delivery errors go to stderr.
     createMessagingRuntime({
+      dirFor: (parent) => workingDirectoryOf(ctx, parent),
       onError: (error) => console.error('[dsh-avenor] inbound delivery error:', error),
     })
 
@@ -115,6 +116,18 @@ export function register(
   ctx.tools.register(messageToolDefinition(runtime))
   ctx.tools.register(peersToolDefinition(runtime))
   return runtime
+}
+
+/** The parent's directory, for naming its conversation; falls back to the host cwd. */
+function workingDirectoryOf(ctx: HostContext, parent: ParentAgent): string | undefined {
+  const service = ctx.workingDirectory
+  if (!service) return process.cwd()
+  try {
+    const dir = service.get(parent.session)
+    return dir === '' ? process.cwd() : dir
+  } catch {
+    return process.cwd()
+  }
 }
 
 /**
