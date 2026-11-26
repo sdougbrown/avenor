@@ -4,11 +4,7 @@ import {
 } from '@dougbots/avenor-core'
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
 import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
-import {
-  createMessagingRuntime,
-  HOST_RUN_ID,
-  type MessagingRuntime,
-} from './messaging.js'
+import { createMessagingRuntime, HOST_RUN_ID, type MessagingRuntime } from './messaging.js'
 import {
   createAvenorProvider,
   createCoreSeam,
@@ -27,7 +23,11 @@ export const inject = ['subagents', 'tools']
  * new selection knob cannot be dropped here.
  */
 export type HostConfig = AvenorSelection & {
-  /** Make each delegated child addressable in Avenor's broker. */
+  /**
+   * Bind each session's conversation and make its children messaging children
+   * of it. Defaults on; `false` leaves the spawns one-shot and the tools
+   * send-only.
+   */
   readonly messaging?: boolean
   /** The run id a messaging-enabled child addresses; defaults to `supervisor`. */
   readonly parentRunId?: string
@@ -82,7 +82,9 @@ export function register(
 ): MessagingRuntime {
   const answer = deps.answer ?? defaultAnswer
   const makeSeam = deps.makeSeam ?? defaultSeamFactory
-  const messaging = config.messaging === true
+  // Messaging defaults on: each session binds its own conversation, so its
+  // children are addressable without a bundle row opting in.
+  const messaging = config.messaging !== false
   const parentRunId = config.parentRunId || HOST_RUN_ID
   const runtime = deps.runtime ?? createMessagingRuntime()
 
@@ -98,15 +100,15 @@ export function register(
   ctx.subagents.registerProvider(
     createAvenorProvider(
       makeSeam({ selection: selectionOf(config), messaging, parentRunId }),
-      runtime,
+      messaging ? runtime : undefined,
     ),
   )
   ctx.tools.register(answerToolDefinition(answer))
 
-  // The tools take the runtime's lazy host getter: activation starts no broker
-  // work, and the host (and with it the receive loop) builds on first use.
-  ctx.tools.register(messageToolDefinition(() => runtime.host()))
-  ctx.tools.register(peersToolDefinition(() => runtime.host()))
+  // The tools speak through the runtime, which routes each call by the
+  // calling session: activation starts no broker work.
+  ctx.tools.register(messageToolDefinition(runtime))
+  ctx.tools.register(peersToolDefinition(runtime))
   return runtime
 }
 

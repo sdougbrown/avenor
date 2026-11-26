@@ -4,7 +4,7 @@ import {
   createMessagingHost,
   HOST_RUN_ID,
   type MessagingClient,
-} from './messaging.js'
+} from './messaging.js' 
 
 function fakeClient() {
   const calls: string[] = []
@@ -15,9 +15,16 @@ function fakeClient() {
     },
     async messagePeers() {
       calls.push('peers')
+      return { generation: 'gen-1', peers: [{ run_id: 'run-1', label: 'one' }] }
+    },
+    async messageBind(request: { session_id: string }) {
+      calls.push(`bind:${request.session_id}`)
       return {
+        run_id: 'bound-1',
+        broker_url: 'http://127.0.0.1:1',
+        run_token: 'tok',
         generation: 'gen-1',
-        peers: [{ run_id: 'run-1', label: 'one', status: 'running' }],
+        created: true,
       }
     },
   } as unknown as MessagingClient
@@ -155,30 +162,12 @@ describe('lazy messaging host', () => {
   })
 })
 
-import { createMessagingRuntime, deliverInbound, startInboundLoop } from './messaging.js'
-import type { MessagingHost, MessagingRuntime } from './messaging.js'
-import type { ParentAgent, UserMessageLike } from './types.js'
-import type { InboundAsk } from '@dougbots/avenor-core'
-
-function ask(overrides: Partial<InboundAsk> = {}): InboundAsk {
+function frame(): BrokerFrame {
   return {
-    from_run_id: 'run-1',
-    message_id: 'msg-1',
-    message: 'may I delete the build directory?',
-    expects_reply: true,
-    ...overrides,
-  }
-}
-
-function fakeHost(): MessagingHost {
-  return {
-    hostRunId: 'supervisor',
-    async message() {
-      return { outcome: 'sent' }
-    },
-    async peers() {
-      return { outcome: 'listed' }
-    },
+    id: 'msg-1',
+    from_run_id: 'rt_1',
+    sender: 'run-public-1',
+    payload: { id: 'msg-1', message: 'hello', expects_reply: false },
   }
 }
 
@@ -193,143 +182,188 @@ function fakeParent(status: 'idle' | 'running') {
   return { parent, injected, followed }
 }
 
-function deliveryRuntime(parent: ParentAgent | undefined) {
-  const asks: InboundAsk[] = []
-  const runtime: MessagingRuntime = {
-    host: async () => fakeHost(),
-    remember() {},
-    forget() {},
-    parentFor: () => parent,
-    registerAsk: (value) => asks.push(value),
-    ensureInbound() {},
-    stop() {},
-  }
-  return { runtime, asks }
+/** A provider that records the calls the router makes; only what a test calls. */
+function recordingProvider(calls: string[]): MessageProvider {
+  const provider = {
+    surface: () => 'dsh',
+    role: () => 'agent',
+    caller: () => ({ kind: 'owner', runId: 'bound-1' }),
+    async peers() {
+      calls.push('peers')
+      return { peers: [] }
+    },
+    async resolve(ref: string) {
+      return { runId: ref, label: ref, match: 'unique' }
+    },
+    async tell() {
+      calls.push('tell')
+      return { outcome: 'sent' }
+    },
+    async ask() {
+      calls.push('ask')
+      return { outcome: 'sent' }
+    },
+    async reply() {
+      calls.push('reply')
+      return { outcome: 'replied' }
+    },
+    async withdraw() {
+      calls.push('withdraw')
+      return { outcome: 'withdrawn' }
+    },
+    async rename() {
+      return { outcome: 'renamed' }
+    },
+    async last() {
+      return { outcome: 'listed' }
+    },
+  } as unknown as MessageProvider
+  return provider
 }
 
-async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error('timed out waiting for condition')
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
+function bound(sessionId: string): BoundConversation {
+  return { sessionId, runId: 'bound-1', brokerUrl: 'http://127.0.0.1:1', token: 'tok' }
 }
 
 describe('messaging runtime', () => {
-  it('builds the host once on demand', async () => {
-    let builds = 0
+  it('binds one session once and reuses the run id', async () => {
+    let binds = 0
     const runtime = createMessagingRuntime({
-      host: async () => {
-        builds += 1
-        return fakeHost()
+      bind: async (sessionId) => {
+        binds += 1
+        return bound(sessionId)
       },
+      poll: async () => [],
     })
-    expect(builds).toBe(0)
-    await runtime.host()
-    await runtime.host()
-    expect(builds).toBe(1)
+    const first = await runtime.bind('sess-1')
+    const again = await runtime.bind('sess-1')
+    expect(binds).toBe(1)
+    expect(first.runId).toBe('bound-1')
+    expect(again.runId).toBe('bound-1')
   })
 
-  it('remembers the agent that started a run and forgets it on demand', () => {
-    const runtime = createMessagingRuntime({ host: async () => fakeHost() })
+  it('routes a message call as the calling session run', async () => {
+    const calls: string[] = []
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      boundProvider: () => recordingProvider(calls),
+      poll: async () => [],
+    })
+    const result = (await runtime.peers({ action: 'list' }, 'sess-1')) as { peers: unknown[] }
+    expect(calls).toEqual(['peers'])
+    expect(result.peers).toEqual([])
+  })
+
+  it('falls back to the lazily built host without a session', async () => {
+    const calls: string[] = []
+    const runtime = createMessagingRuntime({
+      host: async () => ({
+        hostRunId: 'supervisor',
+        async message() {
+          calls.push('message')
+          return { outcome: 'sent' }
+        },
+        async peers() {
+          calls.push('peers')
+          return { outcome: 'listed' }
+        },
+      }),
+      poll: async () => [],
+    })
+    await runtime.peers({ action: 'list' })
+    expect(calls).toEqual(['peers'])
+  })
+
+  it('keys deliveries by run id and forgets on demand', () => {
+    const runtime = createMessagingRuntime({ poll: async () => [] })
     const { parent } = fakeParent('running')
     runtime.remember('run-1', parent)
     expect(runtime.parentFor('run-1')).toBe(parent)
     runtime.forget('run-1')
     expect(runtime.parentFor('run-1')).toBeUndefined()
   })
-
-  it('starts the receive loop only once', async () => {
-    let polls = 0
-    const runtime = createMessagingRuntime({
-      host: async () => fakeHost(),
-      pollTimeoutMs: 5,
-      receive: async () => {
-        polls += 1
-        await new Promise((resolve) => setTimeout(resolve, 5))
-        return { asks: [], generation: 'gen-1' }
-      },
-    })
-    runtime.ensureInbound()
-    runtime.ensureInbound()
-    await waitFor(() => polls > 1)
-    runtime.stop()
-  })
 })
 
 describe('inbound delivery', () => {
-  it('injects into a running parent and registers the ask', () => {
+  const runtime = (parent?: ParentAgent): MessagingRuntime => {
+    const created = createMessagingRuntime({ poll: async () => [] })
+    if (parent) created.remember('rt_1', parent)
+    return created
+  }
+
+  it('injects into a running parent', () => {
     const { parent, injected, followed } = fakeParent('running')
-    const { runtime, asks } = deliveryRuntime(parent)
-
-    expect(deliverInbound(runtime, ask())).toBe(true)
-
+    expect(deliverFrame(runtime(parent), frame())).toBe(true)
     expect(followed).toHaveLength(0)
     expect(injected).toHaveLength(1)
-    const text = (injected[0].content[0] as { text: string }).text
-    expect(text).toContain('run-1')
-    expect(text).toContain('reply_to "msg-1"')
-    expect(asks).toHaveLength(1)
+    expect((injected[0].content[0] as { text: string }).text).toContain('hello')
   })
 
   it('wakes an idle parent with a follow-up', () => {
     const { parent, injected, followed } = fakeParent('idle')
-    const { runtime } = deliveryRuntime(parent)
-    expect(deliverInbound(runtime, ask())).toBe(true)
+    expect(deliverFrame(runtime(parent), frame())).toBe(true)
     expect(injected).toHaveLength(0)
     expect(followed).toHaveLength(1)
   })
 
   it('drops a frame from a run this harness did not start', () => {
-    const { runtime, asks } = deliveryRuntime(undefined)
-    expect(deliverInbound(runtime, ask())).toBe(false)
-    expect(asks).toHaveLength(0)
+    expect(deliverFrame(runtime(), frame())).toBe(false)
   })
 
-  it('does not register a reply edge for a tell', () => {
+  it('matches a sender registered by its public run id', () => {
     const { parent, injected } = fakeParent('running')
-    const { runtime, asks } = deliveryRuntime(parent)
-
-    expect(deliverInbound(runtime, ask({ expects_reply: false }))).toBe(true)
-    expect(asks).toHaveLength(0)
-    const text = (injected[0].content[0] as { text: string }).text
-    expect(text).toContain('msg-1')
-    expect(text).not.toContain('reply_to')
+    const created = runtime()
+    created.remember('run-public-1', parent)
+    expect(deliverFrame(created, frame())).toBe(true)
+    expect(injected).toHaveLength(1)
   })
 })
 
 describe('inbound loop', () => {
-  it('delivers each frame and stops when asked', async () => {
-    const seen: InboundAsk[] = []
-    let loop: { stop(): void }
-    loop = startInboundLoop({
-      receive: async () => ({ asks: [ask()], generation: 'gen-1' }),
-      pollTimeoutMs: 5,
-      onAsk: (value) => {
-        seen.push(value)
-        loop.stop()
-      },
+  it('polls the bound conversation and stops when asked', async () => {
+    const { parent, injected } = fakeParent('running')
+    const created = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      poll: async () => [],
     })
-    await waitFor(() => seen.length === 1)
-    expect(seen[0].message_id).toBe('msg-1')
+    created.remember('rt_1', parent)
+    let polls = 0
+    const loop = startInboundLoop({
+      sessionId: 'sess-1',
+      runtime: created,
+      poll: async () => {
+        polls += 1
+        return polls === 1 ? [frame()] : []
+      },
+      pollIntervalMs: 5,
+    })
+    const deadline = Date.now() + 2000
+    while (injected.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    loop.stop()
+    expect(injected).toHaveLength(1)
   })
 
-  it('reports a failed poll and keeps polling', async () => {
+  it('reports a failed bind and stops', async () => {
     const errors: unknown[] = []
-    let attempts = 0
-    let loop: { stop(): void }
-    loop = startInboundLoop({
-      receive: async () => {
-        attempts += 1
-        if (attempts < 2) throw new Error('broker unavailable')
-        loop.stop()
-        return { asks: [], generation: 'gen-1' }
+    const created = createMessagingRuntime({
+      bind: async () => {
+        throw new Error('bind refused')
       },
-      pollTimeoutMs: 1,
-      onAsk: () => {},
+      poll: async () => [],
+    })
+    startInboundLoop({
+      sessionId: 'sess-1',
+      runtime: created,
+      poll: async () => [],
+      pollIntervalMs: 1,
       onError: (error) => errors.push(error),
     })
-    await waitFor(() => attempts >= 2)
+    const deadline = Date.now() + 2000
+    while (errors.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
     expect(errors).toHaveLength(1)
   })
 })
