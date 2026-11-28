@@ -1796,6 +1796,31 @@ func TestStartReportsStderrAfterHandshakeFailure(t *testing.T) {
 	}
 }
 
+func TestOpenSessionReportsStderrAfterEOF(t *testing.T) {
+	for _, method := range []string{protocol.MethodSessionCreate, protocol.MethodSessionLoad} {
+		t.Run(method, func(t *testing.T) {
+			t.Setenv(helperEnv, "stderr-after-eof:"+method)
+			opts := helperStartOptions()
+			provider := NewWithOptions(opts)
+			t.Cleanup(func() { _ = provider.Close() })
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var err error
+			if method == protocol.MethodSessionCreate {
+				_, err = provider.Start(ctx, opts)
+			} else {
+				_, err = provider.Resume(ctx, "saved-session")
+			}
+			if err == nil || !strings.Contains(err.Error(), "poo serve: session store unavailable") {
+				t.Fatalf("opening error = %v, want Poo's store diagnostic", err)
+			}
+			if method == protocol.MethodSessionLoad && !strings.Contains(err.Error(), "saved-session") {
+				t.Fatalf("resume error = %v, want the session ID", err)
+			}
+		})
+	}
+}
+
 // TestStartRefusesAnUnsupportedProtocolVersion proves the handshake checks the
 // agreed version instead of assuming the one it offered.
 func TestStartRefusesAnUnsupportedProtocolVersion(t *testing.T) {
@@ -2198,6 +2223,11 @@ func runHelperServer(mode string) int {
 		if err := json.Unmarshal(line, &request); err != nil {
 			continue
 		}
+		if mode == "stderr-after-eof:"+request.Method {
+			_ = os.Stdout.Close()
+			// Wait for the client's shutdown before emitting stderr.
+			continue
+		}
 		switch request.Method {
 		case protocol.MethodSessionGet:
 			if mode == "busysettle" {
@@ -2329,6 +2359,10 @@ func runHelperServer(mode string) int {
 	}
 	if mode == "stderr-after-initialize-eof" {
 		fmt.Fprintln(os.Stderr, `poo serve: profile "no-such-profile" is unknown`)
+		return 1
+	}
+	if strings.HasPrefix(mode, "stderr-after-eof:") {
+		fmt.Fprintln(os.Stderr, "poo serve: session store unavailable")
 		return 1
 	}
 	if mode == "ignoreterm" {

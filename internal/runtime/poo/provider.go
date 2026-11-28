@@ -390,11 +390,6 @@ func (p *Provider) openProcess(ctx context.Context, opts runtime.StartOptions) (
 				}
 			}
 		}
-		// The RPC can see stdout close before the stderr reader records the cause.
-		var unanswered *unansweredError
-		if errors.As(err, &unanswered) {
-			return nil, &unansweredError{method: unanswered.method, cause: cause}
-		}
 		if closedPipe {
 			return nil, fmt.Errorf("%w: %s", err, cause)
 		}

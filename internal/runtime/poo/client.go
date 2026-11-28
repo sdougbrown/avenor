@@ -250,7 +250,7 @@ func (c *client) initialize(ctx context.Context, versions []int) (protocol.Initi
 			},
 		},
 	}
-	raw, rpcErr, err := c.call(ctx, protocol.MethodInitialize, params)
+	raw, rpcErr, err := c.callOpening(ctx, protocol.MethodInitialize, params)
 	if err != nil {
 		return protocol.InitializeResult{}, err
 	}
@@ -288,7 +288,7 @@ func containsVersion(versions []int, want int) bool {
 // createSession opens a logged session, or an ephemeral one when the caller
 // asked for it.
 func (c *client) createSession(ctx context.Context, params protocol.CreateParams) (protocol.SessionInfo, error) {
-	raw, rpcErr, err := c.call(ctx, protocol.MethodSessionCreate, params)
+	raw, rpcErr, err := c.callOpening(ctx, protocol.MethodSessionCreate, params)
 	if err != nil {
 		return protocol.SessionInfo{}, err
 	}
@@ -309,7 +309,7 @@ func (c *client) createSession(ctx context.Context, params protocol.CreateParams
 // whole request: poo reads the records from the settings file's session
 // directory, which is where a logged session wrote them.
 func (c *client) loadSession(ctx context.Context, params protocol.LoadParams) (protocol.SessionInfo, error) {
-	raw, rpcErr, err := c.call(ctx, protocol.MethodSessionLoad, params)
+	raw, rpcErr, err := c.callOpening(ctx, protocol.MethodSessionLoad, params)
 	if err != nil {
 		return protocol.SessionInfo{}, err
 	}
@@ -352,6 +352,18 @@ type unansweredError struct {
 
 func (e *unansweredError) Error() string {
 	return fmt.Sprintf("poo exited before answering %s: %s", e.method, e.cause)
+}
+
+// callOpening drains the process on EOF before callers wrap its diagnostic.
+// An opening call has no live session to preserve.
+func (c *client) callOpening(ctx context.Context, method string, params any) (json.RawMessage, *protocol.Error, error) {
+	raw, rpcErr, err := c.call(ctx, method, params)
+	var unanswered *unansweredError
+	if errors.As(err, &unanswered) {
+		_ = c.shutdown()
+		err = &unansweredError{method: method, cause: c.exitCause()}
+	}
+	return raw, rpcErr, err
 }
 
 // call sends one request and waits for its answer.
