@@ -571,6 +571,9 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 					if err != nil {
 						return looprunner.PhaseAttemptResult{ExitCode: 1}, err
 					}
+					if loaded.RequestsDelegation() {
+						return looprunner.PhaseAttemptResult{ExitCode: 1}, fmt.Errorf("phase roster entry %q: nested delegation is not supported for loop and team phases", phase.RosterEntry)
+					}
 					entry = &loaded
 				}
 				var err error
@@ -628,6 +631,9 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 					loaded, err := roster.Lookup(phase.RosterEntry)
 					if err != nil {
 						return teamrunner.PhaseAttemptResult{ExitCode: 1}, err
+					}
+					if loaded.RequestsDelegation() {
+						return teamrunner.PhaseAttemptResult{ExitCode: 1}, fmt.Errorf("phase roster entry %q: nested delegation is not supported for loop and team phases", phase.RosterEntry)
 					}
 					entry = &loaded
 				}
