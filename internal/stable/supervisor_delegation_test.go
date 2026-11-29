@@ -22,7 +22,7 @@ func TestSpawnDelegationRequiresMessagingAndSocket(t *testing.T) {
 		sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "delegation-off"), MaxRuntimes: 1})
 		_, err := sup.spawn(SpawnParams{
 			Prompt: "work", Dir: t.TempDir(), Backend: "poo",
-			Messaging: &off, Delegation: true,
+			Messaging: &off, Delegation: boolPtr(true),
 		})
 		if err == nil || !strings.Contains(err.Error(), "delegation requires messaging") {
 			t.Fatalf("error = %v, want the messaging precondition", err)
@@ -33,7 +33,7 @@ func TestSpawnDelegationRequiresMessagingAndSocket(t *testing.T) {
 		sup := newTestSupervisor(t, Config{MaxRuntimes: 1})
 		_, err := sup.spawn(SpawnParams{
 			Prompt: "work", Dir: t.TempDir(), Backend: "poo",
-			Delegation: true,
+			Delegation: boolPtr(true),
 		})
 		if err == nil || !strings.Contains(err.Error(), "supervisor control socket") {
 			t.Fatalf("error = %v, want the control-socket precondition", err)
@@ -54,7 +54,7 @@ func TestSpawnDelegationReachesProvider(t *testing.T) {
 		return &plainResumeProvider{}, nil
 	}
 	if _, err := sup.spawn(SpawnParams{
-		Prompt: "work", Dir: t.TempDir(), Backend: "poo", Delegation: true,
+		Prompt: "work", Dir: t.TempDir(), Backend: "poo", Delegation: boolPtr(true),
 	}); err != nil {
 		t.Fatal(err)
 	}

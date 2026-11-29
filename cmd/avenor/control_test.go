@@ -235,3 +235,28 @@ func spawnParamsFromArgs(args []string, stderr io.Writer) (map[string]any, int) 
 	}
 	return params, 0
 }
+
+// The delegation switch is tri-state for the same reason messaging is: an
+// explicit false must reach the supervisor so it can refuse a roster entry
+// that delegates, while an omitted flag leaves the roster entry in charge.
+func TestSpawnDelegationFlagTriState(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    any
+		present bool
+	}{
+		{"omitted", nil, nil, false},
+		{"on", []string{"--delegation"}, true, true},
+		{"off", []string{"--delegation=false"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			params, code := spawnParamsFromArgs(append([]string{"--prompt", "work"}, tc.args...), &stderr)
+			got, present := params["delegation"]
+			if code != 0 || present != tc.present || got != tc.want {
+				t.Fatalf("code=%d delegation=%v present=%v stderr=%s", code, got, present, stderr.String())
+			}
+		})
+	}
+}

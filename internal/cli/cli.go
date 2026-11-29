@@ -283,6 +283,13 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 		// when the flag was not given, so a direct roster run persists like
 		// every other surface reading this entry.
 		opts.PersistSessions = rosterconfig.MergePersistChoice(opts.PersistSessions, entry.PersistSessions)
+		// This path starts no supervisor, so nothing here can hand a child the
+		// delegation tools its entry asks for. Refusing names the entry that
+		// made the request instead of running without what it declared.
+		if entry.RequestsDelegation() {
+			fmt.Fprintf(stderr, "avenor: roster entry %q sets delegation: nested delegation needs a stable supervisor, so spawn it with `avenor control spawn` or an MCP spawn\n", opts.RosterEntry)
+			return exitWithSentinel(1)
+		}
 		if opts.Agent != "" && opts.Model == "" {
 			resolved, resolveErr := resolveAgentModel(opts.Agent, opts.Backend, getenv)
 			if resolveErr != nil {
@@ -520,7 +527,13 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 		})
 	}
 
-	preparePhaseSelection := func(selection rosterconfig.ResolvedSelection, backendSupplied bool) (rosterconfig.ResolvedSelection, error) {
+	preparePhaseSelection := func(selection rosterconfig.ResolvedSelection, backendSupplied bool, rosterEntry string) (rosterconfig.ResolvedSelection, error) {
+		// A phase is one runtime inside this in-process workflow, with no
+		// supervisor to hand out delegation tools, so a phase entry that asks
+		// for them is refused instead of running without them.
+		if rosterconfig.ResolveDelegation(selection.Delegation) {
+			return rosterconfig.ResolvedSelection{}, fmt.Errorf("phase roster entry %q: nested delegation is not supported for loop and team phases", rosterEntry)
+		}
 		if selection.Agent != "" && selection.Model == "" {
 			resolved, err := resolveAgentModel(selection.Agent, selection.Backend, getenv)
 			if err != nil {
@@ -573,7 +586,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 					return looprunner.PhaseAttemptResult{ExitCode: 1}, err
 				}
 				backendSupplied := entry != nil || backendExplicit
-				selection, err = preparePhaseSelection(selection, backendSupplied)
+				selection, err = preparePhaseSelection(selection, backendSupplied, phase.RosterEntry)
 				if err != nil {
 					return looprunner.PhaseAttemptResult{ExitCode: 1}, err
 				}
@@ -641,7 +654,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 					}
 				}
 				backendSupplied := entry != nil || backendExplicit
-				selection, err = preparePhaseSelection(selection, backendSupplied)
+				selection, err = preparePhaseSelection(selection, backendSupplied, phase.RosterEntry)
 				if err != nil {
 					return teamrunner.PhaseAttemptResult{ExitCode: 1}, err
 				}

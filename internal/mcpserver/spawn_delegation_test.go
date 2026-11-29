@@ -6,17 +6,21 @@ import (
 )
 
 // TestSpawnForwardsDelegation pins the MCP surface's delegation switch: the
-// spawn tool decodes the field and forwards it to the gated spawn_mcp verb,
-// and omits it when the caller did not ask, so the supervisor's default (off)
-// is what a leaf child sees.
+// spawn tool decodes the tri-state field and forwards whichever choice the
+// caller made. An explicit false travels so it can refuse a roster entry that
+// delegates, and an omitted field travels as nothing at all, leaving the
+// roster entry and then the supervisor's default of off in charge.
 func TestSpawnForwardsDelegation(t *testing.T) {
+	on := true
+	off := false
 	for _, tc := range []struct {
 		name       string
-		delegation bool
+		delegation *bool
 		want       any
 	}{
-		{name: "requested", delegation: true, want: true},
-		{name: "omitted", delegation: false, want: nil},
+		{name: "requested", delegation: &on, want: true},
+		{name: "refused", delegation: &off, want: false},
+		{name: "omitted", delegation: nil, want: nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeClient{spawnResult: map[string]any{"runtime_id": "rt_delegation", "session_id": "ses_delegation"}}

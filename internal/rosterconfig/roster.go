@@ -36,6 +36,14 @@ type Entry struct {
 	// of --no-session). Nil inherits the environment; true and false force
 	// the choice for the entry's runs unless the spawn sets its own.
 	PersistSessions *bool `json:"persist_sessions,omitempty"`
+	// Delegation gives runs of this entry their own nested delegation tools
+	// where the backend supports them (poo: avenor_spawn, avenor_status,
+	// avenor_await and avenor_result on the supervisor that runs them). Nil
+	// leaves the choice to each run's spawn, which keeps it off; true and
+	// false force the choice for the entry's runs unless the spawn sets its
+	// own. Only poo can honor it, so true on any other backend is rejected
+	// when the entry is validated.
+	Delegation *bool `json:"delegation,omitempty"`
 }
 
 // Config is the top-level roster map, keyed by roster entry name.
@@ -111,7 +119,28 @@ func (e Entry) Validate() error {
 	if err := thinkingpolicy.ValidateCanonical(e.Thinking); err != nil {
 		return fmt.Errorf("thinking: %w", err)
 	}
+	// Nested delegation is poo's: it injects the four tools into that
+	// backend's tool registry. Unlike thinking, this needs only the backend
+	// the entry already names, so an entry that requests tools its backend
+	// can never receive is refused while the roster loads, where the entry
+	// is still named. False stays allowed on every backend: it records the
+	// default, which is what a spawn without an opinion inherits.
+	if e.Delegation != nil && *e.Delegation && e.Backend != DelegationBackend {
+		return fmt.Errorf("delegation: nested delegation requires the %s backend, and this entry selects %q", DelegationBackend, e.Backend)
+	}
 	return nil
+}
+
+// DelegationBackend is the one backend that injects nested delegation tools.
+// Roster validation and the surfaces that report they cannot provide them
+// name it from here instead of each spelling it out.
+const DelegationBackend = "poo"
+
+// RequestsDelegation reports whether the entry's own default asks for nested
+// delegation tools. A surface that cannot hand them out refuses an entry for
+// which this is true instead of running it without the tools the entry named.
+func (e Entry) RequestsDelegation() bool {
+	return ResolveDelegation(e.Delegation)
 }
 
 // Lookup returns the named roster entry. Missing names are reported as
@@ -184,6 +213,11 @@ type ResolvedSelection struct {
 	// PersistSessions carries the selected roster entry's persisted-session
 	// choice; nil when the entry sets none.
 	PersistSessions *bool
+	// Delegation carries the selected roster entry's nested-delegation
+	// choice; nil when the entry sets none. A phase selection is the roster
+	// consumer that cannot hand out the tools, so it carries the request here
+	// to refuse the entry by name instead of running it without them.
+	Delegation *bool
 }
 
 // Resolve applies roster and phase selection precedence without mutating any
@@ -213,6 +247,7 @@ func Resolve(input ResolveInput) (ResolvedSelection, error) {
 			Thinking:        input.Roster.Thinking,
 			Launch:          launch,
 			PersistSessions: input.Roster.PersistSessions,
+			Delegation:      input.Roster.Delegation,
 		}, nil
 	}
 
@@ -254,4 +289,23 @@ func MergePersistChoice(request, entry *bool) *bool {
 		return request
 	}
 	return entry
+}
+
+// MergeDelegationChoice layers the spawn request's tri-state delegation choice
+// over the roster entry's, with the same precedence MergePersistChoice applies
+// to the persisted-session choice: an explicit request wins, so a spawn can
+// refuse a delegating entry as well as accept one; the entry's choice fills the
+// gap; nil on both leaves the spawn's default of off.
+func MergeDelegationChoice(request, entry *bool) *bool {
+	if request != nil {
+		return request
+	}
+	return entry
+}
+
+// ResolveDelegation reports whether a merged delegation choice asks for the
+// tools. Nil is the ordinary off default, so every surface that reads a choice
+// asks this instead of dereferencing it.
+func ResolveDelegation(choice *bool) bool {
+	return choice != nil && *choice
 }

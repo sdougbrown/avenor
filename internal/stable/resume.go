@@ -140,8 +140,10 @@ func (s *Supervisor) performResume(prior *childRuntime, runID string, req messag
 		Messaging:      messagingChoice,
 		// A resume continues the prior run's delegation choice: a delegating
 		// child that continues its session keeps the tools it was launched
-		// with, addressed to the runtime it now is.
-		Delegation: delegation,
+		// with, addressed to the runtime it now is. The prior choice is
+		// carried explicitly so a roster entry that delegates now cannot
+		// hand the tools to a run that was started without them.
+		Delegation: &delegation,
 		// A resume continues the prior run's parking choice: a park:false run
 		// ended after its turn, so its follow-up ends after its turn too
 		// instead of parking and holding a backend the prior run released.

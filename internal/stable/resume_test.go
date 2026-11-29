@@ -516,7 +516,7 @@ func TestColdResumePreservesDelegation(t *testing.T) {
 	sentinel := filepath.Join(dir, "prior.env")
 	prior, err := sup.spawn(SpawnParams{
 		Prompt: "start", Dir: dir, Label: "prior", Backend: "poo",
-		SentinelFile: sentinel, Delegation: true,
+		SentinelFile: sentinel, Delegation: boolPtr(true),
 	})
 	if err != nil {
 		t.Fatal(err)

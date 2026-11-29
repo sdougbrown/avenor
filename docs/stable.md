@@ -127,7 +127,7 @@ Spawn returns immediately with the runtime ID and paths to the event log and sen
 
 ### Roster selection
 
-A roster file is a top-level JSON map. `roster_file` is its path and `roster_entry` is the key to select. Each entry requires `backend` plus at least one of `agent` or `model`; an entry may provide both. An entry may also set `thinking`, a default reasoning level rather than part of its identity: an explicit `--thinking` or spawn-supplied level wins. Direct spawns (#208), loop and team phases (#248), and workflow node assignments (#292) apply it. Other fields, such as `system`, are not supported and strict decoding rejects them.
+A roster file is a top-level JSON map. `roster_file` is its path and `roster_entry` is the key to select. Each entry requires `backend` plus at least one of `agent` or `model`; an entry may provide both. An entry may also set `thinking`, a default reasoning level rather than part of its identity: an explicit `--thinking` or spawn-supplied level wins. Direct spawns (#208), loop and team phases (#248), and workflow node assignments (#292) apply it. An entry may set `persist_sessions` and, on a `poo` entry, `delegation: true`: the first chooses its runs' persisted-session store, the second asks for the nested delegation tools a supervisor spawn hands out. A spawn value overrides either one. A loop or team phase, a workflow node assignment, and a permission-decider run have no supervisor spawn of their own, so they refuse an entry that requests delegation instead of running it without the tools; `delegation: true` on any other backend is rejected when the roster loads. Other fields, such as `system`, are not supported and strict decoding rejects them.
 
 ```sh
 cat >/tmp/avenor-roster.json <<'JSON'

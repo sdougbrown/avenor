@@ -182,8 +182,10 @@ type SpawnParams struct {
 	// Delegation gives a poo child its own avenor_spawn, avenor_status,
 	// avenor_await and avenor_result tools on this supervisor, addressed as the
 	// child's own run. It requires messaging and is off by default, so a leaf
-	// child never receives a way to spawn.
-	Delegation bool   `json:"delegation,omitempty"`
+	// child never receives a way to spawn. Nil leaves the choice to the
+	// selected roster entry and then to that default; true and false force it,
+	// so an explicit refusal overrides a delegating entry.
+	Delegation *bool  `json:"delegation,omitempty"`
 	ServerURL  string `json:"server_url,omitempty"`
 	Backend    string `json:"backend,omitempty"`
 	// Park decides whether a successful turn parks the runtime for a
@@ -1903,13 +1905,15 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	// without a place to route. A run whose messaging resolves off for another
 	// reason (a workflow node, or a poo messaging fallback a resume carries)
 	// launches without the tools, exactly as it did before delegation existed.
-	if params.Delegation && params.Messaging != nil && !*params.Messaging {
+	// The choice reaches here already merged with the roster entry's default.
+	delegation := rosterconfig.ResolveDelegation(params.Delegation)
+	if delegation && params.Messaging != nil && !*params.Messaging {
 		return SpawnResult{}, fmt.Errorf("delegation requires messaging: a delegating child needs its inbox and the broker run its nested runs report to")
 	}
 	// The child's injected tools name the supervisor socket they address, so a
 	// poo spawn with delegation cannot be provisioned without one. The socket is
 	// baked into argv and cannot be forged by the model afterwards.
-	if params.Delegation && backend == "poo" && s.config.ControlSocket == "" {
+	if delegation && backend == "poo" && s.config.ControlSocket == "" {
 		return SpawnResult{}, fmt.Errorf("delegation requires a supervisor control socket: this supervisor has none to give the child's spawn, status, await and result tools")
 	}
 
@@ -2009,7 +2013,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		persistChoice:            params.PersistSessions,
 		messagingChoice:          params.Messaging,
 		messagingOn:              resolvedMessaging,
-		delegation:               params.Delegation,
+		delegation:               delegation,
 		noPark:                   !params.parkAfterTurn(),
 		effectiveAgent:           params.Agent,
 		effectiveModel:           params.Model,
@@ -4035,6 +4039,12 @@ func resolveStablePhaseSelection(roster *rosterconfig.Config, backend, agent, mo
 		if err != nil {
 			return rosterconfig.ResolvedSelection{}, err
 		}
+		// A phase is one runtime inside this workflow, not a child this
+		// supervisor spawns with delegation tools, so an entry that asks for
+		// them is refused instead of running without them.
+		if loaded.RequestsDelegation() {
+			return rosterconfig.ResolvedSelection{}, fmt.Errorf("phase %q: roster entry %q: nested delegation is not supported for loop and team phases", phase.Name, phase.RosterEntry)
+		}
 		entry = &loaded
 	}
 	return rosterconfig.Resolve(rosterconfig.ResolveInput{
@@ -5957,6 +5967,11 @@ func (s *Supervisor) resolveDirectSpawnIdentity(params SpawnParams) (SpawnParams
 		// set its own; the nil-vs-explicit distinction is what lets a spawn
 		// force ephemeral under an entry that persists.
 		params.PersistSessions = rosterconfig.MergePersistChoice(params.PersistSessions, entry.PersistSessions)
+		// Delegation layers the same way, through its own merge: the entry's
+		// default applies only when the spawn named no choice, so the roster
+		// hands its poo entries the tools without taking away a caller's
+		// explicit refusal.
+		params.Delegation = rosterconfig.MergeDelegationChoice(params.Delegation, entry.Delegation)
 	} else {
 		// No roster entry selects a launch: a backend that starts a configured
 		// binary still resolves its default here.

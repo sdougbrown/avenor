@@ -241,3 +241,43 @@ func TestRunWorkflowRosterThinkingUsesEffectiveBackend(t *testing.T) {
 		t.Fatalf("called=%v stderr=%q, want effective-backend thinking rejection", called, stderr.String())
 	}
 }
+
+// TestRunRefusesDelegatingRosterEntry pins the in-process run surface's
+// refusal: this path starts no supervisor, so a roster entry asking for nested
+// delegation tools is named and refused rather than run without them, in both
+// direct roster mode and a workflow phase.
+func TestRunRefusesDelegatingRosterEntry(t *testing.T) {
+	dir := t.TempDir()
+	rosterPath := filepath.Join(dir, "roster.json")
+	if err := os.WriteFile(rosterPath, []byte(`{"reviewer":{"backend":"poo","agent":"review-manager","model":"m","delegation":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loopPath := filepath.Join(dir, "loop.json")
+	if err := os.WriteFile(loopPath, []byte(`{"roster_file":"roster.json","pre":[{"name":"review","prompt":"review","roster_entry":"reviewer"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"direct": {
+			[]string{"--prompt", "work", "--dir", dir, "--roster-file", rosterPath, "--roster-entry", "reviewer"},
+			"nested delegation needs a stable supervisor",
+		},
+		"phase": {
+			[]string{"--dir", dir, "--loop-file", loopPath},
+			"nested delegation is not supported for loop and team phases",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stderr strings.Builder
+			if got := run(tc.args, func(string) string { return "" }, &stderr); got != 1 {
+				t.Fatalf("run() = %d, want 1; stderr=%s", got, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("stderr = %q, want %q", stderr.String(), tc.want)
+			}
+		})
+	}
+}
