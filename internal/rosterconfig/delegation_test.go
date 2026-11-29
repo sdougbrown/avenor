@@ -58,6 +58,11 @@ func TestValidateDelegationRequiresPoo(t *testing.T) {
 // an entry asking for tools a phase cannot receive, and keeps nil when the
 // entry names none.
 func TestResolveCarriesDelegation(t *testing.T) {
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "poo"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
 	on := true
 	off := false
 	selection, err := Resolve(ResolveInput{
