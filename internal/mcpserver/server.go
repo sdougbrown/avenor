@@ -190,7 +190,7 @@ type spawnArgs struct {
 	AutoApprove    bool     `json:"auto_approve,omitempty"`
 	PersistSession *bool    `json:"persist_sessions,omitempty"`
 	Messaging      *bool    `json:"messaging,omitempty"`
-	Delegation     bool     `json:"delegation,omitempty"`
+	Delegation     *bool    `json:"delegation,omitempty"`
 	Park           *bool    `json:"park,omitempty"`
 }
 
@@ -1265,8 +1265,8 @@ func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest
 	if args.Messaging != nil {
 		params["messaging"] = *args.Messaging
 	}
-	if args.Delegation {
-		params["delegation"] = true
+	if args.Delegation != nil {
+		params["delegation"] = *args.Delegation
 	}
 	if args.Park != nil {
 		params["park"] = *args.Park

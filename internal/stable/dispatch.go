@@ -582,6 +582,12 @@ func resolveAssignmentSelection(assignment *workflow.Assignment) (*workflow.Exec
 		if err != nil {
 			return nil, fmt.Errorf("node assignment: %w", err)
 		}
+		// A workflow node's runtime is dispatched by the kernel, not spawned
+		// with delegation tools, so an entry that asks for them is refused
+		// instead of dispatching a node that cannot delegate.
+		if entry.RequestsDelegation() {
+			return nil, fmt.Errorf("node assignment: roster entry %q: nested delegation is not supported for workflow nodes", assignment.RosterEntry)
+		}
 		selection.Backend, selection.Agent, selection.Model = entry.Backend, entry.Agent, entry.Model
 		selection.PersistSessions = entry.PersistSessions
 		if thinking == "" {
@@ -597,6 +603,12 @@ func resolveAssignmentSelection(assignment *workflow.Assignment) (*workflow.Exec
 		entry, err := roster.Lookup(assignment.PermissionPolicy.Decider)
 		if err != nil {
 			return nil, fmt.Errorf("node assignment: permission_policy.decider: %w", err)
+		}
+		// A decider run answers permission requests with one turn and no
+		// inbox, so an entry that asks for nested delegation tools is refused
+		// rather than started without them.
+		if entry.RequestsDelegation() {
+			return nil, fmt.Errorf("node assignment: permission_policy.decider: roster entry %q: nested delegation is not supported for permission-decider runs", assignment.PermissionPolicy.Decider)
 		}
 		if err := runtime.ValidateThinkingForBackend(entry.Backend, entry.Thinking); err != nil {
 			return nil, fmt.Errorf("node assignment: permission_policy.decider: %w", err)

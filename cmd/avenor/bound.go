@@ -280,8 +280,8 @@ func handleBoundSpawn(ctx context.Context, inv clicontract.Invocation, _ io.Writ
 			params[field.key] = value
 		}
 	}
-	if inv.Bools["delegation"] {
-		params["delegation"] = true
+	if inv.Supplied["delegation"] {
+		params["delegation"] = inv.Bools["delegation"]
 	}
 	result, err := c.SpawnMCP(params)
 	if err != nil {

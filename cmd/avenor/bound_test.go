@@ -538,3 +538,35 @@ func TestBoundRunScopeRefusesMixedCoordinates(t *testing.T) {
 		t.Fatalf("lookups/spawns = %d/%d, want a refusal before any call", lookups, spawned)
 	}
 }
+
+// TestBoundSpawnForwardsDelegationTriState pins the run-scoped delegation
+// switch's three states: an explicit refusal reaches the supervisor so it can
+// override a delegating roster entry, and an omitted flag leaves that entry —
+// and then the supervisor's default of off — in charge.
+func TestBoundSpawnForwardsDelegationTriState(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    any
+		present bool
+	}{
+		{"omitted", nil, nil, false},
+		{"on", []string{"--delegation"}, true, true},
+		{"off", []string{"--delegation=false"}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := &boundHandler{bound: liveBinding()}
+			socket := startOwnerControlServer(t, handler)
+			args := append([]string{"spawn", "--socket", socket, "--parent-run-id", "rt_parent",
+				"--prompt", "work", "--dir", t.TempDir(), "--backend", "poo"}, tc.args...)
+			var out, stderr bytes.Buffer
+			if code := runDeclared(args, &out, &stderr); code != 0 {
+				t.Fatalf("spawn exit = %d, stderr = %s", code, &stderr)
+			}
+			got, present := handler.spawned[0]["delegation"]
+			if present != tc.present || got != tc.want {
+				t.Fatalf("spawn delegation = %v present=%v, want %v present=%v", got, present, tc.want, tc.present)
+			}
+		})
+	}
+}

@@ -206,7 +206,7 @@
         "go",
         "pi"
       ],
-      "description": "Optional give a poo child its own avenor_spawn, avenor_status, avenor_await and avenor_result tools, so it can delegate to child runs on the same supervisor as itself. Requires messaging and is off by default; a backend without nested delegation support ignores it."
+      "description": "Optional give a poo child its own avenor_spawn, avenor_status, avenor_await and avenor_result tools, so it can delegate to child runs on the same supervisor as itself. Requires messaging and is off by default; a roster entry may carry the same field to supply the default for its spawns, and true or false here overrides it. A backend without nested delegation support ignores it."
     },
     "wait": {
       "type": "boolean",
