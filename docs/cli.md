@@ -487,13 +487,27 @@ printf 'long task text\n' | avenor spawn --prompt-stdin --dir /work/checkout
 The child's broker parent is the conversation's bound run, so its questions
 reach the inbox the feed serves. The launch re-checks that the parent is still
 this supervisor's live binding: a binding retired between the read and the
-launch is refused rather than adopted. There is no flag for a parent run,
-host, supervisor, launch wrapper, roster file or backend; `--agent` selects a
-roster entry by name. The child runs the backend the conversation runs: a poo
-conversation spawns `poo` children, a pi conversation `pi` ones, and an OpenCode
-conversation `opencode-acp` ones. Every other launch field keeps the
-supervisor's own defaults. `--prompt` and `--prompt-stdin` are mutually
+launch is refused rather than adopted. The child runs the backend the
+conversation runs: a poo conversation spawns `poo` children, a pi conversation
+`pi` ones, and an OpenCode conversation `opencode-acp` ones. `--backend`
+overrides that inference. `--prompt` and `--prompt-stdin` are mutually
 exclusive.
+
+A nested run uses the run-scoped form instead of a conversation binding:
+
+```sh
+avenor spawn --socket /run/avenor/conversation.sock --parent-run-id rt_01J9ZTFROM \
+  --backend poo --delegation --prompt "review this diff" --dir /work/checkout
+```
+
+`--parent-run-id` names a live run on `--socket` and is mutually exclusive with
+`--bind-host` and `--bind-session`; it requires a socket (or
+`$AVENOR_SOCKET`) and never reads `$AVENOR_PARENT_RUN_ID`. The supervisor
+checks that the parent is a live runtime before adopting it, so a retired run's
+id is refused. `--delegation` gives the spawned poo child its own
+`avenor_spawn`, `avenor_status`, `avenor_await` and `avenor_result` entries,
+each fixed to the supervisor socket and the child's own run id; it requires
+messaging. `--agent` and `--label` are shared with the conversation form.
 
 Results are the supervisor's spawn result as JSON, including `runtime_id`,
 `session_id`, `on_event` and `sentinel_file`. Pass `runtime_id` to `status`
@@ -510,7 +524,9 @@ avenor status --runtime rt_01J9ZTFROM --wait turn_complete --timeout-ms 120000
 
 `--wait` takes `turn_complete`, which waits through the supervisor's own
 bounded turn wait before the status is read. `--timeout-ms` defaults to 600000
-and must be at least 1 when given.
+and must be at least 1 when given. A nested child names its attachment with
+`--socket` and `--parent-run-id` instead of the conversation coordinates; the
+runtime is then queried directly, with no conversation binding to look up.
 The result is the supervisor's status snapshot as JSON: `status`, `phase`,
 `pending_permission`, `final_output` and the launch identity.
 
@@ -522,7 +538,8 @@ Read one spawned run's complete final reply:
 avenor result --runtime rt_01J9ZTFROM
 ```
 
-The result is `{"final_output": "…"}`. It is not a wait: call `status --wait
+A nested child uses `--socket` and `--parent-run-id` here too, the same
+run-scoped form as `status`. The result is `{"final_output": "…"}`. It is not a wait: call `status --wait
 turn_complete` first when the turn may still be running.
 
 ## avenor control
@@ -590,7 +607,8 @@ Spawn flags (all optional):
 | `--auto-approve` | Automatically approve all permission requests |
 | `--no-park` | End the run when its turn succeeds instead of parking it for follow-up prompts. Releases the backend immediately; a prompt queued before the run ended still runs as its next turn, and once it has ended it cannot be prompted, so a follow-up has to resume it in a new runtime, which keeps the opt-out (see [stable.md](stable.md#spawning-child-runtimes)) |
 | `--persist-sessions` | Persist the backend session (see [backends.md](backends.md#persisted-sessions-and-resume)) |
-| `--messaging` | Request poo messaging on or off. Omitted defaults on for delegation spawns and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. The switch is carried per run but is not wired to poo launch yet. |
+| `--messaging` | Request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. |
+| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await` and `avenor_result` entries on this supervisor, fixed to the child's own run as parent. Off by default; requires messaging and a supervisor control socket. |
 | `--timeout` | Overall session timeout (Go duration: `30s`, `5m`, etc.) |
 | `--max-retries` | Maximum retry attempts on transient failure |
 | `--launch-wrapper` | Opaque argv prefix placed in front of the backend process command; repeatable, each use adds one element (e.g. `--launch-wrapper nice --launch-wrapper -n --launch-wrapper 5`). Avenor does not interpret the wrapper — see [backends.md](backends.md#launch-wrapper) |

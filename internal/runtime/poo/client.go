@@ -124,7 +124,7 @@ func startClient(ctx context.Context, opts runtime.StartOptions, observe func(se
 	if opts.MessagingOn {
 		peer := runtime.ProvisionPeer(opts)
 		if peer != nil {
-			paths, err := messagingManifests(peer.URL, peer.RunID)
+			paths, err := messagingManifests(peer.URL, peer.RunID, opts.ControlSocket, opts.Delegation)
 			if err != nil {
 				return nil, &messagingFailure{reason: fmt.Sprintf("poo messaging manifests: %v", err)}
 			}

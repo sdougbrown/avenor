@@ -1,7 +1,80 @@
 {
   "version": 1,
   "tools": {
-    "avenor_message": {
+{{if .Delegation}}    "avenor_spawn": {
+      "description": "Start an Avenor child on this supervisor and wait for its spawn result: runtime_id, session_id, sentinel_file. The runtime_id is the handle for avenor_status, avenor_await and avenor_result. Your own run is the child's parent, so the child's messages come to your inbox. Returns when the child is registered, not when its work is done.",
+      "command": [{{json .Executable}}, "spawn", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}, "--backend=poo"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": {"type": "string", "description": "The task for the child."},
+          "dir": {"type": "string", "description": "The child's working directory."},
+          "label": {"type": "string", "description": "A short display label, unique per conversation."},
+          "agent": {"type": "string", "description": "An optional named agent role."},
+          "delegation": {"type": "boolean", "description": "Give this child its own delegation tools, so it can spawn further runs. Off by default."}
+        },
+        "required": ["prompt", "dir"],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {"property": "prompt", "style": "stdin", "flag": "--prompt-stdin"},
+        {"property": "dir", "style": "equals", "flag": "--dir"},
+        {"property": "label", "style": "equals", "flag": "--label"},
+        {"property": "agent", "style": "equals", "flag": "--agent"},
+        {"property": "delegation", "style": "equals", "flag": "--delegation"}
+      ],
+      "output": {"mode": "raw"}
+    },
+    "avenor_status": {
+      "description": "Read one child's status once: state, phase, pending permission. It does not wait. Call it between avenor_await calls to see where a run is, and answer an inbox message before waiting again if the status shows the child is waiting on you.",
+      "command": [{{json .Executable}}, "status", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."}
+        },
+        "required": ["runtime"],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {"property": "runtime", "style": "equals", "flag": "--runtime"}
+      ],
+      "output": {"mode": "raw"}
+    },
+    "avenor_await": {
+      "description": "Wait until one child reaches a terminal state, then return its complete final output. This is how you wait; avenor_result is the read you use when a run is already done. Give the wall-clock timeout a margin over the work you expect. Exit 0 means the run reached done; 10, 11 or 12 mean it failed, hit its phase timeout or was killed; 124 means your wait timed out before the run finished. A pending permission exits 20 with no output: handle the inbox message, then await again.",
+      "command": [{{json .Executable}}, "await", {{json .SocketFlag}}, "--until=done", "--print-output", "--format=json", "--timeout=35m"],
+      "timeout": "36m",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {"type": "string", "description": "The runtime_id from avenor_spawn, the child's run id, or its label."}
+        },
+        "required": ["target"],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {"property": "target", "style": "positional"}
+      ],
+      "output": {"mode": "json", "success_exit_codes": [0, 10, 11, 12]}
+    },
+    "avenor_result": {
+      "description": "Read one child's complete final reply from a run that already finished. It reads once and returns; for a run still going, call avenor_await instead.",
+      "command": [{{json .Executable}}, "result", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."}
+        },
+        "required": ["runtime"],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {"property": "runtime", "style": "equals", "flag": "--runtime"}
+      ],
+      "output": {"mode": "raw"}
+    },
+{{end}}    "avenor_message": {
       "description": "Tell, ask, reply to or withdraw an Avenor message",
       "command": [{{json .Executable}}, "message", {{json .AsksFlag}}],
       "env": {"AVENOR_BROKER_URL": "env:AVENOR_BROKER_URL", "AVENOR_RUN_ID": "env:AVENOR_RUN_ID", "AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN"},

@@ -27,7 +27,7 @@ func TestMessagingManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content, err := renderManifests(root, "http://example.com:80", "run")
+	content, err := renderManifests(root, "http://example.com:80", "run", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestMessagingManifests(t *testing.T) {
 }
 
 func TestMessageManifestContract(t *testing.T) {
-	content, err := renderManifests(t.TempDir(), "http://example.com:80", "run")
+	content, err := renderManifests(t.TempDir(), "http://example.com:80", "run", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestPublishManifestsIgnoresPruneFailure(t *testing.T) {
 
 func TestPublishManifestsConcurrent(t *testing.T) {
 	root := t.TempDir()
-	content, err := renderManifests(root, "http://example.com", "run")
+	content, err := renderManifests(root, "http://example.com", "run", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestPublishManifestsConcurrent(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("entries %v: %v", entries, err)
 	}
-	other, err := renderManifests(root, "http://example.com", "another")
+	other, err := renderManifests(root, "http://example.com", "another", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestFeedInstructionMatchesManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	content, err := renderManifests(root, b.URL(), "receiver")
+	content, err := renderManifests(root, b.URL(), "receiver", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,3 +411,115 @@ func TestFeedInstructionMatchesManifest(t *testing.T) {
 
 // ptr returns a pointer to its argument, for stdin expectations.
 func ptr(s string) *string { return &s }
+
+// TestDelegationManifests pins the leaf/delegating split: a child that did not
+// opt in gets avenor_message alone, and a delegating child gets the four
+// supervisor tools beside it, each with the socket and its own run baked into
+// argv. The model cannot name a different parent or supervisor, because those
+// values are not in any input schema and the tool call refuses extra keys.
+func TestDelegationManifests(t *testing.T) {
+	root := t.TempDir()
+	leaf, err := renderManifests(root, "http://example.com:80", "rt_leaf", "/tmp/supervisor.sock", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPaths, err := publishManifests(root, leaf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafCatalog, err := cliregistry.Load(leafPaths.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := leafCatalog.Names(); len(names) != 1 || names[0] != "avenor_message" {
+		t.Fatalf("leaf tools = %v, want avenor_message alone", names)
+	}
+	if _, err := renderManifests(root, "http://example.com:80", "rt_leaf", "", true); err == nil {
+		t.Fatal("a delegating manifest rendered without the supervisor socket its tools address")
+	}
+
+	delegating, err := renderManifests(root, "http://example.com:80", "rt_parent", "/tmp/supervisor.sock", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := publishManifests(root, delegating)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths == leafPaths {
+		t.Fatal("a delegating manifest reused the leaf manifest's directory")
+	}
+	catalog, err := cliregistry.Load(paths.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"avenor_message", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result"} {
+		if !slices.Contains(catalog.Names(), name) {
+			t.Fatalf("delegating tools = %v, missing %s", catalog.Names(), name)
+		}
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The parent id is the run the manifest was rendered for, and the socket is
+	// the supervisor that run lives on: neither is a model argument.
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want []string
+	}{
+		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
+		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
+		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
+	} {
+		plan, err := catalog.Plan(tc.tool, tc.args)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.tool, err)
+		}
+		if len(plan.Argv) < 1+len(tc.want) || plan.Argv[0] != exe || !reflect.DeepEqual(plan.Argv[1:1+len(tc.want)], tc.want) {
+			t.Fatalf("%s argv = %v, want %v after the executable", tc.tool, plan.Argv, tc.want)
+		}
+	}
+
+	awaitPlan, err := catalog.Plan("avenor_await", map[string]any{"target": "rt_child"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAwait := []string{exe, "await", "--socket=/tmp/supervisor.sock", "--until=done", "--print-output", "--format=json", "--timeout=35m", "rt_child"}
+	if !reflect.DeepEqual(awaitPlan.Argv, wantAwait) {
+		t.Fatalf("avenor_await argv = %v, want %v", awaitPlan.Argv, wantAwait)
+	}
+
+	// Delegation is opt-in per child: a plan without the field emits no flag,
+	// and one with it emits the bare switch.
+	for _, tc := range []struct {
+		args map[string]any
+		want bool
+	}{
+		{map[string]any{"prompt": "work", "dir": "/tmp/work"}, false},
+		{map[string]any{"prompt": "work", "dir": "/tmp/work", "delegation": true}, true},
+		{map[string]any{"prompt": "work", "dir": "/tmp/work", "delegation": false}, false},
+	} {
+		plan, err := catalog.Plan("avenor_spawn", tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := slices.Contains(plan.Argv, "--delegation")
+		if got != tc.want {
+			t.Fatalf("avenor_spawn %v argv = %v, delegation = %v, want %v", tc.args, plan.Argv, got, tc.want)
+		}
+	}
+
+	// The fixed coordinates are not reachable from a tool argument.
+	for _, args := range []map[string]any{
+		{"prompt": "work", "dir": "/tmp/work", "parent_run_id": "rt_other"},
+		{"prompt": "work", "dir": "/tmp/work", "socket": "/tmp/other.sock"},
+		{"prompt": "work", "dir": "/tmp/work", "backend": "pi"},
+	} {
+		if _, err := catalog.Plan("avenor_spawn", args); err == nil {
+			t.Fatalf("avenor_spawn accepted a forged coordinate: %v", args)
+		}
+	}
+}

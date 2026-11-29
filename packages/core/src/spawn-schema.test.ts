@@ -29,8 +29,8 @@ describe('spawn input schema', () => {
 
   it('gives each surface the field set its annotations name', () => {
     expect(spawnSurfaceFields('go')).toEqual([
-      'agent', 'auto_approve', 'backend', 'dir', 'idempotency_key', 'label',
-      'launch_wrapper', 'messaging', 'model', 'park', 'persist_sessions', 'prompt',
+      'agent', 'auto_approve', 'backend', 'delegation', 'dir', 'idempotency_key',
+      'label', 'launch_wrapper', 'messaging', 'model', 'park', 'persist_sessions', 'prompt',
       'prompt_file', 'roster_entry', 'roster_file', 'server_url', 'supervisor_id',
       'thinking', 'timeout',
     ])
@@ -39,8 +39,8 @@ describe('spawn input schema', () => {
       'roster_entry', 'roster_file', 'server_url', 'supervisor_id', 'thinking', 'timeout',
     ])
     expect(spawnSurfaceFields('pi')).toEqual([
-      'agent', 'backend', 'dir', 'label', 'messaging', 'model', 'persist_sessions',
-      'prompt', 'prompt_file', 'roster_entry', 'roster_file', 'server_url',
+      'agent', 'backend', 'delegation', 'dir', 'label', 'messaging', 'model',
+      'persist_sessions', 'prompt', 'prompt_file', 'roster_entry', 'roster_file', 'server_url',
       'supervisor_id', 'thinking', 'timeout', 'wait',
     ])
     expect(spawnSurfaceFields('opencode')).toEqual([

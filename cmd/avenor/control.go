@@ -235,6 +235,9 @@ func spawnParamsFromInvocation(inv clicontract.Invocation) (map[string]any, erro
 	if inv.Supplied["messaging"] {
 		params["messaging"] = inv.Bools["messaging"]
 	}
+	if inv.Bools["delegation"] {
+		params["delegation"] = true
+	}
 	if launchWrapper := launchWrapperFlag(inv.Events); len(launchWrapper) > 0 {
 		params["launch_wrapper"] = []string(launchWrapper)
 	}

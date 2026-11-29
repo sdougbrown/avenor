@@ -506,6 +506,49 @@ func TestColdResumePreservesMessaging(t *testing.T) {
 	}
 }
 
+// TestColdResumePreservesDelegation pins the continuation: a delegating child
+// keeps the option across a cold resume, and the new runtime is launched with
+// the supervisor socket its own nested tools address.
+func TestColdResumePreservesDelegation(t *testing.T) {
+	t.Parallel()
+	sup, provider := newStage2Supervisor(t, 8)
+	dir := t.TempDir()
+	sentinel := filepath.Join(dir, "prior.env")
+	prior, err := sup.spawn(SpawnParams{
+		Prompt: "start", Dir: dir, Label: "prior", Backend: "poo",
+		SentinelFile: sentinel, Delegation: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishResumeFixture(t, sup, prior, sentinel, false)
+	result, err := sup.Resume(messaging.Caller{Kind: messaging.CallerOwner, RunID: "supervisor"}, messaging.ResumeRequest{
+		RunID: resumeUUID1, Target: prior.RuntimeID, Message: "continue",
+		SentinelFile: filepath.Join(dir, "next.env"), EventLog: filepath.Join(dir, "next.log"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := sup.runtimeByID(result.RuntimeID)
+	child.mu.Lock()
+	delegation := child.delegation
+	child.mu.Unlock()
+	if !delegation {
+		t.Fatal("the resumed runtime lost the prior run's delegation choice")
+	}
+	provider.mu.Lock()
+	starts := append([]runtime.StartOptions(nil), provider.starts...)
+	provider.mu.Unlock()
+	if len(starts) == 0 {
+		t.Fatal("the cold resume started no runtime")
+	}
+	last := starts[len(starts)-1]
+	if !last.Delegation || last.ControlSocket != sup.config.ControlSocket {
+		t.Fatalf("resumed launch = delegation %v socket %q, want the prior choice on this supervisor",
+			last.Delegation, last.ControlSocket)
+	}
+}
+
 func TestResumeKeyedReplayAdoptsFirstRun(t *testing.T) {
 	t.Parallel()
 	sup, provider := newStage2Supervisor(t, 8)
@@ -947,7 +990,7 @@ func TestSpawnMessagingDefaultsAndOverrides(t *testing.T) {
 		params SpawnParams
 		want   bool
 	}{
-		{"delegation", SpawnParams{}, true},
+		{"ordinary spawn", SpawnParams{}, true},
 		{"workflow node", SpawnParams{WorkflowID: "wf"}, false},
 		{"decider", SpawnParams{permissionDeciderRun: true}, false},
 		{"explicit off", SpawnParams{Messaging: &off}, false},

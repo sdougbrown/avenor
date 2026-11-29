@@ -88,7 +88,7 @@ func TestSchemaFieldParity(t *testing.T) {
 		// spawnArgs — dir is required.
 		// agent and model are independently optional; omitting both uses runtime defaults.
 		// All remaining fields are optional.
-		allowed := []string{"agent", "dir", "prompt", "prompt_file", "label", "timeout", "model", "thinking", "backend", "roster_file", "roster_entry", "server_url", "supervisor_id", "idempotency_key", "launch_wrapper", "auto_approve", "persist_sessions", "messaging", "park"}
+		allowed := []string{"agent", "dir", "prompt", "prompt_file", "label", "timeout", "model", "thinking", "backend", "roster_file", "roster_entry", "server_url", "supervisor_id", "idempotency_key", "launch_wrapper", "auto_approve", "persist_sessions", "messaging", "delegation", "park"}
 		required := []string{"dir"}
 		assertFields(t, "spawnArgs", allowed, required)
 	})
@@ -293,7 +293,7 @@ func assertFields(t *testing.T, structName string, allowed, required []string) {
 	// without error into the struct.
 	obj := make(map[string]any)
 	for _, f := range allowed {
-		if f == "auto_approve" || f == "wait" || f == "persist_sessions" || f == "messaging" || f == "park" {
+		if f == "auto_approve" || f == "wait" || f == "persist_sessions" || f == "messaging" || f == "delegation" || f == "park" {
 			obj[f] = true
 			continue
 		}
@@ -542,7 +542,7 @@ func TestMergedSchemaPublished(t *testing.T) {
 		"message": {"action", "idempotency_key", "label", "message", "message_id", "payload", "reply_to", "target", "timeout_ms"},
 		"peers":   {"action", "name", "session_id", "target"},
 		"spawn": {"agent", "auto_approve", "backend", "idempotency_key", "label", "launch_wrapper",
-			"messaging", "model", "park", "persist_sessions", "prompt", "prompt_file", "dir",
+			"messaging", "delegation", "model", "park", "persist_sessions", "prompt", "prompt_file", "dir",
 			"roster_entry", "roster_file", "server_url", "supervisor_id", "thinking", "timeout"},
 		"workflow": {"action", "activation_id", "actor", "after_seq", "artifacts", "attempt_id", "controller_id", "evidence_ids", "gate_id", "lease_id", "limit", "node_id", "observed_at", "operation", "outcome", "outputs", "owner_token", "poll_id", "reason", "response_hash", "result", "source", "subject", "supervisor_id", "timeout", "workflow_id"},
 	} {

@@ -418,3 +418,123 @@ func TestFeedBrokerRefusesCredentialsAndCoordinatesTogether(t *testing.T) {
 		t.Fatalf("stderr = %s, want the conflict refusal", &stderr)
 	}
 }
+
+// TestBoundSpawnNamesTheParentRun pins the run-scoped attachment a nested child
+// uses: it dials the supervisor as its owner, names the live run that spawned it
+// as the child's parent, and passes the backend and delegation switches its
+// registry baked into argv. It never reads a conversation binding.
+func TestBoundSpawnNamesTheParentRun(t *testing.T) {
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+	for _, key := range []string{envControlSocket, envBindHost, envBindSession} {
+		t.Setenv(key, "")
+	}
+
+	var out, stderr bytes.Buffer
+	args := []string{"spawn", "--socket", socket, "--parent-run-id", "rt_parent",
+		"--prompt", "work", "--dir", t.TempDir(), "--backend", "poo", "--delegation"}
+	if code := runDeclared(args, &out, &stderr); code != 0 {
+		t.Fatalf("spawn exit = %d, stderr = %s", code, &stderr)
+	}
+	lookups, binds, spawned := handler.calls()
+	if lookups != 0 || binds != 0 || spawned != 1 {
+		t.Fatalf("lookups/binds/spawns = %d/%d/%d, want no binding read and one gated spawn", lookups, binds, spawned)
+	}
+	params := handler.spawned[0]
+	if params["parent_run_id"] != "rt_parent" {
+		t.Fatalf("spawn parent_run_id = %v, want the live parent run", params["parent_run_id"])
+	}
+	if params["backend"] != "poo" || params["delegation"] != true || params["prompt"] != "work" {
+		t.Fatalf("spawn params = %+v, want the run-scoped backend, delegation and prompt", params)
+	}
+	if !strings.Contains(out.String(), `"runtime_id": "rt_child"`) {
+		t.Fatalf("spawn stdout = %s, want the supervisor's spawn result", &out)
+	}
+}
+
+// TestBoundRunScopedIgnoresInheritedCoordinates pins why the run scope reads no
+// conversation variables: a poo child inherits the AVENOR_BIND_HOST/SESSION its
+// own supervisor was started with, and treating those as explicit coordinates
+// would both misname its parent and collide with the baked --parent-run-id.
+func TestBoundRunScopedIgnoresInheritedCoordinates(t *testing.T) {
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+	t.Setenv(envControlSocket, socket)
+	t.Setenv(envBindHost, "poo")
+	t.Setenv(envBindSession, "ses_configured")
+
+	var out, stderr bytes.Buffer
+	args := []string{"spawn", "--parent-run-id", "rt_parent", "--prompt", "work", "--dir", t.TempDir()}
+	if code := runDeclared(args, &out, &stderr); code != 0 {
+		t.Fatalf("spawn exit = %d, stderr = %s", code, &stderr)
+	}
+	lookups, _, spawned := handler.calls()
+	if lookups != 0 || spawned != 1 {
+		t.Fatalf("lookups/spawns = %d/%d, want the run scope and no binding read", lookups, spawned)
+	}
+	if got := handler.spawned[0]["parent_run_id"]; got != "rt_parent" {
+		t.Fatalf("spawn parent_run_id = %v, want the run scope's parent", got)
+	}
+}
+
+// TestBoundStatusAndResultReachTheRunScopedRuntime pins the read path: status
+// and result dial their owner and query the runtime directly, with no
+// conversation binding to look up.
+func TestBoundStatusAndResultReachTheRunScopedRuntime(t *testing.T) {
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+	for _, key := range []string{envControlSocket, envBindHost, envBindSession} {
+		t.Setenv(key, "")
+	}
+
+	var out, stderr bytes.Buffer
+	args := []string{"status", "--socket", socket, "--parent-run-id", "rt_parent", "--runtime", "rt_child"}
+	if code := runDeclared(args, &out, &stderr); code != 0 {
+		t.Fatalf("status exit = %d, stderr = %s", code, &stderr)
+	}
+	if len(handler.statuses) != 1 || handler.statuses[0] != "rt_child" {
+		t.Fatalf("status reads = %v, want one direct read", handler.statuses)
+	}
+
+	out.Reset()
+	args = []string{"result", "--socket", socket, "--parent-run-id", "rt_parent", "--runtime", "rt_child"}
+	if code := runDeclared(args, &out, &stderr); code != 0 {
+		t.Fatalf("result exit = %d, stderr = %s", code, &stderr)
+	}
+	if len(handler.results) != 1 || !strings.Contains(out.String(), `"final_output": "done"`) {
+		t.Fatalf("result = %s, want the run's final output", &out)
+	}
+	if lookups, _, _ := handler.calls(); lookups != 0 {
+		t.Fatalf("lookups = %d, want no conversation binding read in run scope", lookups)
+	}
+}
+
+// TestBoundRunScopeRefusesMixedCoordinates pins the attachment rule: the run
+// scope is one way to name a parent, a bound conversation is the other, and a
+// parent run needs the socket that holds it.
+func TestBoundRunScopeRefusesMixedCoordinates(t *testing.T) {
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"parent and conversation", []string{"spawn", "--socket", socket, "--parent-run-id", "rt_parent", "--bind-host", "poo", "--bind-session", "ses_configured", "--prompt", "work", "--dir", t.TempDir()}, "mutually exclusive"},
+		{"parent without socket", []string{"status", "--parent-run-id", "rt_parent", "--runtime", "rt_child"}, "requires --socket"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envControlSocket, "")
+			var out, stderr bytes.Buffer
+			if code := runDeclared(tc.args, &out, &stderr); code != 2 {
+				t.Fatalf("exit = %d, stderr = %s, want a usage refusal", code, &stderr)
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("stderr = %s, want %q", &stderr, tc.want)
+			}
+		})
+	}
+	if lookups, _, spawned := handler.calls(); lookups != 0 || spawned != 0 {
+		t.Fatalf("lookups/spawns = %d/%d, want a refusal before any call", lookups, spawned)
+	}
+}

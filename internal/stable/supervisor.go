@@ -177,10 +177,15 @@ type SpawnParams struct {
 	// store where the backend supports it (pi: a session directory instead
 	// of --no-session). Nil inherits the supervisor's AVENOR_PI_SESSIONS
 	// environment; true and false force the choice for this run.
-	PersistSessions *bool  `json:"persist_sessions,omitempty"`
-	Messaging       *bool  `json:"messaging,omitempty"`
-	ServerURL       string `json:"server_url,omitempty"`
-	Backend         string `json:"backend,omitempty"`
+	PersistSessions *bool `json:"persist_sessions,omitempty"`
+	Messaging       *bool `json:"messaging,omitempty"`
+	// Delegation gives a poo child its own avenor_spawn, avenor_status,
+	// avenor_await and avenor_result tools on this supervisor, addressed as the
+	// child's own run. It requires messaging and is off by default, so a leaf
+	// child never receives a way to spawn.
+	Delegation bool   `json:"delegation,omitempty"`
+	ServerURL  string `json:"server_url,omitempty"`
+	Backend    string `json:"backend,omitempty"`
 	// Park decides whether a successful turn parks the runtime for a
 	// follow-up prompt, holding its backend process until a prompt arrives
 	// or the supervisor's parked timeout reaps it. Nil parks (the default);
@@ -408,6 +413,9 @@ type childRuntime struct {
 	persistChoice   *bool
 	messagingChoice *bool
 	messagingOn     bool
+	// delegation records the spawn's opt-in to nested delegation tools. A
+	// resume continues it, so a continued delegating run can still spawn.
+	delegation bool
 	// noPark records a spawn's opt-out of parking (park:false): a successful
 	// turn ends the run instead of holding its backend for a follow-up
 	// prompt. The zero value parks, so a run parks unless its spawn asked
@@ -1889,6 +1897,21 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	if params.resume.messagingOn != nil {
 		resolvedMessaging = *params.resume.messagingOn
 	}
+	// A delegating child needs the inbox its spawn/status/result tools report
+	// against: the supervisor injects the tools next to the messaging feed, so
+	// an explicit opt-out is refused instead of silently leaving the tools
+	// without a place to route. A run whose messaging resolves off for another
+	// reason (a workflow node, or a poo messaging fallback a resume carries)
+	// launches without the tools, exactly as it did before delegation existed.
+	if params.Delegation && params.Messaging != nil && !*params.Messaging {
+		return SpawnResult{}, fmt.Errorf("delegation requires messaging: a delegating child needs its inbox and the broker run its nested runs report to")
+	}
+	// The child's injected tools name the supervisor socket they address, so a
+	// poo spawn with delegation cannot be provisioned without one. The socket is
+	// baked into argv and cannot be forged by the model afterwards.
+	if params.Delegation && backend == "poo" && s.config.ControlSocket == "" {
+		return SpawnResult{}, fmt.Errorf("delegation requires a supervisor control socket: this supervisor has none to give the child's spawn, status, await and result tools")
+	}
 
 	// A workflow attempt's start is bounded against the cancel surface with two
 	// durable status reads, both with no supervisor lock held: one before the
@@ -1986,6 +2009,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		persistChoice:            params.PersistSessions,
 		messagingChoice:          params.Messaging,
 		messagingOn:              resolvedMessaging,
+		delegation:               params.Delegation,
 		noPark:                   !params.parkAfterTurn(),
 		effectiveAgent:           params.Agent,
 		effectiveModel:           params.Model,
@@ -2281,6 +2305,8 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		PersistSessions: params.PersistSessions,
 		Messaging:       child.messagingChoice,
 		MessagingOn:     child.messagingOn,
+		Delegation:      child.delegation,
+		ControlSocket:   s.config.ControlSocket,
 		LaunchWrapper:   params.LaunchWrapper,
 		Launch:          params.launch,
 		RuntimeID:       rtID,
@@ -4639,6 +4665,7 @@ func (s *Supervisor) attemptSession(ctx context.Context, child *childRuntime, re
 	// environment that may have moved.
 	persistChoice := child.persistChoice
 	messagingChoice, messagingOn := child.messagingChoice, child.messagingOn
+	delegation := child.delegation
 	brokerToken := child.brokerToken
 	child.mu.Unlock()
 	_, mapped := s.sessionIdentity(resumeID)
@@ -4667,6 +4694,8 @@ func (s *Supervisor) attemptSession(ctx context.Context, child *childRuntime, re
 		PersistSessions: persistChoice,
 		Messaging:       messagingChoice,
 		MessagingOn:     messagingOn,
+		Delegation:      delegation,
+		ControlSocket:   s.config.ControlSocket,
 		RuntimeID:       child.id,
 		Broker:          s.broker,
 		BrokerToken:     brokerToken,
@@ -6072,10 +6101,11 @@ func (s *Supervisor) SpawnMCP(raw json.RawMessage) (any, error) {
 		return nil, errors.New("spawn_mcp: loop_file and team_file are not accepted; workflow spawns use the spawn verb")
 	}
 	s.applySpawnCallerParent(raw, &p)
-	// A non-empty parent on this verb is the conversation binding the MCP
-	// surface's launch declared, never a caller-chosen run id: the spawn requires
-	// this supervisor to hold it live, so a restart or replacement is reported to
-	// the host instead of minted into a ghost parent.
+	s.applySpawnParentRunID(&p)
+	// A non-empty parent on this verb is the conversation binding or the live
+	// child runtime the MCP surface's launch named, never a caller-chosen run id:
+	// the spawn requires this supervisor to hold it live, so a restart or
+	// replacement is reported to the host instead of minted into a ghost parent.
 	p.boundParent = p.ParentRunID != ""
 	gated, err := s.authorizeMCPLaunchWrapper(p)
 	if err != nil {
@@ -6116,6 +6146,23 @@ func (s *Supervisor) applySpawnCallerParent(raw json.RawMessage, p *SpawnParams)
 		}
 		s.controlMu.Unlock()
 	}
+}
+
+// applySpawnParentRunID records the runtime tree edge for a nested delegation
+// spawn: a caller that names a live child runtime as its broker parent is that
+// runtime's child, so the supervisor's tree shows the relationship a
+// conversation binding would have recorded. The broker route (ParentRunID) and
+// the tree edge (ParentID) name the same runtime here; ParentRunID alone stays
+// broker identity when it names a record this supervisor does not run.
+func (s *Supervisor) applySpawnParentRunID(p *SpawnParams) {
+	if p.ParentID != "" || p.ParentRunID == "" {
+		return
+	}
+	s.controlMu.Lock()
+	if _, ok := s.runtimes[p.ParentRunID]; ok {
+		p.ParentID = p.ParentRunID
+	}
+	s.controlMu.Unlock()
 }
 
 // finishSpawn applies idempotency and starts the runtime for a

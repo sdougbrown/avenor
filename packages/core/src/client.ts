@@ -69,6 +69,7 @@ export interface SpawnParams {
   auto_approve?: boolean
   persist_sessions?: boolean
   messaging?: boolean
+  delegation?: boolean
   [key: string]: unknown
 }
 
