@@ -1,0 +1,265 @@
+package stable
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/avenor/internal/runtime"
+)
+
+// TestSpawnDelegationRequiresMessagingAndSocket pins the two spawn-time
+// preconditions: a delegating child needs the inbox its tools report against,
+// and a poo delegating child needs the supervisor socket those tools address.
+func TestSpawnDelegationRequiresMessagingAndSocket(t *testing.T) {
+	t.Parallel()
+	off := false
+	t.Run("messaging off", func(t *testing.T) {
+		t.Parallel()
+		sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "delegation-off"), MaxRuntimes: 1})
+		_, err := sup.spawn(SpawnParams{
+			Prompt: "work", Dir: t.TempDir(), Backend: "poo",
+			Messaging: &off, Delegation: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "delegation requires messaging") {
+			t.Fatalf("error = %v, want the messaging precondition", err)
+		}
+	})
+	t.Run("no control socket", func(t *testing.T) {
+		t.Parallel()
+		sup := newTestSupervisor(t, Config{MaxRuntimes: 1})
+		_, err := sup.spawn(SpawnParams{
+			Prompt: "work", Dir: t.TempDir(), Backend: "poo",
+			Delegation: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "supervisor control socket") {
+			t.Fatalf("error = %v, want the control-socket precondition", err)
+		}
+	})
+}
+
+// TestSpawnDelegationReachesProvider pins the launch: an accepted delegation
+// spawn hands the backend the flag and the supervisor socket, and keeps
+// messaging on so the spawned tools have an inbox to answer.
+func TestSpawnDelegationReachesProvider(t *testing.T) {
+	t.Parallel()
+	socket := newStableSocketPath(t, "delegation-launch")
+	sup := newTestSupervisor(t, Config{ControlSocket: socket, MaxRuntimes: 1})
+	observed := make(chan runtime.StartOptions, 1)
+	sup.newProviderFunc = func(opts runtime.StartOptions, _ string) (runtime.Provider, error) {
+		observed <- opts
+		return &plainResumeProvider{}, nil
+	}
+	if _, err := sup.spawn(SpawnParams{
+		Prompt: "work", Dir: t.TempDir(), Backend: "poo", Delegation: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case opts := <-observed:
+		if !opts.Delegation || opts.ControlSocket != socket || !opts.MessagingOn {
+			t.Fatalf("launch options = delegation %v socket %q messaging %v, want delegation on the supervisor socket with messaging",
+				opts.Delegation, opts.ControlSocket, opts.MessagingOn)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider not constructed")
+	}
+}
+
+// promptStage2Provider records every prompt a started child is told, which is
+// how a nested test reads the parent note. Its session ids are unique per start,
+// so a parent and its nested child share one supervisor.
+type promptStage2Provider struct {
+	*stage2Provider
+	mu       sync.Mutex
+	prompts  []string
+	promptCh chan string
+}
+
+func (p *promptStage2Provider) Prompt(ctx context.Context, sessionID, prompt string) error {
+	p.mu.Lock()
+	p.prompts = append(p.prompts, prompt)
+	p.mu.Unlock()
+	p.promptCh <- prompt
+	return p.stage2Provider.Prompt(ctx, sessionID, prompt)
+}
+
+func (p *promptStage2Provider) launches() ([]runtime.StartOptions, []string) {
+	p.mu.Lock()
+	prompts := append([]string(nil), p.prompts...)
+	p.mu.Unlock()
+	p.stage2Provider.mu.Lock()
+	starts := append([]runtime.StartOptions(nil), p.stage2Provider.starts...)
+	p.stage2Provider.mu.Unlock()
+	return starts, prompts
+}
+
+// nestedSupervisor is a supervisor whose provider starts a distinct session per
+// child, so a parent and its nested child can both run.
+type nestedSupervisor struct {
+	sup      *Supervisor
+	provider *promptStage2Provider
+	mu       sync.Mutex
+	created  int
+}
+
+func newNestedSupervisor(t *testing.T) *nestedSupervisor {
+	t.Helper()
+	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "nested-delegation"), MaxRuntimes: 2})
+	n := &nestedSupervisor{sup: sup, provider: &promptStage2Provider{
+		stage2Provider: newStage2Provider(),
+		promptCh:       make(chan string, 4),
+	}}
+	sup.newProviderFunc = func(runtime.StartOptions, string) (runtime.Provider, error) {
+		n.mu.Lock()
+		n.created++
+		n.mu.Unlock()
+		return n.provider, nil
+	}
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+	return n
+}
+
+func (n *nestedSupervisor) children() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.created
+}
+
+// spawnMCP drives the gated spawn verb with the parent run the MCP surface
+// declares, or no parent for a top-level child.
+func (n *nestedSupervisor) spawnMCP(parentRunID string) (SpawnResult, error) {
+	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: "/tmp", ParentRunID: parentRunID})
+	if err != nil {
+		return SpawnResult{}, err
+	}
+	out, err := n.sup.SpawnMCP(raw)
+	if err != nil {
+		return SpawnResult{}, err
+	}
+	return out.(SpawnResult), nil
+}
+
+// TestRequireBoundParentAcceptsALiveChildRuntime pins nested delegation's parent
+// form: a child runtime this supervisor registered is as valid a parent as a
+// conversation binding, and its broker record is live, so a nested child's
+// messages route to it.
+func TestRequireBoundParentAcceptsALiveChildRuntime(t *testing.T) {
+	t.Parallel()
+	n := newNestedSupervisor(t)
+	parent, err := n.spawnMCP("")
+	if err != nil {
+		t.Fatalf("spawn parent runtime: %v", err)
+	}
+	if err := n.sup.requireBoundParent(parent.RuntimeID); err != nil {
+		t.Fatalf("requireBoundParent(%s) = %v, want the live child runtime accepted", parent.RuntimeID, err)
+	}
+	if _, ok := n.sup.broker.OwnedReachableToken(parent.RuntimeID); !ok {
+		t.Fatalf("parent runtime %s has no live broker record", parent.RuntimeID)
+	}
+}
+
+// TestRequireBoundParentRefusesARetiredChildRuntime pins the liveness check: a
+// registered runtime whose broker record is gone cannot receive a nested child's
+// messages, so the spawn is refused instead of adopting a dead route.
+func TestRequireBoundParentRefusesARetiredChildRuntime(t *testing.T) {
+	t.Parallel()
+	n := newNestedSupervisor(t)
+	parent, err := n.spawnMCP("")
+	if err != nil {
+		t.Fatalf("spawn parent runtime: %v", err)
+	}
+	token, ok := n.sup.broker.OwnedReachableToken(parent.RuntimeID)
+	if !ok {
+		t.Fatalf("parent runtime %s has no live broker record", parent.RuntimeID)
+	}
+	n.sup.broker.DeleteRunIfToken(parent.RuntimeID, token)
+	err = n.sup.requireBoundParent(parent.RuntimeID)
+	if err == nil || !strings.Contains(err.Error(), "expired or retired") {
+		t.Fatalf("requireBoundParent = %v, want the retired-record refusal", err)
+	}
+}
+
+// TestRequireBoundParentRefusesAnUnknownRuntime pins the closed default: an id
+// that is neither a binding nor a runtime this supervisor runs names no inbox,
+// so it is refused rather than adopted.
+func TestRequireBoundParentRefusesAnUnknownRuntime(t *testing.T) {
+	t.Parallel()
+	n := newNestedSupervisor(t)
+	err := n.sup.requireBoundParent("rt_missing")
+	if err == nil || !strings.Contains(err.Error(), "not a live conversation binding or child runtime") {
+		t.Fatalf("requireBoundParent = %v, want the unknown-parent refusal", err)
+	}
+}
+
+// TestSpawnMCPNestedDelegationTracksParent pins the nested spawn: a child names
+// its own runtime as parent_run_id, the supervisor accepts that live runtime,
+// records the runtime-tree edge, and tells the grandchild to report to the child
+// run rather than to the supervisor's own conversation.
+func TestSpawnMCPNestedDelegationTracksParent(t *testing.T) {
+	t.Parallel()
+	n := newNestedSupervisor(t)
+	parent, err := n.spawnMCP("")
+	if err != nil {
+		t.Fatalf("spawn parent runtime: %v", err)
+	}
+	child, err := n.spawnMCP(parent.RuntimeID)
+	if err != nil {
+		t.Fatalf("spawn nested child with parent %s: %v", parent.RuntimeID, err)
+	}
+	if n.children() != 2 {
+		t.Fatalf("runtimes started = %d, want the parent and its nested child", n.children())
+	}
+
+	n.sup.controlMu.Lock()
+	parentRuntime := n.sup.runtimes[parent.RuntimeID]
+	childRuntime := n.sup.runtimes[child.RuntimeID]
+	n.sup.controlMu.Unlock()
+	if parentRuntime == nil || childRuntime == nil {
+		t.Fatalf("runtime tree = parent %v child %v, want both registered", parentRuntime != nil, childRuntime != nil)
+	}
+	parentRuntime.mu.Lock()
+	children := append([]string(nil), parentRuntime.children...)
+	parentRuntime.mu.Unlock()
+	if len(children) != 1 || children[0] != child.RuntimeID {
+		t.Fatalf("parent children = %v, want the nested child %s", children, child.RuntimeID)
+	}
+	childRuntime.mu.Lock()
+	parentID := childRuntime.parentID
+	childRuntime.mu.Unlock()
+	if parentID != parent.RuntimeID {
+		t.Fatalf("nested child parent_id = %q, want %q", parentID, parent.RuntimeID)
+	}
+
+	note := awaitNthPrompt(t, n.provider, 2)
+	if !strings.Contains(note, `"`+parent.RuntimeID+`"`) {
+		t.Fatalf("grandchild note = %q, want it to name the child run %q", note, parent.RuntimeID)
+	}
+
+	// A leaf child never receives the delegation launch option unless it asked.
+	starts, _ := n.provider.launches()
+	for i, opts := range starts {
+		if opts.Delegation {
+			t.Fatalf("child %d launched with delegation though no spawn asked for it", i)
+		}
+	}
+}
+
+// awaitNthPrompt waits for the provider to receive n prompts, which are delivered
+// after the spawn call returns, and returns the last one. The provider signals
+// each prompt on a channel, so the wait is the event itself.
+func awaitNthPrompt(t *testing.T, provider *promptStage2Provider, n int) string {
+	t.Helper()
+	last := ""
+	for i := 0; i < n; i++ {
+		select {
+		case last = <-provider.promptCh:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the child never received prompt %d", i+1)
+		}
+	}
+	return last
+}

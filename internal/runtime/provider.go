@@ -79,6 +79,14 @@ type StartOptions struct {
 	// Messaging is the requested poo messaging choice; MessagingOn is its resolved value.
 	Messaging   *bool
 	MessagingOn bool
+	// Delegation gives a poo child its own delegation tools on the supervisor
+	// named by ControlSocket. It is meaningful only with MessagingOn: the child
+	// needs the inbox feed those tools belong alongside.
+	Delegation bool
+	// ControlSocket is the supervisor socket the child's own delegation tools
+	// address. The supervisor that spawns the child sets it; a backend never
+	// invents one.
+	ControlSocket string
 	// ClaudeMCPWait holds the first prompt of a claude session until this long
 	// after launch, so MCP servers Claude Code connects in the background are
 	// available to the first turn. Zero sends the prompt as soon as the
@@ -267,6 +275,12 @@ func MergeStartOptions(base, override StartOptions) StartOptions {
 	if override.Messaging != nil || override.MessagingOn {
 		merged.Messaging = override.Messaging
 		merged.MessagingOn = override.MessagingOn
+	}
+	if override.Delegation {
+		merged.Delegation = true
+	}
+	if override.ControlSocket != "" {
+		merged.ControlSocket = override.ControlSocket
 	}
 	if override.ClaudeMCPWait != 0 {
 		merged.ClaudeMCPWait = override.ClaudeMCPWait

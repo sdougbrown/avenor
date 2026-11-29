@@ -18,6 +18,12 @@ func TestMessagingPeerEnv(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv(runtime.EnvPooFeedsPath, "/poison/feeds")
 	t.Setenv(runtime.EnvPooCLIRegistryPath, "/poison/registry")
+	// The supervisor and its feed may carry the host conversation's
+	// coordinates. A child is its own run, so neither it nor its own tools may
+	// inherit them.
+	t.Setenv(runtime.EnvControlSocket, "/poison/control.sock")
+	t.Setenv(runtime.EnvBindHost, "poo")
+	t.Setenv(runtime.EnvBindSession, "session:id")
 	b := broker.New(broker.MakeToken())
 	if err := b.Start(); err != nil {
 		t.Fatal(err)
@@ -64,6 +70,11 @@ func TestMessagingPeerEnv(t *testing.T) {
 				}
 			} else if declared != "__UNSET__" {
 				t.Errorf("%s = %q, want unset", runtime.EnvPooCredentialEnv, declared)
+			}
+			for _, key := range []string{runtime.EnvControlSocket, runtime.EnvBindHost, runtime.EnvBindSession} {
+				if value := observed[key]; value != "__UNSET__" {
+					t.Errorf("%s = %q, want the host conversation's coordinates scrubbed", key, value)
+				}
 			}
 			for _, key := range []string{runtime.EnvPooFeedsPath, runtime.EnvPooCLIRegistryPath} {
 				value := observed[key]

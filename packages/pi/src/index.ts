@@ -2718,6 +2718,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           ...(params.server_url !== undefined ? { serverUrl: params.server_url } : {}),
           ...(params.persist_sessions !== undefined ? { persistSessions: params.persist_sessions } : {}),
           ...(params.messaging !== undefined ? { messaging: params.messaging } : {}),
+          ...(params.delegation !== undefined ? { delegation: params.delegation } : {}),
           ...(params.supervisor_id !== undefined ? { supervisorId: params.supervisor_id } : {}),
           ...(parentRunId !== undefined ? { parent_run_id: parentRunId } : {}),
         })
@@ -3603,6 +3604,7 @@ export const spawnToolParameters = Type.Object({
   server_url: Type.Optional(Type.String({ description: spawnFieldDescription('server_url') })),
   persist_sessions: Type.Optional(Type.Boolean({ description: spawnFieldDescription('persist_sessions') })),
   messaging: Type.Optional(Type.Boolean({ description: spawnFieldDescription('messaging') })),
+  delegation: Type.Optional(Type.Boolean({ description: spawnFieldDescription('delegation') })),
   supervisor_id: Type.Optional(Type.String({ description: spawnFieldDescription('supervisor_id') })),
   wait: Type.Optional(Type.Boolean({ description: spawnFieldDescription('wait') })),
 })

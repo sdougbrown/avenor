@@ -20,6 +20,7 @@ export interface SpawnToolArgs {
   backend?: string
   persistSessions?: boolean
   messaging?: boolean
+  delegation?: boolean
   rosterFile?: string
   rosterEntry?: string
   serverUrl?: string
@@ -82,6 +83,9 @@ async function executeSpawnTool(
   }
   if (args.messaging !== undefined) {
     baseParams.messaging = args.messaging
+  }
+  if (args.delegation !== undefined) {
+    baseParams.delegation = args.delegation
   }
 
   if (args.supervisorId) {

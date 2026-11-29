@@ -27,6 +27,15 @@ const (
 	// strip point so a child cannot inherit them.
 	EnvTestHooks             = "AVENOR_TEST_HOOKS"
 	EnvTestOwnerPublishDelay = "AVENOR_TEST_OWNER_PUBLISH_DELAY"
+
+	// A host session names its Avenor attachment with these: an optional
+	// supervisor socket and the native conversation it serves. A child is not
+	// that conversation, so it must not inherit them. Its own tools carry the
+	// coordinates they use in argv, and its messaging identity comes from the
+	// broker credentials its launch provisions.
+	EnvControlSocket = "AVENOR_SOCKET"
+	EnvBindHost      = "AVENOR_BIND_HOST"
+	EnvBindSession   = "AVENOR_BIND_SESSION"
 )
 
 var identityEnvNames = []string{
@@ -80,7 +89,7 @@ const (
 // provisioned instead of an inherited set.
 var scrubbedEnvNames = append(
 	append(append([]string(nil), identityEnvNames...), brokerEnvNames...),
-	append([]string{envRetiredPeerName, EnvPooFeedsPath, EnvPooCLIRegistryPath, EnvPooCredentialEnv}, peerEnvNames...)...,
+	append([]string{envRetiredPeerName, EnvPooFeedsPath, EnvPooCLIRegistryPath, EnvPooCredentialEnv, EnvControlSocket, EnvBindHost, EnvBindSession}, peerEnvNames...)...,
 )
 
 var identityEnvKeys = func() map[string]struct{} {

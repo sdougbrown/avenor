@@ -198,7 +198,15 @@
         "go",
         "pi"
       ],
-      "description": "Optional let a poo child send and receive Avenor messages; defaults on for a delegation spawn, and off for a workflow node, a loop or team phase, and a permission-decider run."
+      "description": "Optional let a poo child send and receive Avenor messages; defaults on for an ordinary spawn, and off for a workflow node, a loop or team phase, and a permission-decider run."
+    },
+    "delegation": {
+      "type": "boolean",
+      "x-avenor-surfaces": [
+        "go",
+        "pi"
+      ],
+      "description": "Optional give a poo child its own avenor_spawn, avenor_status, avenor_await and avenor_result tools, so it can delegate to child runs on the same supervisor as itself. Requires messaging and is off by default; a backend without nested delegation support ignores it."
     },
     "wait": {
       "type": "boolean",

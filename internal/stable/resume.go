@@ -88,6 +88,7 @@ func (s *Supervisor) performResume(prior *childRuntime, runID string, req messag
 	agentProfile := prior.agentProfile
 	persistedSessions := prior.persistedSessions
 	messagingChoice, messagingOn := prior.messagingChoice, prior.messagingOn
+	delegation := prior.delegation
 	noPark := prior.noPark
 	dir := prior.dir
 	autoApprove := prior.autoApprove
@@ -137,6 +138,10 @@ func (s *Supervisor) performResume(prior *childRuntime, runID string, req messag
 		RosterEntry:    rosterEntry,
 		IdempotencyKey: idempotencyKey,
 		Messaging:      messagingChoice,
+		// A resume continues the prior run's delegation choice: a delegating
+		// child that continues its session keeps the tools it was launched
+		// with, addressed to the runtime it now is.
+		Delegation: delegation,
 		// A resume continues the prior run's parking choice: a park:false run
 		// ended after its turn, so its follow-up ends after its turn too
 		// instead of parking and holding a backend the prior run released.

@@ -29,7 +29,12 @@ var manifestChtimes = os.Chtimes
 type manifestPaths struct{ feeds, registry string }
 type manifestContent struct{ feed, registry []byte }
 
-func renderManifests(stateHome, brokerURL, runID string) (manifestContent, error) {
+// renderManifests renders the feed and CLI registry one poo launch is given.
+// RunID is the child's own broker run, which a delegating child's baked
+// avenor_spawn/status/result argv names as the parent of its nested runs;
+// controlSocket is the supervisor those tools address. A run without
+// delegation renders only avenor_message, so a leaf child cannot spawn.
+func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegation bool) (manifestContent, error) {
 	executable, err := avenorExecutable()
 	if err != nil {
 		return manifestContent{}, fmt.Errorf("avenor executable: %w", err)
@@ -37,13 +42,25 @@ func renderManifests(stateHome, brokerURL, runID string) (manifestContent, error
 	if !filepath.IsAbs(executable) || !filepath.IsAbs(stateHome) {
 		return manifestContent{}, fmt.Errorf("avenor executable and state home must be absolute")
 	}
+	if delegation && controlSocket == "" {
+		return manifestContent{}, fmt.Errorf("delegation manifest requires a supervisor control socket")
+	}
 	asks, err := askclaim.DefaultDir(stateHome, brokerURL, runID)
 	if err != nil {
 		return manifestContent{}, err
 	}
-	data := struct{ Executable, LockFlag, AsksFlag, Timeout string }{
-		executable, "--lock-dir=" + feed.DefaultLockDir(stateHome), "--asks-dir=" + asks,
-		(messaging.MaxWait + 30*time.Second).String(),
+	data := struct {
+		Executable, LockFlag, AsksFlag, Timeout string
+		Delegation                              bool
+		SocketFlag, ParentRunIDFlag             string
+	}{
+		Executable:      executable,
+		LockFlag:        "--lock-dir=" + feed.DefaultLockDir(stateHome),
+		AsksFlag:        "--asks-dir=" + asks,
+		Timeout:         (messaging.MaxWait + 30*time.Second).String(),
+		Delegation:      delegation,
+		SocketFlag:      "--socket=" + controlSocket,
+		ParentRunIDFlag: "--parent-run-id=" + runID,
 	}
 	jsonString := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	t, err := template.New("manifests").Funcs(template.FuncMap{"json": jsonString}).ParseFS(manifestTemplates, "manifests/*.tmpl")
@@ -150,9 +167,9 @@ func pruneManifests(root, current string) {
 	}
 }
 
-func messagingManifests(brokerURL, runID string) (manifestPaths, error) {
+func messagingManifests(brokerURL, runID, controlSocket string, delegation bool) (manifestPaths, error) {
 	stateHome := appdir.StateHome()
-	content, err := renderManifests(stateHome, brokerURL, runID)
+	content, err := renderManifests(stateHome, brokerURL, runID, controlSocket, delegation)
 	if err != nil {
 		return manifestPaths{}, fmt.Errorf("render poo manifests: %w", err)
 	}

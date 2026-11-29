@@ -196,12 +196,15 @@ func (s *Supervisor) messageBindCredentials(runID string, created bool) (messagi
 	}, nil
 }
 
-// requireBoundParent refuses a parent that this supervisor no longer holds as a
-// native conversation's live binding. The lookup is non-minting: a binding the
-// supervisor does not map, or whose run the broker reports removed, expired or
-// retired, is refused so the host can reconnect and bind again, never adopted
-// into a fresh record that no consumer reads. The caller holds no lock; the bind
-// authority's own lock covers the map and the run's liveness together.
+// requireBoundParent refuses a parent that this supervisor no longer holds: it
+// must be either a native conversation's live binding or a live child runtime
+// this supervisor registered. The second form is nested delegation: a poo child
+// that delegates names its own runtime as its children's parent, and that run
+// is live exactly as long as it is registered here. The lookup is non-minting: a
+// parent the supervisor does not hold, or whose broker run is removed, expired
+// or retired, is refused instead of adopted into a record no consumer reads. The
+// caller holds no lock; the bind authority's lock covers its map, and
+// controlMu covers the runtime tree.
 func (s *Supervisor) requireBoundParent(runID string) error {
 	s.messageBindMu.Lock()
 	mapped := false
@@ -211,16 +214,18 @@ func (s *Supervisor) requireBoundParent(runID string) error {
 			break
 		}
 	}
-	var tokenOK bool
-	if mapped {
-		_, tokenOK = s.broker.OwnedReachableToken(runID)
-	}
 	s.messageBindMu.Unlock()
-	switch {
-	case !mapped:
-		return fmt.Errorf("parent run %s is not a live conversation binding on this supervisor; reconnect the host conversation to bind it again", runID)
-	case !tokenOK:
-		return fmt.Errorf("bound parent run %s is expired or retired; reconnect the host conversation to bind it again", runID)
+	liveRuntime := false
+	if !mapped {
+		s.controlMu.Lock()
+		liveRuntime = s.runtimes[runID] != nil
+		s.controlMu.Unlock()
+	}
+	if !mapped && !liveRuntime {
+		return fmt.Errorf("parent run %s is not a live conversation binding or child runtime on this supervisor; reconnect the host conversation to bind it again, or name a run that is still live", runID)
+	}
+	if _, ok := s.broker.OwnedReachableToken(runID); !ok {
+		return fmt.Errorf("parent run %s is expired or retired; reconnect the host conversation to bind it again, or name a run that is still live", runID)
 	}
 	return nil
 }

@@ -107,6 +107,8 @@ The `avenor_message` registry entry invokes `avenor message` as the child, with 
 
 A host session Avenor did not launch has no broker credentials in its environment. Its feed instead binds the conversation on the supervisor that serves it — the one the operator configured with `--socket`/`AVENOR_SOCKET`, or the per-conversation socket derived from `--bind-host`/`--bind-session` (or their environment variables), which the feed starts and stops itself. The registered `spawn`, `status`, `result` and `message` entries read that binding per call instead of carrying a credential, and never start a supervisor. Only the feed binds. See [bound conversations](cli.md#bound-conversations).
 
+A poo child given the `delegation` spawn option does not read a conversation binding: its own registry bakes `--socket` and `--parent-run-id` into the `spawn`, `status` and `result` entries, so its nested children name that child as their parent and report to its `avenor-inbox`. The parent run must be live on the supervisor; a retired run is refused at launch.
+
 ## OpenCode conversations
 
 A bound OpenCode conversation runs the same pieces a poo child does, as the

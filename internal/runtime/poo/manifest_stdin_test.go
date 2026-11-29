@@ -85,7 +85,7 @@ func TestMessageManifestStdinDelivery(t *testing.T) {
 	avenorExecutable = func() (string, error) { return bin, nil }
 	t.Cleanup(func() { avenorExecutable = origExecutable })
 
-	content, err := renderManifests(root, "http://"+b.Addr(), "child")
+	content, err := renderManifests(root, "http://"+b.Addr(), "child", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
