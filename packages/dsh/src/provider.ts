@@ -181,8 +181,11 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
             }
             const raw = result.pending_permission
             if (!raw) {
-              settled = true
-              return terminalOf(runId, result)
+              // A waiting status without a permission payload (for example the
+              // permission object was unrecognized upstream) is not terminal;
+              // sleep and poll again like the inner loop does.
+              await sleep(pollIntervalMs, cancelled.signal)
+              continue
             }
 
             const pending = toPendingPermission(raw)

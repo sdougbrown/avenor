@@ -113,7 +113,7 @@ interface ScriptedResult {
 
 function scriptedTools(script: ScriptedResult[]) {
   const calls = { spawn: 0, kill: 0 }
-  const seen: Array<{ runId: string; wait: boolean }> = []
+  const seen: Array<{ runId: string; wait: boolean; signal?: AbortSignal }> = []
   let index = 0
   const tools: CoreTools = {
     async spawn() {
@@ -386,6 +386,23 @@ describe('core seam', () => {
     expect(notices[0].runId).toBe('run-9')
     expect(notices[0].permission.requestId).toBe('req-1')
     expect(notices[0].permission.options.map((option) => option.optionId)).toEqual(['allow_once'])
+  })
+
+  it('keeps waiting when the blocking result returns waiting with no pending permission', async () => {
+    const fake = scriptedTools([
+      { status: 'waiting', ready: false },
+      { status: 'done', ready: true, output: 'ok' },
+    ])
+    const handle = await createCoreSeam({ tools: fake.tools, sleep: async () => {} }).spawn(
+      { prompt: 'work' },
+      () => {},
+    )
+
+    expect(await handle.done).toEqual({ runId: 'run-9', status: 'done', ready: true, output: 'ok' })
+    expect(fake.seen).toEqual([
+      { runId: 'run-9', wait: true, signal: expect.any(AbortSignal) },
+      { runId: 'run-9', wait: true, signal: expect.any(AbortSignal) },
+    ])
   })
 
   it('carries requires_message from the broker shape', () => {
