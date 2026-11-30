@@ -5,7 +5,7 @@ import {
   messageToolDefinition,
   peersToolDefinition,
 } from './message-tools.js'
-import type { MessagingHost } from './messaging.js'
+import { createMessagingHost, type MessagingHost } from './messaging.js'
 
 function fakeHost() {
   const calls: Array<{ tool: string; args: unknown }> = []
@@ -77,6 +77,37 @@ describe('avenor_peers tool', () => {
     expect(rendered.text).toContain('run-1')
     expect(rendered.text).toContain('one (run-1)')
     expect(rendered.text).toContain('**Active sessions:**')
+  })
+
+  it('renders a real router listing with the shared peer list, never a JSON dump', async () => {
+    // The fake client returns the wire shape the control client really hands
+    // back, so the result rendered here is what the router itself produced.
+    const client = {
+      async messagePreflight() {
+        return { protocol: 1, generation: 'gen-1' }
+      },
+      async messagePeers() {
+        return {
+          generation: 'gen-1',
+          peers: [{ run_id: 'run-1', session: { run_id: 'run-1', label: 'one', status: 'running' } }],
+        }
+      },
+    } as never
+    const host = await createMessagingHost({ client, supervisorId: 'in-process' })
+    const tool = peersToolDefinition(async () => host)
+
+    const result = (await tool.execute({ action: 'list' })) as {
+      action: string
+      text: string
+      peers: unknown[]
+    }
+    expect(result.action).toBe('list')
+    expect(result.text).toBe('')
+    const rendered = tool.output.render({}, result)[0]
+    expect(rendered.type).toBe('text')
+    expect(rendered.text).toContain('**Active sessions:**')
+    expect(rendered.text).toContain('one (run-1)')
+    expect(rendered.text).not.toContain('"action"')
   })
 
   it('renders a lost listing like the MCP surface: outcome text plus the empty list block', () => {

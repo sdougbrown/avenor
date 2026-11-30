@@ -48,6 +48,28 @@ describe('messaging host', () => {
 
     await expect(host.message({ action: 'bogus' })).rejects.toThrow()
   })
+
+  it('replies with no ask-claim pair installed (no receive loop is wired)', async () => {
+    let replyAsker = 'unset'
+    const client = {
+      async messagePreflight() {
+        return { protocol: 1, generation: 'gen-1' }
+      },
+      async messageReply(params: { to_run_id: string }) {
+        replyAsker = params.to_run_id
+        return { outcome: 'replied' }
+      },
+    } as unknown as MessagingClient
+    const host = await createMessagingHost({ client, supervisorId: 'in-process' })
+
+    const result = (await host.message({ action: 'reply', reply_to: 'm-1', message: 'done' })) as {
+      outcome?: string
+    }
+    // No claims map exists to consult, so the reply routes with no asker and
+    // still lands through the router's reply contract.
+    expect(result.outcome).toBe('replied')
+    expect(replyAsker).toBe('')
+  })
 })
 
 describe('lazy messaging host', () => {

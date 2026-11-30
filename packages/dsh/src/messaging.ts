@@ -1,17 +1,14 @@
 import {
   createHostMessageProvider,
   getSupervisorClient,
-  installAskClaims,
   isGenerationMismatchError,
   messageTool,
   peersTool,
   SUPERVISOR_RUN_ID,
-  type PendingAsk,
 } from '@dougbots/avenor-core'
 
 /** The control client the supervisor hands out; a superset of MessageClient. */
 export type MessagingClient = Awaited<ReturnType<typeof getSupervisorClient>>['client']
-type PendingAskMap = Map<string, PendingAsk>
 
 /** The broker identity a host surface answers as. */
 export const HOST_RUN_ID = SUPERVISOR_RUN_ID
@@ -38,21 +35,17 @@ export interface MessagingHostOptions {
  */
 export async function createMessagingHost(options: MessagingHostOptions): Promise<MessagingHost> {
   const { generation } = await options.client.messagePreflight()
-  const pendingAsks = new Map() as PendingAskMap
-  const claims = new Map<string, { asker: string; generation: number }>()
-  const pollGeneration = 0
 
   const provider = createHostMessageProvider({
     surface: 'dsh-host',
     supervisorId: options.supervisorId,
     generation,
     client: options.client,
-    pollGeneration: () => pollGeneration,
   })
-  // No inbound poll runs yet, so every ask claim is scoped to generation zero
-  // and expires with the process. Wiring the receive loop is what fills
-  // `pendingAsks`; the claim pair exists so a reply can release through it.
-  installAskClaims(provider, claims, pendingAsks, () => pollGeneration)
+  // No inbound poll runs in this surface, so no ask-claim pair is installed:
+  // core's contract is `pendingAsks` absent = no inbound, and the sibling MCP
+  // host installs no claims either. When a receive loop lands here it should
+  // pass the real pending-ask map and its own poll generation.
 
   return {
     hostRunId: SUPERVISOR_RUN_ID,

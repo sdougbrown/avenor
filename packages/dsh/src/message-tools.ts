@@ -19,21 +19,7 @@ export type LazyMessagingHost = () => Promise<MessagingHost>
 const outputSchema = { type: 'object', properties: {}, additionalProperties: true }
 
 function renderValue(value: unknown) {
-  const record = (value ?? {}) as {
-    text?: unknown
-    outcome?: unknown
-    action?: unknown
-    peers?: unknown
-  }
-  // A peers `list` result carries an empty `text` and no `outcome` on success
-  // (message.ts); compose the shared renderPeerList block, as the MCP surface
-  // does, so dsh shows the same list text as every other surface.
-  if (record.action === 'list' && Array.isArray(record.peers)) {
-    const listText = [record.text, renderPeerList(record.peers)]
-      .filter(part => typeof part === 'string' && part !== '')
-      .join('\n\n')
-    return [{ type: 'text' as const, text: listText }]
-  }
+  const record = (value ?? {}) as { text?: unknown; outcome?: unknown }
   const text =
     typeof record.text === 'string' && record.text !== ''
       ? record.text
@@ -41,6 +27,30 @@ function renderValue(value: unknown) {
         ? `message ${record.outcome}`
         : JSON.stringify(value)
   return [{ type: 'text' as const, text }]
+}
+
+/**
+ * The peers tool's renderer, mirroring the MCP surface's `peersText`: a
+ * successful `list` result carries an empty `text` and no `outcome`
+ * (message.ts), so it composes the shared renderPeerList block; a lost listing
+ * keeps its outcome text ahead of the (empty) list block, and rename/last
+ * results keep their routed text. The generic text/outcome/dump fallback above
+ * is never reachable for a listing.
+ */
+function renderPeersValue(value: unknown) {
+  const record = (value ?? {}) as {
+    text?: unknown
+    outcome?: unknown
+    action?: unknown
+    peers?: unknown
+  }
+  if (record.action === 'list' && Array.isArray(record.peers)) {
+    const listText = [record.text, renderPeerList(record.peers)]
+      .filter(part => typeof part === 'string' && part !== '')
+      .join('\n\n')
+    return [{ type: 'text' as const, text: listText }]
+  }
+  return renderValue(value)
 }
 
 /**
@@ -67,7 +77,7 @@ export function peersToolDefinition(getHost: LazyMessagingHost): ToolDefinitionL
     description:
       'List connected Avenor runs, rename a run label, or read a peer\'s last agent message.',
     parameters: peersSchema as unknown as ToolDefinitionLike['parameters'],
-    output: { schema: outputSchema, render: (_args, value) => renderValue(value) },
+    output: { schema: outputSchema, render: (_args, value) => renderPeersValue(value) },
     execute: async (args) => (await getHost()).peers(args),
   }
 }
