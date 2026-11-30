@@ -17,7 +17,10 @@ function fakeHost() {
     },
     async peers(args) {
       calls.push({ tool: 'peers', args })
-      return { outcome: 'listed', text: 'run-1 one' }
+      // The real router returns an empty `text` for a successful listing
+      // (message.ts routes list results through renderPeerList on the surface
+      // side), so the fake mirrors that shape.
+      return { action: 'list', peers: [{ run_id: 'run-1', label: 'one', status: 'running' }], text: '' }
     },
   }
   return { host, calls }
@@ -68,6 +71,20 @@ describe('avenor_peers tool', () => {
 
     const result = await tool.execute({ action: 'list' })
     expect(calls).toEqual([{ tool: 'peers', args: { action: 'list' } }])
-    expect(tool.output.render({}, result)[0]).toEqual({ type: 'text', text: 'run-1 one' })
+    // A listing renders through the shared renderPeerList, like the MCP surface.
+    const rendered = tool.output.render({}, result)[0]
+    expect(rendered.type).toBe('text')
+    expect(rendered.text).toContain('run-1')
+    expect(rendered.text).toContain('one (run-1)')
+    expect(rendered.text).toContain('**Active sessions:**')
+  })
+
+  it('renders a lost listing like the MCP surface: outcome text plus the empty list block', () => {
+    const tool = peersToolDefinition(async () => fakeHost().host)
+    const result = { action: 'list', peers: [], text: 'peers_list lost: broker unreachable' }
+    expect(tool.output.render({}, result)[0]).toEqual({
+      type: 'text',
+      text: 'peers_list lost: broker unreachable\n\nNo other agent sessions connected.',
+    })
   })
 })

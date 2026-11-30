@@ -85,7 +85,7 @@ export function register(
       makeSeam({
         selection: selectionOf(config),
         messaging: config.messaging === true,
-        parentRunId: config.parentRunId ?? HOST_RUN_ID,
+        parentRunId: config.parentRunId || HOST_RUN_ID,
       }),
     ),
   )

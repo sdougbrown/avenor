@@ -145,6 +145,23 @@ describe('plugin entry', () => {
     ])
   })
 
+  it('falls back to the supervisor host run for an empty parentRunId', () => {
+    const fake = fakeContext()
+    const seams = recordingSeamFactory()
+    register(
+      fake.ctx,
+      { messaging: true, parentRunId: '' },
+      { answer: async () => ({ ok: true }) },
+      seams.makeSeam,
+    )
+
+    // An empty parentRunId would produce `parent_run_id: ''`, which the Go
+    // spawn gate treats as unset and skips EnsureRun and the parent note.
+    expect(seams.requests).toEqual([
+      { selection: {}, messaging: true, parentRunId: 'supervisor' },
+    ])
+  })
+
   it('omits unset selection fields rather than passing empty strings', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()

@@ -2,13 +2,13 @@ import {
   createHostMessageProvider,
   getSupervisorClient,
   installAskClaims,
+  isGenerationMismatchError,
   messageTool,
   peersTool,
   SUPERVISOR_RUN_ID,
   type PendingAsk,
 } from '@dougbots/avenor-core'
 
-type HostOptions = Parameters<typeof createHostMessageProvider>[0]
 /** The control client the supervisor hands out; a superset of MessageClient. */
 export type MessagingClient = Awaited<ReturnType<typeof getSupervisorClient>>['client']
 type PendingAskMap = Map<string, PendingAsk>
@@ -26,7 +26,6 @@ export interface MessagingHost {
 export interface MessagingHostOptions {
   readonly client: MessagingClient
   readonly supervisorId: string
-  readonly surface?: string
 }
 
 /**
@@ -44,11 +43,10 @@ export async function createMessagingHost(options: MessagingHostOptions): Promis
   const pollGeneration = 0
 
   const provider = createHostMessageProvider({
-    surface: (options.surface ?? 'dsh-host') as HostOptions['surface'],
+    surface: 'dsh-host',
     supervisorId: options.supervisorId,
     generation,
     client: options.client,
-    pendingAsks,
     pollGeneration: () => pollGeneration,
   })
   // No inbound poll runs yet, so every ask claim is scoped to generation zero
@@ -67,14 +65,51 @@ export async function createMessagingHost(options: MessagingHostOptions): Promis
  * A broker-backed host built on first use. Activation never starts a
  * supervisor: a profile that installs the bundle but never messages pays
  * nothing.
+ *
+ * The same caching policy as the MCP surface (mcp.ts `messageProvider` /
+ * `withProvider`): cache only successful builds, re-resolve the supervisor
+ * client on every call so a restarted supervisor gets a fresh host, and on a
+ * generation-mismatch error drop the cached host, rebuild (re-preflight), and
+ * retry the call once.
  */
-export function createLazyMessagingHost(): () => Promise<MessagingHost> {
-  let pending: Promise<MessagingHost> | undefined
-  return () => {
-    pending ??= (async () => {
-      const { client, supervisorId } = await getSupervisorClient(undefined)
-      return createMessagingHost({ client, supervisorId })
-    })()
-    return pending
+export function createLazyMessagingHost(
+  getClient: () => Promise<{ client: MessagingClient; supervisorId: string }> = () =>
+    getSupervisorClient(undefined),
+): () => Promise<MessagingHost> {
+  let binding: { client: MessagingClient; host: MessagingHost; raw: MessagingHost } | undefined
+
+  async function buildHost(session: { client: MessagingClient; supervisorId: string }) {
+    const raw = await createMessagingHost(session)
+    // Wrap the raw host so each dispatch carries the retry-once policy, and
+    // cache the wrapper so callers get a stable host object per client.
+    binding = { client: session.client, host: wrap(raw), raw }
+    return binding
+  }
+
+  function wrap(raw: MessagingHost): MessagingHost {
+    const withRetry = (op: 'message' | 'peers') => async (args: unknown) => {
+      try {
+        return await raw[op](args)
+      } catch (error) {
+        if (!isGenerationMismatchError(error)) throw error
+        // The cached generation is stale (supervisor restarted): rebuild and
+        // retry once. The retry goes through the freshly built raw host, so a
+        // second mismatch propagates instead of looping.
+        binding = undefined
+        const rebuilt = await buildHost(await getClient())
+        return rebuilt.raw[op](args)
+      }
+    }
+    return {
+      ...raw,
+      message: withRetry('message'),
+      peers: withRetry('peers'),
+    }
+  }
+
+  return async () => {
+    const session = await getClient()
+    if (binding && binding.client === session.client) return binding.host
+    return (await buildHost(session)).host
   }
 }

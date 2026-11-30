@@ -4,6 +4,7 @@ import messageSchema from './schemas/message.input.flat.json'
 import peersSchema from './schemas/peers.input.flat.json'
 import type { ToolDefinitionLike } from './answer-tool.js'
 import type { MessagingHost } from './messaging.js'
+import { renderPeerList } from '@dougbots/avenor-core'
 
 export const MESSAGE_TOOL_NAME = 'avenor_message'
 export const PEERS_TOOL_NAME = 'avenor_peers'
@@ -18,7 +19,21 @@ export type LazyMessagingHost = () => Promise<MessagingHost>
 const outputSchema = { type: 'object', properties: {}, additionalProperties: true }
 
 function renderValue(value: unknown) {
-  const record = (value ?? {}) as { text?: unknown; outcome?: unknown }
+  const record = (value ?? {}) as {
+    text?: unknown
+    outcome?: unknown
+    action?: unknown
+    peers?: unknown
+  }
+  // A peers `list` result carries an empty `text` and no `outcome` on success
+  // (message.ts); compose the shared renderPeerList block, as the MCP surface
+  // does, so dsh shows the same list text as every other surface.
+  if (record.action === 'list' && Array.isArray(record.peers)) {
+    const listText = [record.text, renderPeerList(record.peers)]
+      .filter(part => typeof part === 'string' && part !== '')
+      .join('\n\n')
+    return [{ type: 'text' as const, text: listText }]
+  }
   const text =
     typeof record.text === 'string' && record.text !== ''
       ? record.text

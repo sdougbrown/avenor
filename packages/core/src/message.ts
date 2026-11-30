@@ -25,7 +25,15 @@ import {
 } from './messaging-text.js'
 
 export type MessageCallerKind = 'owner' | 'broker'
-export type MessageSurface = 'pi-host' | 'pi-child' | 'opencode' | 'mcp-ts' | 'mcp' | 'channeltools' | 'sidecar'
+export type MessageSurface =
+  | 'pi-host'
+  | 'pi-child'
+  | 'opencode'
+  | 'mcp-ts'
+  | 'mcp'
+  | 'channeltools'
+  | 'sidecar'
+  | 'dsh-host'
 
 /** One peers `list` entry: the tool's projection of the broker's SessionInfo. */
 export interface PeerRecord {
