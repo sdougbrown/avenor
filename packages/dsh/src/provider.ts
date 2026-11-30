@@ -123,8 +123,8 @@ function terminalOf(runId: string, result: {
   }
 }
 
-/** Join the prompt's text blocks; DSH content also carries images, which the
- * spike drops rather than silently mangling. */
+/** Join the prompt's text blocks. `start()` rejects prompts that carry
+ * non-text blocks first, so this never has to decide what to drop. */
 export function promptText(prompt: readonly ContentBlock[]): string {
   return prompt
     .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
@@ -282,6 +282,15 @@ export function createAvenorProvider(seam: AvenorSeam): SubagentProvider {
     inheritsParentContext: false,
 
     async start(request: SubagentStartRequest): Promise<SubagentRun> {
+      // DSH's delegation contract admits non-text blocks, but Avenor's spawn
+      // seam only carries text: fail loudly instead of answering a different
+      // question than the parent asked.
+      const nonText = request.prompt.find((block) => block.type !== 'text')
+      if (nonText !== undefined) {
+        throw new Error(
+          `avenor provider is text-only: prompt contains a "${nonText.type}" block the delegation would drop; send text only`,
+        )
+      }
       const handle = await seam.spawn(
         {
           prompt: promptText(request.prompt),

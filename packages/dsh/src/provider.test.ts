@@ -150,6 +150,30 @@ function hangingTools() {
   return { tools, calls }
 }
 
+describe('provider.start with non-text prompt blocks', () => {
+  it('rejects and names the dropped block kind', async () => {
+    const fake = fakeSeam()
+    const provider = createAvenorProvider(fake.seam)
+    const request = {
+      ...startRequest('look at this'),
+      prompt: [
+        { type: 'text' as const, text: 'look at this' },
+        { type: 'image' as const, data: 'base64...' },
+      ],
+    }
+    await expect(startRun(provider, request)).rejects.toThrow(/image/)
+    expect(fake.calls.spawn).toBe(0)
+  })
+
+  it('accepts text-only prompts unchanged', async () => {
+    const fake = fakeSeam()
+    const provider = createAvenorProvider(fake.seam)
+    const run = await startRun(provider, startRequest('plain work'))
+    expect(fake.calls.spawn).toBe(1)
+    expect(run.id).toBe('run-1')
+  })
+})
+
 describe('promptText', () => {
   it('joins text blocks and drops non-text blocks', () => {
     expect(

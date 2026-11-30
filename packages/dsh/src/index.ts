@@ -1,4 +1,7 @@
-import { answerPermissionTool } from '@dougbots/avenor-core'
+import {
+  answerPermissionTool,
+  validateSpawnSelection,
+} from '@dougbots/avenor-core'
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
 import {
   createAvenorProvider,
@@ -38,6 +41,15 @@ export function register(
   answer: AnswerDeps = defaultAnswer,
   makeSeam: SeamFactory = defaultSeamFactory,
 ): void {
+  // Fail activation, not the first delegation: the same selection check core's
+  // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.
+  validateSpawnSelection({
+    agent: config.agent,
+    model: config.model,
+    backend: config.backend,
+    roster_file: config.rosterFile,
+    roster_entry: config.rosterEntry,
+  })
   ctx.subagents.registerProvider(createAvenorProvider(makeSeam(config)))
   ctx.tools.register(answerToolDefinition(answer))
 }

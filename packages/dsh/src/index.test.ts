@@ -59,22 +59,30 @@ describe('plugin entry', () => {
   it('passes the row config through to the child selection', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
+    // Direct identity only: roster_entry is present in the roster-mode case
+    // below, where core's validator refuses the direct fields.
     const config: HostConfig = {
       backend: 'dsh',
       model: 'grace/qwen',
-      rosterEntry: 'reviewer',
+    }
+
+    register(fake.ctx, config, { answer: async () => ({ ok: true }) }, seams.makeSeam)
+
+    expect(seams.selections).toEqual([{ backend: 'dsh', model: 'grace/qwen' }])
+  })
+
+  it('passes a roster-only row through to the child selection', () => {
+    const fake = fakeContext()
+    const seams = recordingSeamFactory()
+    const config: HostConfig = {
       rosterFile: '/roster.json',
+      rosterEntry: 'reviewer',
     }
 
     register(fake.ctx, config, { answer: async () => ({ ok: true }) }, seams.makeSeam)
 
     expect(seams.selections).toEqual([
-      {
-        backend: 'dsh',
-        model: 'grace/qwen',
-        rosterEntry: 'reviewer',
-        rosterFile: '/roster.json',
-      },
+      { rosterFile: '/roster.json', rosterEntry: 'reviewer' },
     ])
   })
 
@@ -83,6 +91,17 @@ describe('plugin entry', () => {
     const seams = recordingSeamFactory()
     register(fake.ctx, { agent: 'planner' }, { answer: async () => ({ ok: true }) }, seams.makeSeam)
     expect(seams.selections).toEqual([{ agent: 'planner' }])
+  })
+
+  it('rejects an invalid selection at activation time', () => {
+    const fake = fakeContext()
+    // roster_entry puts the row in roster mode, where the direct model field
+    // is refused — validateSpawnSelection throws before anything registers.
+    expect(() =>
+      register(fake.ctx, { model: 'grace/qwen', rosterEntry: 'reviewer' }),
+    ).toThrow(/invalid spawn selector/)
+    expect(fake.providers).toHaveLength(0)
+    expect(fake.tools).toHaveLength(0)
   })
 
   it('registers both halves from apply', () => {
