@@ -782,3 +782,26 @@ describe('inbound loop', () => {
     created.stop()
   })
 })
+
+describe('naming', () => {
+  it('publishes when a later bind supplies the directory', async () => {
+    const published: string[] = []
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: async (value, dir) => {
+        published.push(`${value.runId}:${dir}`)
+        return 'dsh-avenor'
+      },
+      poll: async () => [],
+    })
+    // A tool call binds first, with no directory.
+    await runtime.bind('sess-1')
+    expect(published).toEqual([])
+    // The delegation that follows knows the directory.
+    await runtime.bind('sess-1', { dir: '/repo' })
+    expect(published).toEqual(['bound-1:/repo'])
+    // A second seed does not republish.
+    await runtime.bind('sess-1', { dir: '/other' })
+    expect(published).toEqual(['bound-1:/repo'])
+  })
+})

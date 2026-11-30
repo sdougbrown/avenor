@@ -214,6 +214,7 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
   const parents = new Map<string, ParentAgent>()
   const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
   const bindings = new Map<string, Promise<BoundConversation>>()
+  const named = new Set<string>()
   const boundProviders = new Map<string, MessageProvider>()
   const loops = new Map<string, { stop(): void }>()
   const poll = options.poll ?? pollControl
@@ -259,13 +260,7 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       let pending = bindings.get(sessionId)
       if (!pending) {
         const binder = options.bind ?? (async (id: string) => bindSession(await control(), id))
-        const publish = options.publishName ?? publishBoundName
-        pending = binder(sessionId, seed).then(async (bound) => {
-          // The name is what a peer search finds; a conversation with no name
-          // is addressable only by its run id.
-          if (seed?.dir) await publish(bound, seed.dir)
-          return bound
-        })
+        pending = binder(sessionId, seed)
         bindings.set(sessionId, pending)
         // Cache successes only: a transient bind failure must not poison the
         // session's slot, so the next call re-binds.
@@ -276,7 +271,18 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
           }
         })
       }
-      return pending
+      // Naming is not part of the memoized bind: the first bind can come from a
+      // tool call with no directory, and the delegation that follows is the
+      // call that knows where the session lives. Naming runs once, whenever a
+      // seed finally supplies a directory.
+      return pending.then(async (bound) => {
+        if (seed?.dir && !named.has(sessionId)) {
+          named.add(sessionId)
+          const publish = options.publishName ?? publishBoundName
+          await publish(bound, seed.dir)
+        }
+        return bound
+      })
     },
     dirFor(parent) {
       try {
