@@ -67,6 +67,7 @@ export interface CoreTools {
     readonly ready: boolean
     readonly stop_reason?: string
     readonly output?: string
+    readonly output_truncated?: boolean
     readonly timed_out?: boolean
     readonly pending_permission?: RawPendingPermission
   }>
@@ -91,18 +92,20 @@ export interface CoreSeamOptions {
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
 
-const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
+/** Mirrors core's sleep: the abort listener is removed when the timer
+ * resolves normally, so repeated polls never accumulate listeners. */
+export const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
   if (signal?.aborted) return Promise.reject(new Error('sleep cancelled'))
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms)
-    signal?.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer)
-        reject(new Error('sleep cancelled'))
-      },
-      { once: true },
-    )
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Error('sleep cancelled'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -111,6 +114,7 @@ function terminalOf(runId: string, result: {
   readonly ready: boolean
   readonly stop_reason?: string
   readonly output?: string
+  readonly output_truncated?: boolean
   readonly timed_out?: boolean
 }): AvenorTerminal {
   return {
@@ -119,6 +123,7 @@ function terminalOf(runId: string, result: {
     ready: result.ready,
     ...(result.stop_reason === undefined ? {} : { stopReason: result.stop_reason }),
     ...(result.output === undefined ? {} : { output: result.output }),
+    ...(result.output_truncated === undefined ? {} : { outputTruncated: result.output_truncated }),
     ...(result.timed_out === undefined ? {} : { timedOut: result.timed_out }),
   }
 }

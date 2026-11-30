@@ -2,6 +2,8 @@ import { describe, it, expect } from 'bun:test'
 import {
   createAvenorProvider,
   createCoreSeam,
+  defaultSleep,
+  permissionMessage,
   promptText,
   type AvenorHandle,
   type AvenorSeam,
@@ -9,6 +11,7 @@ import {
 } from './provider.js'
 import { permissionNotice, toPendingPermission, type PendingPermission } from './permission.js'
 import { diagnosticFor, stopReasonFor, toSubagentResult, type AvenorTerminal } from './stop-reason.js'
+import { getEventListeners } from 'node:events'
 import type { SubagentProvider, SubagentStartRequest, UserMessageLike } from './types.js'
 
 function terminal(overrides: Partial<AvenorTerminal> = {}): AvenorTerminal {
@@ -215,6 +218,12 @@ describe('stop reason mapping', () => {
     expect(diagnosticFor(terminal())).toBeUndefined()
   })
 
+  it('mentions possible truncation in the diagnostic when output_truncated is set', () => {
+    const diagnostic = diagnosticFor(terminal({ outputTruncated: true }))
+    expect(diagnostic).toContain('truncat')
+    expect(diagnostic).toContain('run-1')
+  })
+
   it('never rejects and keeps partial output for a failure', () => {
     const result = toSubagentResult(terminal({ status: 'failed', output: 'partial' }))
     expect(result.stopReason).toBe('error')
@@ -223,7 +232,46 @@ describe('stop reason mapping', () => {
   })
 })
 
+describe('defaultSleep', () => {
+  it('does not accumulate abort listeners across repeated sleeps', async () => {
+    const signal = new AbortController().signal
+    for (let i = 0; i < 5; i++) {
+      await defaultSleep(1, signal)
+    }
+    expect(getEventListeners(signal, 'abort').length).toBe(0)
+  })
+
+  it('rejects without leaving a listener behind when aborted mid-sleep', async () => {
+    const controller = new AbortController()
+    const sleep = defaultSleep(50, controller.signal)
+    controller.abort()
+    await expect(sleep).rejects.toThrow('sleep cancelled')
+    expect(getEventListeners(controller.signal, 'abort').length).toBe(0)
+  })
+})
+
 describe('permission notice', () => {
+  it('frames child-supplied text as untrusted', () => {
+    const text = permissionNotice('run-1', pending())
+    expect(text).toContain('delegated child')
+    expect(text).toContain('not the operator')
+    expect(text).toContain('--- begin untrusted child text ---')
+    expect(text).toContain('--- end untrusted child text ---')
+    const begin = text.indexOf('--- begin untrusted child text ---')
+    const end = text.indexOf('--- end untrusted child text ---')
+    expect(begin).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(begin)
+    expect(text.indexOf('rm -rf build')).toBeGreaterThan(begin)
+    expect(text.indexOf('rm -rf build')).toBeLessThan(end)
+    expect(text.indexOf('Allow once')).toBeGreaterThan(begin)
+  })
+
+  it('keeps the user role and source kind the host expects', () => {
+    const message = permissionMessage('run-1', pending())
+    expect(message.role).toBe('user')
+    expect(message.source).toEqual({ kind: 'user' })
+  })
+
   it('names the run, the question, and every option id', () => {
     const text = permissionNotice('run-1', pending())
     expect(text).toContain('run-1')
@@ -366,6 +414,26 @@ describe('avenor subagent provider', () => {
 })
 
 describe('core seam', () => {
+  it('threads output_truncated from the broker result into the terminal', async () => {
+    const tools: CoreTools = {
+      spawn: async () => ({ run_id: 'run-1' }),
+      result: async () => ({
+        status: 'done',
+        ready: true,
+        output: 'lossy answer',
+        output_truncated: true,
+      }),
+      kill: async () => ({}),
+    }
+    const seam = createCoreSeam({ tools, sleep: async () => {} })
+    const handle = await seam.spawn({ prompt: 'go' }, () => {})
+    const terminal = await handle.done
+    expect(terminal.output).toBe('lossy answer')
+    expect(terminal.outputTruncated).toBe(true)
+    const result = toSubagentResult(terminal)
+    expect(result.diagnostic).toContain('truncat')
+  })
+
   it('does not kill a run that already settled', async () => {
     const fake = scriptedTools([{ status: 'done', ready: true, output: 'ok' }])
     const handle = await createCoreSeam({ tools: fake.tools, sleep: async () => {} }).spawn(
