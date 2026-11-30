@@ -14,15 +14,10 @@ export const inject = ['subagents', 'tools']
 /**
  * The bundle row's `config`. Every field names how the delegated child runs;
  * anything omitted is left to Avenor's own defaults, which means the harness's
- * own roster and environment decide.
+ * own roster and environment decide. Pinned to the seam's selection type so a
+ * new selection knob cannot be dropped here.
  */
-export interface HostConfig {
-  readonly agent?: string
-  readonly model?: string
-  readonly backend?: string
-  readonly rosterFile?: string
-  readonly rosterEntry?: string
-}
+export type HostConfig = AvenorSelection
 
 /** Builds the broker seam for one selection; injectable for tests. */
 export type SeamFactory = (selection: AvenorSelection) => AvenorSeam
@@ -32,16 +27,6 @@ const defaultAnswer: AnswerDeps = {
 }
 
 const defaultSeamFactory: SeamFactory = (selection) => createCoreSeam({ selection })
-
-function selectionOf(config: HostConfig): AvenorSelection {
-  return {
-    ...(config.agent === undefined ? {} : { agent: config.agent }),
-    ...(config.model === undefined ? {} : { model: config.model }),
-    ...(config.backend === undefined ? {} : { backend: config.backend }),
-    ...(config.rosterFile === undefined ? {} : { rosterFile: config.rosterFile }),
-    ...(config.rosterEntry === undefined ? {} : { rosterEntry: config.rosterEntry }),
-  }
-}
 
 /**
  * Register the provider and the answer tool. Kept separate from `apply` so
@@ -53,7 +38,7 @@ export function register(
   answer: AnswerDeps = defaultAnswer,
   makeSeam: SeamFactory = defaultSeamFactory,
 ): void {
-  ctx.subagents.registerProvider(createAvenorProvider(makeSeam(selectionOf(config))))
+  ctx.subagents.registerProvider(createAvenorProvider(makeSeam(config)))
   ctx.tools.register(answerToolDefinition(answer))
 }
 

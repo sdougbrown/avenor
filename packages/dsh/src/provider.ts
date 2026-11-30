@@ -1,4 +1,4 @@
-import { Supervisor, killTool, resultTool, spawnTool } from '@dougbots/avenor-core'
+import { Supervisor, killTool, resultTool, spawnTool, type SpawnToolArgs } from '@dougbots/avenor-core'
 import { toSubagentResult, type AvenorTerminal } from './stop-reason.js'
 import {
   permissionNotice,
@@ -42,14 +42,12 @@ export interface AvenorHandle {
 }
 
 /** How a delegated child picks its runtime. Without one of these Avenor runs
- * its default agent, which is rarely what the parent model is running. */
-export interface AvenorSelection {
-  readonly agent?: string
-  readonly model?: string
-  readonly backend?: string
-  readonly rosterFile?: string
-  readonly rosterEntry?: string
-}
+ * its default agent, which is rarely what the parent model is running. Pinned
+ * to core's spawn args so a new selection knob cannot be dropped here. */
+export type AvenorSelection = Pick<
+  SpawnToolArgs,
+  'agent' | 'model' | 'backend' | 'rosterFile' | 'rosterEntry'
+>
 
 /**
  * The broker calls the seam needs. Injected so the seam's own lifecycle rules
@@ -57,16 +55,9 @@ export interface AvenorSelection {
  * testable without a running `avenor`; the defaults are core's tools.
  */
 export interface CoreTools {
-  spawn(request: {
-    readonly prompt: string
-    readonly dir?: string
-    readonly label?: string
-    readonly agent?: string
-    readonly model?: string
-    readonly backend?: string
-    readonly rosterFile?: string
-    readonly rosterEntry?: string
-  }): Promise<{ readonly run_id: string }>
+  spawn(request: { readonly prompt: string; readonly dir?: string; readonly label?: string } & AvenorSelection): Promise<{
+    readonly run_id: string
+  }>
   result(request: {
     readonly runId: string
     readonly wait: boolean
@@ -143,10 +134,14 @@ export function promptText(prompt: readonly ContentBlock[]): string {
 
 /** The real seam: core's tools against the singleton supervisor. */
 export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
-  const selection = options.selection ?? {}
   const tools = options.tools ?? coreTools
   const pollIntervalMs = options.pollIntervalMs ?? 1000
   const sleep = options.sleep ?? defaultSleep
+  // Drop explicit `undefined` fields once so the spawn spread below forwards
+  // only what was actually configured, regardless of what the caller passed.
+  const selection = Object.fromEntries(
+    Object.entries(options.selection ?? {}).filter(([, value]) => value !== undefined),
+  ) as AvenorSelection
 
   return {
     async spawn(request, onPending) {
@@ -154,11 +149,7 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
         prompt: request.prompt,
         ...(request.cwd === undefined ? {} : { dir: request.cwd }),
         ...(request.label === undefined ? {} : { label: request.label }),
-        ...(selection.agent === undefined ? {} : { agent: selection.agent }),
-        ...(selection.model === undefined ? {} : { model: selection.model }),
-        ...(selection.backend === undefined ? {} : { backend: selection.backend }),
-        ...(selection.rosterFile === undefined ? {} : { rosterFile: selection.rosterFile }),
-        ...(selection.rosterEntry === undefined ? {} : { rosterEntry: selection.rosterEntry }),
+        ...selection,
       })
 
       const runId = spawned.run_id
@@ -288,7 +279,11 @@ export function createAvenorProvider(seam: AvenorSeam): SubagentProvider {
       const onAbort = (): void => {
         void handle.cancel()
       }
-      request.signal.addEventListener('abort', onAbort, { once: true })
+      // `addEventListener` never fires for an already-aborted signal, and the
+      // abort can land while `spawn` above is still in flight, so re-check here
+      // or the child keeps running until dispose.
+      if (request.signal.aborted) onAbort()
+      else request.signal.addEventListener('abort', onAbort, { once: true })
 
       return {
         id: handle.runId,

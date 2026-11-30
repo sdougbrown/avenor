@@ -287,6 +287,48 @@ describe('avenor subagent provider', () => {
     expect(fake.calls.cancel).toBe(2)
   })
 
+  it('cancels immediately when the signal is already aborted before start', async () => {
+    const fake = fakeSeam()
+    const controller = new AbortController()
+    controller.abort()
+
+    await startRun(createAvenorProvider(fake.seam), {
+      prompt: [{ type: 'text', text: 'work' }],
+      signal: controller.signal,
+      parent: fakeParent().parent,
+    })
+
+    expect(fake.calls.cancel).toBe(1)
+  })
+
+  it('cancels immediately when the abort lands while spawn is in flight', async () => {
+    let cancels = 0
+    const controller = new AbortController()
+    const seam: AvenorSeam = {
+      async spawn() {
+        // The abort arrives before start() gets a chance to attach its listener.
+        controller.abort()
+        const done = new Promise<AvenorTerminal>(() => {})
+        const handle: AvenorHandle = {
+          runId: 'run-1',
+          done,
+          cancel: async () => {
+            cancels += 1
+          },
+        }
+        return handle
+      },
+    }
+
+    await startRun(createAvenorProvider(seam), {
+      prompt: [{ type: 'text', text: 'work' }],
+      signal: controller.signal,
+      parent: fakeParent().parent,
+    })
+
+    expect(cancels).toBe(1)
+  })
+
   it('propagates a start failure instead of minting a run', async () => {
     const seam: AvenorSeam = {
       async spawn() {
