@@ -353,6 +353,43 @@ describe('core seam', () => {
     expect(fake.calls.kill).toBe(0)
   })
 
+  it('does not kill a run that finished between polls when cancel lands first', async () => {
+    const calls = { kill: 0 }
+    let releaseBlocking!: (value: {
+      status: string
+      ready: boolean
+      output?: string
+    }) => void
+    const tools: CoreTools = {
+      async spawn() {
+        return { run_id: 'run-9' }
+      },
+      async result(request) {
+        // The blocking call stalls until released: the run is terminal on the
+        // broker, but the poll loop has not observed it yet.
+        if (request.wait) {
+          return new Promise((resolve) => {
+            releaseBlocking = resolve
+          })
+        }
+        return { status: 'done', ready: true, output: 'ok' }
+      },
+      async kill() {
+        calls.kill += 1
+        return { killed: true }
+      },
+    }
+    const handle = await createCoreSeam({ tools, sleep: async () => {} }).spawn(
+      { prompt: 'work' },
+      () => {},
+    )
+    await handle.cancel()
+    releaseBlocking({ status: 'done', ready: true, output: 'ok' })
+    const result = await handle.done
+    expect(result.status).toBe('done')
+    expect(calls.kill).toBe(0)
+  })
+
   it('kills an unsettled run once even when asked twice', async () => {
     const fake = hangingTools()
     const handle = await createCoreSeam({ tools: fake.tools, sleep: async () => {} }).spawn(

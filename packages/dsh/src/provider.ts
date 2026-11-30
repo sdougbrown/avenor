@@ -215,6 +215,21 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
         done,
         async cancel() {
           if (killed || settled) return
+          // The poll loop only marks settlement when it observes a terminal
+          // result, so a cancel landing in the window after the run actually
+          // finished but before the next poll would still kill it. Check
+          // without waiting and skip the kill: killing a finished run appends
+          // a spurious `cancelled` end after the real one. Race a bounded
+          // wait so an unreachable broker cannot stall the kill; an errored
+          // snapshot reads as not-ready and the kill attempt reports it.
+          const snapshot = await Promise.race([
+            tools.result({ runId, wait: false }).catch(() => null),
+            sleep(pollIntervalMs).then(() => null),
+          ])
+          if (snapshot?.ready) {
+            settled = true
+            return
+          }
           killed = true
           cancelled.abort()
           try {
