@@ -6,6 +6,7 @@ export interface AnswerRequest {
   readonly runId: string
   readonly optionId: string
   readonly requestId?: string
+  readonly message?: string
 }
 
 export interface AnswerDeps {
@@ -49,10 +50,15 @@ function parseAnswerRequest(args: unknown): AnswerRequest {
   if (requestId !== undefined && typeof requestId !== 'string') {
     throw new Error('requestId must be a string when present')
   }
+  const message = record.message
+  if (message !== undefined && typeof message !== 'string') {
+    throw new Error('message must be a string when present')
+  }
   return {
     runId,
     optionId,
     ...(requestId === undefined ? {} : { requestId }),
+    ...(message === undefined ? {} : { message }),
   }
 }
 
@@ -66,7 +72,8 @@ export function answerToolDefinition(deps: AnswerDeps): ToolDefinitionLike {
     name: ANSWER_TOOL_NAME,
     description:
       'Answer a permission request from an Avenor run you delegated. Pass the run id and ' +
-      'one of the option ids from the request; the run continues or stops accordingly.',
+      'one of the option ids from the request; the run continues or stops accordingly. ' +
+      'Pass a message too when the chosen option is marked "requires a message".',
     parameters: {
       type: 'object',
       properties: {
@@ -81,6 +88,11 @@ export function answerToolDefinition(deps: AnswerDeps): ToolDefinitionLike {
         requestId: {
           type: 'string',
           description: 'Request id from the notice; omit to answer the currently pending one.',
+        },
+        message: {
+          type: 'string',
+          description:
+            'Write-in response text. Required only when the selected option is marked "requires a message".',
         },
       },
       required: ['runId', 'optionId'],

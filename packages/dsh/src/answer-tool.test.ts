@@ -11,7 +11,7 @@ describe('avenor_answer_permission', () => {
   })
 
   it('forwards the answer to Avenor and reports the outcome', async () => {
-    const seen: Array<{ runId: string; optionId: string; requestId?: string }> = []
+    const seen: Array<{ runId: string; optionId: string; requestId?: string; message?: string }> = []
     const tool = answerToolDefinition({
       answer: async (request) => {
         seen.push(request)
@@ -23,6 +23,25 @@ describe('avenor_answer_permission', () => {
     expect(seen).toEqual([{ runId: 'run-1', optionId: 'allow_once' }])
     expect(result).toEqual({ ok: true })
     expect(tool.output.render({}, { ok: true })[0]).toMatchObject({ type: 'text' })
+  })
+
+  it('forwards an optional write-in message to the answer dependency', async () => {
+    const seen: Array<{ runId: string; optionId: string; message?: string }> = []
+    const tool = answerToolDefinition({
+      answer: async (request) => {
+        seen.push(request)
+        return { ok: true }
+      },
+    })
+
+    const result = await tool.execute({ runId: 'run-1', optionId: 'allow_once', message: 'use bash not rm' })
+    expect(seen).toEqual([{ runId: 'run-1', optionId: 'allow_once', message: 'use bash not rm' }])
+    expect(result).toEqual({ ok: true })
+  })
+
+  it('rejects a non-string message', async () => {
+    const tool = answerToolDefinition({ answer: async () => ({ ok: true }) })
+    await expect(tool.execute({ runId: 'run-1', optionId: 'deny', message: 5 })).rejects.toThrow('message')
   })
 
   it('rejects a call without the ids it needs', async () => {

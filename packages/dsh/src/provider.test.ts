@@ -7,7 +7,7 @@ import {
   type AvenorSeam,
   type CoreTools,
 } from './provider.js'
-import { permissionNotice, type PendingPermission } from './permission.js'
+import { permissionNotice, toPendingPermission, type PendingPermission } from './permission.js'
 import { diagnosticFor, stopReasonFor, toSubagentResult, type AvenorTerminal } from './stop-reason.js'
 import type { SubagentProvider, SubagentStartRequest, UserMessageLike } from './types.js'
 
@@ -105,9 +105,9 @@ interface ScriptedResult {
   stop_reason?: string
   timed_out?: boolean
   pending_permission?: {
-    request_id?: string
-    description?: string
-    options?: Array<{ option_id?: string; label?: string; kind?: string }>
+    request_id: string
+    description: string
+    options: Array<{ option_id: string; label: string; kind: string; requires_message?: boolean }>
   }
 }
 
@@ -386,6 +386,62 @@ describe('core seam', () => {
     expect(notices[0].runId).toBe('run-9')
     expect(notices[0].permission.requestId).toBe('req-1')
     expect(notices[0].permission.options.map((option) => option.optionId)).toEqual(['allow_once'])
+  })
+
+  it('carries requires_message from the broker shape', () => {
+    const mapped = toPendingPermission({
+      request_id: 'req-1',
+      description: 'run a command',
+      options: [
+        { option_id: 'allow_once', label: 'Allow once', kind: 'allow', requires_message: true },
+      ],
+    })
+    expect(mapped.options[0].requiresMessage).toBe(true)
+  })
+
+  it('flags options that require a write-in message in the notice', () => {
+    const withMessage = pending({
+      options: [
+        { optionId: 'allow_once', label: 'Allow once', kind: 'allow', requiresMessage: true },
+      ],
+    })
+    const text = permissionNotice('run-1', withMessage)
+    expect(text).toContain('requires a message')
+    expect(text).toContain('message parameter')
+
+    const withoutMessage = permissionNotice('run-1', pending())
+    expect(withoutMessage).not.toContain('requires a message')
+  })
+
+  it('settles the run as killed when cancelled even if the kill fails', async () => {
+    const calls = { spawn: 0, kill: 0 }
+    const waiting = {
+      status: 'waiting',
+      ready: false,
+      pending_permission: {
+        request_id: 'req-1',
+        description: 'run a command',
+        options: [{ option_id: 'allow_once', label: 'Allow once', kind: 'allow' }],
+      },
+    }
+    const tools: CoreTools = {
+      async spawn() {
+        calls.spawn += 1
+        return { run_id: 'run-9' }
+      },
+      async result() {
+        return waiting
+      },
+      async kill() {
+        calls.kill += 1
+        throw new Error('broker gone')
+      },
+    }
+    const handle = await createCoreSeam({ tools, pollIntervalMs: 1 }).spawn({ prompt: 'work' }, () => {})
+
+    await expect(handle.cancel()).resolves.toBeUndefined()
+    expect(await handle.done).toEqual({ runId: 'run-9', status: 'killed', ready: true })
+    expect(calls.kill).toBe(1)
   })
 
   it('notifies again when the run replaces its pending request', async () => {

@@ -67,7 +67,11 @@ export interface CoreTools {
     readonly rosterFile?: string
     readonly rosterEntry?: string
   }): Promise<{ readonly run_id: string }>
-  result(request: { readonly runId: string; readonly wait: boolean }): Promise<{
+  result(request: {
+    readonly runId: string
+    readonly wait: boolean
+    readonly signal?: AbortSignal
+  }): Promise<{
     readonly status: string
     readonly ready: boolean
     readonly stop_reason?: string
@@ -93,11 +97,23 @@ export interface CoreSeamOptions {
   readonly selection?: AvenorSelection
   readonly tools?: CoreTools
   readonly pollIntervalMs?: number
-  readonly sleep?: (ms: number) => Promise<void>
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
 
-const defaultSleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, ms))
+const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> => {
+  if (signal?.aborted) return Promise.reject(new Error('sleep cancelled'))
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms)
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        reject(new Error('sleep cancelled'))
+      },
+      { once: true },
+    )
+  })
+}
 
 function terminalOf(runId: string, result: {
   readonly status: string
@@ -152,37 +168,50 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
       // `result` never settles while the run waits, so the loop polls the
       // non-blocking form until the decision clears the request.
       let settled = false
+      // Cancelling aborts this controller even when the kill below fails, so
+      // the wait settles instead of polling a run that may already be gone.
+      const cancelled = new AbortController()
       const done = (async (): Promise<AvenorTerminal> => {
-        while (true) {
-          const result = await tools.result({ runId, wait: true })
-          if (result.ready) {
-            settled = true
-            return terminalOf(runId, result)
-          }
-          const raw = result.pending_permission
-          if (!raw) {
-            settled = true
-            return terminalOf(runId, result)
-          }
-
-          const pending = toPendingPermission(raw)
-          onPending(runId, pending)
-
-          // Wait for this request to be answered or replaced.
-          let current = pending.requestId
+        try {
           while (true) {
-            await sleep(pollIntervalMs)
-            const next = await tools.result({ runId, wait: false })
-            if (next.ready) {
+            const result = await tools.result({ runId, wait: true, signal: cancelled.signal })
+            if (result.ready) {
               settled = true
-              return terminalOf(runId, next)
+              return terminalOf(runId, result)
             }
-            const nextPending = next.pending_permission
-            if (!nextPending) break
-            if ((nextPending.request_id ?? '') === current) continue
-            current = nextPending.request_id ?? ''
-            break
+            const raw = result.pending_permission
+            if (!raw) {
+              settled = true
+              return terminalOf(runId, result)
+            }
+
+            const pending = toPendingPermission(raw)
+            onPending(runId, pending)
+
+            // Wait for this request to be answered or replaced.
+            let current = pending.requestId
+            while (true) {
+              await sleep(pollIntervalMs, cancelled.signal)
+              const next = await tools.result({ runId, wait: false, signal: cancelled.signal })
+              if (next.ready) {
+                settled = true
+                return terminalOf(runId, next)
+              }
+              const nextPending = next.pending_permission
+              if (!nextPending) break
+              if ((nextPending.request_id ?? '') === current) continue
+              current = nextPending.request_id ?? ''
+              break
+            }
           }
+        } catch (error) {
+          if (cancelled.signal.aborted) {
+            // The kill failed or the broker went away; there is no terminal
+            // answer coming, so settle as killed rather than hang the parent.
+            settled = true
+            return { runId, status: 'killed', ready: true }
+          }
+          throw error
         }
       })()
 
@@ -193,11 +222,12 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
         async cancel() {
           if (killed || settled) return
           killed = true
+          cancelled.abort()
           try {
             await tools.kill({ runId })
           } catch {
-            // Already terminal, or the broker went away: disposal still
-            // succeeds because there is nothing left to stop.
+            // Already terminal, or the broker went away: the abort above has
+            // already settled the wait, so there is nothing left to stop.
           }
         },
       }
