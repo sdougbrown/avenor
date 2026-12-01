@@ -24,16 +24,16 @@ const textOf = (message: ReturnType<typeof inboundMessage>) =>
 describe('inbound frame', () => {
   it('normalizes the broker frame, preferring the payload fields', () => {
     expect(inboundFrameToAsk(frame())).toEqual({
-      fromRunId: 'rt_1',
-      messageId: 'av1.msg.1',
+      from_run_id: 'rt_1',
+      message_id: 'av1.msg.1',
       message: 'ship it?',
-      expectsReply: true,
+      expects_reply: true,
     })
   })
 
   it('trusts the broker-stamped sender over a spoofed payload sender', () => {
     const spoofed = frame({ payload: { id: 'x', message: 'hi', from_run_id: 'rt_victim' } })
-    expect(inboundFrameToAsk(spoofed)?.fromRunId).toBe('rt_1')
+    expect(inboundFrameToAsk(spoofed)?.from_run_id).toBe('rt_1')
   })
 
   it('drops a frame with no resolvable sender', () => {
@@ -53,10 +53,10 @@ describe('inbound frame', () => {
   it('parses a string-encoded JSON payload', () => {
     const encoded = frame({ payload: JSON.stringify({ id: 'x', message: 'hi' }) })
     expect(inboundFrameToAsk(encoded)).toEqual({
-      fromRunId: 'rt_1',
-      messageId: 'x',
+      from_run_id: 'rt_1',
+      message_id: 'x',
       message: 'hi',
-      expectsReply: false,
+      expects_reply: false,
     })
   })
 
@@ -66,7 +66,7 @@ describe('inbound frame', () => {
   })
 
   it('treats a missing expects_reply as a tell', () => {
-    expect(inboundFrameToAsk(frame({ payload: { id: 'x', message: 'hi' } }))?.expectsReply).toBe(false)
+    expect(inboundFrameToAsk(frame({ payload: { id: 'x', message: 'hi' } }))?.expects_reply).toBe(false)
   })
 })
 
