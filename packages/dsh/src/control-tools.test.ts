@@ -4,8 +4,10 @@ import {
   RESULT_TOOL_NAME,
   STATUS_TOOL_NAME,
   controlToolDefinitions,
+  statusViews,
   type ControlTools,
 } from './control-tools.js'
+import type { StatusView } from '@dougbots/avenor-core'
 
 function fakeControl() {
   const calls: Array<{ tool: string; args: unknown }> = []
@@ -76,6 +78,24 @@ describe('control tools', () => {
       .execute({ run_id: 'run-1' })) as Record<string, unknown>
     expect('diagnostic' in result).toBe(false)
     expect(() => JSON.stringify(result)).not.toThrow()
+  })
+
+  it('pins the status view enum to core\'s StatusView union', () => {
+    // Assignability fails to compile if a view value drifts from core's union.
+    const pinned: readonly StatusView[] = statusViews
+    const tool = byName(STATUS_TOOL_NAME)
+    const parameters = tool.parameters as unknown as { properties: { view: { enum: string[] } } }
+    expect(parameters.properties.view.enum).toEqual([...statusViews])
+    expect(pinned.length).toBeGreaterThan(0)
+  })
+
+  it('passes every core status view through to the control call', async () => {
+    const { control, calls } = fakeControl()
+    const tool = controlToolDefinitions(control).find((entry) => entry.name === STATUS_TOOL_NAME)!
+    for (const view of statusViews) {
+      await tool.execute({ run_id: 'run-1', view })
+    }
+    expect(calls).toEqual(statusViews.map((view) => ({ tool: 'status', args: { runId: 'run-1', view } })))
   })
 
   it('rejects an unknown status view', async () => {

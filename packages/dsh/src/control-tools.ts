@@ -1,13 +1,17 @@
 import type { ToolDefinitionLike } from './answer-tool.js'
+import type { StatusView } from '@dougbots/avenor-core'
 import { defaultControlTools } from './tool-defaults.js'
 
 export const STATUS_TOOL_NAME = 'avenor_status'
 export const RESULT_TOOL_NAME = 'avenor_result'
 export const KILL_TOOL_NAME = 'avenor_kill'
 
+/** Pinned to core's StatusView so a new view value cannot be dropped here. */
+export const statusViews = ['lifecycle', 'full'] as const satisfies readonly StatusView[]
+
 export interface StatusRequest {
   readonly runId?: string
-  readonly view?: 'lifecycle' | 'full'
+  readonly view?: StatusView
 }
 
 export interface ResultRequest {
@@ -67,7 +71,7 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
           run_id: { type: 'string', description: 'Run id, label, or runtime id. Omit to list every run.' },
           view: {
             type: 'string',
-            enum: ['lifecycle', 'full'],
+            enum: [...statusViews],
             description: 'lifecycle omits final output and diagnostics; full is the default.',
           },
           supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
@@ -125,13 +129,14 @@ function parseStatus(args: unknown): StatusRequest {
   const record = objectOf(args)
   const runId = optionalString(record, 'run_id')
   const view = record.view
-  if (view !== undefined && view !== 'lifecycle' && view !== 'full') {
-    throw new Error('view must be lifecycle or full')
+  if (view !== undefined && !(statusViews as readonly string[]).includes(view as string)) {
+    throw new Error(`view must be ${statusViews.join(' or ')}`)
   }
+  const statusView = view === undefined ? undefined : (view as StatusView)
   const supervisorId = optionalString(record, 'supervisor_id')
   return {
     ...(runId === undefined ? {} : { runId }),
-    ...(view === undefined ? {} : { view }),
+    ...(statusView === undefined ? {} : { view: statusView }),
     ...(supervisorId === undefined ? {} : { supervisorId }),
   }
 }
