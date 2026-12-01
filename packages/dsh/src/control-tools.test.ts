@@ -7,6 +7,8 @@ import {
   statusViews,
   type ControlTools,
 } from './control-tools.js'
+import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
+import { toolOutputSchema } from './answer-tool.js'
 import type { StatusView } from '@dougbots/avenor-core'
 
 function fakeControl() {
@@ -40,6 +42,14 @@ describe('control tools', () => {
     expect(tools.map((tool) => tool.name)).toEqual([STATUS_TOOL_NAME, RESULT_TOOL_NAME, KILL_TOOL_NAME])
     for (const tool of tools) {
       expect((tool.output.schema as { type?: string }).type).toBe('object')
+    }
+  })
+
+  it('shares the one hoisted output schema with the message and peers tools', () => {
+    const surface = messageToolDefinition(({}) as Parameters<typeof messageToolDefinition>[0])
+    const peers = peersToolDefinition(({}) as Parameters<typeof peersToolDefinition>[0])
+    for (const tool of [...controlToolDefinitions(fakeControl().control), surface, peers]) {
+      expect(tool.output.schema).toBe(toolOutputSchema)
     }
   })
 

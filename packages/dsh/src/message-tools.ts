@@ -3,6 +3,7 @@
 import messageSchema from './schemas/message.input.flat.json'
 import peersSchema from './schemas/peers.input.flat.json'
 import type { ToolDefinitionLike, ToolExecContext } from './answer-tool.js'
+import { renderTextOrDump, toolOutputSchema } from './answer-tool.js'
 import type { MessagingSurface } from './messaging.js'
 import { renderPeerList } from '@dougbots/avenor-core'
 
@@ -14,21 +15,12 @@ export function sessionIdOf(exec: ToolExecContext | undefined): string | undefin
   return exec?.agent?.session?.id
 }
 
-// A raw JSON Schema the registry accepts: `{ type: 'json' }` is the authoring
-// DSL's shorthand, but `tools.register` asserts the raw subset, where the only
-// types are object/array/string/number/integer/boolean/null. Getting this wrong
-// throws at registration and rolls the whole plugin back, tools included.
-const outputSchema = { type: 'object', properties: {}, additionalProperties: true }
-
 function renderValue(value: unknown) {
   const record = (value ?? {}) as { text?: unknown; outcome?: unknown }
-  const text =
-    typeof record.text === 'string' && record.text !== ''
-      ? record.text
-      : typeof record.outcome === 'string'
-        ? `message ${record.outcome}`
-        : JSON.stringify(value)
-  return [{ type: 'text' as const, text }]
+  if (!(typeof record.text === 'string' && record.text !== '') && typeof record.outcome === 'string') {
+    return [{ type: 'text' as const, text: `message ${record.outcome}` }]
+  }
+  return renderTextOrDump(value)
 }
 
 /**
@@ -68,7 +60,7 @@ export function messageToolDefinition(surface: MessagingSurface): ToolDefinition
       'answer a control message. Targets resolve against the peer listing; a delegated child ' +
       'that was spawned with messaging enabled can address this harness as "supervisor".',
     parameters: messageSchema as unknown as ToolDefinitionLike['parameters'],
-    output: { schema: outputSchema, render: (_args, value) => renderValue(value) },
+    output: { schema: toolOutputSchema, render: (_args, value) => renderValue(value) },
     execute: async (args, exec) => surface.message(args, sessionIdOf(exec)),
   }
 }
@@ -79,7 +71,7 @@ export function peersToolDefinition(surface: MessagingSurface): ToolDefinitionLi
     description:
       'List connected Avenor runs, rename a run label, or read a peer\'s last agent message.',
     parameters: peersSchema as unknown as ToolDefinitionLike['parameters'],
-    output: { schema: outputSchema, render: (_args, value) => renderPeersValue(value) },
+    output: { schema: toolOutputSchema, render: (_args, value) => renderPeersValue(value) },
     execute: async (args, exec) => surface.peers(args, sessionIdOf(exec)),
   }
 }

@@ -1,4 +1,5 @@
 import type { ToolDefinitionLike } from './answer-tool.js'
+import { renderTextOrDump, toolOutputSchema } from './answer-tool.js'
 import type { StatusView } from '@dougbots/avenor-core'
 import { defaultControlTools } from './tool-defaults.js'
 
@@ -36,9 +37,6 @@ export interface ControlTools {
 
 const controlDefaults = defaultControlTools
 
-// A raw JSON Schema the registry accepts: no authoring-only types.
-const outputSchema = { type: 'object', properties: {}, additionalProperties: true }
-
 /**
  * The registry validates a tool's canonical output as lossless JSON, and a
  * control result can carry `undefined` fields (`stop_reason`, `output`, …).
@@ -46,13 +44,6 @@ const outputSchema = { type: 'object', properties: {}, additionalProperties: tru
  */
 function jsonSafe(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value ?? null)) as unknown
-}
-
-function renderJson(_args: unknown, value: unknown) {
-  const record = (value ?? {}) as { text?: unknown }
-  const text =
-    typeof record.text === 'string' && record.text !== '' ? record.text : JSON.stringify(value)
-  return [{ type: 'text' as const, text }]
 }
 
 /**
@@ -81,7 +72,7 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
         },
         required: [],
       },
-      output: { schema: outputSchema, render: renderJson },
+      output: { schema: toolOutputSchema, render: (_args, value) => renderTextOrDump(value) },
       execute: async (args) => jsonSafe(await control.status(parseStatus(args))),
     },
     {
@@ -106,7 +97,7 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
         },
         required: ['run_id'],
       },
-      output: { schema: outputSchema, render: renderJson },
+      output: { schema: toolOutputSchema, render: (_args, value) => renderTextOrDump(value) },
       execute: async (args) => jsonSafe(await control.result(parseResult(args))),
     },
     {
@@ -122,7 +113,7 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
         },
         required: ['run_id'],
       },
-      output: { schema: outputSchema, render: renderJson },
+      output: { schema: toolOutputSchema, render: (_args, value) => renderTextOrDump(value) },
       execute: async (args) => jsonSafe(await control.kill(parseKill(args))),
     },
   ]
