@@ -165,6 +165,8 @@ export interface MessagingRuntimeOptions {
   readonly poll?: (bound: BoundConversation) => Promise<BrokerFrame[]>
   /** Builds the provider a bound session speaks through; injectable for tests. */
   readonly boundProvider?: (bound: BoundConversation) => MessageProvider
+  /** The runtime's inbound ask map; injectable so tests can observe it. */
+  readonly pendingAsks?: PendingAskMap
   readonly pollIntervalMs?: number
   readonly onError?: (error: unknown) => void
 }
@@ -186,7 +188,7 @@ export interface MessagingRuntime extends MessagingSurface {
 
 export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): MessagingRuntime {
   const parents = new Map<string, ParentAgent>()
-  const pendingAsks = new Map() as PendingAskMap
+  const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
   const bindings = new Map<string, Promise<BoundConversation>>()
   const boundProviders = new Map<string, MessageProvider>()
   const loops = new Map<string, { stop(): void }>()
@@ -256,6 +258,10 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       return parents.get(runId)
     },
     registerAsk(messageId, fromRunId) {
+      // Keep the first registration on an id conflict: a peer replaying
+      // another peer's ask id must not redirect that ask's reply to itself.
+      const existing = pendingAsks.get(messageId)
+      if (existing && existing.from_run_id !== fromRunId) return
       pendingAsks.set(messageId, { from_run_id: fromRunId, message_id: messageId })
     },
     ensureInbound(sessionId) {
@@ -387,6 +393,9 @@ export function startInboundLoop(options: InboundLoopOptions): { stop(): void } 
         await pause()
         continue
       }
+      // A stop that landed while the bind was suspended must not let the
+      // in-flight cycle poll.
+      if (stopped) return
       try {
         for (const frame of await options.poll(bound)) {
           if (stopped) return

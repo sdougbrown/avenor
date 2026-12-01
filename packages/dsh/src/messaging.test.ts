@@ -11,7 +11,7 @@ import {
   type MessagingClient,
   type MessagingRuntime,
 } from './messaging.js'
-import type { MessageProvider } from '@dougbots/avenor-core'
+import { createChildMessageProvider, type MessageProvider, type PendingAsk } from '@dougbots/avenor-core'
 import type { ParentAgent, UserMessageLike } from './types.js'
 
 function fakeClient() {
@@ -244,6 +244,18 @@ describe('poll generation', () => {
     expect(generation).toBe(2)
   })
 })
+
+/** Sample `read` until it holds steady across two checks a beat apart. */
+async function settle(read: () => number): Promise<number> {
+  const deadline = Date.now() + 2000
+  let value = read()
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    if (read() === value) return value
+    value = read()
+  }
+  return value
+}
 
 function frame(): BrokerFrame {
   return {
@@ -492,6 +504,23 @@ describe('inbound delivery', () => {
     expect(followed).toHaveLength(0)
   })
 
+  it('keeps the first ask registration when a different peer repeats the id', () => {
+    const pendingAsks = new Map<string, PendingAsk>()
+    const created = createMessagingRuntime({ poll: async () => [], pendingAsks })
+    created.registerAsk('ask-1', 'rt_legit')
+    created.registerAsk('ask-1', 'rt_evil')
+    expect(pendingAsks.get('ask-1')?.from_run_id).toBe('rt_legit')
+    // The reply path resolves the id through this map, so the original peer
+    // still receives the answer instead of the attacker.
+    const provider = createChildMessageProvider({
+      surface: 'dsh-child',
+      runId: 'rt_legit',
+      broker: { post: async () => [] } as never,
+      pendingAsks,
+    })
+    expect(provider.claimAsk?.('ask-1')).toBe('rt_legit')
+  })
+
   it('matches a sender registered by its public run id', () => {
     const { parent, injected } = fakeParent('running')
     const created = runtime()
@@ -598,8 +627,7 @@ describe('inbound loop', () => {
     }
     expect(polls).toBeGreaterThan(0)
     created.stopInbound('sess-1')
-    const frozen = polls
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    const frozen = await settle(() => polls)
     expect(polls).toBe(frozen)
     created.ensureInbound('sess-1')
     const restarted = Date.now()
@@ -608,5 +636,27 @@ describe('inbound loop', () => {
     }
     created.stop()
     expect(polls).toBeGreaterThan(frozen)
+  })
+
+  it('does not poll a conversation stopped while its bind is pending', async () => {
+    let polls = 0
+    let release!: (b: BoundConversation) => void
+    const gate = new Promise<BoundConversation>((resolve) => {
+      release = resolve
+    })
+    const created = createMessagingRuntime({
+      bind: () => gate,
+      poll: async () => {
+        polls += 1
+        return []
+      },
+      pollIntervalMs: 5,
+    })
+    created.ensureInbound('sess-1')
+    created.stopInbound('sess-1')
+    release(bound('sess-1'))
+    const frozen = await settle(() => polls)
+    expect(frozen).toBe(0)
+    created.stop()
   })
 })
