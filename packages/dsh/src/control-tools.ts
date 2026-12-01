@@ -1,5 +1,5 @@
-import { killTool, resultTool, statusTool } from '@dougbots/avenor-core'
 import type { ToolDefinitionLike } from './answer-tool.js'
+import { defaultControlTools } from './tool-defaults.js'
 
 export const STATUS_TOOL_NAME = 'avenor_status'
 export const RESULT_TOOL_NAME = 'avenor_result'
@@ -27,11 +27,7 @@ export interface ControlTools {
   kill(request: KillRequest): Promise<unknown>
 }
 
-const defaultControlTools: ControlTools = {
-  status: (request) => statusTool(request),
-  result: (request) => resultTool(request),
-  kill: (request) => killTool(request),
-}
+const controlDefaults = defaultControlTools
 
 // A raw JSON Schema the registry accepts: no authoring-only types.
 const outputSchema = { type: 'object', properties: {}, additionalProperties: true }
@@ -57,7 +53,7 @@ function renderJson(_args: unknown, value: unknown) {
  * bound conversation: they read and stop any run it knows, including one this
  * session never spawned.
  */
-export function controlToolDefinitions(control: ControlTools = defaultControlTools): ToolDefinitionLike[] {
+export function controlToolDefinitions(control: ControlTools = controlDefaults): ToolDefinitionLike[] {
   return [
     {
       name: STATUS_TOOL_NAME,
@@ -68,12 +64,13 @@ export function controlToolDefinitions(control: ControlTools = defaultControlToo
       parameters: {
         type: 'object',
         properties: {
-          runId: { type: 'string', description: 'Run id, label, or runtime id. Omit to list every run.' },
+          run_id: { type: 'string', description: 'Run id, label, or runtime id. Omit to list every run.' },
           view: {
             type: 'string',
             enum: ['lifecycle', 'full'],
             description: 'lifecycle omits final output and diagnostics; full is the default.',
           },
+          supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
         },
         required: [],
       },
@@ -89,7 +86,7 @@ export function controlToolDefinitions(control: ControlTools = defaultControlToo
       parameters: {
         type: 'object',
         properties: {
-          runId: { type: 'string', description: 'Run id, label, or runtime id.' },
+          run_id: { type: 'string', description: 'Run id, label, or runtime id.' },
           wait: {
             type: 'boolean',
             description: 'Block until the run finishes (default false: report what is ready now).',
@@ -98,8 +95,9 @@ export function controlToolDefinitions(control: ControlTools = defaultControlToo
             type: 'string',
             description: 'Bound on the wait, such as 90s or 5m. Only used when wait is true.',
           },
+          supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
         },
-        required: ['runId'],
+        required: ['run_id'],
       },
       output: { schema: outputSchema, render: renderJson },
       execute: async (args) => jsonSafe(await control.result(parseResult(args))),
@@ -112,9 +110,10 @@ export function controlToolDefinitions(control: ControlTools = defaultControlToo
       parameters: {
         type: 'object',
         properties: {
-          runId: { type: 'string', description: 'Run id, label, or runtime id.' },
+          run_id: { type: 'string', description: 'Run id, label, or runtime id.' },
+          supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
         },
-        required: ['runId'],
+        required: ['run_id'],
       },
       output: { schema: outputSchema, render: renderJson },
       execute: async (args) => jsonSafe(await control.kill(parseKill(args))),
@@ -124,29 +123,41 @@ export function controlToolDefinitions(control: ControlTools = defaultControlToo
 
 function parseStatus(args: unknown): StatusRequest {
   const record = objectOf(args)
-  const runId = optionalString(record, 'runId')
+  const runId = optionalString(record, 'run_id')
   const view = record.view
   if (view !== undefined && view !== 'lifecycle' && view !== 'full') {
     throw new Error('view must be lifecycle or full')
   }
-  return { ...(runId === undefined ? {} : { runId }), ...(view === undefined ? {} : { view }) }
+  const supervisorId = optionalString(record, 'supervisor_id')
+  return {
+    ...(runId === undefined ? {} : { runId }),
+    ...(view === undefined ? {} : { view }),
+    ...(supervisorId === undefined ? {} : { supervisorId }),
+  }
 }
 
 function parseResult(args: unknown): ResultRequest {
   const record = objectOf(args)
-  const runId = requiredString(record, 'runId')
+  const runId = requiredString(record, 'run_id')
   const wait = record.wait
   if (wait !== undefined && typeof wait !== 'boolean') throw new Error('wait must be a boolean')
   const timeout = optionalString(record, 'timeout')
+  const supervisorId = optionalString(record, 'supervisor_id')
   return {
     runId,
     wait: wait === true,
     ...(timeout === undefined ? {} : { timeout }),
+    ...(supervisorId === undefined ? {} : { supervisorId }),
   }
 }
 
 function parseKill(args: unknown): KillRequest {
-  return { runId: requiredString(objectOf(args), 'runId') }
+  const record = objectOf(args)
+  const supervisorId = optionalString(record, 'supervisor_id')
+  return {
+    runId: requiredString(record, 'run_id'),
+    ...(supervisorId === undefined ? {} : { supervisorId }),
+  }
 }
 
 function objectOf(args: unknown): Record<string, unknown> {

@@ -41,6 +41,15 @@ describe('control tools', () => {
     }
   })
 
+  it('publishes the snake_case contract: run_id and supervisor_id on every tool', () => {
+    for (const name of [STATUS_TOOL_NAME, RESULT_TOOL_NAME, KILL_TOOL_NAME]) {
+      const properties = (byName(name).parameters as { properties: Record<string, unknown> }).properties
+      expect(properties).toHaveProperty('run_id')
+      expect(properties).toHaveProperty('supervisor_id')
+      expect(properties).not.toHaveProperty('runId')
+    }
+  })
+
   it('lists every run when status has no run id', async () => {
     const { control, calls } = fakeControl()
     const tool = controlToolDefinitions(control).find((entry) => entry.name === STATUS_TOOL_NAME)!
@@ -64,7 +73,7 @@ describe('control tools', () => {
     const tools = controlToolDefinitions(control)
     const result = (await tools
       .find((tool) => tool.name === RESULT_TOOL_NAME)!
-      .execute({ runId: 'run-1' })) as Record<string, unknown>
+      .execute({ run_id: 'run-1' })) as Record<string, unknown>
     expect('diagnostic' in result).toBe(false)
     expect(() => JSON.stringify(result)).not.toThrow()
   })
@@ -77,22 +86,35 @@ describe('control tools', () => {
   it('reads a finished run without waiting by default', async () => {
     const { control, calls } = fakeControl()
     const tool = controlToolDefinitions(control).find((entry) => entry.name === RESULT_TOOL_NAME)!
-    await tool.execute({ runId: 'run-1' })
+    await tool.execute({ run_id: 'run-1' })
     expect(calls).toEqual([{ tool: 'result', args: { runId: 'run-1', wait: false } }])
   })
 
   it('honours an explicit wait and timeout', async () => {
     const { control, calls } = fakeControl()
     const tool = controlToolDefinitions(control).find((entry) => entry.name === RESULT_TOOL_NAME)!
-    await tool.execute({ runId: 'run-1', wait: true, timeout: '90s' })
+    await tool.execute({ run_id: 'run-1', wait: true, timeout: '90s' })
     expect(calls).toEqual([{ tool: 'result', args: { runId: 'run-1', wait: true, timeout: '90s' } }])
   })
 
   it('requires a run id to kill, and forwards it', async () => {
     const { control, calls } = fakeControl()
     const tool = controlToolDefinitions(control).find((entry) => entry.name === KILL_TOOL_NAME)!
-    await expect(tool.execute({})).rejects.toThrow('runId is required')
-    await tool.execute({ runId: 'run-1' })
+    await expect(tool.execute({})).rejects.toThrow('run_id is required')
+    await tool.execute({ run_id: 'run-1' })
     expect(calls).toEqual([{ tool: 'kill', args: { runId: 'run-1' } }])
+  })
+
+  it('forwards supervisor_id to the core control call on every verb', async () => {
+    const { control, calls } = fakeControl()
+    const tools = controlToolDefinitions(control)
+    await tools.find((tool) => tool.name === STATUS_TOOL_NAME)!.execute({ run_id: 'run-1', view: 'lifecycle', supervisor_id: '/tmp/sock' })
+    await tools.find((tool) => tool.name === RESULT_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock' })
+    await tools.find((tool) => tool.name === KILL_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock' })
+    expect(calls).toEqual([
+      { tool: 'status', args: { runId: 'run-1', view: 'lifecycle', supervisorId: '/tmp/sock' } },
+      { tool: 'result', args: { runId: 'run-1', wait: false, supervisorId: '/tmp/sock' } },
+      { tool: 'kill', args: { runId: 'run-1', supervisorId: '/tmp/sock' } },
+    ])
   })
 })

@@ -1,4 +1,4 @@
-import { Supervisor, killTool, resultTool, spawnTool, type SpawnToolArgs } from '@dougbots/avenor-core'
+import { Supervisor, spawnTool, type SpawnToolArgs } from '@dougbots/avenor-core'
 import { toSubagentResult, type AvenorTerminal } from './stop-reason.js'
 import {
   permissionNotice,
@@ -15,6 +15,7 @@ import {
   type SubagentStartRequest,
   type UserMessageLike,
 } from './types.js'
+import { defaultCoreTools } from './tool-defaults.js'
 
 /** Wiring the spike needs from a real broker. Kept behind a seam so the
  * provider's contract can be tested without a running `avenor`. */
@@ -103,16 +104,7 @@ export interface CoreTools {
   kill(request: { readonly runId: string }): Promise<unknown>
 }
 
-const coreTools: CoreTools = {
-  // The supervisor owns the broker process; starting it belongs to the real
-  // implementation, not to the seam's lifecycle rules.
-  async spawn(request) {
-    await Supervisor.get()
-    return spawnTool(request)
-  },
-  result: (request) => resultTool(request),
-  kill: (request) => killTool(request),
-}
+const coreTools: CoreTools = defaultCoreTools
 
 export interface CoreSeamOptions {
   readonly selection?: AvenorSelection
