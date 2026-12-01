@@ -386,12 +386,21 @@ export function startInboundLoop(options: InboundLoopOptions): { stop(): void } 
   const pause = () => new Promise((resolve) => setTimeout(resolve, options.pollIntervalMs))
 
   const run = async (): Promise<void> => {
+    // Mirrors pi's peer-poll gate: report the 1st and 3rd consecutive failure
+    // of the loop, then stay quiet until a successful tick resets the counter,
+    // so a persistent broker outage does not log one line per tick per session.
+    let consecutiveFailures = 0
+    const report = (error: unknown) => {
+      consecutiveFailures += 1
+      if (consecutiveFailures === 1 || consecutiveFailures === 3) options.onError?.(error)
+    }
+
     while (!stopped) {
       let bound: BoundConversation
       try {
         bound = await options.runtime.bind(options.sessionId)
       } catch (error) {
-        options.onError?.(error)
+        report(error)
         await pause()
         continue
       }
@@ -399,12 +408,15 @@ export function startInboundLoop(options: InboundLoopOptions): { stop(): void } 
       // in-flight cycle poll.
       if (stopped) return
       try {
+        // Deliver the whole polled batch before honoring a stop: the frames
+        // are already queued in this batch, and dropping the tail would lose
+        // the settled child's final tell or ask.
         for (const frame of await options.poll(bound)) {
-          if (stopped) return
           deliverFrame(options.runtime, frame)
         }
+        consecutiveFailures = 0
       } catch (error) {
-        options.onError?.(error)
+        report(error)
       }
       // One pause per turn: a poll that returns empty must yield the event
       // loop, or delivery would spin and starve every timer in the host.

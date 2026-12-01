@@ -611,6 +611,107 @@ describe('inbound loop', () => {
     expect(errors.length).toBeGreaterThanOrEqual(1)
   })
 
+  it('delivers the whole polled batch even when stop lands mid-delivery', async () => {
+    const { parent, injected } = fakeParent('running')
+    const created = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      poll: async () => [],
+    })
+    created.remember('rt_1', parent)
+    const frames = [1, 2, 3].map((n) => ({
+      ...frame(),
+      id: `msg-${n}`,
+      payload: { id: `msg-${n}`, message: 'hello', expects_reply: false as const },
+    }))
+    const loop = startInboundLoop({
+      sessionId: 'sess-1',
+      runtime: created,
+      poll: async () => frames,
+      pollIntervalMs: 5,
+    })
+    // Stop lands mid-batch: the first delivery stops the loop while frames 2
+    // and 3 are still queued in the polled batch. They must still deliver.
+    parent.inject = (message) => {
+      injected.push(message)
+      loop.stop()
+    }
+    const deadline = Date.now() + 2000
+    while (injected.length < 3 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(injected).toHaveLength(3)
+  })
+
+  it('throttles a persistent failure stream to reports on failure 1 and 3 only', async () => {
+    const errors: unknown[] = []
+    const created = createMessagingRuntime({
+      bind: async () => {
+        throw new Error('bind refused')
+      },
+      poll: async () => [],
+    })
+    const loop = startInboundLoop({
+      sessionId: 'sess-1',
+      runtime: created,
+      poll: async () => [],
+      pollIntervalMs: 1,
+      onError: (error) => errors.push(error),
+    })
+    const deadline = Date.now() + 2000
+    while (errors.length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    loop.stop()
+    // Failure 1 and failure 3 reported; every later failure in the episode
+    // stays quiet, so the count cannot grow past 2.
+    expect(errors).toHaveLength(2)
+  })
+
+  it('resets the failure counter after a successful tick so the next failure reports again', async () => {
+    const errors: unknown[] = []
+    let fail = true
+    let polls = 0
+    let successes = 0
+    const created = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      poll: async () => [],
+    })
+    const loop = startInboundLoop({
+      sessionId: 'sess-1',
+      runtime: created,
+      poll: async () => {
+        polls += 1
+        if (fail) throw new Error('poll refused')
+        successes += 1
+        return []
+      },
+      pollIntervalMs: 1,
+      onError: (error) => {
+        errors.push(error)
+        // Stop at the third report so the second episode's later failures
+        // (its own 3rd onward) cannot land before the assertion.
+        if (errors.length === 3) loop.stop()
+      },
+    })
+    let deadline = Date.now() + 2000
+    while (errors.length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    // A successful tick resets the gate; the next failure reports again.
+    fail = false
+    deadline = Date.now() + 2000
+    while (successes === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    fail = true
+    deadline = Date.now() + 2000
+    while (errors.length < 3 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    loop.stop()
+    expect(errors).toHaveLength(3)
+  })
+
   it('stops the inbound loop on stopInbound and restarts it on ensureInbound', async () => {
     let polls = 0
     const created = createMessagingRuntime({
