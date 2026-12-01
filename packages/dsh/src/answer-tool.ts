@@ -5,6 +5,7 @@ export const ANSWER_TOOL_NAME = 'avenor_answer_permission'
 export interface AnswerRequest {
   readonly runId: string
   readonly optionId: string
+  readonly supervisorId?: string
   readonly requestId?: string
   readonly message?: string
 }
@@ -62,26 +63,37 @@ export function renderTextOrDump(value: unknown): ContentBlock[] {
   return [{ type: 'text', text }]
 }
 
+function requiredString(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  if (typeof value !== 'string' || value === '') throw new Error(`${key} must be a non-empty string`)
+  return value
+}
+
+function optionalString(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key]
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') throw new Error(`${key} must be a string when present`)
+  return value
+}
+
+/**
+ * The tool speaks the same snake_case contract as the control tools
+ * (`run_id`, `option_id`, `supervisor_id`); the parser maps to the core
+ * answer call's camelCase args. A camelCase body is rejected: the
+ * model-facing contract changed deliberately.
+ */
 function parseAnswerRequest(args: unknown): AnswerRequest {
   if (typeof args !== 'object' || args === null) throw new Error('args must be an object')
   const record = args as Record<string, unknown>
-  const runId = record.runId
-  const optionId = record.optionId
-  const requestId = record.requestId
-  if (typeof runId !== 'string' || runId === '') throw new Error('runId must be a non-empty string')
-  if (typeof optionId !== 'string' || optionId === '') {
-    throw new Error('optionId must be a non-empty string')
-  }
-  if (requestId !== undefined && typeof requestId !== 'string') {
-    throw new Error('requestId must be a string when present')
-  }
-  const message = record.message
-  if (message !== undefined && typeof message !== 'string') {
-    throw new Error('message must be a string when present')
-  }
+  const runId = requiredString(record, 'run_id')
+  const optionId = requiredString(record, 'option_id')
+  const supervisorId = optionalString(record, 'supervisor_id')
+  const requestId = optionalString(record, 'request_id')
+  const message = optionalString(record, 'message')
   return {
     runId,
     optionId,
+    ...(supervisorId === undefined ? {} : { supervisorId }),
     ...(requestId === undefined ? {} : { requestId }),
     ...(message === undefined ? {} : { message }),
   }
@@ -96,21 +108,26 @@ export function answerToolDefinition(deps: AnswerDeps): ToolDefinitionLike {
   return {
     name: ANSWER_TOOL_NAME,
     description:
-      'Answer a permission request from an Avenor run you delegated. Pass the run id and ' +
-      'one of the option ids from the request; the run continues or stops accordingly. ' +
-      'Pass a message too when the chosen option is marked "requires a message".',
+      'Answer a permission request from an Avenor run you delegated. Parameters are snake_case ' +
+      '(run_id, option_id, supervisor_id), matching the control tools. Pass run_id and one of ' +
+      'the option ids from the request; the run continues or stops accordingly. Pass a message ' +
+      'too when the chosen option is marked "requires a message".',
     parameters: {
       type: 'object',
       properties: {
-        runId: {
+        run_id: {
           type: 'string',
           description: 'Run id reported in the permission notice.',
         },
-        optionId: {
+        option_id: {
           type: 'string',
           description: 'One option id from the notice, e.g. allow_once, allow_always, or deny.',
         },
-        requestId: {
+        supervisor_id: {
+          type: 'string',
+          description: 'Reuse an existing supervisor by socket path',
+        },
+        request_id: {
           type: 'string',
           description: 'Request id from the notice; omit to answer the currently pending one.',
         },
@@ -120,7 +137,7 @@ export function answerToolDefinition(deps: AnswerDeps): ToolDefinitionLike {
             'Write-in response text. Required only when the selected option is marked "requires a message".',
         },
       },
-      required: ['runId', 'optionId'],
+      required: ['run_id', 'option_id'],
     },
     output: {
       schema: {
