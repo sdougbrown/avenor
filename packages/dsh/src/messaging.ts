@@ -236,7 +236,10 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
         // Cache successes only: a transient bind failure must not poison the
         // session's slot, so the next call re-binds.
         pending.catch(() => {
-          if (bindings.get(sessionId) === pending) bindings.delete(sessionId)
+          if (bindings.get(sessionId) === pending) {
+            bindings.delete(sessionId)
+            boundProviders.delete(sessionId)
+          }
         })
       }
       return pending
@@ -299,10 +302,6 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
   return runtime
 }
 
-function defaultHost(pendingAsks: PendingAskMap): () => Promise<MessagingHost> {
-  return createLazyMessagingHost(() => getSupervisorClient(undefined), pendingAsks)
-}
-
 async function bindSession(
   control: { client: MessagingClient },
   sessionId: string,
@@ -335,6 +334,8 @@ export function deliverFrame(runtime: MessagingRuntime, frame: BrokerFrame): boo
   // field must never override it, or any peer could announce itself as
   // another run.
   const sender = frame.from_run_id ?? frame.payload?.from_run_id ?? ''
+  // A frame with no resolvable sender could never be answered; drop it.
+  if (sender === '') return false
   const parent = runtime.parentFor(sender) ?? runtime.parentFor(frame.sender ?? '')
   if (parent === undefined) return false
 

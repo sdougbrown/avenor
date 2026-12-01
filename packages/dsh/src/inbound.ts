@@ -24,8 +24,11 @@ export interface PeerAsk {
 export function inboundFrameToAsk(frame: BrokerFrame): PeerAsk | undefined {
   const message = frame.payload?.message
   if (typeof message !== 'string' || message === '') return undefined
+  const fromRunId = frame.from_run_id ?? frame.payload?.from_run_id ?? ''
+  // An ask with no asker could never be answered; drop it.
+  if (fromRunId === '') return undefined
   return {
-    fromRunId: frame.from_run_id ?? frame.payload?.from_run_id ?? '',
+    fromRunId,
     messageId: frame.payload?.id ?? frame.id ?? '',
     message,
     expectsReply: frame.payload?.expects_reply === true,

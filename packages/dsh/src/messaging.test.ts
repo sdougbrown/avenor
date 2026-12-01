@@ -403,6 +403,26 @@ describe('messaging runtime', () => {
     expect(result.peers).toEqual([])
   })
 
+  it('builds the provider from the credentials of the successful re-bind', async () => {
+    const built: BoundConversation[] = []
+    let binds = 0
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => {
+        binds += 1
+        if (binds === 1) throw new Error('supervisor briefly unreachable')
+        return { ...bound(sessionId), runId: 'bound-2', token: 'tok-2' }
+      },
+      boundProvider: (conversation) => {
+        built.push(conversation)
+        return recordingProvider([])
+      },
+      poll: async () => [],
+    })
+    await expect(runtime.bind('sess-1')).rejects.toThrow('supervisor briefly unreachable')
+    await runtime.peers({ action: 'list' }, 'sess-1')
+    expect(built).toEqual([{ sessionId: 'sess-1', runId: 'bound-2', brokerUrl: 'http://127.0.0.1:1', token: 'tok-2' }])
+  })
+
   it('retries a failed lazy host build instead of caching the rejection', async () => {
     const { client } = fakeClient()
     let builds = 0
@@ -456,6 +476,20 @@ describe('inbound delivery', () => {
 
   it('drops a frame from a run this harness did not start', () => {
     expect(deliverFrame(runtime(), frame())).toBe(false)
+  })
+
+  it('drops a frame with no resolvable sender', () => {
+    const { parent, injected, followed } = fakeParent('running')
+    const created = runtime()
+    created.remember('rt_1', parent)
+    const orphan = {
+      ...frame(),
+      from_run_id: undefined,
+      payload: { id: 'msg-1', message: 'hello', expects_reply: true },
+    }
+    expect(deliverFrame(created, orphan)).toBe(false)
+    expect(injected).toHaveLength(0)
+    expect(followed).toHaveLength(0)
   })
 
   it('matches a sender registered by its public run id', () => {

@@ -35,6 +35,11 @@ describe('inbound frame', () => {
     expect(inboundFrameToAsk(spoofed)?.fromRunId).toBe('rt_1')
   })
 
+  it('drops a frame with no resolvable sender', () => {
+    const orphan = frame({ from_run_id: undefined, payload: { id: 'x', message: 'hi' } })
+    expect(inboundFrameToAsk(orphan)).toBeUndefined()
+  })
+
   it('drops a frame that carries no message text', () => {
     expect(inboundFrameToAsk(frame({ payload: { id: 'x' } }))).toBeUndefined()
   })
