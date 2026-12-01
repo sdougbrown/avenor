@@ -277,12 +277,15 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       // seed finally supplies a directory.
       return pending.then((bound) => {
         if (seed?.dir && !named.has(sessionId)) {
-          named.add(sessionId)
           const publish = options.publishName ?? publishBoundName
           // The derived label is informational: nothing on the spawn path reads
           // it, so publishing must never hold the bind's result. A slow or hung
-          // git/broker delays only the name, not the delegation.
-          void publish(bound, seed.dir).catch(() => {})
+          // git/broker delays only the name, not the delegation. The session is
+          // marked named only on success, so a transient failure retries at the
+          // next delegation instead of leaving the run-id label forever.
+          void publish(bound, seed.dir)
+            .then(() => named.add(sessionId))
+            .catch(() => {})
         }
         return bound
       })

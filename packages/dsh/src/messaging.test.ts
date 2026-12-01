@@ -334,6 +334,7 @@ describe('messaging runtime', () => {
         binds += 1
         return bound(sessionId)
       },
+      publishName: async () => 'test-label',
       poll: async () => [],
     })
     const first = await runtime.bind('sess-1', { dir: '/repo' })
@@ -360,6 +361,33 @@ describe('messaging runtime', () => {
     await runtime.bind('sess-1', { dir: '/repo' })
     await runtime.bind('sess-1', { dir: '/repo' })
     expect(binds).toBe(1)
+    expect(published).toEqual(['bound-1:/repo'])
+  })
+
+  it('marks the session named only after a successful publish and retries a failed one', async () => {
+    const published: string[] = []
+    let attempts = 0
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: async (value, dir) => {
+        attempts += 1
+        if (attempts === 1) throw new Error('broker down')
+        published.push(`${value.runId}:${dir}`)
+        return 'dsh-avenor'
+      },
+      poll: async () => [],
+    })
+    // The first publish fails: the session stays unnamed and a later
+    // delegation retries instead of being skipped.
+    await runtime.bind('sess-1', { dir: '/repo' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(published).toEqual([])
+    await runtime.bind('sess-1', { dir: '/repo' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(published).toEqual(['bound-1:/repo'])
+    // Once named, no republish.
+    await runtime.bind('sess-1', { dir: '/repo' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(published).toEqual(['bound-1:/repo'])
   })
 

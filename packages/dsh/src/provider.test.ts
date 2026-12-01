@@ -398,6 +398,54 @@ describe('avenor subagent provider', () => {
     expect(cancels).toBe(1)
   })
 
+  it('names the bind seed from the tracked parent directory over the delegation cwd', async () => {
+    const fake = fakeSeam()
+    const seeds: Array<{ dir?: string } | undefined> = []
+    const tracker = {
+      async bind(sessionId: string, seed?: { dir?: string }) {
+        seeds.push(seed)
+        return { runId: 'bound-1' }
+      },
+      dirFor() {
+        return '/parent-repo'
+      },
+      remember() {},
+      forget() {},
+      ensureInbound() {},
+      stopInbound() {},
+    }
+    const request = {
+      ...startRequest('work', { cwd: '/child-repo' }),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    await startRun(createAvenorProvider(fake.seam, tracker), request)
+    expect(seeds).toEqual([{ dir: '/parent-repo' }])
+  })
+
+  it('falls back to the delegation cwd when the tracker has no directory', async () => {
+    const fake = fakeSeam()
+    const seeds: Array<{ dir?: string } | undefined> = []
+    const tracker = {
+      async bind(sessionId: string, seed?: { dir?: string }) {
+        seeds.push(seed)
+        return { runId: 'bound-1' }
+      },
+      dirFor() {
+        return undefined
+      },
+      remember() {},
+      forget() {},
+      ensureInbound() {},
+      stopInbound() {},
+    }
+    const request = {
+      ...startRequest('work', { cwd: '/child-repo' }),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    await startRun(createAvenorProvider(fake.seam, tracker), request)
+    expect(seeds).toEqual([{ dir: '/child-repo' }])
+  })
+
   it('tracks a started run for inbound delivery until it settles', async () => {
     const fake = fakeSeam()
     const remembered: string[] = []
