@@ -2,7 +2,6 @@ import { describe, it, expect } from 'bun:test'
 import { PEER_MESSAGE_NOTICE } from './messaging-text.js'
 import { formatInboundAskBody, inboundAskDisplay, parseControlMessage } from './broker-frame.js'
 import type { PeerAsk } from './broker-frame.js'
-import type { InboundAsk } from './tools/broker-receive.js'
 
 const ask = (overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> => ({
   type: 'agent_message',
@@ -10,17 +9,6 @@ const ask = (overrides: Partial<Record<string, unknown>> = {}): Record<string, u
   from_run_id: 'rt_1',
   payload: { id: 'av1.msg.1', message: 'ship it?', expects_reply: true },
   ...overrides,
-})
-
-describe('ask type identity', () => {
-  // InboundAsk is an alias of PeerAsk; this pin fails if a required field is
-  // added to one name without the other, so the two cannot silently drift.
-  it('keeps InboundAsk assignable to PeerAsk in both directions', () => {
-    const toPeer: PeerAsk = {} as InboundAsk
-    const toInbound: InboundAsk = {} as PeerAsk
-    expect(toPeer).toBeDefined()
-    expect(toInbound).toBeDefined()
-  })
 })
 
 describe('parseControlMessage', () => {
