@@ -48,6 +48,8 @@ export interface DelegationTracker {
   remember(runId: string, parent: ParentAgent): void
   forget(runId: string): void
   ensureInbound(sessionId: string): void
+  /** Stop the session's inbound poll; the next delegation restarts it. */
+  stopInbound(sessionId: string): void
 }
 
 export interface AvenorHandle {
@@ -324,6 +326,9 @@ export function createAvenorProvider(
   seam: AvenorSeam,
   tracker?: DelegationTracker,
 ): SubagentProvider {
+  // The inbound poll runs only while the session has a delegation live; this
+  // count decides when the last one ended and the loop can stop.
+  const liveDelegations = new Map<string, number>()
   return {
     name: 'avenor',
     capabilities: NO_START_CAPABILITIES,
@@ -362,11 +367,25 @@ export function createAvenorProvider(
         // different fields, so both are registered.
         tracker.remember(handle.runId, request.parent)
         if (handle.runtimeId !== undefined) tracker.remember(handle.runtimeId, request.parent)
-        if (sessionId !== undefined) tracker.ensureInbound(sessionId)
+        if (sessionId !== undefined) {
+          tracker.ensureInbound(sessionId)
+          liveDelegations.set(sessionId, (liveDelegations.get(sessionId) ?? 0) + 1)
+        }
       }
+      // Both the result and dispose paths call this; once per handle.
+      const forgottenHandles = new Set<string>()
       const forget = (): void => {
+        if (forgottenHandles.has(handle.runId)) return
+        forgottenHandles.add(handle.runId)
         tracker?.forget(handle.runId)
         if (handle.runtimeId !== undefined) tracker?.forget(handle.runtimeId)
+        if (sessionId === undefined) return
+        const live = (liveDelegations.get(sessionId) ?? 1) - 1
+        if (live > 0) liveDelegations.set(sessionId, live)
+        else {
+          liveDelegations.delete(sessionId)
+          tracker?.stopInbound(sessionId)
+        }
       }
 
       const onAbort = (): void => {

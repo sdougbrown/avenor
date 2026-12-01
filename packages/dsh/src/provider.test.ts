@@ -404,6 +404,7 @@ describe('avenor subagent provider', () => {
     const forgotten: string[] = []
     let inbound = 0
     const bound: string[] = []
+    const stopped: string[] = []
     const tracker = {
       async bind(sessionId: string) {
         bound.push(sessionId)
@@ -417,6 +418,9 @@ describe('avenor subagent provider', () => {
       },
       ensureInbound(_sessionId: string) {
         inbound += 1
+      },
+      stopInbound(sessionId: string) {
+        stopped.push(sessionId)
       },
     }
 
@@ -434,6 +438,55 @@ describe('avenor subagent provider', () => {
     fake.settle(terminal())
     await run.result
     expect(forgotten).toEqual(['run-1'])
+    // The session's only delegation is gone, so the poll loop stops.
+    expect(stopped).toEqual(['sess-1'])
+  })
+
+  it('stops the inbound loop only when the last live delegation is forgotten', async () => {
+    const stopped: string[] = []
+    const tracker = {
+      async bind(sessionId: string) {
+        return { runId: `bound-${sessionId}` }
+      },
+      remember() {},
+      forget() {},
+      ensureInbound() {},
+      stopInbound(sessionId: string) {
+        stopped.push(sessionId)
+      },
+    }
+    // Two handles with independent lifecycles: the provider must count the
+    // session's live delegations, not just any settle.
+    const gates: Array<(value: AvenorTerminal) => void> = []
+    let spawns = 0
+    const seam: AvenorSeam = {
+      async spawn() {
+        spawns += 1
+        const runId = `run-${spawns}`
+        const done = new Promise<AvenorTerminal>((resolve) => {
+          gates.push(resolve)
+        })
+        return {
+          runId,
+          done,
+          cancel: async () => {},
+        }
+      },
+    }
+    const provider = createAvenorProvider(seam, tracker)
+    const request = {
+      ...startRequest('work'),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    const first = await startRun(provider, request)
+    const second = await startRun(provider, request)
+    gates[0]({ ...terminal(), runId: 'run-1' })
+    await first.result
+    // One delegation is still live, so the loop keeps polling.
+    expect(stopped).toEqual([])
+    gates[1]({ ...terminal(), runId: 'run-2' })
+    await second.result
+    expect(stopped).toEqual(['sess-1'])
   })
 
   it('propagates a start failure instead of minting a run', async () => {

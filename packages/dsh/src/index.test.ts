@@ -83,6 +83,9 @@ function fakeRuntime() {
     ensureInbound(sessionId) {
       calls.push(`inbound:${sessionId}`)
     },
+    stopInbound(sessionId) {
+      calls.push(`stop-inbound:${sessionId}`)
+    },
     stop() {
       calls.push('stop')
     },

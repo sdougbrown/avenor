@@ -179,6 +179,8 @@ export interface MessagingRuntime extends MessagingSurface {
   parentFor(runId: string): ParentAgent | undefined
   registerAsk(messageId: string, fromRunId: string): void
   ensureInbound(sessionId: string): void
+  /** Stop the session's inbound poll; the next `ensureInbound` restarts it. */
+  stopInbound(sessionId: string): void
   stop(): void
 }
 
@@ -262,6 +264,12 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
         sessionId,
         startInboundLoop({ sessionId, runtime, poll, pollIntervalMs, onError: options.onError }),
       )
+    },
+    stopInbound(sessionId) {
+      const loop = loops.get(sessionId)
+      if (loop === undefined) return
+      loop.stop()
+      loops.delete(sessionId)
     },
     stop() {
       for (const loop of loops.values()) loop.stop()
@@ -360,20 +368,25 @@ export interface InboundLoopOptions {
 
 /**
  * Poll one conversation's feed until stopped. A failed poll reports and
- * continues: a broker that is briefly unreachable must not end delivery.
+ * continues: a broker that is briefly unreachable must not end delivery. The
+ * same holds for a failed bind — the loop reports it and retries on the next
+ * tick, so a bind that later succeeds recovers delivery.
  */
 export function startInboundLoop(options: InboundLoopOptions): { stop(): void } {
   let stopped = false
 
+  const pause = () => new Promise((resolve) => setTimeout(resolve, options.pollIntervalMs))
+
   const run = async (): Promise<void> => {
-    let bound: BoundConversation
-    try {
-      bound = await options.runtime.bind(options.sessionId)
-    } catch (error) {
-      options.onError?.(error)
-      return
-    }
     while (!stopped) {
+      let bound: BoundConversation
+      try {
+        bound = await options.runtime.bind(options.sessionId)
+      } catch (error) {
+        options.onError?.(error)
+        await pause()
+        continue
+      }
       try {
         for (const frame of await options.poll(bound)) {
           if (stopped) return
@@ -384,7 +397,7 @@ export function startInboundLoop(options: InboundLoopOptions): { stop(): void } 
       }
       // One pause per turn: a poll that returns empty must yield the event
       // loop, or delivery would spin and starve every timer in the host.
-      await new Promise((resolve) => setTimeout(resolve, options.pollIntervalMs))
+      await pause()
     }
   }
 

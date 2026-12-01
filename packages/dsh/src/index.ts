@@ -86,7 +86,12 @@ export function register(
   // children are addressable without a bundle row opting in.
   const messaging = config.messaging !== false
   const parentRunId = config.parentRunId || HOST_RUN_ID
-  const runtime = deps.runtime ?? createMessagingRuntime()
+  const runtime =
+    deps.runtime ??
+    // The host context offers no logger, so delivery errors go to stderr.
+    createMessagingRuntime({
+      onError: (error) => console.error('[dsh-avenor] inbound delivery error:', error),
+    })
 
   // Fail activation, not the first delegation: the same selection check core's
   // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.

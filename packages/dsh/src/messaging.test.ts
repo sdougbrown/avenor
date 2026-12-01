@@ -527,7 +527,7 @@ describe('inbound loop', () => {
     expect(injected).toHaveLength(1)
   })
 
-  it('reports a failed bind and stops', async () => {
+  it('reports each failed bind and keeps retrying', async () => {
     const errors: unknown[] = []
     const created = createMessagingRuntime({
       bind: async () => {
@@ -535,7 +535,7 @@ describe('inbound loop', () => {
       },
       poll: async () => [],
     })
-    startInboundLoop({
+    const loop = startInboundLoop({
       sessionId: 'sess-1',
       runtime: created,
       poll: async () => [],
@@ -543,9 +543,70 @@ describe('inbound loop', () => {
       onError: (error) => errors.push(error),
     })
     const deadline = Date.now() + 2000
-    while (errors.length === 0 && Date.now() < deadline) {
+    while (errors.length < 2 && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
-    expect(errors).toHaveLength(1)
+    loop.stop()
+    expect(errors.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('retries a failed bind and delivers once the bind recovers', async () => {
+    const { parent, injected } = fakeParent('running')
+    const errors: unknown[] = []
+    let binds = 0
+    const created = createMessagingRuntime({
+      bind: async (sessionId) => {
+        binds += 1
+        if (binds === 1) throw new Error('bind refused')
+        return bound(sessionId)
+      },
+      poll: async () => [frame()],
+      pollIntervalMs: 5,
+    })
+    created.remember('rt_1', parent)
+    const loop = startInboundLoop({
+      sessionId: 'sess-1',
+      runtime: created,
+      poll: async () => [frame()],
+      pollIntervalMs: 5,
+      onError: (error) => errors.push(error),
+    })
+    const deadline = Date.now() + 2000
+    while (injected.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    loop.stop()
+    expect(injected).toHaveLength(1)
+    expect(binds).toBeGreaterThanOrEqual(2)
+    expect(errors.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('stops the inbound loop on stopInbound and restarts it on ensureInbound', async () => {
+    let polls = 0
+    const created = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      poll: async () => {
+        polls += 1
+        return []
+      },
+      pollIntervalMs: 5,
+    })
+    created.ensureInbound('sess-1')
+    const started = Date.now()
+    while (polls === 0 && Date.now() - started < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(polls).toBeGreaterThan(0)
+    created.stopInbound('sess-1')
+    const frozen = polls
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(polls).toBe(frozen)
+    created.ensureInbound('sess-1')
+    const restarted = Date.now()
+    while (polls <= frozen && Date.now() - restarted < 2000) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    created.stop()
+    expect(polls).toBeGreaterThan(frozen)
   })
 })
