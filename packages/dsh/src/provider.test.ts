@@ -489,6 +489,43 @@ describe('avenor subagent provider', () => {
     expect(stopped).toEqual(['sess-1'])
   })
 
+  it('releases the delegation when done rejects instead of resolving', async () => {
+    const forgotten: string[] = []
+    const stopped: string[] = []
+    const tracker = {
+      async bind() {
+        return { runId: 'bound-1' }
+      },
+      remember() {},
+      forget(runId: string) {
+        forgotten.push(runId)
+      },
+      ensureInbound() {},
+      stopInbound(sessionId: string) {
+        stopped.push(sessionId)
+      },
+    }
+    const seam: AvenorSeam = {
+      async spawn() {
+        return {
+          runId: 'run-1',
+          done: Promise.reject(new Error('tools.result threw')),
+          cancel: async () => {},
+        }
+      },
+    }
+    const provider = createAvenorProvider(seam, tracker)
+    const request = {
+      ...startRequest('work'),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    const run = await startRun(provider, request)
+    await expect(run.result).rejects.toThrow('tools.result threw')
+    // The rejection path still releases the count and the parents registration.
+    expect(forgotten).toEqual(['run-1'])
+    expect(stopped).toEqual(['sess-1'])
+  })
+
   it('propagates a start failure instead of minting a run', async () => {
     const seam: AvenorSeam = {
       async spawn() {

@@ -399,12 +399,16 @@ export function createAvenorProvider(
 
       return {
         id: handle.runId,
-        result: handle.done.then((terminal) => {
-          // A settled child sends nothing more; forget it before the manager
-          // disposes, so a late frame cannot reach an agent that moved on.
-          forget()
-          return toSubagentResult(terminal)
-        }),
+        result: handle.done
+          .then((terminal) => toSubagentResult(terminal))
+          .finally(() => {
+            // A settled child — resolved or rejected — sends nothing more;
+            // forget it before the manager disposes, so a late frame cannot
+            // reach an agent that moved on. `finally` covers a rejected `done`
+            // (e.g. a tools.result throw), where `.then` alone would leak the
+            // delegation count and the parents registration.
+            forget()
+          }),
         dispose: async () => {
           request.signal.removeEventListener('abort', onAbort)
           await handle.cancel()
