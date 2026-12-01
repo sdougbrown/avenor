@@ -53,7 +53,9 @@ export interface InboundAskBodyOptions {
   /** The ask reader's surface: each mode has a different reader, so each names
    * its own. A tell is always a peer's message, so it renders the peer heading
    * regardless of the surface that received it. */
-  heading: 'Ask from sub-agent' | 'Inbound ask' | 'Message from peer'
+  /** The heading is a plain string: each surface supplies its own label, and
+   * core does not catalogue per-surface copy. */
+  heading: string
   /** The reply instruction appended when the frame is an ask; the id is
    * pre-quoted. Absent, the default is the avenor_message call syntax. */
   replyInstruction?: (messageId: string) => string

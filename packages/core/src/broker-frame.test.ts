@@ -91,6 +91,11 @@ describe('formatInboundAskBody', () => {
     expect(body).not.toContain('message: "..."')
   })
 
+  it('renders an arbitrary surface-supplied heading verbatim', () => {
+    const body = formatInboundAskBody(parsed, { heading: 'Ask relayed from the fleet console' })
+    expect(body).toContain('**📨 Ask relayed from the fleet console** from `rt_1`')
+  })
+
   it('omits the reply instruction for a tell and shows its sanitized id', () => {
     const body = formatInboundAskBody(tell, { heading: 'Message from peer' })
     expect(body).not.toContain('reply')

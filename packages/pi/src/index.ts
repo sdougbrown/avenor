@@ -599,7 +599,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     async function surfaceInboundAsk(
       pending: Map<string, { from_run_id: string; message_id: string }>,
       ask: InboundAsk,
-      heading: InboundAskBodyOptions['heading'],
+      heading: string,
     ): Promise<void> {
       // No role: the wire carries none the broker stamps, so a payload's claim to
       // one is the sender's to make up.
