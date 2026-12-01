@@ -275,11 +275,14 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       // tool call with no directory, and the delegation that follows is the
       // call that knows where the session lives. Naming runs once, whenever a
       // seed finally supplies a directory.
-      return pending.then(async (bound) => {
+      return pending.then((bound) => {
         if (seed?.dir && !named.has(sessionId)) {
           named.add(sessionId)
           const publish = options.publishName ?? publishBoundName
-          await publish(bound, seed.dir)
+          // The derived label is informational: nothing on the spawn path reads
+          // it, so publishing must never hold the bind's result. A slow or hung
+          // git/broker delays only the name, not the delegation.
+          void publish(bound, seed.dir).catch(() => {})
         }
         return bound
       })
@@ -381,6 +384,19 @@ export async function publishBoundName(
   fetchImpl: typeof fetch = fetch,
 ): Promise<string | undefined> {
   const toplevel = await gitToplevel(dir).catch(() => '')
+  const broker = createBrokerChildBroker(
+    { brokerUrl: bound.brokerUrl, runId: bound.runId, token: bound.token },
+    fetchImpl,
+    { requestTimeoutMs: 5000 },
+  )
+  let taken: Set<string> | null = null
+  try {
+    // A listing with a peers_error carries detail, which the tail rule reads
+    // as an unreadable listing; a transport failure reads the same way.
+    taken = takenLabelsFromListing(await broker.peers(), bound.runId) ?? null
+  } catch {
+    taken = null
+  }
   const label = defaultHostLabel({
     host: 'dsh',
     hostname: osHostname(),
@@ -388,59 +404,19 @@ export async function publishBoundName(
     dir,
     toplevel,
     runId: bound.runId,
-    taken: await takenLabels(bound, fetchImpl),
+    taken,
   })
   if (label === '') return undefined
   try {
     // The derived label rides the /rename route marked as a default, so a
     // later rename of the conversation outranks it; /session_name stays for a
     // name a human chose.
-    await postBroker(
-      { brokerUrl: bound.brokerUrl, runId: bound.runId, token: bound.token },
-      '/rename',
-      { session_id: '', name: label, default: true },
-      fetchImpl,
-      AbortSignal.timeout(5000),
-    )
+    await broker.rename({ name: label, default: true })
     return label
   } catch {
     // A name that cannot be published leaves the run addressable by id; it is
     // not a reason to fail the bind.
     return undefined
-  }
-}
-
-/**
- * The labels the broker's other peers hold, for the run-tail rule that keeps
- * two conversations in the same work apart, or null when the listing cannot
- * be read — a null makes the label take its tail rather than collide.
- */
-async function takenLabels(bound: BoundConversation, fetchImpl: typeof fetch): Promise<Set<string> | null> {
-  try {
-    const res = await fetchImpl(`${bound.brokerUrl}/sessions`, {
-      method: 'GET',
-      headers: {
-        'X-Avenor-Run-Id': bound.runId,
-        'X-Avenor-Run-Token': bound.token,
-      },
-      signal: AbortSignal.timeout(5000),
-    })
-    if (!res.ok) return null
-    const body = await res.json() as unknown
-    if (body === null || typeof body !== 'object') return null
-    const record = body as Record<string, unknown>
-    if (typeof record.peers_error === 'string' && record.peers_error !== '') return null
-    const rows = Array.isArray(record.sessions) ? record.sessions : []
-    const peers = rows.map(row => {
-      const session = row !== null && typeof row === 'object' ? row as Record<string, unknown> : {}
-      return {
-        run_id: typeof session.run_id === 'string' ? session.run_id : '',
-        ...(typeof session.label === 'string' && session.label !== '' ? { label: session.label } : {}),
-      }
-    }).filter(peer => peer.run_id !== '')
-    return takenLabelsFromListing({ peers }, bound.runId) ?? null
-  } catch {
-    return null
   }
 }
 

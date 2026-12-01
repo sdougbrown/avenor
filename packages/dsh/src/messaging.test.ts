@@ -833,6 +833,15 @@ describe('bound name publish', () => {
     expect(calls.filter(call => call.path === '/rename')).toHaveLength(1)
   })
 
+  it('takes the run-id tail when the listing arrives with a peers error', async () => {
+    const { dir, base } = tempRepo()
+    const { impl } = recordingFetch(() => ({
+      body: { sessions: [{ run_id: 'other-run', label: `dsh-${base}` }], peers_error: 'one shard failed' },
+    }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}-${runTail(runId)}`)
+  })
+
   it('takes the run-id tail when the peers listing cannot be read', async () => {
     const { dir, base } = tempRepo()
     const { calls, impl } = recordingFetch((url) =>
@@ -845,6 +854,28 @@ describe('bound name publish', () => {
 })
 
 describe('naming', () => {
+  it('resolves the bind without waiting for the name publish', async () => {
+    let release!: (label: string) => void
+    const gate = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    let publishStarted = false
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: () => {
+        publishStarted = true
+        return gate
+      },
+      poll: async () => [],
+    })
+    const boundConversation = await runtime.bind('sess-1', { dir: '/repo' })
+    // The publish is in flight but unresolved: bind must not block on it.
+    expect(boundConversation.runId).toBe('bound-1')
+    expect(publishStarted).toBe(true)
+    release('dsh-avenor')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+
   it('publishes when a later bind supplies the directory', async () => {
     const published: string[] = []
     const runtime = createMessagingRuntime({
