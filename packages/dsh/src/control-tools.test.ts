@@ -120,6 +120,20 @@ describe('control tools', () => {
     expect(calls).toEqual([{ tool: 'result', args: { runId: 'run-1', wait: false } }])
   })
 
+  it('defaults a waiting result to the bounded timeout', async () => {
+    const { control, calls } = fakeControl()
+    const tool = controlToolDefinitions(control).find((entry) => entry.name === RESULT_TOOL_NAME)!
+    await tool.execute({ run_id: 'run-1', wait: true })
+    expect(calls).toEqual([{ tool: 'result', args: { runId: 'run-1', wait: true, timeout: '120s' } }])
+  })
+
+  it('gives a non-waiting result no timeout', async () => {
+    const { control, calls } = fakeControl()
+    const tool = controlToolDefinitions(control).find((entry) => entry.name === RESULT_TOOL_NAME)!
+    await tool.execute({ run_id: 'run-1', wait: false })
+    expect(calls).toEqual([{ tool: 'result', args: { runId: 'run-1', wait: false } }])
+  })
+
   it('honours an explicit wait and timeout', async () => {
     const { control, calls } = fakeControl()
     const tool = controlToolDefinitions(control).find((entry) => entry.name === RESULT_TOOL_NAME)!

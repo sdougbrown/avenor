@@ -7,6 +7,12 @@ export const STATUS_TOOL_NAME = 'avenor_status'
 export const RESULT_TOOL_NAME = 'avenor_result'
 export const KILL_TOOL_NAME = 'avenor_kill'
 
+/**
+ * A waiting result with no caller timeout would poll core forever; this is the
+ * default bound, matching pi's background-after value.
+ */
+export const DEFAULT_RESULT_WAIT_TIMEOUT = '120s'
+
 /** Pinned to core's StatusView so a new view value cannot be dropped here. */
 export const statusViews = ['lifecycle', 'full'] as const satisfies readonly StatusView[]
 
@@ -91,7 +97,8 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
           },
           timeout: {
             type: 'string',
-            description: 'Bound on the wait, such as 90s or 5m. Only used when wait is true.',
+            description:
+              'Bound on the wait, such as 90s or 5m. Only used when wait is true; defaults to 120000ms when waiting.',
           },
           supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
         },
@@ -141,11 +148,12 @@ function parseResult(args: unknown): ResultRequest {
   const wait = record.wait
   if (wait !== undefined && typeof wait !== 'boolean') throw new Error('wait must be a boolean')
   const timeout = optionalString(record, 'timeout')
+  const boundedTimeout = wait === true && timeout === undefined ? DEFAULT_RESULT_WAIT_TIMEOUT : timeout
   const supervisorId = optionalString(record, 'supervisor_id')
   return {
     runId,
     wait: wait === true,
-    ...(timeout === undefined ? {} : { timeout }),
+    ...(boundedTimeout === undefined ? {} : { timeout: boundedTimeout }),
     ...(supervisorId === undefined ? {} : { supervisorId }),
   }
 }
