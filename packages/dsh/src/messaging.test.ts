@@ -1,17 +1,22 @@
 import { describe, it, expect } from 'bun:test'
+import { execSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import {
   createLazyMessagingHost,
   createMessagingHost,
   createMessagingRuntime,
   deliverFrame,
   HOST_RUN_ID,
+  publishBoundName,
   startInboundLoop,
   type BoundConversation,
   type BrokerFrame,
   type MessagingClient,
   type MessagingRuntime,
 } from './messaging.js'
-import { createChildMessageProvider, type MessageProvider, type PendingAsk } from '@dougbots/avenor-core'
+import { createChildMessageProvider, runTail, type MessageProvider, type PendingAsk } from '@dougbots/avenor-core'
 import type { ParentAgent, UserMessageLike } from './types.js'
 
 function fakeClient() {
@@ -781,6 +786,62 @@ describe('inbound loop', () => {
     expect(frozen).toBe(0)
     created.stop()
   })
+})
+
+describe('bound name publish', () => {
+  const runId = 'rt-abcdef123'
+  const boundOf = (): BoundConversation => ({ sessionId: 's1', runId, brokerUrl: 'http://127.0.0.1:1', token: 'tok' })
+
+  function recordingFetch(routes: (url: string, init: RequestInit | undefined) => { status?: number; body?: unknown }) {
+    const calls: Array<{ path: string; method: string; body: Record<string, unknown> | undefined }> = []
+    const impl = (async (input: unknown, init?: RequestInit) => {
+      const path = String(input).replace(/^[a-z]+:\/\/[^/]+/i, '')
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+      calls.push({ path, method: init?.method ?? 'GET', body })
+      const route = routes(String(input), init)
+      return Response.json(route.body ?? {}, { status: route.status ?? 200 })
+    }) as unknown as typeof fetch
+    return { calls, impl }
+  }
+
+  function tempRepo(): { dir: string; base: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'dshlbl-'))
+    execSync('git init -q', { cwd: dir })
+    return { dir, base: basename(execSync('git rev-parse --show-toplevel', { cwd: dir }).toString().trim()) }
+  }
+
+  it('publishes the derived label as a default rename so a later rename outranks it', async () => {
+    const { dir, base } = tempRepo()
+    // The listing carries only the bound run itself, so no label is taken.
+    const { calls, impl } = recordingFetch(() => ({ body: { sessions: [{ run_id: runId, label: 'self' }] } }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}`)
+    const renames = calls.filter(call => call.path === '/rename')
+    expect(renames).toHaveLength(1)
+    expect(renames[0].body?.name).toBe(`dsh-${base}`)
+    expect(renames[0].body?.session_id).toBe('')
+    expect(renames[0].body?.default).toBe(true)
+    // A derived label must not take the harness-name slot a human-chosen name owns.
+    expect(calls.some(call => call.path === '/session_name')).toBe(false)
+  })
+
+  it('takes the run-id tail when another peer already holds the derived label', async () => {
+    const { dir, base } = tempRepo()
+    const { calls, impl } = recordingFetch(() => ({ body: { sessions: [{ run_id: 'other-run', label: `dsh-${base}` }] } }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}-${runTail(runId)}`)
+    expect(calls.filter(call => call.path === '/rename')).toHaveLength(1)
+  })
+
+  it('takes the run-id tail when the peers listing cannot be read', async () => {
+    const { dir, base } = tempRepo()
+    const { calls, impl } = recordingFetch((url) =>
+      url.endsWith('/sessions') ? { status: 500 } : { body: { run_id: runId, label: 'x' } },
+    )
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}-${runTail(runId)}`)
+  })
+
 })
 
 describe('naming', () => {

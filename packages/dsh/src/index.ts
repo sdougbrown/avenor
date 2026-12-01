@@ -118,15 +118,18 @@ export function register(
   return runtime
 }
 
-/** The parent's directory, for naming its conversation; falls back to the host cwd. */
-function workingDirectoryOf(ctx: HostContext, parent: ParentAgent): string | undefined {
+/**
+ * The parent's directory, for naming its conversation; undefined when no
+ * directory is known for the session — a conversation the host cannot place
+ * must not be named after the harness process's own cwd.
+ */
+export function workingDirectoryOf(ctx: HostContext, parent: ParentAgent): string | undefined {
   const service = ctx.workingDirectory
-  if (!service) return process.cwd()
+  if (!service) return undefined
   try {
-    const dir = service.get(parent.session)
-    return dir === '' ? process.cwd() : dir
+    return service.get(parent.session) || undefined
   } catch {
-    return process.cwd()
+    return undefined
   }
 }
 

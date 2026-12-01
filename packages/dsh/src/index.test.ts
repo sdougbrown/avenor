@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test'
-import { apply, inject, register, type HostConfig, type SeamRequest } from './index.js'
+import { apply, inject, register, workingDirectoryOf, type HostConfig, type SeamRequest } from './index.js'
 import type { AvenorSeam } from './provider.js'
 import type { MessagingRuntime } from './messaging.js'
 import type { HostContext, ParentAgent, SubagentProvider } from './types.js'
@@ -253,5 +253,32 @@ describe('plugin entry', () => {
 
     for (const dispose of fake.effects) dispose()
     expect(parts.calls).toEqual(['stop'])
+  })
+})
+
+describe('workingDirectoryOf', () => {
+  const parent = { session: { id: 's1' } } as unknown as ParentAgent
+
+  it('returns the session directory the host service reports', () => {
+    const ctx = fakeContext().ctx as HostContext & { workingDirectory: { get(session: unknown): string } }
+    ctx.workingDirectory = { get: () => '/repo/dir' }
+    expect(workingDirectoryOf(ctx, parent)).toBe('/repo/dir')
+  })
+
+  it('returns undefined when the host offers no workingDirectory service', () => {
+    const ctx = fakeContext().ctx
+    expect(workingDirectoryOf(ctx, parent)).toBeUndefined()
+  })
+
+  it('returns undefined when the service has no directory for the session', () => {
+    const ctx = fakeContext().ctx as HostContext & { workingDirectory: { get(session: unknown): string } }
+    ctx.workingDirectory = { get: () => '' }
+    expect(workingDirectoryOf(ctx, parent)).toBeUndefined()
+  })
+
+  it('returns undefined when the service throws', () => {
+    const ctx = fakeContext().ctx as HostContext & { workingDirectory: { get(session: unknown): string } }
+    ctx.workingDirectory = { get: () => { throw new Error('gone') } }
+    expect(workingDirectoryOf(ctx, parent)).toBeUndefined()
   })
 })

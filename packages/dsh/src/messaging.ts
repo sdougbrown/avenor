@@ -10,8 +10,8 @@ import {
   messageTool,
   peersTool,
   postBroker,
-  publishHarnessName,
   SUPERVISOR_RUN_ID,
+  takenLabelsFromListing,
   type MessageProvider,
   type PendingAsk,
 } from '@dougbots/avenor-core'
@@ -178,8 +178,8 @@ export interface MessagingRuntimeOptions {
   readonly bind?: (sessionId: string, seed?: BindSeed) => Promise<BoundConversation>
   /**
    * Publishes the bound run's display name; defaults to the broker's
-   * `/session_name`. Injectable so a test can observe the label without a
-   * broker.
+   * `/rename` route with the derived default label. Injectable so a test can
+   * observe the label without a broker.
    */
   readonly publishName?: (bound: BoundConversation, dir: string) => Promise<string | undefined>
   /** Reads one bound conversation's feed; defaults to the broker's /poll-control. */
@@ -378,6 +378,7 @@ async function bindSession(
 export async function publishBoundName(
   bound: BoundConversation,
   dir: string,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<string | undefined> {
   const toplevel = await gitToplevel(dir).catch(() => '')
   const label = defaultHostLabel({
@@ -387,19 +388,59 @@ export async function publishBoundName(
     dir,
     toplevel,
     runId: bound.runId,
-    taken: null,
+    taken: await takenLabels(bound, fetchImpl),
   })
   if (label === '') return undefined
   try {
-    await publishHarnessName(
+    // The derived label rides the /rename route marked as a default, so a
+    // later rename of the conversation outranks it; /session_name stays for a
+    // name a human chose.
+    await postBroker(
       { brokerUrl: bound.brokerUrl, runId: bound.runId, token: bound.token },
-      label,
+      '/rename',
+      { session_id: '', name: label, default: true },
+      fetchImpl,
+      AbortSignal.timeout(5000),
     )
     return label
   } catch {
     // A name that cannot be published leaves the run addressable by id; it is
     // not a reason to fail the bind.
     return undefined
+  }
+}
+
+/**
+ * The labels the broker's other peers hold, for the run-tail rule that keeps
+ * two conversations in the same work apart, or null when the listing cannot
+ * be read — a null makes the label take its tail rather than collide.
+ */
+async function takenLabels(bound: BoundConversation, fetchImpl: typeof fetch): Promise<Set<string> | null> {
+  try {
+    const res = await fetchImpl(`${bound.brokerUrl}/sessions`, {
+      method: 'GET',
+      headers: {
+        'X-Avenor-Run-Id': bound.runId,
+        'X-Avenor-Run-Token': bound.token,
+      },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!res.ok) return null
+    const body = await res.json() as unknown
+    if (body === null || typeof body !== 'object') return null
+    const record = body as Record<string, unknown>
+    if (typeof record.peers_error === 'string' && record.peers_error !== '') return null
+    const rows = Array.isArray(record.sessions) ? record.sessions : []
+    const peers = rows.map(row => {
+      const session = row !== null && typeof row === 'object' ? row as Record<string, unknown> : {}
+      return {
+        run_id: typeof session.run_id === 'string' ? session.run_id : '',
+        ...(typeof session.label === 'string' && session.label !== '' ? { label: session.label } : {}),
+      }
+    }).filter(peer => peer.run_id !== '')
+    return takenLabelsFromListing({ peers }, bound.runId) ?? null
+  } catch {
+    return null
   }
 }
 
