@@ -34,6 +34,7 @@ export type MessageSurface =
   | 'channeltools'
   | 'sidecar'
   | 'dsh-host'
+  | 'dsh-child'
 
 /** One peers `list` entry: the tool's projection of the broker's SessionInfo. */
 export interface PeerRecord {

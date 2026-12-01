@@ -169,6 +169,82 @@ describe('lazy messaging host', () => {
     expect(preflights).toBe(2)
   })
 })
+describe('poll generation', () => {
+  it('scopes ask claims to the live poll generation, so a rebuild orphans stale claims', async () => {
+    let generation = 1
+    const pendingAsks = new Map()
+    let replyCalls = 0
+    const client = {
+      async messagePreflight() {
+        return { protocol: 1, generation: 'gen-1' }
+      },
+      async messageReply() {
+        replyCalls += 1
+        // The supervisor restarts mid-reply on the second call.
+        if (replyCalls === 2) generation = 2
+        throw new Error('reply refused')
+      },
+    } as unknown as MessagingClient
+    const host = await createMessagingHost({
+      client,
+      supervisorId: 'in-process',
+      pendingAsks,
+      pollGeneration: () => generation,
+    })
+
+    // Same generation at claim and restore: the failed reply restores the
+    // ask for a retry.
+    pendingAsks.set('m-1', { from_run_id: 'run-1', message_id: 'm-1' })
+    await expect(
+      host.message({ action: 'reply', reply_to: 'm-1', message: 'done' }),
+    ).rejects.toThrow('reply refused')
+    expect(pendingAsks.has('m-1')).toBe(true)
+
+    // The generation advances between the claim and the restore (a restart
+    // mid-reply): the stale claim no longer satisfies the restore, so an ask
+    // from the dead supervisor cannot resurrect.
+    pendingAsks.set('m-2', { from_run_id: 'run-1', message_id: 'm-2' })
+    await expect(
+      host.message({ action: 'reply', reply_to: 'm-2', message: 'done' }),
+    ).rejects.toThrow('reply refused')
+    expect(pendingAsks.has('m-2')).toBe(false)
+  })
+
+  it('advances the poll generation on every host build, including rebuilds', async () => {
+    let preflights = 0
+    let peerCalls = 0
+    const client = {
+      async messagePreflight() {
+        preflights += 1
+        return { protocol: 1, generation: `gen-${preflights}` }
+      },
+      async messagePeers() {
+        peerCalls += 1
+        if (peerCalls === 1) throw new Error('messaging: generation mismatch')
+        return { generation: 'gen-2', peers: [] }
+      },
+    } as unknown as MessagingClient
+    let generation = 0
+    const builds: number[] = []
+    const getHost = createLazyMessagingHost(
+      async () => ({ client, supervisorId: 'in-process' }),
+      undefined,
+      {
+        onBuild: () => {
+          generation += 1
+          builds.push(generation)
+        },
+        pollGeneration: () => generation,
+      },
+    )
+
+    await (await getHost()).peers({ action: 'list' })
+    // Initial build plus the mismatch rebuild each advanced the generation.
+    expect(builds).toEqual([1, 2])
+    expect(generation).toBe(2)
+  })
+})
+
 function frame(): BrokerFrame {
   return {
     id: 'msg-1',
@@ -287,6 +363,72 @@ describe('messaging runtime', () => {
     expect(runtime.parentFor('run-1')).toBe(parent)
     runtime.forget('run-1')
     expect(runtime.parentFor('run-1')).toBeUndefined()
+  })
+
+  it('delivers to the broker-stamped sender, not a spoofed payload sender', () => {
+    const runtime = createMessagingRuntime({ poll: async () => [] })
+    const brokerTarget = fakeParent('running')
+    const spoofedTarget = fakeParent('running')
+    runtime.remember('rt_1', brokerTarget.parent)
+    runtime.remember('rt_victim', spoofedTarget.parent)
+    const delivered = deliverFrame(runtime, {
+      ...frame(),
+      payload: { id: 'msg-1', message: 'hello', expects_reply: false, from_run_id: 'rt_victim' },
+    })
+    expect(delivered).toBe(true)
+    expect(brokerTarget.injected).toHaveLength(1)
+    expect(spoofedTarget.injected).toHaveLength(0)
+    expect(spoofedTarget.followed).toHaveLength(0)
+  })
+
+  it('recovers from a transient bind failure on the next call', async () => {
+    let binds = 0
+    const calls: string[] = []
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => {
+        binds += 1
+        if (binds === 1) throw new Error('supervisor briefly unreachable')
+        return bound(sessionId)
+      },
+      boundProvider: () => recordingProvider(calls),
+      poll: async () => [],
+    })
+    await expect(runtime.bind('sess-1')).rejects.toThrow('supervisor briefly unreachable')
+    const recovered = await runtime.bind('sess-1')
+    expect(binds).toBe(2)
+    expect(recovered.runId).toBe('bound-1')
+    // A later message call for the session works through the recovered bind.
+    const result = (await runtime.peers({ action: 'list' }, 'sess-1')) as { peers: unknown[] }
+    expect(calls).toEqual(['peers'])
+    expect(result.peers).toEqual([])
+  })
+
+  it('retries a failed lazy host build instead of caching the rejection', async () => {
+    const { client } = fakeClient()
+    let builds = 0
+    const runtime = createMessagingRuntime({
+      host: async () => {
+        builds += 1
+        if (builds === 1) throw new Error('transient host failure')
+        return {
+          hostRunId: HOST_RUN_ID,
+          async message() {
+            return { outcome: 'sent' }
+          },
+          async peers() {
+            return { peers: [] }
+          },
+        }
+      },
+      bind: async (sessionId) => bound(sessionId),
+      poll: async () => [],
+    })
+    await expect(runtime.peers({ action: 'list' })).rejects.toThrow('transient host failure')
+    // The failed build is evicted lazily: the next host call rebuilds.
+    expect(await runtime.host()).toBe(await runtime.host())
+    expect(builds).toBe(2)
+    const result = (await runtime.peers({ action: 'list' })) as { peers: unknown[] }
+    expect(result.peers).toEqual([])
   })
 })
 

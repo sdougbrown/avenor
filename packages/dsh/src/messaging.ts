@@ -3,7 +3,6 @@ import {
   createChildMessageProvider,
   createHostMessageProvider,
   getSupervisorClient,
-  installAskClaims,
   isGenerationMismatchError,
   messageTool,
   peersTool,
@@ -15,7 +14,6 @@ import {
 import { inboundFrameToAsk, inboundMessage } from './inbound.js'
 import type { ParentAgent } from './types.js'
 
-type HostOptions = Parameters<typeof createHostMessageProvider>[0]
 /** The control client the supervisor hands out; a superset of MessageClient. */
 export type MessagingClient = Awaited<ReturnType<typeof getSupervisorClient>>['client']
 type PendingAskMap = Map<string, PendingAsk>
@@ -44,14 +42,16 @@ export function createLazyMessagingHost(
   getClient: () => Promise<{ client: MessagingClient; supervisorId: string }> = () =>
     getSupervisorClient(undefined),
   pendingAsks?: PendingAskMap,
+  hooks?: { onBuild?: () => void; pollGeneration?: () => number },
 ): () => Promise<MessagingHost> {
   let binding: { client: MessagingClient; host: MessagingHost; raw: MessagingHost } | undefined
 
   async function buildHost(session: { client: MessagingClient; supervisorId: string }) {
-    const raw = await createMessagingHost({ ...session, pendingAsks })
+    const raw = await createMessagingHost({ ...session, pendingAsks, pollGeneration: hooks?.pollGeneration })
     // Wrap the raw host so each dispatch carries the retry-once policy, and
     // cache the wrapper so callers get a stable host object per client.
     binding = { client: session.client, host: wrap(raw), raw }
+    hooks?.onBuild?.()
     return binding
   }
 
@@ -95,6 +95,8 @@ export interface MessagingHostOptions {
   readonly supervisorId: string
   /** The runtime's inbound ask map, so a delivered ask and its reply agree. */
   readonly pendingAsks?: PendingAskMap
+  /** The poll generation a claim is scoped to; advances on host rebuilds. */
+  readonly pollGeneration?: () => number
 }
 
 /**
@@ -109,17 +111,17 @@ export async function createMessagingHost(options: MessagingHostOptions): Promis
   const { generation } = await options.client.messagePreflight()
   // Core's provider installs the ask-claim pair when a pending-ask map is
   // present: a reply releases its claim only if the ask was delivered. The
-  // receive loop polls at generation 0, so a delivered ask carries that
-  // generation and its reply is accepted.
+  // poll generation is the host's live counter, so a claim recorded before a
+  // rebuild cannot satisfy a restore after it.
   const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
 
   const provider = createHostMessageProvider({
-    surface: 'dsh-host' as HostOptions['surface'],
+    surface: 'dsh-host',
     supervisorId: options.supervisorId,
     generation,
     client: options.client,
     pendingAsks,
-    pollGeneration: () => 0,
+    pollGeneration: options.pollGeneration,
   })
 
   return {
@@ -188,6 +190,16 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
   const loops = new Map<string, { stop(): void }>()
   const poll = options.poll ?? pollControl
   const pollIntervalMs = options.pollIntervalMs ?? 1000
+  // Advances on every host build (including a rebuild after a supervisor
+  // restart), so ask claims are scoped to the supervisor that issued them.
+  let pollGeneration = 0
+  const defaultHost = (asks: PendingAskMap) =>
+    createLazyMessagingHost(() => getSupervisorClient(undefined), asks, {
+      onBuild: () => {
+        pollGeneration += 1
+      },
+      pollGeneration: () => pollGeneration,
+    })
   let controlPromise: Promise<{ client: MessagingClient; supervisorId: string }> | undefined
   let hostPromise: Promise<MessagingHost> | undefined
 
@@ -201,7 +213,11 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       // The lazy host carries the cache-successes-only and retry-once policy
       // for calls that arrive without a session to bind.
       hostPromise ??= (options.host ?? defaultHost(pendingAsks))()
-      return hostPromise
+      const pending = hostPromise
+      pending.catch(() => {
+        if (hostPromise === pending) hostPromise = undefined
+      })
+      return pending
     },
     async message(args, sessionId) {
       if (sessionId === undefined) return (await runtime.host()).message(args)
@@ -217,6 +233,11 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
         const binder = options.bind ?? (async (id: string) => bindSession(await control(), id))
         pending = binder(sessionId)
         bindings.set(sessionId, pending)
+        // Cache successes only: a transient bind failure must not poison the
+        // session's slot, so the next call re-binds.
+        pending.catch(() => {
+          if (bindings.get(sessionId) === pending) bindings.delete(sessionId)
+        })
       }
       return pending
     },
@@ -259,7 +280,7 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
         provider = options.boundProvider(bound)
       } else {
         provider = createChildMessageProvider({
-          surface: 'dsh' as HostOptions['surface'],
+          surface: 'dsh-child',
           runId: bound.runId,
           broker: createBrokerChildBroker({
             brokerUrl: bound.brokerUrl,
@@ -267,7 +288,7 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
             token: bound.token,
           }),
           pendingAsks,
-          pollGeneration: () => 0,
+          pollGeneration: () => pollGeneration,
         })
       }
       boundProviders.set(sessionId, provider)
@@ -310,7 +331,10 @@ export async function pollControl(bound: BoundConversation): Promise<BrokerFrame
  * delegation depends on where the spawn was made.
  */
 export function deliverFrame(runtime: MessagingRuntime, frame: BrokerFrame): boolean {
-  const sender = frame.payload?.from_run_id ?? frame.from_run_id ?? ''
+  // The broker stamps the sender on the envelope; a sender-writable payload
+  // field must never override it, or any peer could announce itself as
+  // another run.
+  const sender = frame.from_run_id ?? frame.payload?.from_run_id ?? ''
   const parent = runtime.parentFor(sender) ?? runtime.parentFor(frame.sender ?? '')
   if (parent === undefined) return false
 
