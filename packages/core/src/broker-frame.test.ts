@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'bun:test'
 import { PEER_MESSAGE_NOTICE } from './messaging-text.js'
 import { formatInboundAskBody, inboundAskDisplay, parseControlMessage } from './broker-frame.js'
-import type { InboundAskBodyOptions, PeerAsk } from './broker-frame.js'
+import type { PeerAsk } from './broker-frame.js'
 import type { InboundAsk } from './tools/broker-receive.js'
 
 const ask = (overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> => ({
@@ -122,10 +122,5 @@ describe('inboundAskDisplay', () => {
     const tell = parseControlMessage(ask({ payload: { id: 'av1.msg.1', message: 'hi' } }))!
     expect(inboundAskDisplay(parsed, { heading: 'Inbound ask' }).header).not.toContain('message id')
     expect(inboundAskDisplay(tell, { heading: 'Message from peer' }).header).toContain('av1.msg.1')
-  })
-
-  it('keeps the options type to the per-surface parameters', () => {
-    const options: InboundAskBodyOptions = { heading: 'Ask from sub-agent' }
-    expect(options.heading).toBe('Ask from sub-agent')
   })
 })

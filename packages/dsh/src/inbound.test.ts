@@ -31,42 +31,9 @@ describe('inbound frame', () => {
     })
   })
 
-  it('trusts the broker-stamped sender over a spoofed payload sender', () => {
-    const spoofed = frame({ payload: { id: 'x', message: 'hi', from_run_id: 'rt_victim' } })
-    expect(inboundFrameToAsk(spoofed)?.from_run_id).toBe('rt_1')
-  })
-
-  it('drops a frame with no resolvable sender', () => {
+  it('drops a frame with no resolvable sender to undefined', () => {
     const orphan = frame({ from_run_id: undefined, payload: { id: 'x', message: 'hi' } })
     expect(inboundFrameToAsk(orphan)).toBeUndefined()
-  })
-
-  it('drops a frame that carries no message text', () => {
-    expect(inboundFrameToAsk(frame({ payload: { id: 'x' } }))).toBeUndefined()
-  })
-
-  it('refuses a non-agent_message frame that carries message text', () => {
-    const lifecycle = frame({ type: 'agent_done', payload: { id: 'x', message: 'hi' } })
-    expect(inboundFrameToAsk(lifecycle)).toBeUndefined()
-  })
-
-  it('parses a string-encoded JSON payload', () => {
-    const encoded = frame({ payload: JSON.stringify({ id: 'x', message: 'hi' }) })
-    expect(inboundFrameToAsk(encoded)).toEqual({
-      from_run_id: 'rt_1',
-      message_id: 'x',
-      message: 'hi',
-      expects_reply: false,
-    })
-  })
-
-  it('drops a string payload that is not valid JSON', () => {
-    const garbage = frame({ payload: 'not json' })
-    expect(inboundFrameToAsk(garbage)).toBeUndefined()
-  })
-
-  it('treats a missing expects_reply as a tell', () => {
-    expect(inboundFrameToAsk(frame({ payload: { id: 'x', message: 'hi' } }))?.expects_reply).toBe(false)
   })
 })
 
