@@ -1,4 +1,4 @@
-import { Supervisor, spawnTool, type SpawnToolArgs } from '@dougbots/avenor-core'
+import { type SpawnToolArgs } from '@dougbots/avenor-core'
 import { toSubagentResult, type AvenorTerminal } from './stop-reason.js'
 import {
   permissionNotice,
