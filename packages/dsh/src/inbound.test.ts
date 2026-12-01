@@ -5,6 +5,7 @@ import type { BrokerFrame } from './messaging.js'
 
 function frame(overrides: Partial<BrokerFrame> = {}): BrokerFrame {
   return {
+    type: 'agent_message',
     id: 'av1.msg.1',
     from_run_id: 'rt_1',
     sender: 'run-public-1',
@@ -42,6 +43,26 @@ describe('inbound frame', () => {
 
   it('drops a frame that carries no message text', () => {
     expect(inboundFrameToAsk(frame({ payload: { id: 'x' } }))).toBeUndefined()
+  })
+
+  it('refuses a non-agent_message frame that carries message text', () => {
+    const lifecycle = frame({ type: 'agent_done', payload: { id: 'x', message: 'hi' } })
+    expect(inboundFrameToAsk(lifecycle)).toBeUndefined()
+  })
+
+  it('parses a string-encoded JSON payload', () => {
+    const encoded = frame({ payload: JSON.stringify({ id: 'x', message: 'hi' }) })
+    expect(inboundFrameToAsk(encoded)).toEqual({
+      fromRunId: 'rt_1',
+      messageId: 'x',
+      message: 'hi',
+      expectsReply: false,
+    })
+  })
+
+  it('drops a string payload that is not valid JSON', () => {
+    const garbage = frame({ payload: 'not json' })
+    expect(inboundFrameToAsk(garbage)).toBeUndefined()
   })
 
   it('treats a missing expects_reply as a tell', () => {

@@ -1,5 +1,5 @@
 import { PEER_MESSAGE_NOTICE, sanitize } from '@dougbots/avenor-core'
-import type { BrokerFrame } from './messaging.js'
+import type { BrokerFrame, BrokerFramePayload } from './messaging.js'
 import type { UserMessageLike } from './types.js'
 
 /** One inbound peer frame, normalized away from the broker's wire shape. */
@@ -17,21 +17,37 @@ export interface PeerAsk {
  */
 
 /**
- * Normalize one `/poll-control` frame. A frame without message text is not a
- * peer message (the feed also carries lifecycle notices), so it is dropped
- * rather than delivered as an empty turn.
+ * Normalize one `/poll-control` frame, mirroring pi's `parseControlMessage`:
+ * only an `agent_message` frame is a peer message (the feed also carries
+ * lifecycle notices), a string payload is JSON-parsed first, and a frame
+ * without message text or a resolvable sender is dropped rather than
+ * delivered as an empty or unanswerable turn.
  */
 export function inboundFrameToAsk(frame: BrokerFrame): PeerAsk | undefined {
-  const message = frame.payload?.message
+  if (frame.type !== 'agent_message') return undefined
+  let payload: BrokerFramePayload | undefined = typeof frame.payload === 'string'
+    ? (() => {
+        try {
+          return JSON.parse(frame.payload as string) as BrokerFramePayload
+        } catch {
+          return undefined
+        }
+      })()
+    : frame.payload
+  const message = payload?.message
   if (typeof message !== 'string' || message === '') return undefined
-  const fromRunId = frame.from_run_id ?? frame.payload?.from_run_id ?? ''
+  // The sender is the broker's stamp on the queued row, which the sender
+  // cannot write; the payload's copy is only a fallback for a row queued
+  // without one. Reading it first would let any peer announce itself as
+  // another run.
+  const fromRunId = frame.from_run_id ?? String(payload?.from_run_id ?? payload?.from ?? '')
   // An ask with no asker could never be answered; drop it.
   if (fromRunId === '') return undefined
   return {
     fromRunId,
-    messageId: frame.payload?.id ?? frame.id ?? '',
+    messageId: payload?.id ?? frame.id ?? '',
     message,
-    expectsReply: frame.payload?.expects_reply === true,
+    expectsReply: payload?.expects_reply === true,
   }
 }
 

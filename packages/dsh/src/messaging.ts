@@ -143,17 +143,23 @@ export interface BoundConversation {
   readonly token: string
 }
 
+export interface BrokerFramePayload {
+  readonly id?: string
+  readonly message?: string
+  readonly expects_reply?: boolean
+  readonly from_run_id?: string
+  readonly from?: string
+}
+
 /** One frame from the broker's control feed; the fields this plugin reads. */
 export interface BrokerFrame {
+  /** Mirrors pi's parse gate: only an agent_message frame is a peer message. */
+  readonly type?: string
   readonly id?: string
   readonly from_run_id?: string
   readonly sender?: string
-  readonly payload?: {
-    readonly id?: string
-    readonly message?: string
-    readonly expects_reply?: boolean
-    readonly from_run_id?: string
-  }
+  /** Some brokers JSON-encode the payload as a string on the wire. */
+  readonly payload?: BrokerFramePayload | string
 }
 
 export interface MessagingRuntimeOptions {
@@ -344,17 +350,13 @@ export async function pollControl(bound: BoundConversation): Promise<BrokerFrame
  * delegation depends on where the spawn was made.
  */
 export function deliverFrame(runtime: MessagingRuntime, frame: BrokerFrame): boolean {
-  // The broker stamps the sender on the envelope; a sender-writable payload
-  // field must never override it, or any peer could announce itself as
-  // another run.
-  const sender = frame.from_run_id ?? frame.payload?.from_run_id ?? ''
-  // A frame with no resolvable sender could never be answered; drop it.
-  if (sender === '') return false
-  const parent = runtime.parentFor(sender) ?? runtime.parentFor(frame.sender ?? '')
-  if (parent === undefined) return false
-
+  // The parse keeps the broker-stamped sender trusted over a sender-writable
+  // payload field, and drops a frame whose sender or asker cannot be resolved.
   const ask = inboundFrameToAsk(frame)
   if (ask === undefined) return false
+
+  const parent = runtime.parentFor(ask.fromRunId) ?? runtime.parentFor(frame.sender ?? '')
+  if (parent === undefined) return false
 
   const message = inboundMessage(ask)
   if (parent.status === 'running') parent.inject(message)

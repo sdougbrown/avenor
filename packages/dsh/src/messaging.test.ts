@@ -259,6 +259,7 @@ async function settle(read: () => number): Promise<number> {
 
 function frame(): BrokerFrame {
   return {
+    type: 'agent_message',
     id: 'msg-1',
     from_run_id: 'rt_1',
     sender: 'run-public-1',
