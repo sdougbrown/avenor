@@ -92,7 +92,7 @@ export function formatInboundAskBody(ask: PeerAsk, options: InboundAskBodyOption
  * from these, so the two halves cannot drift. */
 function inboundAskSegments(ask: PeerAsk): { from: string; idSegment: string } {
   return {
-    from: ask.from_run_id ? ` from \`${ask.from_run_id}\`` : '',
+    from: ask.from_run_id ? ` from \`${sanitize(ask.from_run_id)}\`` : '',
     idSegment: !ask.expects_reply && ask.message_id !== ''
       ? ` (message id \`${sanitize(ask.message_id)}\`)` : '',
   }
