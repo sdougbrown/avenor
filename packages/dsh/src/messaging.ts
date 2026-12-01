@@ -215,6 +215,9 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
   const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
   const bindings = new Map<string, Promise<BoundConversation>>()
   const named = new Set<string>()
+  // The publish promise still in flight per session, so a second bind joins it
+  // instead of starting a duplicate.
+  const inflightPublish = new Map<string, Promise<void>>()
   const boundProviders = new Map<string, MessageProvider>()
   const loops = new Map<string, { stop(): void }>()
   const poll = options.poll ?? pollControl
@@ -275,18 +278,32 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       // tool call with no directory, and the delegation that follows is the
       // call that knows where the session lives. Naming runs once, whenever a
       // seed finally supplies a directory.
-      return pending.then((bound) => {
-        if (seed?.dir && !named.has(sessionId)) {
-          const publish = options.publishName ?? publishBoundName
-          // The derived label is informational: nothing on the spawn path reads
-          // it, so publishing must never hold the bind's result. A slow or hung
-          // git/broker delays only the name, not the delegation. The session is
-          // marked named only on success, so a transient failure retries at the
-          // next delegation instead of leaving the run-id label forever.
-          void publish(bound, seed.dir)
-            .then(() => named.add(sessionId))
-            .catch(() => {})
-        }
+      return pending.then(async (bound) => {
+        if (!seed?.dir || named.has(sessionId)) return bound
+        const dir = seed.dir
+        // A second bind that lands while the first publish is still in flight
+        // joins it instead of starting a duplicate.
+        const existing = inflightPublish.get(sessionId)
+        if (existing) await existing
+        if (named.has(sessionId)) return bound
+        const publish = options.publishName ?? publishBoundName
+        // The derived label is informational: nothing on the spawn path reads
+        // it, so publishing must never hold the bind's result. A slow or hung
+        // git/broker delays only the name, not the delegation. The session is
+        // marked named only on success, so a transient failure retries at the
+        // next delegation instead of leaving the run-id label forever.
+        const task = (async () => {
+          try {
+            await publish(bound, dir)
+            named.add(sessionId)
+          } catch {
+            // The next delegation retries.
+          }
+        })()
+        inflightPublish.set(sessionId, task)
+        void task.finally(() => {
+          if (inflightPublish.get(sessionId) === task) inflightPublish.delete(sessionId)
+        })
         return bound
       })
     },
@@ -392,14 +409,15 @@ export async function publishBoundName(
     fetchImpl,
     { requestTimeoutMs: 5000 },
   )
-  let taken: Set<string> | null = null
+  let listing: Awaited<ReturnType<typeof broker.peers>> | null = null
   try {
     // A listing with a peers_error carries detail, which the tail rule reads
     // as an unreadable listing; a transport failure reads the same way.
-    taken = takenLabelsFromListing(await broker.peers(), bound.runId) ?? null
+    listing = await broker.peers()
   } catch {
-    taken = null
+    listing = null
   }
+  const taken = listing ? takenLabelsFromListing(listing, bound.runId) ?? null : null
   const label = defaultHostLabel({
     host: 'dsh',
     hostname: osHostname(),
@@ -410,6 +428,11 @@ export async function publishBoundName(
     taken,
   })
   if (label === '') return undefined
+  // A rename that landed while the git and peers reads were in flight is a
+  // person's choice: it outranks the derived default, so keep it and treat
+  // the session as named. A label equal to the minted run id is not a name.
+  const own = listing?.peers.find(peer => peer.run_id === bound.runId)
+  if (own?.label && own.label !== bound.runId) return own.label
   try {
     // The derived label rides the /rename route marked as a default, so a
     // later rename of the conversation outranks it; /session_name stays for a
