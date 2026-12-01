@@ -125,6 +125,33 @@ describe('control tools', () => {
     expect(calls).toEqual([{ tool: 'kill', args: { runId: 'run-1' } }])
   })
 
+  it('exposes supervisorId on the typed request interfaces so mocks can read it without a cast', async () => {
+    const calls: Array<{ tool: string; supervisorId: string | undefined }> = []
+    const typedControl: ControlTools = {
+      async status(request) {
+        calls.push({ tool: 'status', supervisorId: request.supervisorId })
+        return { runs: [], count: 0 }
+      },
+      async result(request) {
+        calls.push({ tool: 'result', supervisorId: request.supervisorId })
+        return { run_id: request.runId, status: 'done', ready: true, output: 'ok' }
+      },
+      async kill(request) {
+        calls.push({ tool: 'kill', supervisorId: request.supervisorId })
+        return { killed: true, run_id: request.runId }
+      },
+    }
+    const tools = controlToolDefinitions(typedControl)
+    await tools.find((tool) => tool.name === STATUS_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock-a' })
+    await tools.find((tool) => tool.name === RESULT_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock-b' })
+    await tools.find((tool) => tool.name === KILL_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock-c' })
+    expect(calls).toEqual([
+      { tool: 'status', supervisorId: '/tmp/sock-a' },
+      { tool: 'result', supervisorId: '/tmp/sock-b' },
+      { tool: 'kill', supervisorId: '/tmp/sock-c' },
+    ])
+  })
+
   it('forwards supervisor_id to the core control call on every verb', async () => {
     const { control, calls } = fakeControl()
     const tools = controlToolDefinitions(control)

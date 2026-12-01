@@ -12,16 +12,19 @@ export const statusViews = ['lifecycle', 'full'] as const satisfies readonly Sta
 export interface StatusRequest {
   readonly runId?: string
   readonly view?: StatusView
+  readonly supervisorId?: string
 }
 
 export interface ResultRequest {
   readonly runId: string
   readonly wait?: boolean
   readonly timeout?: string
+  readonly supervisorId?: string
 }
 
 export interface KillRequest {
   readonly runId: string
+  readonly supervisorId?: string
 }
 
 /** The control calls these tools make; injectable so tests need no broker. */
