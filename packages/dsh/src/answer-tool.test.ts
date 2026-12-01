@@ -86,6 +86,13 @@ describe('avenor_answer_permission', () => {
     await expect(tool.execute({ run_id: 'run-1', optionId: 'allow_once' })).rejects.toThrow('option_id')
   })
 
+  it('rejects an empty-string supervisor_id like the control tools do', async () => {
+    const tool = answerToolDefinition({ answer: async () => ({ ok: true }) })
+    await expect(
+      tool.execute({ run_id: 'run-1', option_id: 'deny', supervisor_id: '' }),
+    ).rejects.toThrow('supervisor_id must be a non-empty string')
+  })
+
   it('rejects a non-string message', async () => {
     const tool = answerToolDefinition({ answer: async () => ({ ok: true }) })
     await expect(tool.execute({ run_id: 'run-1', option_id: 'deny', message: 5 })).rejects.toThrow(

@@ -63,16 +63,20 @@ export function renderTextOrDump(value: unknown): ContentBlock[] {
   return [{ type: 'text', text }]
 }
 
-function requiredString(record: Record<string, unknown>, key: string): string {
-  const value = record[key]
-  if (typeof value !== 'string' || value === '') throw new Error(`${key} must be a non-empty string`)
+/**
+ * Argument-string validation shared with the control tools: one copy so the
+ * empty-string rule and error wording are stated once.
+ */
+export function requiredString(record: Record<string, unknown>, key: string): string {
+  const value = optionalString(record, key)
+  if (value === undefined) throw new Error(`${key} is required`)
   return value
 }
 
-function optionalString(record: Record<string, unknown>, key: string): string | undefined {
+export function optionalString(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key]
   if (value === undefined) return undefined
-  if (typeof value !== 'string') throw new Error(`${key} must be a string when present`)
+  if (typeof value !== 'string' || value === '') throw new Error(`${key} must be a non-empty string`)
   return value
 }
 

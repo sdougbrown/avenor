@@ -1,5 +1,5 @@
 import type { ToolDefinitionLike } from './answer-tool.js'
-import { renderTextOrDump, toolOutputSchema } from './answer-tool.js'
+import { optionalString, renderTextOrDump, requiredString, toolOutputSchema } from './answer-tool.js'
 import type { StatusView } from '@dougbots/avenor-core'
 import { defaultControlTools } from './tool-defaults.js'
 
@@ -170,17 +170,4 @@ function parseKill(args: unknown): KillRequest {
 function objectOf(args: unknown): Record<string, unknown> {
   if (typeof args !== 'object' || args === null) throw new Error('args must be an object')
   return args as Record<string, unknown>
-}
-
-function optionalString(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key]
-  if (value === undefined) return undefined
-  if (typeof value !== 'string' || value === '') throw new Error(`${key} must be a non-empty string`)
-  return value
-}
-
-function requiredString(record: Record<string, unknown>, key: string): string {
-  const value = optionalString(record, key)
-  if (value === undefined) throw new Error(`${key} is required`)
-  return value
 }
