@@ -26,6 +26,7 @@ import {
   readRecordFor,
   recordIsLive,
   recordPathForHost,
+  registerAndWriteFor,
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
@@ -94,6 +95,14 @@ export function defaultSessionLabel(dir, record, git, fetchGet) {
 
 export function registerOrAttach(plan, fetchPost) {
   return registerOrAttachFor(HOST, plan, fetchPost);
+}
+
+export function registerAndWrite(conversationID, { cwd, env } = {}) {
+  return registerAndWriteFor(HOST, conversationID, {
+    cwd,
+    env,
+    runtimeDisabledReason: "this Antigravity session belongs to an avenor-launched run; its launcher owns the peer identity",
+  });
 }
 
 export function withSessionLock(conversationID, fn, home = avenorHome()) {

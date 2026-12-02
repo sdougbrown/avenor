@@ -10,7 +10,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 
 import { brokerIsLocal, defaultHostLabel } from "./label.js";
-import { MESSAGE_ID } from "./wire.js";
+import { MESSAGE_ID, escapeNonPrintable } from "./wire.js";
 
 export const RECORD_VERSION = 1;
 
@@ -295,13 +295,67 @@ export async function recordIsLive(record, fetchPost = postJSON) {
  */
 export function framePeerMessage(ask) {
   const sender = ask.sender !== "" ? ask.sender : ask.fromRunId;
+  const safeID = ask.messageId === "" ? "" : escapeNonPrintable(ask.messageId);
   let frame = "**📨 Message from avenor peer `" + sender + "`** (broker run `" + ask.fromRunId + "`";
-  frame += ask.messageId === "" ? "" : ", message id `" + ask.messageId + "`";
+  frame += safeID === "" ? "" : ", message id `" + safeID + "`";
   frame += ")\n\n" + ask.message + "\n\n";
   frame += ask.expectsReply === true
-    ? "Answer with the avenor message tool: `action: \"reply\"`, `reply_to: \"" + ask.messageId + "\"`, `message: \"…\"`."
+    ? "Answer with the avenor message tool: `action: \"reply\"`, `reply_to: \"" + safeID + "\"`, `message: \"…\"`."
     : "No reply is required; answer only if the message itself asks you to.";
   return frame;
+}
+
+/**
+ * Shared register-or-attach and identity-record writer for command-hook hosts
+ * (Codex and Antigravity). Reuses a live record, mints or attaches a run
+ * otherwise, writes mode-0600 identity.json, and posts the initial /rename.
+ */
+export async function registerAndWriteFor(host, sessionID, {
+  cwd = process.cwd(),
+  env = process.env,
+  home = avenorHome(),
+  runtimeDisabledReason,
+} = {}) {
+  const existing = readRecordFor(host, sessionID, home);
+  if (existing !== null && (await recordIsLive(existing))) return { record: existing, reused: true };
+
+  const plan = identityPlanFor(env, { runtimeDisabledReason });
+  if (plan.kind === "disabled") throw new Error(plan.reason);
+  if (existing !== null && existing.provisioned === true) {
+    throw new Error("the provisioned run " + existing.run_id + " already has its inbound consumer; restart the launcher");
+  }
+  if (existing !== null) plan.runID = "";
+
+  const registered = await registerOrAttachFor(host, plan);
+  let derived = false;
+  if (plan.kind === "register" && registered.label === "") {
+    registered.label = await defaultSessionLabelFor(host, cwd, registered);
+    derived = registered.label !== "";
+    if (!derived) logLineFor(host, sessionID, "no default label derived; keeping " + registered.run_id, home);
+  }
+  const record = {
+    version: RECORD_VERSION,
+    session_id: sessionID,
+    broker_url: registered.broker_url,
+    run_id: registered.run_id,
+    run_token: registered.run_token,
+    label: registered.label,
+    provisioned: registered.provisioned,
+    created_at: Date.now(),
+  };
+  try {
+    writeRecordFor(host, record, home);
+  } catch (err) {
+    throw new Error("the peer identity could not be written: " + (err instanceof Error ? err.message : String(err)));
+  }
+  if (!record.provisioned && record.label !== "") {
+    try {
+      await postAuthed(record.broker_url, "/rename", record, derived ? { name: record.label, default: true } : { name: record.label });
+    } catch (err) {
+      logLineFor(host, sessionID, "initial rename failed: " + (err instanceof Error ? err.message : String(err)), home);
+    }
+  }
+  return { record, reused: false };
 }
 
 /** A pid-file lock. One holder at a time; a dead holder's lock is reclaimed.

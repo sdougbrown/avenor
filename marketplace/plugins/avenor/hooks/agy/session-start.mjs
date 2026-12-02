@@ -4,24 +4,20 @@
 // conversationId, reusing a live record quietly without repeating startup text.
 
 import {
-  RECORD_VERSION,
-  defaultSessionLabel,
-  identityPlan,
   logLine,
-  postAuthed,
   readHookInput,
   readRecord,
   recordIsLive,
   recordPathFor,
-  registerOrAttach,
+  registerAndWrite,
   withSessionLock,
-  writeRecord,
 } from "./common.mjs";
 
 const input = await readHookInput();
 const conversationID = typeof input.conversationId === "string" ? input.conversationId : "";
 const eventName = typeof input.hookEventName === "string" ? input.hookEventName : "SessionStart";
 const isSessionStart = eventName === "SessionStart";
+const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
 
 if (conversationID === "" || recordPathFor(process.env.AVENOR_HOME || undefined, conversationID) === "") {
   emit({});
@@ -38,7 +34,7 @@ if (before !== null && (await recordIsLive(before))) {
 
 let outcome;
 try {
-  outcome = await withSessionLock(conversationID, registerAndWrite);
+  outcome = await withSessionLock(conversationID, () => registerAndWrite(conversationID, { cwd }));
 } catch (err) {
   disabled(err instanceof Error ? err.message : String(err));
 }
@@ -50,50 +46,6 @@ if (outcome === undefined) {
 
 logLine(conversationID, "peer layer on (" + (outcome.reused ? "reused" : "registered") + " run " + outcome.record.run_id + ", event " + eventName + ")");
 emit(!outcome.reused || isSessionStart ? startupStep(outcome.record) : {});
-
-async function registerAndWrite() {
-  const existing = readRecord(conversationID);
-  if (existing !== null && (await recordIsLive(existing))) return { record: existing, reused: true };
-
-  const plan = identityPlan(process.env);
-  if (plan.kind === "disabled") throw new Error(plan.reason);
-  if (existing !== null && existing.provisioned === true) {
-    throw new Error("the provisioned run " + existing.run_id + " already has its inbound consumer; restart the launcher");
-  }
-  if (existing !== null) plan.runID = "";
-
-  const registered = await registerOrAttach(plan);
-  let derived = false;
-  if (plan.kind === "register" && registered.label === "") {
-    const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
-    registered.label = await defaultSessionLabel(cwd, registered);
-    derived = registered.label !== "";
-    if (!derived) logLine(conversationID, "no default label derived; keeping " + registered.run_id);
-  }
-  const record = {
-    version: RECORD_VERSION,
-    session_id: conversationID,
-    broker_url: registered.broker_url,
-    run_id: registered.run_id,
-    run_token: registered.run_token,
-    label: registered.label,
-    provisioned: registered.provisioned,
-    created_at: Date.now(),
-  };
-  try {
-    writeRecord(record);
-  } catch (err) {
-    throw new Error("the peer identity could not be written: " + (err instanceof Error ? err.message : String(err)));
-  }
-  if (!record.provisioned && record.label !== "") {
-    try {
-      await postAuthed(record.broker_url, "/rename", record, derived ? { name: record.label, default: true } : { name: record.label });
-    } catch (err) {
-      logLine(conversationID, "initial rename failed: " + (err instanceof Error ? err.message : String(err)));
-    }
-  }
-  return { record, reused: false };
-}
 
 function disabled(reason) {
   if (isSessionStart || (typeof process.env.AVENOR_BROKER_URL === "string" && process.env.AVENOR_BROKER_URL !== "")) {

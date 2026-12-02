@@ -26,6 +26,7 @@ import {
   readRecordFor,
   recordIsLive,
   recordPathForHost,
+  registerAndWriteFor,
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
@@ -93,6 +94,14 @@ export function defaultSessionLabel(dir, record, git, fetchGet) {
 
 export function registerOrAttach(plan, fetchPost) {
   return registerOrAttachFor(HOST, plan, fetchPost);
+}
+
+export function registerAndWrite(sessionID, { cwd, env } = {}) {
+  return registerAndWriteFor(HOST, sessionID, {
+    cwd,
+    env,
+    runtimeDisabledReason: "this Codex session belongs to an avenor-launched run; its launcher owns the peer identity (see #486 step 5)",
+  });
 }
 
 export function withSessionLock(sessionID, fn) {

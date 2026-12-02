@@ -4,18 +4,13 @@
 // registered twice; a fork arrives with a new id and mints its own peer.
 
 import {
-  defaultSessionLabel,
-  identityPlan,
   logLine,
-  postAuthed,
   readHookInput,
   readRecord,
   recordIsLive,
   recordPathFor,
-  registerOrAttach,
+  registerAndWrite,
   withSessionLock,
-  writeRecord,
-  RECORD_VERSION,
 } from "./common.mjs";
 
 const input = await readHookInput();
@@ -25,6 +20,7 @@ const source = typeof input.source === "string" ? input.source : "startup";
 // registration also runs before every prompt. A resumed thread re-arms there.
 const prompted = input.hook_event_name === "UserPromptSubmit";
 const eventName = prompted ? "UserPromptSubmit" : "SessionStart";
+const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
 
 if (sessionID === "" || recordPathFor(process.env.AVENOR_HOME || undefined, sessionID) === "") {
   process.stdout.write(JSON.stringify({}));
@@ -38,7 +34,7 @@ if (before !== null && (await recordIsLive(before))) {
 
 let outcome;
 try {
-  outcome = await withSessionLock(sessionID, registerAndWrite);
+  outcome = await withSessionLock(sessionID, () => registerAndWrite(sessionID, { cwd }));
 } catch (err) {
   disabled(err instanceof Error ? err.message : String(err));
 }
@@ -53,60 +49,6 @@ if (outcome === undefined) {
   reuse(recorded);
 }
 reuse(outcome.record, outcome.reused ? "reused" : "registered");
-
-async function registerAndWrite() {
-  const existing = readRecord(sessionID);
-  if (existing !== null && (await recordIsLive(existing))) return { record: existing, reused: true };
-
-  const plan = identityPlan(process.env);
-  if (plan.kind === "disabled") throw new Error(plan.reason);
-  if (existing !== null && existing.provisioned === true) {
-    throw new Error("the provisioned run " + existing.run_id + " already has its inbound consumer; restart the launcher");
-  }
-  // A stale self-registered record means the broker no longer holds the run (a
-  // restart) or holds one this thread cannot authenticate. Mint a fresh one.
-  if (existing !== null) plan.runID = "";
-
-  const registered = await registerOrAttach(plan);
-  // A self-registered run nobody named takes a label from the work it is in.
-  // Only that derived label is the harness's own; a launch label from the
-  // environment is the person's, and is renamed as an explicit choice.
-  let derived = false;
-  if (plan.kind === "register" && registered.label === "") {
-    const cwd = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
-    registered.label = await defaultSessionLabel(cwd, registered);
-    derived = registered.label !== "";
-    if (!derived) logLine(sessionID, "no default label derived; keeping " + registered.run_id);
-  }
-  const record = {
-    version: RECORD_VERSION,
-    session_id: sessionID,
-    broker_url: registered.broker_url,
-    run_id: registered.run_id,
-    run_token: registered.run_token,
-    label: registered.label,
-    provisioned: registered.provisioned,
-    created_at: Date.now(),
-  };
-  try {
-    writeRecord(record);
-  } catch (err) {
-    throw new Error("the peer identity could not be written: " + (err instanceof Error ? err.message : String(err)));
-  }
-  // Name a self-registered run through /rename, the same label field a later
-  // `peers rename` writes. /session_name would record a harness name that the
-  // broker resolves ahead of the label and a rename could never replace. A
-  // derived label says so in the body, so a broker that checks names follows a
-  // taken one with the run's tail instead of refusing it.
-  if (!record.provisioned && record.label !== "") {
-    try {
-      await postAuthed(record.broker_url, "/rename", record, derived ? { name: record.label, default: true } : { name: record.label });
-    } catch (err) {
-      logLine(sessionID, "initial rename failed: " + (err instanceof Error ? err.message : String(err)));
-    }
-  }
-  return { record, reused: false };
-}
 
 function reuse(record, how = "reused") {
   logLine(sessionID, "peer layer on (" + how + " run " + record.run_id + ", source " + source + ")");

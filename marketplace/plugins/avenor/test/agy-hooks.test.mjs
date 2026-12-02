@@ -16,6 +16,7 @@ import {
   asksDirFor,
   checkConversationAlive,
   conversationGone,
+  framePeerMessage,
   identityPlan,
   isAvenorServerName,
   parseAgentapiOutcome,
@@ -215,6 +216,18 @@ test("identityPlan disables launcher-owned agy children and selects attach vs re
   assert.equal(identityPlan({ AVENOR_BROKER_URL: "http://127.0.0.1:8787", AVENOR_LABEL: "my-agy" }).kind, "register")
 })
 
+test("framePeerMessage escapes bidi and control characters in messageId", () => {
+  const frame = framePeerMessage({
+    fromRunId: "peer-1",
+    sender: "peer-1",
+    messageId: "bad\u202eid\nline",
+    message: "hello",
+    expectsReply: true,
+  })
+  assert.equal(frame.includes("\u202e"), false)
+  assert.equal(frame.includes("bad\\u202eid\\nline"), true)
+})
+
 test("server and direct tool matchers recognize avenor surfaces only", () => {
   assert.equal(isAvenorServerName("avenor"), true)
   assert.equal(isAvenorServerName("avenor_avenor"), true)
@@ -282,13 +295,20 @@ test("sidecar discovers agy peers, records inbound asks, and pushes framed messa
   await chmod(fakeAgy, 0o755)
 
   const askID = "av1.zzzzzz.0123456789abcdef0123456789abcdef"
-  let pollCount = 0
+  const CONV_SECOND = "conv-second-scan-signal"
+  let conv1Polls = 0
   let deliveredResolve
   const delivered = new Promise((resolve) => { deliveredResolve = resolve })
-  const broker = await startFakeBroker((_method, url) => {
+  let secondScannedResolve
+  const secondScanned = new Promise((resolve) => { secondScannedResolve = resolve })
+  const broker = await startFakeBroker((_method, url, body) => {
     if (url === "/poll-control") {
-      pollCount += 1
-      if (pollCount === 1) {
+      if (body && body.run_id === "agy-second") {
+        secondScannedResolve()
+        return { status: 401, body: { error: "done" } }
+      }
+      conv1Polls += 1
+      if (conv1Polls === 1) {
         return {
           body: [{
             type: "agent_message",
@@ -323,7 +343,7 @@ test("sidecar discovers agy peers, records inbound asks, and pushes framed messa
       delivered,
       new Promise((_, reject) => setTimeout(() => reject(new Error("sidecar delivery timed out")), 10000)),
     ])
-    // Wait briefly for captureFile to be written before stopping sidecar.
+    // Wait briefly for captureFile to be written before checking.
     const deadline = Date.now() + 5000
     let argv = null
     while (Date.now() < deadline) {
@@ -343,9 +363,21 @@ test("sidecar discovers agy peers, records inbound asks, and pushes framed messa
     const askRecord = JSON.parse(await readFile(join(asksDirFor(home, CONV), askID + ".json"), "utf8"))
     assert.deepEqual(askRecord, { message_id: askID, asker_run_id: "claude-peer" })
 
-    // A revoked credential must not respawn on the next scan interval.
-    await new Promise((r) => setTimeout(r, 1500))
-    assert.equal(pollCount, 2, "revoked credential must not respawn a poll loop")
+    // Signal a full subsequent scan by writing a second peer record and
+    // waiting for it to poll; CONV must not respawn after its 401 refusal.
+    writeRecord({
+      version: 1,
+      session_id: CONV_SECOND,
+      broker_url: broker.url,
+      run_id: "agy-second",
+      run_token: "tok_second",
+      label: "agy-second",
+    }, home)
+    await Promise.race([
+      secondScanned,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("second scan never ran")), 10000)),
+    ])
+    assert.equal(conv1Polls, 2, "revoked credential must not respawn a poll loop")
   } finally {
     sidecar.kill("SIGTERM")
     await new Promise((resolve) => sidecar.on("close", resolve))
@@ -419,12 +451,14 @@ test("sidecar aborts in-flight poll and releases poller.lock on SIGTERM", async 
 test("sidecar re-checks a gone conversation after TTL and adopts it once LS recovers", async () => {
   const home = await mkdtemp(join(tmpdir(), "agy-gone-ttl-"))
   const stateFile = join(home, "ls-state.txt")
+  const probeFile = join(home, "probes.log")
   await writeFile(stateFile, "gone", "utf8")
   const fakeAgy = join(home, "fake-agy")
   await writeFile(fakeAgy, [
     "#!/usr/bin/env node",
     'import fs from "node:fs";',
     `const mode = fs.readFileSync(${JSON.stringify(stateFile)}, "utf8").trim();`,
+    `fs.appendFileSync(${JSON.stringify(probeFile)}, mode + "\\n");`,
     'if (mode === "gone") {',
     '  process.stdout.write(JSON.stringify({ response: {}, error: "rpc error: connection refused" }) + "\\n");',
     '} else {',
@@ -462,8 +496,15 @@ test("sidecar re-checks a gone conversation after TTL and adopts it once LS reco
       label: "agy-ttl",
     }, home)
 
-    // Let the first scan observe "gone" and cache it, then flip LS back to alive.
-    await new Promise((r) => setTimeout(r, 300))
+    // Wait for the observable "gone" probe before flipping LS back to alive.
+    const probeDeadline = Date.now() + 5000
+    while (Date.now() < probeDeadline) {
+      try {
+        const log = await readFile(probeFile, "utf8")
+        if (log.includes("gone")) break
+      } catch {}
+      await new Promise((r) => setTimeout(r, 25))
+    }
     await writeFile(stateFile, "alive", "utf8")
 
     await Promise.race([
