@@ -1,4 +1,4 @@
-# `@dougbots/dsh-avenor` (spike)
+# `@dougbots/avenor-dsh` (spike)
 
 A DeepSeek Harness bundle that registers an `avenor` subagent provider, so DSH's
 own `subagent` tool can delegate to Avenor instead of a local child Agent.
@@ -77,7 +77,7 @@ optional; omitted, Avenor's own defaults decide.
 
 ```yaml
 - id: avenor-delegation
-  name: '@dougbots/dsh-avenor'
+  name: '@dougbots/avenor-dsh'
   config:
     model: grace/qwen
 ```
@@ -91,7 +91,7 @@ the six message actions and the peer listing are core's router, not a copy.
 
 ```yaml
 - id: avenor-delegation
-  name: '@dougbots/dsh-avenor'
+  name: '@dougbots/avenor-dsh'
   config:
     messaging: true
 ```

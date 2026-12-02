@@ -47,6 +47,8 @@ cmd/avenor/avenor
 node_modules/
 packages/*/dist
 packages/*/node_modules
+# Tarballs left by `bun pm pack`, which the publish workflow runs in-tree
+packages/*/*.tgz
 
 # Board frontend (copied from packages/board/dist for go:embed)
 internal/board/dist

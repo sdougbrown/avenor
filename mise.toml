@@ -30,11 +30,19 @@ outputs = ["dist/index.js"]
 run = "bun run build"
 
 [tasks.js-dsh-build]
-description = "Build @dougbots/dsh-avenor"
+description = "Build @dougbots/avenor-dsh"
 dir = "packages/dsh"
 depends = ["js-core-build"]
 sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
 outputs = ["dist/index.js"]
+run = "bun run build"
+
+[tasks.js-escalation-bridge-build]
+description = "Build @dougbots/avenor-escalation-bridge"
+dir = "packages/escalation-bridge"
+depends = ["js-core-build"]
+sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
+outputs = ["dist/index.js", "dist/cli.js"]
 run = "bun run build"
 
 [tasks.js-board-build]
@@ -47,7 +55,7 @@ run = "bun run build"
 
 [tasks.js-build]
 description = "Build all JS packages"
-depends = ["js-mcp-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-board-build"]
+depends = ["js-mcp-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
 
 [tasks.js-test]
 description = "Test all JS packages"

@@ -23,6 +23,8 @@ jobs:
       mcp_changed: ${{ steps.versions.outputs.mcp_changed }}
       opencode_changed: ${{ steps.versions.outputs.opencode_changed }}
       pi_changed: ${{ steps.versions.outputs.pi_changed }}
+      dsh_changed: ${{ steps.versions.outputs.dsh_changed }}
+      escalation_bridge_changed: ${{ steps.versions.outputs.escalation_bridge_changed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,11 +42,15 @@ jobs:
           const fs = require('node:fs');
           const path = require('node:path');
 
-          const packages = ['core', 'mcp', 'opencode', 'pi'];
+          const packages = ['core', 'mcp', 'opencode', 'pi', 'dsh', 'escalation-bridge'];
+          // Output names feed `steps.versions.outputs.<name>` in an expression,
+          // where a hyphen reads as subtraction, so each directory maps to a
+          // snake_case name.
+          const outputName = (pkg) => pkg.replace(/-/g, '_') + '_changed';
 
           if (process.env.MANUAL_DISPATCH === 'true') {
             for (const pkg of packages) {
-              console.log(`${pkg}_changed=true`);
+              console.log(`${outputName(pkg)}=true`);
             }
             console.log('any_changed=true');
             process.exit(0);
@@ -81,7 +87,7 @@ jobs:
             const previous = readPreviousVersion(pkg);
             const changed = previous === null || current !== previous;
             if (changed) anyChanged = true;
-            console.log(`${pkg}_changed=${changed}`);
+            console.log(`${outputName(pkg)}=${changed}`);
           }
           console.log(`any_changed=${anyChanged}`);
           NODE
@@ -168,6 +174,42 @@ jobs:
       - name: Publish @dougbots/avenor-pi
         if: needs.detect-version-changes.outputs.pi_changed == 'true'
         working-directory: packages/pi
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          PKG=$(node -p "require('./package.json').name")
+          TAG="latest"
+          if echo "$VERSION" | grep -q "-"; then TAG="alpha"; fi
+          if npm show "$PKG@$VERSION" version > /dev/null 2>&1; then
+            echo "$PKG@$VERSION already published, skipping"
+          else
+            bun ../../scripts/resolve-workspace-deps.js
+            bun pm pack
+            git checkout -- package.json
+            PKG_FILE=$(node -p "require('./package.json').name.replace(/^@/, '').replace('/', '-')")-${VERSION}.tgz
+            npm publish "$PKG_FILE" --provenance --access public --tag "$TAG"
+          fi
+
+      - name: Publish @dougbots/avenor-dsh
+        if: needs.detect-version-changes.outputs.dsh_changed == 'true'
+        working-directory: packages/dsh
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          PKG=$(node -p "require('./package.json').name")
+          TAG="latest"
+          if echo "$VERSION" | grep -q "-"; then TAG="alpha"; fi
+          if npm show "$PKG@$VERSION" version > /dev/null 2>&1; then
+            echo "$PKG@$VERSION already published, skipping"
+          else
+            bun ../../scripts/resolve-workspace-deps.js
+            bun pm pack
+            git checkout -- package.json
+            PKG_FILE=$(node -p "require('./package.json').name.replace(/^@/, '').replace('/', '-')")-${VERSION}.tgz
+            npm publish "$PKG_FILE" --provenance --access public --tag "$TAG"
+          fi
+
+      - name: Publish @dougbots/avenor-escalation-bridge
+        if: needs.detect-version-changes.outputs.escalation_bridge_changed == 'true'
+        working-directory: packages/escalation-bridge
         run: |
           VERSION=$(node -p "require('./package.json').version")
           PKG=$(node -p "require('./package.json').name")
