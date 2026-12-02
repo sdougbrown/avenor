@@ -2,7 +2,7 @@
   "version": 1,
   "tools": {
 {{if .Delegation}}    "avenor_spawn": {
-      "description": "Start an Avenor child on this supervisor and wait for its spawn result: runtime_id, session_id, sentinel_file. The runtime_id is the handle for avenor_status, avenor_await and avenor_result. Your own run is the child's parent, so the child's messages come to your inbox. Returns when the child is registered, not when its work is done.",
+      "description": "Start a child run on this supervisor. It returns when the child is registered, not when its work is done. The result carries runtime_id, session_id, sentinel_file and answer_token. Use runtime_id with avenor_status, avenor_await and avenor_result, and answer_token with avenor_answer_permission. Your run is the child's parent, so its messages arrive in your inbox.",
       "command": [{{json .Executable}}, "spawn", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}, "--backend=poo"],
       "inputSchema": {
         "type": "object",
@@ -26,7 +26,7 @@
       "output": {"mode": "raw"}
     },
     "avenor_status": {
-      "description": "Read one child's status once: state, phase, pending permission. It does not wait. Call it between avenor_await calls to see where a run is, and answer an inbox message before waiting again if the status shows the child is waiting on you.",
+      "description": "Read one child's status once: state, phase, and whether a permission is pending. It does not wait. Call it while a child runs, and answer a pending permission with avenor_answer_permission before you wait again.",
       "command": [{{json .Executable}}, "status", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}],
       "inputSchema": {
         "type": "object",
@@ -42,7 +42,7 @@
       "output": {"mode": "raw"}
     },
     "avenor_await": {
-      "description": "Wait until one child reaches a terminal state, then return its complete final output. This is how you wait; avenor_result is the read you use when a run is already done. Give the wall-clock timeout a margin over the work you expect. Exit 0 means the run reached done; 10, 11 or 12 mean it failed, hit its phase timeout or was killed; 124 means your wait timed out before the run finished. A pending permission exits 20 with no output: answer it with avenor_answer_permission, then await again.",
+      "description": "Wait until one child reaches a terminal state, then return its final output. Include background: true in every call. A foreground wait blocks your turn, so you cannot answer the child while it runs. A background wait returns at once, and its result arrives as a message when the child settles. A background wait is also bounded by the session's job timeout, so await again if it comes back killed. Exit 0 means the child finished. 10 means it failed, 11 means it hit its phase timeout, and 12 means it was killed. 124 means your wait timed out before the child finished. 20 means the child is waiting on a permission: answer it with avenor_answer_permission, then await again. Give the wall-clock timeout a margin over the work you expect.",
       "command": [{{json .Executable}}, "await", {{json .SocketFlag}}, "--until=done", "--print-output", "--format=json", "--timeout=35m"],
       "timeout": "36m",
       "inputSchema": {
@@ -59,7 +59,7 @@
       "output": {"mode": "json", "success_exit_codes": [0, 10, 11, 12]}
     },
     "avenor_result": {
-      "description": "Read one child's complete final reply from a run that already finished. It reads once and returns; for a run still going, call avenor_await instead.",
+      "description": "Read one ended child's complete final reply. It reads once and returns; for a run still going, call avenor_await.",
       "command": [{{json .Executable}}, "result", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}],
       "inputSchema": {
         "type": "object",
