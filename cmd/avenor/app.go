@@ -445,6 +445,18 @@ func app() *clicontract.App {
 						Handle: handleControlAnswerPermission,
 					},
 					{
+						Name:  "answer-child-permission",
+						Short: "answer a pending permission request of a run this one spawned",
+						Flags: []clicontract.Flag{
+							parentRunFlag(),
+							{Name: "runtime", Kind: clicontract.String, Usage: "the child runtime whose request is pending", Required: true},
+							{Name: "option", Kind: clicontract.String, Usage: "option id to select", Required: true},
+							{Name: "request-id", Kind: clicontract.String, Usage: "the request id the child's permission.request named, needed only when the child publishes no request file"},
+							{Name: "message", Kind: clicontract.String, Usage: "free-text message the child's model reads in the decided call's result"},
+						},
+						Handle: handleControlAnswerChildPermission,
+					},
+					{
 						Name:  "shutdown",
 						Short: "stop the supervisor: graceful by default",
 						Positionals: []clicontract.Positional{

@@ -422,9 +422,13 @@ type childRuntime struct {
 	// turn ends the run instead of holding its backend for a follow-up
 	// prompt. The zero value parks, so a run parks unless its spawn asked
 	// otherwise. Immutable after construction.
-	noPark             bool
-	roster             *rosterconfig.Config
-	parentID           string   // runtime ID of the parent agent, empty for top-level
+	noPark   bool
+	roster   *rosterconfig.Config
+	parentID string // runtime ID of the parent agent, empty for top-level
+	// parentRunID is the broker run id the spawn named as its parent, empty for
+	// a top-level run. A run answers a child's permission ask by presenting it,
+	// so the edge a spawn declared is the one an answer is held to.
+	parentRunID        string
 	children           []string // runtime IDs spawned by this runtime
 	startedAt          int64
 	provider           runtime.Provider
@@ -2020,6 +2024,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		rosterFile:               params.RosterFile,
 		rosterEntry:              params.RosterEntry,
 		parentID:                 params.ParentID,
+		parentRunID:              params.ParentRunID,
 		permClaimTimeout:         s.config.PermissionClaimTimeout,
 		runID:                    s.runID,
 		dir:                      params.Dir,
@@ -6453,6 +6458,58 @@ func (s *Supervisor) clearPendingChildQuestion(childID, requestID string) {
 
 func (s *Supervisor) RuntimeAnswerPermission(rtID, requestID, optionID, message string) error {
 	return s.permissions.answerPermission(rtID, requestID, optionID, message)
+}
+
+// RuntimeAnswerChildPermission answers the ask a runtime is waiting on, on the
+// proof that the caller spawned it. The parent run id a run was launched with is
+// the whole credential: a run presents its own, so it can answer a child and
+// never itself, and the tool a delegating run is given cannot clear the gate it
+// just tripped.
+//
+// A run the file handler derived is answered through its response file, which is
+// the only surface that reaches that resolver; every other run is answered
+// through its claim, which needs the request id the event named.
+func (s *Supervisor) RuntimeAnswerChildPermission(parentRunID, rtID, requestID, optionID, message string) error {
+	switch {
+	case parentRunID == "":
+		return errors.New("answer child permission: the caller's parent run id is required")
+	case rtID == "":
+		return errors.New("answer child permission: a runtime id is required")
+	case optionID == "":
+		return errors.New("answer child permission: an option id is required")
+	}
+	s.controlMu.Lock()
+	rt := s.runtimes[rtID]
+	s.controlMu.Unlock()
+	if rt == nil {
+		return &control.RuntimeNotFoundError{RuntimeID: rtID}
+	}
+	rt.mu.Lock()
+	parent := rt.parentRunID
+	fileHandler := rt.fileHandler
+	rt.mu.Unlock()
+	if parent == "" || parent != parentRunID {
+		// A refusal names what was asked and not what the runtime's parent is:
+		// the caller learns it is not the parent, and nothing else.
+		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
+	}
+
+	if fileHandler != nil {
+		err := permission.Respond(fileHandler.BasePath, permission.Response{OptionID: optionID, Message: message})
+		var notOffered *permission.ErrOptionNotOffered
+		if err == nil || errors.As(err, &notOffered) {
+			return err
+		}
+		if !errors.Is(err, permission.ErrRequestMissing) && !errors.Is(err, permission.ErrRequestMalformed) {
+			return err
+		}
+		// Nothing is published at the base: the run's resolver is not the file
+		// one, so the ask is answered through its claim.
+	}
+	if requestID == "" {
+		return errors.New("answer child permission: the runtime publishes no request file, so the request id its event named is required")
+	}
+	return s.RuntimeAnswerPermission(rtID, requestID, optionID, message)
 }
 
 func (s *Supervisor) RuntimeInterruptAndPrompt(rtID, text string, keepQueue bool) error {

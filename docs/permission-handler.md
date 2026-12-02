@@ -28,10 +28,23 @@ Avenor emits the canonical `permission.request` NDJSON event once, with `resolve
 
 ## Answering from another agent
 
-A parent agent supervising a run does not need a control connection to answer it. The supervisor
-derives a file handler for a spawned run that has a sentinel file and no auto-approve or decider, so
-the run's pending request is held while its agent waits. `status` publishes that run's
-`sentinel_file` next to the `permission` record, and the answer is one command:
+A parent agent supervising a run does not need a control connection of its own to answer it. For a
+spawned run with a sentinel file and no auto-approve or decider, the supervisor derives a file
+handler, so the run's pending request is held while its agent waits. Two paths answer it.
+
+From the supervisor, held to the parent edge:
+
+```sh
+avenor control --socket /run/avenor.sock answer-child-permission \
+  --parent-run-id run_of_the_caller --runtime rt_01J9ZTFROM \
+  --option allow --message "approved: the diff is read-only"
+```
+
+The supervisor compares `--parent-run-id` with the run id the child recorded at spawn. A run answers
+a child it spawned and nothing else, itself included. This is the path to give a delegated agent:
+the tool cannot clear the gate the agent just tripped. It needs no owner record.
+
+From any process holding the paths:
 
 ```sh
 avenor status --socket /run/avenor.sock --runtime rt_01J9ZTFROM    # pending_permission, sentinel_file
@@ -39,16 +52,11 @@ avenor answer --sentinel-file /state/rt_01J9ZTFROM/sentinel.env \
   --option allow --message "approved: the diff is read-only"
 ```
 
-`--sentinel-file` derives the base the handler waits on, so a caller needs no knowledge of the
+`--sentinel-file` derives the base the handler waits on, so an operator needs no knowledge of the
 `.perm` convention. A caller that already holds the base passes it as the positional argument
-instead.
+instead. This path carries no caller identity, which is why it is the operator's and not a tool's.
 
-The pending `permission.request` names the request id and the options it offers; `--option` must be
-one of them. The message is what the blocked backend reads in the decided call's result. Answer
-inside the request's own window — the file handler's timeout, and the backend's asker-chain timeout,
-both bound how long the run stays answerable.
-
-A poo child receives this as the `avenor_answer_permission` tool, and only when the run was spawned
+A poo child receives the first form as `avenor_answer_permission`, and only when the run was spawned
 with `delegation`.
 
 ### Request file

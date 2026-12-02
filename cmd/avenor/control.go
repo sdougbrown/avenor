@@ -162,6 +162,24 @@ func handleControlAnswerPermission(ctx context.Context, inv clicontract.Invocati
 	return nil, nil
 }
 
+// handleControlAnswerChildPermission answers one pending request of a run this
+// one spawned. The parent run id the caller was launched with is the credential,
+// so the verb needs no owner record and grants nothing beyond the caller's own
+// children.
+func handleControlAnswerChildPermission(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+	c, err := controlClient(inv, false)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	err = c.AnswerChildPermission(inv.Flags["parent-run-id"], inv.Flags["runtime"], inv.Flags["request-id"], inv.Flags["option"], inv.Flags["message"])
+	if err != nil {
+		return nil, fmt.Errorf("avenor control: answer-child-permission: %w", err)
+	}
+	fmt.Println("permission answered")
+	return nil, nil
+}
+
 // handleControlShutdown stops the supervisor: graceful by default.
 func handleControlShutdown(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
 	c, err := controlClient(inv, true)

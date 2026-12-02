@@ -163,6 +163,34 @@ Returns the current state snapshot:
 - `turn_state` — internal turn lifecycle: `"idle"`, `"starting"`, `"running"`, `"ending"`, `"cancelling"`, `"ended"`.
 - Times are Unix milliseconds.
 
+#### `answer_child_permission`
+
+Answers the pending request of a run this one spawned. No ownership is required. The parent run id
+the caller presents is the proof, and the supervisor compares it with the one the child recorded at
+spawn. A run answers a child, never itself.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"answer_child_permission","params":{
+  "parent_run_id":"run_of_the_caller","runtime_id":"rt_1","option_id":"allow","message":"optional"}}
+```
+
+`request_id` is needed only when the child publishes no request file. The reply is
+`{"accepted":true}`; an answer for a run the caller did not spawn is refused with `-32001`.
+
+#### `answer_child_permission`
+
+Answers the pending request of a run this one spawned. No ownership is required.
+The parent run id the caller presents is the proof, and the supervisor compares it with the one
+the child recorded at spawn. A run answers a child, never itself.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"answer_child_permission","params":{
+  "parent_run_id":"run_of_the_caller","runtime_id":"rt_1","option_id":"allow","message":"optional"}}
+```
+
+`request_id` is needed only when the child publishes no request file. The reply is
+`{"accepted":true}`; an answer for a run the caller did not spawn is refused with `-32001`.
+
 #### `result`
 
 ```json

@@ -699,6 +699,25 @@ func (c *Client) PromptWithRequestID(runtimeID, text, requestID string) error {
 	return c.Call("prompt", params, nil)
 }
 
+// AnswerChildPermission answers a pending permission request of a run this one
+// spawned. The parent run id is the proof the supervisor holds the answer to, so
+// a run presents its own and cannot answer itself.
+func (c *Client) AnswerChildPermission(parentRunID, runtimeID, requestID, optionID, message string) error {
+	params := map[string]string{
+		"parent_run_id": parentRunID,
+		"runtime_id":    runtimeID,
+		"option_id":     optionID,
+	}
+	if requestID != "" {
+		params["request_id"] = requestID
+	}
+	if message != "" {
+		params["message"] = message
+	}
+	var result map[string]any
+	return c.Call("answer_child_permission", params, &result)
+}
+
 // AnswerPermission answers a pending permission request.
 func (c *Client) AnswerPermission(runtimeID, requestID, optionID string) error {
 	return c.AnswerPermissionWithMessage(runtimeID, requestID, optionID, "")
