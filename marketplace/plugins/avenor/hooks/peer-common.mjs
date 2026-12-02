@@ -1,0 +1,472 @@
+// Shared state, registration, framing and locking for command-hook peer layers
+// (Codex and Antigravity). Command hooks run as separate processes, so each
+// session's identity lives in a mode-0600 record under
+// `$AVENOR_HOME/peers/<host>/<id>/`. Broker wire shapes stay in ./wire.js and
+// label derivation stays in ./label.js.
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+
+import { brokerIsLocal, defaultHostLabel } from "./label.js";
+import { MESSAGE_ID, escapeNonPrintable } from "./wire.js";
+
+export const RECORD_VERSION = 1;
+
+// Every property the MCP server reads as a host's record path (peerHosts in
+// internal/mcpserver/peer_record.go).
+export const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file", "agy_peer_file"];
+
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** One JSON object from the hook's stdin, already closed by the host. */
+export async function readHookInput() {
+  let raw = "";
+  for await (const chunk of process.stdin) raw += chunk;
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    return parsed !== null && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The avenor home both the hooks and the Go surfaces resolve. */
+export function avenorHome() {
+  const configured = process.env.AVENOR_HOME;
+  return configured !== "" && configured !== undefined
+    ? configured
+    : path.join(os.homedir(), ".avenor");
+}
+
+export function peerRootFor(host, home = avenorHome()) {
+  return path.join(home, "peers", host);
+}
+
+export function peerDirForHost(host, home, sessionID) {
+  if (typeof sessionID !== "string" || !SESSION_ID.test(sessionID)) return "";
+  return path.join(peerRootFor(host, home), sessionID);
+}
+
+export function recordPathForHost(host, home, sessionID) {
+  const dir = peerDirForHost(host, home, sessionID);
+  return dir === "" ? "" : path.join(dir, "identity.json");
+}
+
+export function asksDirForHost(host, home, sessionID) {
+  const dir = peerDirForHost(host, home, sessionID);
+  return dir === "" ? "" : path.join(dir, "asks");
+}
+
+export function readRecordFor(host, sessionID, home = avenorHome()) {
+  const file = recordPathForHost(host, home, sessionID);
+  if (file === "") return null;
+  try {
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    return record !== null && typeof record === "object" ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Write one record atomically, owner-only: a half-written identity is worse
+ * than none, and every later hook trusts this file without re-deriving it. */
+export function writeRecordFor(host, record, home = avenorHome()) {
+  const dir = peerDirForHost(host, home, record.session_id);
+  if (dir === "") throw new Error("invalid " + host + " session id");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, "identity.json");
+  const temp = file + ".tmp-" + process.pid;
+  fs.writeFileSync(temp, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
+  fs.renameSync(temp, file);
+  return file;
+}
+
+/** Append one line to the session's own log. A hook never fails the host
+ * because it could not write a diagnostic. */
+export function logLineFor(host, sessionID, text, home = avenorHome()) {
+  const dir = peerDirForHost(host, home, sessionID);
+  if (dir === "") return;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.appendFileSync(path.join(dir, "layer.log"), new Date().toISOString() + " " + text + "\n");
+  } catch {
+    // Diagnostics are best effort.
+  }
+}
+
+/**
+ * The identity a session's environment selects. Kept pure so the ladder is
+ * testable without a broker: a provisioned pair is a one-shot attach, a bare
+ * run id or nothing self-registers, and a launcher-owned runtime keeps its
+ * identity with the launcher rather than minting a duplicate.
+ */
+export function identityPlanFor(env, { runtimeDisabledReason } = {}) {
+  const url = typeof env.AVENOR_BROKER_URL === "string" ? env.AVENOR_BROKER_URL : "";
+  const runID = typeof env.AVENOR_RUN_ID === "string" ? env.AVENOR_RUN_ID : "";
+  const token = typeof env.AVENOR_BROKER_TOKEN === "string" ? env.AVENOR_BROKER_TOKEN : "";
+  const launchLabel = typeof env.AVENOR_LABEL === "string" && env.AVENOR_LABEL !== ""
+    ? env.AVENOR_LABEL
+    : typeof env.AVENOR_SESSION_NAME === "string" ? env.AVENOR_SESSION_NAME : "";
+  if (url === "") {
+    return { kind: "disabled", reason: "no avenor broker is configured: set AVENOR_BROKER_URL" };
+  }
+  if (runID !== "" && token !== "") {
+    return { kind: "attach", url, runID, token, label: launchLabel, provisioned: true };
+  }
+  if (runID === "" && typeof env.AVENOR_RUNTIME_ID === "string" && env.AVENOR_RUNTIME_ID !== "") {
+    return {
+      kind: "disabled",
+      reason: runtimeDisabledReason || "this session belongs to an avenor-launched run; its launcher owns the peer identity",
+    };
+  }
+  return { kind: "register", url, runID, label: launchLabel, provisioned: false };
+}
+
+export async function postJSON(url, route, body, timeoutMs = 10000, signal = undefined) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+  try {
+    const response = await fetch(url.replace(/\/+$/, "") + route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: combined,
+    });
+    const text = await response.text();
+    let parsed = null;
+    try {
+      parsed = text === "" ? null : JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+    return { status: response.status, ok: response.ok, body: parsed, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function postAuthed(url, route, record, body, timeoutMs, signal) {
+  return postJSON(url, route, { ...body, run_id: record.run_id, token: record.run_token }, timeoutMs, signal);
+}
+
+export class BrokerRefusal extends Error {}
+
+/**
+ * The label a self-registered session takes when nobody named it:
+ * "[<hostname>-]<host>-<repo>" from the hook's directory, with a run-id tail
+ * where the name alone is not unique (see hooks/label.js). Empty means nothing
+ * usable derives and the run keeps its minted id.
+ */
+export async function defaultSessionLabelFor(host, dir, record, git = gitAnswer, fetchGet = getAuthed) {
+  try {
+    const toplevel = await git(dir, ["rev-parse", "--show-toplevel"]);
+    // The machine's name matters only when the broker is on another machine.
+    const hostname = brokerIsLocal(record.broker_url, "") ? "" : os.hostname();
+    return defaultHostLabel({
+      host,
+      hostname,
+      brokerUrl: record.broker_url,
+      dir,
+      toplevel,
+      runId: record.run_id,
+      taken: await takenLabels(record, fetchGet),
+    });
+  } catch {
+    return "";
+  }
+}
+
+function gitAnswer(dir, args) {
+  return new Promise((resolve) => {
+    execFile("git", ["-C", dir, ...args], { timeout: 5000 }, (error, stdout) => {
+      resolve(error === null ? stdout.trim() : "");
+    });
+  });
+}
+
+/** The labels the broker lists to this run, or null when the listing is unreadable or partial. */
+async function takenLabels(record, fetchGet) {
+  try {
+    const answer = await fetchGet(record.broker_url, "/sessions", record);
+    const body = answer.body;
+    if (!answer.ok || body === null || typeof body !== "object" || typeof body.peers_error === "string" || !Array.isArray(body.sessions)) {
+      return null;
+    }
+    return new Set(body.sessions.map((row) => row && row.label).filter((label) => typeof label === "string"));
+  } catch {
+    return null;
+  }
+}
+
+export async function getAuthed(url, route, record, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url.replace(/\/+$/, "") + route, {
+      headers: { "X-Avenor-Run-Id": record.run_id, "X-Avenor-Run-Token": record.run_token },
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let body = null;
+    try {
+      body = text === "" ? null : JSON.parse(text);
+    } catch {
+      body = null;
+    }
+    return { status: response.status, ok: response.ok, body };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Trade the environment's identity at the broker. Provisioned sessions attach
+ * once; everything else registers its own run and names it. A refusal is a
+ * reason the layer reports, not a crash.
+ */
+export async function registerOrAttachFor(host, plan, fetchPost = postJSON) {
+  if (plan.kind === "attach") {
+    const answer = await fetchPost(plan.url, "/attach", { run_id: plan.runID, token: plan.token });
+    if (!answer.ok) {
+      const reason = answer.body !== null && typeof answer.body.error === "string"
+        ? answer.body.error
+        : "attach refused with status " + answer.status;
+      throw new BrokerRefusal("the avenor broker refused this launch's attach for " + plan.runID + ": " + reason);
+    }
+    const token = answer.body !== null && typeof answer.body.token === "string" ? answer.body.token : "";
+    if (token === "") throw new BrokerRefusal("the broker answered the attach with no run credential");
+    return {
+      broker_url: plan.url,
+      run_id: plan.runID,
+      run_token: token,
+      label: plan.label,
+      provisioned: true,
+    };
+  }
+  let runID = plan.runID;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (runID === "") runID = host + "-" + randomSuffix();
+    const answer = await fetchPost(plan.url, "/register", { run_id: runID });
+    if (answer.ok) {
+      const token = answer.body !== null && typeof answer.body.token === "string" ? answer.body.token : "";
+      if (token === "") throw new BrokerRefusal("the broker minted no run token for " + runID);
+      return {
+        broker_url: plan.url,
+        run_id: runID,
+        run_token: token,
+        label: plan.label,
+        provisioned: false,
+      };
+    }
+    const retryable = plan.runID === "" && attempt === 0 && answer.status === 409;
+    if (!retryable) throw new BrokerRefusal("the broker refused registration for " + runID + " with status " + answer.status);
+    runID = "";
+  }
+  throw new BrokerRefusal("the broker refused every registration attempt");
+}
+
+function randomSuffix() {
+  const bytes = new Uint8Array(3);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A record that still authenticates can be reused after resume, clear or
+ * compaction. A heartbeat is the cheapest authenticated route. */
+export async function recordIsLive(record, fetchPost = postJSON) {
+  if (record === null || typeof record !== "object") return false;
+  if (typeof record.broker_url !== "string" || record.broker_url === "") return false;
+  if (typeof record.run_id !== "string" || record.run_id === "") return false;
+  if (typeof record.run_token !== "string" || record.run_token === "") return false;
+  try {
+    const answer = await fetchPost(record.broker_url, "/heartbeat", {
+      run_id: record.run_id,
+      token: record.run_token,
+    });
+    return answer.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The text a command-hook session receives for one inbound peer message. The
+ * avenor message tool is the reply path here, and the broker-stamped sender is
+ * the only identity the frame trusts.
+ */
+export function framePeerMessage(ask) {
+  const sender = ask.sender !== "" ? ask.sender : ask.fromRunId;
+  const safeID = ask.messageId === "" ? "" : escapeNonPrintable(ask.messageId);
+  let frame = "**📨 Message from avenor peer `" + sender + "`** (broker run `" + ask.fromRunId + "`";
+  frame += safeID === "" ? "" : ", message id `" + safeID + "`";
+  frame += ")\n\n" + ask.message + "\n\n";
+  frame += ask.expectsReply === true
+    ? "Answer with the avenor message tool: `action: \"reply\"`, `reply_to: \"" + safeID + "\"`, `message: \"…\"`."
+    : "No reply is required; answer only if the message itself asks you to.";
+  return frame;
+}
+
+/**
+ * Shared register-or-attach and identity-record writer for command-hook hosts
+ * (Codex and Antigravity). Reuses a live record, mints or attaches a run
+ * otherwise, writes mode-0600 identity.json, and posts the initial /rename.
+ */
+export async function registerAndWriteFor(host, sessionID, {
+  cwd = process.cwd(),
+  env = process.env,
+  home = avenorHome(),
+  runtimeDisabledReason,
+} = {}) {
+  const existing = readRecordFor(host, sessionID, home);
+  if (existing !== null && (await recordIsLive(existing))) return { record: existing, reused: true };
+
+  const plan = identityPlanFor(env, { runtimeDisabledReason });
+  if (plan.kind === "disabled") throw new Error(plan.reason);
+  if (existing !== null && existing.provisioned === true) {
+    throw new Error("the provisioned run " + existing.run_id + " already has its inbound consumer; restart the launcher");
+  }
+  // A stale register-plan id is dropped so the broker mints a fresh one. An
+  // attach plan's run id is the launch's own, and the one-shot grant is bound
+  // to it: blanking it sends an attach the broker must reject as
+  // "missing run_id or token", losing a still-usable grant.
+  if (existing !== null && plan.kind === "register") plan.runID = "";
+
+  const registered = await registerOrAttachFor(host, plan);
+  let derived = false;
+  if (plan.kind === "register" && registered.label === "") {
+    registered.label = await defaultSessionLabelFor(host, cwd, registered);
+    derived = registered.label !== "";
+    if (!derived) logLineFor(host, sessionID, "no default label derived; keeping " + registered.run_id, home);
+  }
+  const record = {
+    version: RECORD_VERSION,
+    session_id: sessionID,
+    broker_url: registered.broker_url,
+    run_id: registered.run_id,
+    run_token: registered.run_token,
+    label: registered.label,
+    provisioned: registered.provisioned,
+    created_at: Date.now(),
+  };
+  try {
+    writeRecordFor(host, record, home);
+  } catch (err) {
+    throw new Error("the peer identity could not be written: " + (err instanceof Error ? err.message : String(err)));
+  }
+  if (!record.provisioned && record.label !== "") {
+    try {
+      await postAuthed(record.broker_url, "/rename", record, derived ? { name: record.label, default: true } : { name: record.label });
+    } catch (err) {
+      logLineFor(host, sessionID, "initial rename failed: " + (err instanceof Error ? err.message : String(err)), home);
+    }
+  }
+  return { record, reused: false };
+}
+
+/** A pid-file lock. One holder at a time; a dead holder's lock is reclaimed.
+ * `waitMs` > 0 polls for the critical section; 0 gives up after `attempts`. */
+export async function acquirePidLock(dir, name, { attempts = 2, waitMs = 0 } = {}) {
+  const file = path.join(dir, name);
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    // Write PID to a private temp file and hard-link atomically so a racing
+    // reader never observes an empty lock file and unlinks a live holder.
+    const tmp = file + ".tmp-" + process.pid + "-" + Math.random().toString(16).slice(2);
+    let linked = false;
+    try {
+      fs.writeFileSync(tmp, String(process.pid), { mode: 0o600, flag: "wx" });
+      fs.linkSync(tmp, file);
+      linked = true;
+    } catch {
+      linked = false;
+    } finally {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+    }
+    if (linked) return file;
+
+    let pid = 0;
+    try {
+      pid = Number(fs.readFileSync(file, "utf8"));
+    } catch {
+      pid = 0;
+    }
+    if (!(pid > 0 && processAlive(pid))) {
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {
+        return null;
+      }
+      continue;
+    }
+    if (waitMs <= 0) return null;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  return null;
+}
+
+export function releasePidLock(file) {
+  if (file === null || file === undefined) return;
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    // Already released.
+  }
+}
+
+export function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** One writer for the register-and-record step: two hooks can fire together on
+ * the first prompt, and a second writer would leave outbound on one run and
+ * the poller on another. */
+export async function withSessionLockFor(host, sessionID, fn, home = avenorHome()) {
+  const dir = peerDirForHost(host, home, sessionID);
+  if (dir === "") return fn();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = await acquirePidLock(dir, "session.lock", { attempts: 100, waitMs: 50 });
+  if (file === null) return undefined;
+  try {
+    return await fn();
+  } finally {
+    releasePidLock(file);
+  }
+}
+
+/** One file per pending ask, written only while the poller owns the delivery.
+ * The MCP server claims it by linking it to `<id>.claimed` before answering.
+ * The link fails once a claim exists, so an ask is answered at most once. */
+export function rememberAskFor(host, sessionID, ask, home = avenorHome()) {
+  if (!MESSAGE_ID.test(ask.messageId)) return;
+  const dir = asksDirForHost(host, home, sessionID);
+  if (dir === "") return;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // A redelivered ask that was already answered stays answered.
+    if (fs.existsSync(path.join(dir, ask.messageId + ".claimed"))) return;
+    const file = path.join(dir, ask.messageId + ".json");
+    fs.writeFileSync(file, JSON.stringify({ message_id: ask.messageId, asker_run_id: ask.fromRunId }) + "\n", {
+      mode: 0o600,
+      flag: "wx",
+    });
+  } catch {
+    // A duplicate row for an ask already recorded is fine.
+  }
+}
+
+export function appendUndelivered(sessionDir, ask, frame) {
+  try {
+    fs.appendFileSync(path.join(sessionDir, "undelivered.jsonl"),
+      JSON.stringify({ at: Date.now(), message_id: ask.messageId, from_run_id: ask.fromRunId, text: frame }) + "\n",
+      { mode: 0o600 });
+  } catch {
+    // Best effort.
+  }
+}

@@ -4,12 +4,11 @@
 // busy sessions hold it until the next safe point, idle sessions start a turn.
 
 import fs from "node:fs";
-import path from "node:path";
 
-import { MESSAGE_ID, parseControlMessage } from "../wire.js";
+import { parseControlMessage } from "../wire.js";
 import {
   acquirePidLock,
-  asksDirFor,
+  appendUndelivered,
   framePeerMessage,
   logLine,
   peerDirFor,
@@ -19,6 +18,7 @@ import {
   readRecord,
   recordPathFor,
   releasePidLock,
+  rememberAsk,
   threadGone,
 } from "./common.mjs";
 
@@ -75,7 +75,7 @@ async function waitForRecord(id) {
 }
 
 async function deliver(id, sessionDir, ask) {
-  if (ask.expectsReply && ask.messageId !== "") rememberAsk(sessionDir, ask);
+  if (ask.expectsReply && ask.messageId !== "") rememberAsk(id, ask);
   const frame = framePeerMessage(ask);
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const queued = await queueMessage(id, frame);
@@ -89,37 +89,6 @@ async function deliver(id, sessionDir, ask) {
       logLine(id, "inbound message " + (ask.messageId || "(no id)") + " could not be queued: " + queued.reason);
       appendUndelivered(sessionDir, ask, frame);
     }
-  }
-}
-
-/** One file per pending ask, written only while the poller owns the delivery.
- * The MCP server claims it by linking it to `<id>.claimed` before answering.
- * The link fails once a claim exists, so an ask is answered at most once. */
-function rememberAsk(sessionDir, ask) {
-  if (!MESSAGE_ID.test(ask.messageId)) return;
-  const dir = asksDirFor(undefined, path.basename(sessionDir));
-  if (dir === "") return;
-  try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    // A redelivered ask that was already answered stays answered.
-    if (fs.existsSync(path.join(dir, ask.messageId + ".claimed"))) return;
-    const file = path.join(dir, ask.messageId + ".json");
-    fs.writeFileSync(file, JSON.stringify({ message_id: ask.messageId, asker_run_id: ask.fromRunId }) + "\n", {
-      mode: 0o600,
-      flag: "wx",
-    });
-  } catch {
-    // A duplicate row for an ask already recorded is fine.
-  }
-}
-
-function appendUndelivered(sessionDir, ask, frame) {
-  try {
-    fs.appendFileSync(path.join(sessionDir, "undelivered.jsonl"),
-      JSON.stringify({ at: Date.now(), message_id: ask.messageId, from_run_id: ask.fromRunId, text: frame }) + "\n",
-      { mode: 0o600 });
-  } catch {
-    // Best effort.
   }
 }
 

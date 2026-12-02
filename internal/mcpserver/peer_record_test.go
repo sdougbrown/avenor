@@ -122,6 +122,61 @@ func TestSplitPeerFileNamesTheHost(t *testing.T) {
 	if _, _, err := splitPeerFile(json.RawMessage(`{"action":"list","claude_peer_file":"/a","codex_peer_file":"/b"}`)); err == nil {
 		t.Fatal("a call with two bindings was accepted")
 	}
+	cleanedAgy, bindingAgy, err := splitPeerFile(json.RawMessage(`{"action":"tell","target":"x","message":"hi","agy_peer_file":"/tmp/z"}`))
+	if err != nil {
+		t.Fatalf("split agy: %v", err)
+	}
+	if bindingAgy != (peerBinding{host: "agy", file: "/tmp/z"}) {
+		t.Fatalf("agy binding = %+v", bindingAgy)
+	}
+	if strings.Contains(string(cleanedAgy), "peer_file") {
+		t.Fatalf("agy binding survived into the router input: %s", cleanedAgy)
+	}
+}
+
+func TestPeerSurfaceSpeaksAsTheAgySession(t *testing.T) {
+	var sentFrom string
+	var listedAs string
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/sessions":
+			listedAs = r.Header.Get(messaging.HeaderRunID)
+			_, _ = io.WriteString(w, `{"messaging_protocol":1,"generation":"g1","sessions":[`+
+				`{"run_id":"agy-a001f5","label":"agy-avenor"},{"run_id":"rt_other","label":"other"}]}`)
+		case "/send":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			sentFrom, _ = body["run_id"].(string)
+			_, _ = io.WriteString(w, `{"outcome":"sent","message_id":"av1.test.0123456789abcdef0123456789abcdef"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer broker.Close()
+
+	file := writeHostPeerRecord(t, "agy", broker.URL, "agy-a001f5", "tok_agy")
+	s := &Server{}
+
+	peersRes, err := s.handleAvenorPeers(context.Background(), toolRequest(t, map[string]any{
+		"action": "list", "agy_peer_file": file,
+	}))
+	if err != nil || peersRes.IsError {
+		t.Fatalf("peers list failed: err=%v res=%#v", err, peersRes)
+	}
+	if listedAs != "agy-a001f5" {
+		t.Fatalf("peers list authenticated as %q, want agy-a001f5", listedAs)
+	}
+
+	msgRes, err := s.handleAvenorMessage(context.Background(), toolRequest(t, map[string]any{
+		"action": "tell", "target": "other", "message": "hello", "agy_peer_file": file,
+	}))
+	if err != nil || msgRes.IsError {
+		t.Fatalf("message tell failed: err=%v res=%#v", err, msgRes)
+	}
+	if sentFrom != "agy-a001f5" {
+		t.Fatalf("message tell authenticated as %q, want agy-a001f5", sentFrom)
+	}
 }
 
 func TestPeerSurfaceSpeaksAsTheClaudeSession(t *testing.T) {
@@ -360,17 +415,27 @@ func TestReadCodexPeerRecordBrokerURLs(t *testing.T) {
 
 // TestHooksStripEveryPeerBinding pins the properties the plugin hooks refuse or
 // replace to the ones the server reads (peerHosts): a host added to the table
-// must be named by each hook, or a model could supply that host's record path.
+// must be named in each binding source, and each command-hook PreToolUse must
+// read the shared PEER_BINDINGS list.
 func TestHooksStripEveryPeerBinding(t *testing.T) {
-	for _, hook := range []string{"hooks/register.js", "hooks/codex/pre-tool-use.mjs"} {
+	for _, source := range []string{"hooks/register.js", "hooks/peer-common.mjs"} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "marketplace", "plugins", "avenor", source))
+		if err != nil {
+			t.Fatalf("read %s: %v", source, err)
+		}
+		for _, h := range peerHosts {
+			if !strings.Contains(string(src), `"`+h.arg+`"`) {
+				t.Errorf("%s does not name the %s binding property %q", source, h.host, h.arg)
+			}
+		}
+	}
+	for _, hook := range []string{"hooks/codex/pre-tool-use.mjs", "hooks/agy/pre-tool-use.mjs"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "marketplace", "plugins", "avenor", hook))
 		if err != nil {
 			t.Fatalf("read %s: %v", hook, err)
 		}
-		for _, h := range peerHosts {
-			if !strings.Contains(string(src), `"`+h.arg+`"`) {
-				t.Errorf("%s does not name the %s binding property %q", hook, h.host, h.arg)
-			}
+		if !strings.Contains(string(src), "PEER_BINDINGS") {
+			t.Errorf("%s does not use shared PEER_BINDINGS", hook)
 		}
 	}
 }

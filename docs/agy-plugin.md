@@ -1,0 +1,52 @@
+# Antigravity (`agy`) plugin
+
+Manually registering Avenor's MCP server gives Antigravity the tools, but it leaves the session unbound from the broker and unable to receive push-style peer messages. The Avenor plugin packages the existing Go MCP server (`avenor mcp`), orchestration skills, lifecycle hooks, and the inbound peer-poller sidecar.
+
+This is not another Avenor implementation. It shares `marketplace/plugins/avenor` with the [Claude Code](claude-plugin.md) and [Codex](codex-plugin.md) plugins, adding Antigravity's native `.antigravity-plugin/plugin.json`, root `mcp_config.json`, root `hooks.json`, and `sidecars/peer-poller/sidecar.json` alongside them.
+
+## Prerequisites
+
+- Install Avenor and make sure `avenor` is on your `PATH`.
+- Install the Antigravity CLI (`agy`) or Antigravity desktop app.
+
+## Setup
+
+1. Install the plugin from this repository (local checkout or GitHub):
+
+```bash
+agy plugin install /absolute/path/to/avenor/marketplace/plugins/avenor
+```
+
+2. Enable the bundled peer-poller sidecar in `~/.gemini/config/config.json` so Antigravity launches it with `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`:
+
+```json
+{
+  "sidecars": {
+    "avenor/peer-poller": {
+      "enabled": true
+    }
+  }
+}
+```
+
+3. Start a new Antigravity session with `AVENOR_BROKER_URL` pointing at your `avenor stable` supervisor's broker (and optionally `AVENOR_LABEL` for a display name):
+
+```bash
+AVENOR_BROKER_URL=http://127.0.0.1:8787 AVENOR_LABEL=agy-main agy
+```
+
+## How the peer layer works
+
+- **Register (`SessionStart` / `PreInvocation`)**: `hooks/agy/session-start.mjs` registers the conversation on the broker (or attaches with a one-shot `AVENOR_RUN_ID` + `AVENOR_BROKER_TOKEN` pair) and writes a mode-0600 record under `$AVENOR_HOME/peers/agy/<conversationId>/identity.json`. Unnamed self-registered sessions take the default label `agy-<repo>`.
+- **Bind outbound tools (`PreToolUse`)**: `hooks/agy/pre-tool-use.mjs` intercepts `call_mcp_tool` (for `ServerName: "avenor"`, `ToolName: "message" | "peers"`) as well as direct MCP tool names, refuses any model-supplied peer binding argument, and injects `agy_peer_file` via `overwrite` so `message` (non-`resume`) and `peers` speak as this conversation's broker run.
+- **Push inbound messages (`sidecars/peer-poller`)**: `hooks/agy/sidecar.mjs` runs as an Antigravity-managed sidecar, discovers active conversations owned by the running Language Server (`agy agentapi get-conversation-metadata`), long-polls `POST /poll-control`, records inbound asks for `message(action="reply")`, and pushes each framed message directly into the conversation with `agy agentapi send-message` — waking an idle conversation automatically and queueing into an active turn.
+
+## Verification
+
+Validate the plugin manifest and layout:
+
+```bash
+agy plugin validate ./marketplace/plugins/avenor
+```
+
+See `skills/verify-avenor/features/agy-peers.md` for the live drive, proof state, and known limits.

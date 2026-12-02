@@ -176,7 +176,7 @@ export function extractReplyMessage(result) {
  * label or run id a peer controls cannot carry a bidi override or a zero-width
  * character into tool text. Byte-identical to internal/messaging.Quote.
  */
-function escapeNonPrintable(value) {
+export function escapeNonPrintable(value) {
   let out = ""
   for (const character of value) {
     const code = character.codePointAt(0)

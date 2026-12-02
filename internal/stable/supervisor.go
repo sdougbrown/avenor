@@ -2712,8 +2712,18 @@ func (s *Supervisor) runChild(ctx context.Context, child *childRuntime, promptTe
 		s.signalCapacityChange()
 	}()
 
+	// A direct child's broker run is registered once, by spawn, before the
+	// provider starts. Minting it again here is not idempotent: a caller that
+	// retires the run between spawn returning and this goroutine starting would
+	// get the record back with no credential behind it, and a parent check would
+	// read a live run nothing serves. Only an unregistered child is minted here.
 	if s.broker != nil {
-		s.ensureChildBrokerRun(child)
+		child.mu.Lock()
+		registered := child.brokerToken != ""
+		child.mu.Unlock()
+		if !registered {
+			s.ensureChildBrokerRun(child)
+		}
 	}
 
 	resumeID := ""
