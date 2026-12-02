@@ -257,6 +257,47 @@ func TestOwnerRejectionForMutatingMethods(t *testing.T) {
 	}
 }
 
+// TestAnswerChildPermissionNeedsNoOwner covers the credential the delegation tool
+// carries: a nested run answers a child by presenting the token its spawn result
+// reported, so the verb is reachable without the owner record the other answer
+// path needs.
+func TestAnswerChildPermissionNeedsNoOwner(t *testing.T) {
+	s, _ := NewTestServer(NewState("run_1", "", 0))
+	mock := &mockStableHandler{}
+	s.SetStableHandler(mock)
+	path := testSocketPath(t)
+	if err := s.Start(path); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	conn := mustDial(t, path)
+	defer conn.Close()
+	params, _ := json.Marshal(map[string]string{
+		"answer_token": "tok_child",
+		"runtime_id":   "rt_child",
+		"option_id":    "allow",
+		"message":      "ship it",
+	})
+	_ = writeReq(t, conn, Request{JSONRPC: "2.0", ID: 1, Method: "answer_child_permission", Params: params})
+	resp := readResp(t, conn)
+	if resp.Error != nil {
+		t.Fatalf("a non-owner answer was refused: %+v", resp.Error)
+	}
+	want := childAnswerCall{answerToken: "tok_child", runtimeID: "rt_child", optionID: "allow", message: "ship it"}
+	if mock.childAnswer != want {
+		t.Fatalf("supervisor was asked to answer %+v, want %+v", mock.childAnswer, want)
+	}
+
+	// The refusal a run gets when it names itself is a refusal, not a transport
+	// error, so the caller can read it and stop.
+	mock.childAnswerErr = ErrNotASpawnedChild
+	_ = writeReq(t, conn, Request{JSONRPC: "2.0", ID: 2, Method: "answer_child_permission", Params: params})
+	if got := readResp(t, conn); got.Error == nil || got.Error.Code != -32001 {
+		t.Fatalf("self answer = %+v, want a -32001 refusal", got)
+	}
+}
+
 func TestJSONAnswerPermissionSameRepeatIsAccepted(t *testing.T) {
 	s, cap := NewTestServer(NewState("run_1", "", 0))
 	path := testSocketPath(t)
@@ -2213,6 +2254,9 @@ type mockStableHandler struct {
 	bindResult messaging.MessageBindResult
 	bindErr    error
 
+	childAnswer    childAnswerCall
+	childAnswerErr error
+
 	lookupCaller messaging.Caller
 	lookupReq    messaging.MessageBindRequest
 	lookupResult messaging.MessageBindResult
@@ -2277,6 +2321,21 @@ func (m *mockStableHandler) RuntimePrompt(runtimeID, text, requestID string) err
 
 func (m *mockStableHandler) RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error {
 	return nil
+}
+
+func (m *mockStableHandler) RuntimeAnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error {
+	m.childAnswer = childAnswerCall{answerToken, runtimeID, requestID, optionID, message}
+	return m.childAnswerErr
+}
+
+// childAnswerCall is one answer the supervisor was asked to deliver on the
+// caller's parent edge.
+type childAnswerCall struct {
+	answerToken string
+	runtimeID   string
+	requestID   string
+	optionID    string
+	message     string
 }
 
 func (m *mockStableHandler) RuntimeInterruptAndPrompt(runtimeID, text string, keepQueue bool) error {

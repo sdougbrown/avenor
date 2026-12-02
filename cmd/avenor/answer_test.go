@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sdougbrown/avenor/internal/permission"
 )
 
 // writeReqFile writes a minimal .req file with the given options to dir/<name>.req
@@ -359,6 +361,67 @@ func TestRunAnswerResponseContent(t *testing.T) {
 	}
 	if resp.Message != "looks good" {
 		t.Errorf("message = %q, want %q", resp.Message, "looks good")
+	}
+}
+
+// TestRunAnswerDerivesTheHandlersBaseFromASentinel pins where an answer lands
+// for the sentinel form: the path permission.FilePaths derives for the base a
+// run's file handler waits on, so a caller holding only the sentinel avenor
+// spawn reported still answers the ask.
+func TestRunAnswerDerivesTheHandlersBaseFromASentinel(t *testing.T) {
+	dir := t.TempDir()
+	permBase := writeReqFile(t, dir, "run.env.perm", []string{"allow", "deny"})
+	sentinel := filepath.Join(dir, "run.env")
+	requestPath, responsePath := permission.FilePaths(permBase)
+	if _, err := os.Stat(requestPath); err != nil {
+		t.Fatalf("the request is not at the handler's path %s: %v", requestPath, err)
+	}
+
+	code, stderr := answerRun([]string{"--sentinel-file", sentinel, "--option", "allow", "--message", "ship it"})
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+
+	data, err := os.ReadFile(responsePath)
+	if err != nil {
+		t.Fatalf("the answer is not at the handler's response path %s: %v", responsePath, err)
+	}
+	var resp answerResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if resp.OptionID != "allow" || resp.Message != "ship it" {
+		t.Fatalf("response = %+v, want allow with the message", resp)
+	}
+}
+
+// TestRunAnswerRefusesSentinelWithAPath covers the pair: a sentinel derives the
+// base, so naming both is a usage error rather than a silent preference.
+func TestRunAnswerRefusesSentinelWithAPath(t *testing.T) {
+	dir := t.TempDir()
+	permBase := writeReqFile(t, dir, "run.env.perm", []string{"allow"})
+	code, stderr := answerRun([]string{"--sentinel-file", filepath.Join(dir, "run.env"), "--option", "allow", permBase})
+	if code == 0 || !strings.Contains(stderr, "drop the path") {
+		t.Fatalf("exit code = %d, stderr = %q; want a refusal naming the path", code, stderr)
+	}
+}
+
+// TestRunAnswerNamesTheRemedyAnOptionAsksFor keeps each refusal pointing at the
+// flag that fixes it: an option that requires a message is answered with
+// --message, and --force cannot help because nothing was written yet.
+func TestRunAnswerNamesTheRemedyAnOptionAsksFor(t *testing.T) {
+	dir := t.TempDir()
+	permBase := filepath.Join(dir, "run.env.perm")
+	request := `{"request_id":"3","options":[{"optionId":"allow","kind":"allow","requiresMessage":true}]}`
+	if err := os.WriteFile(permBase+".req", []byte(request), 0o600); err != nil {
+		t.Fatalf("publish request: %v", err)
+	}
+	code, stderr := answerRun([]string{"--option", "allow", permBase})
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2; stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "--message") || strings.Contains(stderr, "--force") {
+		t.Fatalf("stderr = %q, want the message remedy and no force hint", stderr)
 	}
 }
 

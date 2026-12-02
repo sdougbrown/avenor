@@ -147,13 +147,14 @@ func app() *clicontract.App {
 				Name:  "answer",
 				Short: "answer a pending permission request from its request file",
 				Positionals: []clicontract.Positional{
-					{Name: "perm-base", Required: true},
+					{Name: "perm-base"},
 				},
 				Flags: []clicontract.Flag{
 					{Name: "option", Kind: clicontract.String, Usage: "option id to select", Required: true},
 					{Name: "message", Kind: clicontract.String, Usage: "free-text message to include in the response"},
 					{Name: "outcome", Kind: clicontract.String, Usage: "outcome: selected or cancelled", Default: "selected"},
 					{Name: "force", Kind: clicontract.Bool, Usage: "overwrite an existing response file"},
+					{Name: "sentinel-file", Kind: clicontract.String, Usage: "a run's sentinel file, which derives the perm base instead of naming it (avenor spawn reports it as sentinel_file)"},
 				},
 				Handle: handleAnswer,
 			},
@@ -442,6 +443,19 @@ func app() *clicontract.App {
 							{Name: "runtime-id"},
 						},
 						Handle: handleControlAnswerPermission,
+					},
+					{
+						Name:  "answer-child-permission",
+						Short: "answer a pending permission request of a run this one spawned",
+						Flags: []clicontract.Flag{
+							{Name: "answer-token", Kind: clicontract.String, Usage: "the answer_token avenor spawn reported for this child; read it from stdin with --answer-token-stdin to keep it off argv"},
+							{Name: "answer-token-stdin", Kind: clicontract.Bool, Usage: "read the answer token from stdin to EOF"},
+							{Name: "runtime", Kind: clicontract.String, Usage: "the child runtime whose request is pending", Required: true},
+							{Name: "option", Kind: clicontract.String, Usage: "option id to select", Required: true},
+							{Name: "request-id", Kind: clicontract.String, Usage: "the request id the child's permission.request named, needed only when the child publishes no request file"},
+							{Name: "message", Kind: clicontract.String, Usage: "free-text message the child's model reads in the decided call's result"},
+						},
+						Handle: handleControlAnswerChildPermission,
 					},
 					{
 						Name:  "shutdown",

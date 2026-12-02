@@ -56,3 +56,6 @@ internal/board/dist
 # Docs site
 docs/.vitepress/dist
 docs/.vitepress/cache
+# A run's permission request/response pair, written by a drive that ran here.
+*.perm.req
+*.perm.req.response

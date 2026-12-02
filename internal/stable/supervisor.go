@@ -3,6 +3,7 @@ package stable
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -336,7 +337,12 @@ type SpawnResult struct {
 	// broker server. The parent-link credential is a different secret —
 	// stable.Config.BrokerParentToken / AVENOR_PARENT_BROKER_TOKEN — and must
 	// never be plumbed through the spawn path in its place.
-	ParentToken      string `json:"parent_token,omitempty"`
+	ParentToken string `json:"parent_token,omitempty"`
+	// AnswerToken is the credential for answering this run's pending
+	// permission request. It is minted at spawn and returned only here, so the
+	// run that spawned it holds the proof and a sibling does not: the parent
+	// run id every sibling shares cannot serve, because they all know it.
+	AnswerToken      string `json:"answer_token,omitempty"`
 	Agent            string `json:"agent,omitempty"`
 	AgentProfile     string `json:"agent_profile,omitempty"`
 	Model            string `json:"model,omitempty"`
@@ -422,9 +428,13 @@ type childRuntime struct {
 	// turn ends the run instead of holding its backend for a follow-up
 	// prompt. The zero value parks, so a run parks unless its spawn asked
 	// otherwise. Immutable after construction.
-	noPark             bool
-	roster             *rosterconfig.Config
-	parentID           string   // runtime ID of the parent agent, empty for top-level
+	noPark   bool
+	roster   *rosterconfig.Config
+	parentID string // runtime ID of the parent agent, empty for top-level
+	// answerToken is this run's own permission-answer credential: a secret
+	// minted at spawn and handed to the spawner alone, so answering an ask is
+	// held to the run that created it rather than to an id its siblings share.
+	answerToken        string
 	children           []string // runtime IDs spawned by this runtime
 	startedAt          int64
 	provider           runtime.Provider
@@ -1978,6 +1988,14 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	// Only the path strings are needed before publication; the directory
 	// itself is created once the child is registered, outside s.controlMu, and
 	// only when a path actually defaulted into it.
+	// The run's answer token is minted here, beside the identity it belongs to:
+	// it travels back to the spawner in the result and nowhere else.
+	answerToken, err := token.NewHexToken()
+	if err != nil {
+		childCancel()
+		s.controlMu.Unlock()
+		return SpawnResult{}, fmt.Errorf("mint the run's answer token: %w", err)
+	}
 	artifactDir := s.runtimeArtifactDir(rtID)
 	createArtifactDir := params.OnEvent == "" || params.SentinelFile == ""
 	onEvent := params.OnEvent
@@ -2020,6 +2038,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		rosterFile:               params.RosterFile,
 		rosterEntry:              params.RosterEntry,
 		parentID:                 params.ParentID,
+		answerToken:              answerToken,
 		permClaimTimeout:         s.config.PermissionClaimTimeout,
 		runID:                    s.runID,
 		dir:                      params.Dir,
@@ -2392,6 +2411,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		SentinelFile:     sentinelFile,
 		BrokerURL:        brokerURL,
 		ParentToken:      parentToken,
+		AnswerToken:      answerToken,
 		Agent:            params.Agent,
 		AgentProfile:     params.AgentProfile,
 		Model:            params.Model,
@@ -6453,6 +6473,57 @@ func (s *Supervisor) clearPendingChildQuestion(childID, requestID string) {
 
 func (s *Supervisor) RuntimeAnswerPermission(rtID, requestID, optionID, message string) error {
 	return s.permissions.answerPermission(rtID, requestID, optionID, message)
+}
+
+// RuntimeAnswerChildPermission answers the ask a runtime is waiting on, on the
+// proof that the caller spawned it. The credential is the answer token the spawn
+// result carries: it reaches that one caller and no other run, so a sibling
+// cannot use it, and a run cannot present its way into its own ask.
+//
+// A run the file handler derived is answered through its response file, which is
+// the only surface that reaches that resolver; every other run is answered
+// through its claim, which needs the request id the event named.
+func (s *Supervisor) RuntimeAnswerChildPermission(answerToken, rtID, requestID, optionID, message string) error {
+	switch {
+	case answerToken == "":
+		return errors.New("answer child permission: the answer token avenor spawn reported is required")
+	case rtID == "":
+		return errors.New("answer child permission: a runtime id is required")
+	case optionID == "":
+		return errors.New("answer child permission: an option id is required")
+	}
+	s.controlMu.Lock()
+	rt := s.runtimes[rtID]
+	s.controlMu.Unlock()
+	if rt == nil {
+		return &control.RuntimeNotFoundError{RuntimeID: rtID}
+	}
+	rt.mu.Lock()
+	expected := rt.answerToken
+	fileHandler := rt.fileHandler
+	rt.mu.Unlock()
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(answerToken)) != 1 {
+		// A refusal names what was asked and not the credential: the caller
+		// learns it does not hold the token, and nothing else.
+		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
+	}
+
+	if fileHandler != nil {
+		err := permission.Respond(fileHandler.BasePath, permission.Response{OptionID: optionID, Message: message})
+		var notOffered *permission.ErrOptionNotOffered
+		if err == nil || errors.As(err, &notOffered) {
+			return err
+		}
+		if !errors.Is(err, permission.ErrRequestMissing) && !errors.Is(err, permission.ErrRequestMalformed) {
+			return err
+		}
+		// Nothing is published at the base: the run's resolver is not the file
+		// one, so the ask is answered through its claim.
+	}
+	if requestID == "" {
+		return errors.New("answer child permission: the runtime publishes no request file, so the request id its event named is required")
+	}
+	return s.RuntimeAnswerPermission(rtID, requestID, optionID, message)
 }
 
 func (s *Supervisor) RuntimeInterruptAndPrompt(rtID, text string, keepQueue bool) error {

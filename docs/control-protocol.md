@@ -163,6 +163,20 @@ Returns the current state snapshot:
 - `turn_state` — internal turn lifecycle: `"idle"`, `"starting"`, `"running"`, `"ending"`, `"cancelling"`, `"ended"`.
 - Times are Unix milliseconds.
 
+#### `answer_child_permission`
+
+Answers the pending request of a run this one spawned. No ownership is required. The proof is the
+`answer_token` the spawn result reported, which reaches the spawner alone. A run answers a child it
+spawned, never itself and never a sibling.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"answer_child_permission","params":{
+  "answer_token":"<from the spawn result>","runtime_id":"rt_1","option_id":"allow","message":"optional"}}
+```
+
+`request_id` is needed only when the child publishes no request file. The reply is
+`{"accepted":true}`; an answer for a run the caller did not spawn is refused with `-32001`.
+
 #### `result`
 
 ```json
@@ -321,7 +335,7 @@ Params:
 - `auto_approve` (bool) — auto-resolve all permission requests. Overrides file handler if both are set.
 - `persist_sessions` (bool) — opt this run into a persisted backend session (pi: a session directory instead of `--no-session`, enabling post-hoc transcripts and cross-process resume). Omitted inherits the supervisor's `AVENOR_PI_SESSIONS` environment; explicit values force the choice for the run.
 - `messaging` (bool) — request poo messaging. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. Explicit true is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. The supervisor `resume` operation preserves it; a raw `spawn` with `session_id` uses the caller's `messaging` choice or its default instead. `avenor run --resume` treats it as off and may fail to resume a poo session created with messaging on if its recorded tools are unavailable.
-- `delegation` (bool) — give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await` and `avenor_result` entries on this supervisor, fixed to the child's own run as parent. Off by default, or the value the selected roster entry declares; an explicit value overrides it. Requires messaging and a supervisor control socket. The supervisor `resume` operation preserves it. `spawn_mcp` accepts a live child runtime id as `parent_run_id` for this form, records the runtime-tree edge, and refuses a parent that is neither a live conversation binding nor a live runtime.
+- `delegation` (bool) — give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and `avenor_answer_permission` entries on this supervisor. The four that address it are fixed to the child's own run as parent, and the answer entry takes the child's `answer_token`. Off by default, or the value the selected roster entry declares; an explicit value overrides it. Requires messaging and a supervisor control socket. The supervisor `resume` operation preserves it. `spawn_mcp` accepts a live child runtime id as `parent_run_id` for this form, records the runtime-tree edge, and refuses a parent that is neither a live conversation binding nor a live runtime.
 - `park` (bool) — whether a successful turn parks the run for a follow-up prompt. Omitted parks: the backend process stays alive until a prompt arrives or the supervisor's `--parked-timeout` reaps it. `false` ends the run when its turn succeeds and releases the backend immediately; a prompt accepted before it ended still runs as its next turn, and a later `prompt` reports that the run has ended, so a follow-up has to resume it in a new runtime. Loop, team, workflow, and permission-decider runs already end after their work and ignore it.
 - `timeout` (string) — total run timeout as a Go duration (`30s`, `5m`, etc.).
 - `max_retries` (int) — max retries after transient backend errors.

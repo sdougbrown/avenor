@@ -115,6 +115,11 @@ type ControlServer struct {
 	controllerHandler atomic.Pointer[WorkflowControllerHandler]
 }
 
+// ErrNotASpawnedChild reports an answer presented without the credential the
+// spawn reported to the caller that created the run. It is a refusal, not an
+// absence: the runtime is there, and the caller cannot prove it spawned it.
+var ErrNotASpawnedChild = errors.New("caller did not spawn the runtime it names")
+
 type StableHandler interface {
 	Spawn(params json.RawMessage) (any, error)
 	SpawnMCP(params json.RawMessage) (any, error)
@@ -125,6 +130,7 @@ type StableHandler interface {
 	RuntimeCancel(runtimeID string) error
 	RuntimePrompt(runtimeID, text, requestID string) error
 	RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error
+	RuntimeAnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error
 	RuntimeInterruptAndPrompt(runtimeID, text string, keepQueue bool) error
 	RuntimeSendToParent(runtimeID, message string) error
 
@@ -1523,6 +1529,43 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		// starts the run's teardown, which stops this server and closes the
 		// connection, so a response written after the cancel can lose that race.
 		return c.answerAsyncThenRun(success(req.ID, map[string]any{"ok": true}), s.cancelFn, cancelAckTimeout)
+	case "answer_child_permission":
+		// The proof is the parent run id, not owner authority: a nested run
+		// answers the children it spawned, and nothing else.
+		if s.stableHandler == nil {
+			return failure(req.ID, -32601, "method not found", nil)
+		}
+		var p struct {
+			AnswerToken string `json:"answer_token"`
+			RuntimeID   string `json:"runtime_id"`
+			RequestID   string `json:"request_id"`
+			OptionID    string `json:"option_id"`
+			Message     string `json:"message"`
+		}
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
+			}
+		}
+		if p.AnswerToken == "" || p.RuntimeID == "" || p.OptionID == "" {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"answer_token", "runtime_id", "option_id"}})
+		}
+		if err := runtime.ValidatePermissionMessage(p.Message); err != nil {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
+		}
+		err := s.stableHandler.RuntimeAnswerChildPermission(p.AnswerToken, p.RuntimeID, p.RequestID, p.OptionID, p.Message)
+		if err == nil {
+			return success(req.ID, map[string]any{"accepted": true})
+		}
+		var notFound *RuntimeNotFoundError
+		switch {
+		case errors.Is(err, ErrNotASpawnedChild):
+			return failure(req.ID, -32001, err.Error(), nil)
+		case errors.As(err, &notFound):
+			return runtimeNotFound(req.ID, p.RuntimeID)
+		default:
+			return failure(req.ID, -32000, err.Error(), nil)
+		}
 	case "answer_permission":
 		if rtID := runtimeIDFromParams(req.Params); rtID != "" {
 			if s.stableHandler == nil {

@@ -26,6 +26,41 @@ The default timeout is 10 minutes. The default polling cadence is 500 millisecon
 
 Avenor emits the canonical `permission.request` NDJSON event once, with `resolver: "file"`, before the handler writes the request file. Downstream listeners can react in parallel with the file-based protocol without receiving a duplicate request event.
 
+## Answering from another agent
+
+A parent agent supervising a run does not need a control connection of its own to answer it. For a
+spawned run with a sentinel file and no auto-approve or decider, the supervisor derives a file
+handler, so the run's pending request is held while its agent waits. Two paths answer it.
+
+From the supervisor, held to the parent edge:
+
+```sh
+avenor control --socket /run/avenor.sock answer-child-permission \
+  --answer-token-stdin --runtime rt_01J9ZTFROM \
+  --option allow --message "approved: the diff is read-only" < "$SPAWN_ANSWER_TOKEN"
+```
+
+The credential is the `answer_token` the spawn result reported. It reaches that one caller and no
+other run, so a run answers a child it spawned and nothing else, itself and its siblings included.
+`--answer-token-stdin` keeps the token out of argv, which every process of the same user can read.
+This is the path to give a delegated agent: the tool cannot clear a gate it did not create, and it
+needs no owner record.
+
+From any process holding the paths:
+
+```sh
+avenor status --socket /run/avenor.sock --runtime rt_01J9ZTFROM    # pending_permission, sentinel_file
+avenor answer --sentinel-file /state/rt_01J9ZTFROM/sentinel.env \
+  --option allow --message "approved: the diff is read-only"
+```
+
+`--sentinel-file` derives the base the handler waits on, so an operator needs no knowledge of the
+`.perm` convention. A caller that already holds the base passes it as the positional argument
+instead. This path carries no caller identity, which is why it is the operator's and not a tool's.
+
+A poo child receives the first form as `avenor_answer_permission`, and only when the run was spawned
+with `delegation`.
+
 ### Request file
 
 The `.req` file is JSON:

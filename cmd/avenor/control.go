@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/sdougbrown/avenor/client"
 	"github.com/sdougbrown/avenor/internal/runtime"
@@ -157,6 +158,39 @@ func handleControlAnswerPermission(ctx context.Context, inv clicontract.Invocati
 	}
 	if err := c.AnswerPermission(rtID, inv.Args[0], inv.Args[1]); err != nil {
 		return nil, fmt.Errorf("avenor control: answer-permission: %w", err)
+	}
+	fmt.Println("permission answered")
+	return nil, nil
+}
+
+// handleControlAnswerChildPermission answers one pending request of a run this
+// one spawned. The token the spawn result carried is the credential, so the verb
+// needs no owner record and grants nothing beyond the run it was minted for. The
+// token is read from stdin when the caller can arrange it, because argv is
+// readable by every process of the same user.
+func handleControlAnswerChildPermission(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+	answerToken := inv.Flags["answer-token"]
+	if inv.Bools["answer-token-stdin"] {
+		if answerToken != "" {
+			return nil, usageErrorf("avenor control: --answer-token and --answer-token-stdin are mutually exclusive")
+		}
+		text, err := readStdinText("answer token stdin", os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("avenor control: %w", err)
+		}
+		answerToken = strings.TrimSpace(text)
+	}
+	if answerToken == "" {
+		return nil, usageErrorf("avenor control: --answer-token or --answer-token-stdin is required")
+	}
+	c, err := controlClient(inv, false)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	err = c.AnswerChildPermission(answerToken, inv.Flags["runtime"], inv.Flags["request-id"], inv.Flags["option"], inv.Flags["message"])
+	if err != nil {
+		return nil, fmt.Errorf("avenor control: answer-child-permission: %w", err)
 	}
 	fmt.Println("permission answered")
 	return nil, nil
