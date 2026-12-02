@@ -10,7 +10,7 @@
 # an explicit opt-in rather than part of this spike.
 - insert:
     - id: avenor-delegation
-      name: '@dougbots/dsh-avenor'
+      name: '@dougbots/avenor-dsh'
       # Every field is optional. Omitted, the delegated child runs Avenor's
       # own defaults (roster and environment decide).
       config:
