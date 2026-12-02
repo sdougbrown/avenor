@@ -28,7 +28,7 @@ const POLL_TIMEOUT_MS = 5000;
 const LIVENESS_INTERVAL_MS = 30000;
 const GONE_RECHECK_MS = positiveMs(process.env.AVENOR_AGY_GONE_RECHECK_MS, 60000);
 
-const active = new Map(); // conversationID -> { stop: () => void }
+const active = new Map(); // conversationID -> { stop: () => void, done: Promise<void> }
 const rejected = new Map(); // conversationID -> "run_id:run_token"
 const goneCache = new Map(); // conversationID -> { mtime, until }
 const heldLocks = new Set();
@@ -100,6 +100,7 @@ async function scanPeers() {
     if (record === null) continue;
     if (rejected.get(convID) === credKey(record)) continue;
     // Adopt only conversations explicitly confirmed alive on this Language Server.
+    // Never call finishRun here: another LS sharing AVENOR_HOME may own it.
     if (process.env.ANTIGRAVITY_LS_ADDRESS) {
       const check = await checkConversationAlive(convID);
       if (check.status === "gone") {
@@ -117,14 +118,16 @@ async function scanPeers() {
 function startWorker(conversationID, initialRecord) {
   if (active.has(conversationID)) return;
   let workerStopped = false;
+  let finished = false;
   const controller = {
     stop() {
       workerStopped = true;
     },
+    done: null,
   };
   active.set(conversationID, controller);
 
-  (async () => {
+  controller.done = (async () => {
     const directory = peerDirFor(undefined, conversationID);
     const lock = await acquirePidLock(directory, "poller.lock");
     if (lock === null) {
@@ -152,7 +155,10 @@ function startWorker(conversationID, initialRecord) {
           );
         } catch {
           if (stopping || workerStopped) break;
-          if (await shouldStopForGoneLS(conversationID, record)) break;
+          if (await shouldStopForGoneLS(conversationID, record)) {
+            finished = true;
+            break;
+          }
           await pause(2000, shutdownController.signal);
           continue;
         }
@@ -162,7 +168,10 @@ function startWorker(conversationID, initialRecord) {
           break;
         }
         if (!answer.ok) {
-          if (await shouldStopForGoneLS(conversationID, record)) break;
+          if (await shouldStopForGoneLS(conversationID, record)) {
+            finished = true;
+            break;
+          }
           await pause(2000, shutdownController.signal);
           continue;
         }
@@ -171,16 +180,25 @@ function startWorker(conversationID, initialRecord) {
           const ask = parseControlMessage(row);
           if (ask !== null) {
             const keepGoing = await deliver(conversationID, directory, record, ask);
-            if (!keepGoing) return;
+            if (!keepGoing) {
+              finished = true;
+              return;
+            }
             lastLivenessCheck = Date.now();
           }
         }
         if (rows.length === 0 && Date.now() - lastLivenessCheck >= LIVENESS_INTERVAL_MS) {
           lastLivenessCheck = Date.now();
-          if (await shouldStopForGoneLS(conversationID, record)) break;
+          if (await shouldStopForGoneLS(conversationID, record)) {
+            finished = true;
+            break;
+          }
         }
       }
     } finally {
+      if (stopping && !finished) {
+        await finishRun(conversationID, readRecord(conversationID) || initialRecord, 1500);
+      }
       heldLocks.delete(lock);
       releasePidLock(lock);
       active.delete(conversationID);
@@ -221,12 +239,12 @@ async function shouldStopForGoneLS(id, rec) {
   return true;
 }
 
-async function finishRun(id, rec) {
+async function finishRun(id, rec, timeoutMs = 5000) {
   try {
     await postAuthed(rec.broker_url, "/finish", rec, {
       status: "ended",
       summary: "antigravity session ended",
-    });
+    }, timeoutMs);
   } catch (err) {
     logLine(id, "finish failed: " + (err instanceof Error ? err.message : String(err)));
   }
@@ -240,13 +258,24 @@ function releaseAllLocks() {
 }
 
 function shutdown() {
+  if (stopping) return;
   stopping = true;
   shutdownController.abort();
-  for (const w of active.values()) w.stop();
-  setTimeout(() => {
+  const pending = [];
+  for (const w of active.values()) {
+    w.stop();
+    if (w.done) pending.push(w.done);
+  }
+  const forceExit = setTimeout(() => {
     releaseAllLocks();
     process.exit(0);
-  }, 500).unref();
+  }, 2000);
+  forceExit.unref();
+  Promise.allSettled(pending).then(() => {
+    clearTimeout(forceExit);
+    releaseAllLocks();
+    process.exit(0);
+  });
 }
 
 function pause(ms, signal) {

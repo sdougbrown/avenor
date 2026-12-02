@@ -404,12 +404,21 @@ test("checkConversationAlive separates alive, gone, and transient errors", async
   assert.equal((await checkConversationAlive(CONV, { env: { ...process.env, AVENOR_AGY_BIN: join(dir, "missing-bin") } })).status, "error")
 })
 
-test("sidecar aborts in-flight poll and releases poller.lock on SIGTERM", async () => {
+test("sidecar aborts in-flight poll, posts /finish, and releases poller.lock on SIGTERM", async () => {
   const home = await mkdtemp(join(tmpdir(), "agy-shutdown-"))
   let pollStartedResolve
   const pollStarted = new Promise((resolve) => { pollStartedResolve = resolve })
+  let finishBody = null
   const pendingRes = []
-  const server = http.createServer((_req, res) => {
+  const server = http.createServer(async (req, res) => {
+    if (req.url === "/finish") {
+      let raw = ""
+      for await (const chunk of req) raw += chunk
+      finishBody = JSON.parse(raw)
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
     pollStartedResolve()
     pendingRes.push(res)
   })
@@ -443,6 +452,8 @@ test("sidecar aborts in-flight poll and releases poller.lock on SIGTERM", async 
       new Promise((_, reject) => setTimeout(() => reject(new Error("sidecar did not exit on SIGTERM")), 5000)),
     ])
     await assert.rejects(() => stat(lockPath), { code: "ENOENT" })
+    assert.equal(finishBody?.status, "ended")
+    assert.equal(finishBody?.run_id, "agy-hang01")
   } finally {
     for (const r of pendingRes) { try { r.end() } catch {} }
     server.close()
