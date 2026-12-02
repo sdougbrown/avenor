@@ -3,6 +3,8 @@ import {
   validateSpawnSelection,
 } from '@dougbots/avenor-core'
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
+import { messageToolDefinition, peersToolDefinition, type LazyMessagingHost } from './message-tools.js'
+import { createLazyMessagingHost, HOST_RUN_ID } from './messaging.js'
 import {
   createAvenorProvider,
   createCoreSeam,
@@ -20,16 +22,43 @@ export const inject = ['subagents', 'tools']
  * own roster and environment decide. Pinned to the seam's selection type so a
  * new selection knob cannot be dropped here.
  */
-export type HostConfig = AvenorSelection
+export type HostConfig = AvenorSelection & {
+  /** Make each delegated child addressable in Avenor's broker. */
+  readonly messaging?: boolean
+  /** The run id a messaging-enabled child addresses; defaults to `supervisor`. */
+  readonly parentRunId?: string
+}
 
-/** Builds the broker seam for one selection; injectable for tests. */
-export type SeamFactory = (selection: AvenorSelection) => AvenorSeam
+/** The child-selection fields of a config row, without the messaging knobs. */
+function selectionOf(config: HostConfig): AvenorSelection {
+  const { agent, model, backend, rosterFile, rosterEntry } = config
+  return {
+    ...(agent === undefined ? {} : { agent }),
+    ...(model === undefined ? {} : { model }),
+    ...(backend === undefined ? {} : { backend }),
+    ...(rosterFile === undefined ? {} : { rosterFile }),
+    ...(rosterEntry === undefined ? {} : { rosterEntry }),
+  }
+}
+
+export interface SeamRequest {
+  readonly selection: AvenorSelection
+  readonly messaging: boolean
+  readonly parentRunId: string
+}
+
+/** Builds the broker seam for one start; injectable for tests. */
+export type SeamFactory = (request: SeamRequest) => AvenorSeam
 
 const defaultAnswer: AnswerDeps = {
   answer: (request) => answerPermissionTool(request),
 }
 
-const defaultSeamFactory: SeamFactory = (selection) => createCoreSeam({ selection })
+const defaultSeamFactory: SeamFactory = ({ selection, messaging, parentRunId }) =>
+  createCoreSeam({
+    selection,
+    ...(messaging ? { messaging: true, parentRunId } : {}),
+  })
 
 /**
  * Register the provider and the answer tool. Kept separate from `apply` so
@@ -40,6 +69,7 @@ export function register(
   config: HostConfig = {},
   answer: AnswerDeps = defaultAnswer,
   makeSeam: SeamFactory = defaultSeamFactory,
+  getMessagingHost: LazyMessagingHost = createLazyMessagingHost(),
 ): void {
   // Fail activation, not the first delegation: the same selection check core's
   // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.
@@ -50,8 +80,19 @@ export function register(
     roster_file: config.rosterFile,
     roster_entry: config.rosterEntry,
   })
-  ctx.subagents.registerProvider(createAvenorProvider(makeSeam(config)))
+  ctx.subagents.registerProvider(
+    createAvenorProvider(
+      makeSeam({
+        selection: selectionOf(config),
+        messaging: config.messaging === true,
+        parentRunId: config.parentRunId || HOST_RUN_ID,
+      }),
+    ),
+  )
   ctx.tools.register(answerToolDefinition(answer))
+
+  ctx.tools.register(messageToolDefinition(getMessagingHost))
+  ctx.tools.register(peersToolDefinition(getMessagingHost))
 }
 
 /**
