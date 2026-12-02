@@ -364,10 +364,9 @@ func TestRunAnswerResponseContent(t *testing.T) {
 	}
 }
 
-// TestRunAnswerWritesWhereTheHandlerReads pins the pairing a caller outside the
-// control socket depends on: the answer lands at the path permission.FilePaths
-// derives for the base the run's file handler waits on, so answering this way
-// unblocks an ask without a socket connection.
+// TestRunAnswerWritesWhereTheHandlerReads pins where an answer lands: the path
+// permission.FilePaths derives for the base a run's file handler waits on, so
+// answering from outside the supervisor unblocks the ask.
 func TestRunAnswerWritesWhereTheHandlerReads(t *testing.T) {
 	dir := t.TempDir()
 	permBase := writeReqFile(t, dir, "run.done.perm", []string{"allow", "deny"})

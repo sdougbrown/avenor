@@ -4974,10 +4974,10 @@ func (s *Supervisor) liveRuntimeCount() int {
 	return s.countRuntimesLocked(true)
 }
 
-// permBase is the file resolver's base for this run: <base>.req is the
-// published request and <base>.req.response is the answer a caller writes when
-// it holds no control connection. Empty when the run has no file handler, so a
-// caller reads its absence as "this run is answered some other way".
+// permBase reports the base this run's file handler serves, or "" when the run
+// has none. The request is written to <base>.req and the answer belongs in
+// <base>.req.response, so a caller that opens no control connection can still
+// answer. A caller reads "" as "this run is answered another way".
 func (rt *childRuntime) permBase() string {
 	if rt.fileHandler == nil {
 		return ""

@@ -412,11 +412,12 @@ func TestFeedInstructionMatchesManifest(t *testing.T) {
 // ptr returns a pointer to its argument, for stdin expectations.
 func ptr(s string) *string { return &s }
 
-// TestDelegationManifests pins the leaf/delegating split: a child that did not
-// opt in gets avenor_message alone, and a delegating child gets the supervisor
-// tools beside it, each with the socket and its own run baked into argv. The
-// model cannot name a different parent or supervisor, because those values are
-// not in any input schema and the tool call refuses extra keys.
+// TestDelegationManifests pins which entries a leaf child and a delegating
+// child each receive: a child that did not opt in gets avenor_message alone, and a delegating child also gets the
+// spawn, status, await, result and answer entries. The four that address the
+// supervisor bake its socket and the child's own run into argv, so the model
+// cannot name a different parent or supervisor: those values are in no input
+// schema and the tool call refuses extra keys.
 func TestDelegationManifests(t *testing.T) {
 	root := t.TempDir()
 	leaf, err := renderManifests(root, "http://example.com:80", "rt_leaf", "/tmp/supervisor.sock", false)
@@ -473,9 +474,9 @@ func TestDelegationManifests(t *testing.T) {
 		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
 		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
-		// The answer tool names no socket: it writes the request's response file
-		// beside the perm base it was given, so it works from any process holding
-		// that base. Non-positional bindings sort first, then the base last.
+		// No socket is baked in here: the tool writes an answer beside the perm
+		// base it was given, so any process holding that base can answer. The
+		// library puts every flag before the one positional.
 		{"avenor_answer_permission", map[string]any{"perm_base": "/state/rt_child.done.perm", "option": "allow"}, []string{"answer", "--option=allow", "/state/rt_child.done.perm"}},
 		{"avenor_answer_permission", map[string]any{"perm_base": "/state/rt_child.done.perm", "option": "deny", "message": "use the test harness"}, []string{"answer", "--message=use the test harness", "--option=deny", "/state/rt_child.done.perm"}},
 	} {

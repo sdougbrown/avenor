@@ -2676,9 +2676,9 @@ func TestRuntimeStatusAndListRuntimesSurfacePermBase(t *testing.T) {
 		ControlSocket: "/tmp/test-perm-base.sock",
 		MaxRuntimes:   2,
 	})
-	// A run with the file resolver carries the base a caller outside the control
-	// socket writes its answer beside; a run answered some other way carries
-	// none, so the key's absence is what tells a caller there is no request file.
+	// A run whose file handler exists publishes the base to write beside; a run
+	// answered another way publishes nothing, so a missing key means there is no
+	// request file to answer.
 	handler := &permission.FileHandler{BasePath: "/state/rt_perm.done.perm"}
 	handled := &childRuntime{
 		id:          "rt_perm",
