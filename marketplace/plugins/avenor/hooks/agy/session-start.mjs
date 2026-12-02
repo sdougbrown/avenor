@@ -1,8 +1,7 @@
 // SessionStart and PreInvocation: give this Antigravity conversation one
-// broker identity, leave the mode-0600 record every hook and the MCP server
-// read, and ensure the detached inbound poller is running. Resume re-enters
-// on PreInvocation with the same conversationId, so a live record is reused
-// without re-registering or repeating the startup system message.
+// broker identity and write the mode-0600 record every hook, the sidecar, and
+// the MCP server read. Resume re-enters on PreInvocation with the same
+// conversationId, reusing a live record quietly without repeating startup text.
 
 import {
   RECORD_VERSION,
@@ -97,7 +96,7 @@ async function registerAndWrite() {
 }
 
 function disabled(reason) {
-  if (isSessionStart) {
+  if (isSessionStart || (typeof process.env.AVENOR_BROKER_URL === "string" && process.env.AVENOR_BROKER_URL !== "")) {
     logLine(conversationID, "peer layer off: " + reason);
   }
   emit({});

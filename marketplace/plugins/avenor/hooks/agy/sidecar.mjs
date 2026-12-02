@@ -1,11 +1,9 @@
-// Antigravity plugin sidecar: the inbound broker consumer for all active
-// Antigravity conversations hosted by this Language Server. Antigravity owns
-// this process's lifecycle and supplies ANTIGRAVITY_LS_ADDRESS and
-// ANTIGRAVITY_CSRF_TOKEN so `agy agentapi send-message` can push inbound
-// broker messages directly into idle or active conversations.
+// Antigravity plugin sidecar: polls the broker for active Antigravity
+// conversations hosted by this Language Server. Antigravity owns this process
+// and supplies ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN for
+// `agy agentapi send-message`.
 
 import fs from "node:fs";
-import path from "node:path";
 
 import { parseControlMessage } from "../wire.js";
 import {
@@ -30,17 +28,36 @@ const POLL_TIMEOUT_MS = 5000;
 const LIVENESS_INTERVAL_MS = 30000;
 
 const active = new Map(); // conversationID -> { stop: () => void }
+const rejected = new Map(); // conversationID -> "run_id:run_token"
+const goneCache = new Map(); // conversationID -> identity.json mtimeMs
+const heldLocks = new Set();
+const shutdownController = new AbortController();
 let stopping = false;
 
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
+process.on("exit", releaseAllLocks);
 
 async function main() {
   for (;;) {
     if (stopping) break;
     await scanPeers();
-    await pause(SCAN_INTERVAL_MS);
+    await pause(SCAN_INTERVAL_MS, shutdownController.signal);
   }
+}
+
+function recordMtime(convID) {
+  const file = recordPathFor(process.env.AVENOR_HOME || undefined, convID);
+  if (file === "") return 0;
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function credKey(record) {
+  return record.run_id + ":" + record.run_token;
 }
 
 async function scanPeers() {
@@ -56,13 +73,23 @@ async function scanPeers() {
     const convID = entry.name;
     if (active.has(convID)) continue;
     if (peerDirFor(undefined, convID) === "") continue;
+    const mtime = recordMtime(convID);
+    if (mtime === 0) continue;
+    if (goneCache.get(convID) === mtime) continue;
     const record = readRecord(convID);
     if (record === null) continue;
-    // Only poll conversations owned by this Language Server instance.
+    if (rejected.get(convID) === credKey(record)) continue;
+    // Adopt only conversations explicitly confirmed alive on this Language Server.
     if (process.env.ANTIGRAVITY_LS_ADDRESS) {
       const check = await checkConversationAlive(convID);
-      if (!check.alive) continue;
+      if (check.status === "gone") {
+        goneCache.set(convID, mtime);
+        continue;
+      }
+      if (check.status !== "alive") continue;
     }
+    goneCache.delete(convID);
+    rejected.delete(convID);
     startWorker(convID, record);
   }
 }
@@ -84,6 +111,7 @@ function startWorker(conversationID, initialRecord) {
       active.delete(conversationID);
       return;
     }
+    heldLocks.add(lock);
     logLine(conversationID, "sidecar poller started (run " + initialRecord.run_id + ")");
     let lastLivenessCheck = Date.now();
     try {
@@ -94,19 +122,28 @@ function startWorker(conversationID, initialRecord) {
         const record = readRecord(conversationID) || initialRecord;
         let answer;
         try {
-          answer = await postAuthed(record.broker_url, "/poll-control", record, { agent_only: true }, POLL_TIMEOUT_MS);
+          answer = await postAuthed(
+            record.broker_url,
+            "/poll-control",
+            record,
+            { agent_only: true },
+            POLL_TIMEOUT_MS,
+            shutdownController.signal,
+          );
         } catch {
+          if (stopping || workerStopped) break;
           if (await shouldStopForGoneLS(conversationID, record)) break;
-          await pause(2000);
+          await pause(2000, shutdownController.signal);
           continue;
         }
         if (answer.status === 401 || answer.status === 403 || answer.status === 404) {
+          rejected.set(conversationID, credKey(record));
           logLine(conversationID, "poller stopped: broker refused the run credential (" + answer.status + ")");
           break;
         }
         if (!answer.ok) {
           if (await shouldStopForGoneLS(conversationID, record)) break;
-          await pause(2000);
+          await pause(2000, shutdownController.signal);
           continue;
         }
         const rows = Array.isArray(answer.body) ? answer.body : [];
@@ -124,6 +161,7 @@ function startWorker(conversationID, initialRecord) {
         }
       }
     } finally {
+      heldLocks.delete(lock);
       releasePidLock(lock);
       active.delete(conversationID);
     }
@@ -139,11 +177,12 @@ async function deliver(id, sessionDir, rec, ask) {
     const pushed = await deliverMessage(id, frame, { title });
     if (pushed.ok) return true;
     if (conversationGone(pushed.reason)) {
+      goneCache.set(id, recordMtime(id));
       logLine(id, "poller stopped: Antigravity no longer serves conversation " + id + " (" + pushed.reason + ")");
       await finishRun(id, rec);
       return false;
     }
-    if (attempt < 2) await pause(500 * (attempt + 1));
+    if (attempt < 2) await pause(500 * (attempt + 1), shutdownController.signal);
     else {
       logLine(id, "inbound message " + (ask.messageId || "(no id)") + " could not be delivered: " + pushed.reason);
       appendUndelivered(sessionDir, ask, frame);
@@ -155,7 +194,8 @@ async function deliver(id, sessionDir, rec, ask) {
 async function shouldStopForGoneLS(id, rec) {
   if (!process.env.ANTIGRAVITY_LS_ADDRESS) return false;
   const check = await checkConversationAlive(id);
-  if (check.alive) return false;
+  if (check.status !== "gone") return false;
+  goneCache.set(id, recordMtime(id));
   logLine(id, "poller stopped: Antigravity session ended (" + check.reason + ")");
   await finishRun(id, rec);
   return true;
@@ -172,14 +212,39 @@ async function finishRun(id, rec) {
   }
 }
 
-function shutdown() {
-  stopping = true;
-  for (const w of active.values()) w.stop();
-  setTimeout(() => process.exit(0), 250).unref();
+function releaseAllLocks() {
+  for (const lock of heldLocks) {
+    releasePidLock(lock);
+  }
+  heldLocks.clear();
 }
 
-function pause(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function shutdown() {
+  stopping = true;
+  shutdownController.abort();
+  for (const w of active.values()) w.stop();
+  setTimeout(() => {
+    releaseAllLocks();
+    process.exit(0);
+  }, 500).unref();
+}
+
+function pause(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal && signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      resolve();
+    }
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 main();

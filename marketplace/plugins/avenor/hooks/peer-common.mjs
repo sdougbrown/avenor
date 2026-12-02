@@ -1,8 +1,8 @@
 // Shared state, registration, framing and locking for command-hook peer layers
-// (Codex and Antigravity). Command hooks run as separate processes and cannot
-// share module memory the way Claude's mods layer does, so each session's
-// identity lives in a mode-0600 record under `$AVENOR_HOME/peers/<host>/<id>/`.
-// Broker wire shapes stay in ./wire.js and label derivation stays in ./label.js.
+// (Codex and Antigravity). Command hooks run as separate processes, so each
+// session's identity lives in a mode-0600 record under
+// `$AVENOR_HOME/peers/<host>/<id>/`. Broker wire shapes stay in ./wire.js and
+// label derivation stays in ./label.js.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -13,10 +13,6 @@ import { brokerIsLocal, defaultHostLabel } from "./label.js";
 import { MESSAGE_ID } from "./wire.js";
 
 export const RECORD_VERSION = 1;
-
-// Every property the MCP server reads as a host's record path (peerHosts in
-// internal/mcpserver/peer_record.go).
-export const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file", "agy_peer_file"];
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -124,15 +120,16 @@ export function identityPlanFor(env, { runtimeDisabledReason } = {}) {
   return { kind: "register", url, runID, label: launchLabel, provisioned: false };
 }
 
-export async function postJSON(url, route, body, timeoutMs = 10000) {
+export async function postJSON(url, route, body, timeoutMs = 10000, signal = undefined) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   try {
     const response = await fetch(url.replace(/\/+$/, "") + route, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      signal: controller.signal,
+      signal: combined,
     });
     const text = await response.text();
     let parsed = null;
@@ -147,8 +144,8 @@ export async function postJSON(url, route, body, timeoutMs = 10000) {
   }
 }
 
-export async function postAuthed(url, route, record, body, timeoutMs) {
-  return postJSON(url, route, { ...body, run_id: record.run_id, token: record.run_token }, timeoutMs);
+export async function postAuthed(url, route, record, body, timeoutMs, signal) {
+  return postJSON(url, route, { ...body, run_id: record.run_id, token: record.run_token }, timeoutMs, signal);
 }
 
 export class BrokerRefusal extends Error {}
@@ -312,29 +309,37 @@ export function framePeerMessage(ask) {
 export async function acquirePidLock(dir, name, { attempts = 2, waitMs = 0 } = {}) {
   const file = path.join(dir, name);
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    // Write PID to a private temp file and hard-link atomically so a racing
+    // reader never observes an empty lock file and unlinks a live holder.
+    const tmp = file + ".tmp-" + process.pid + "-" + Math.random().toString(16).slice(2);
+    let linked = false;
     try {
-      const fd = fs.openSync(file, "wx", 0o600);
-      fs.writeSync(fd, String(process.pid));
-      fs.closeSync(fd);
-      return file;
+      fs.writeFileSync(tmp, String(process.pid), { mode: 0o600, flag: "wx" });
+      fs.linkSync(tmp, file);
+      linked = true;
     } catch {
-      let pid = 0;
-      try {
-        pid = Number(fs.readFileSync(file, "utf8"));
-      } catch {
-        pid = 0;
-      }
-      if (!(pid > 0 && processAlive(pid))) {
-        try {
-          fs.rmSync(file, { force: true });
-        } catch {
-          return null;
-        }
-        continue;
-      }
-      if (waitMs <= 0) return null;
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      linked = false;
+    } finally {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
     }
+    if (linked) return file;
+
+    let pid = 0;
+    try {
+      pid = Number(fs.readFileSync(file, "utf8"));
+    } catch {
+      pid = 0;
+    }
+    if (!(pid > 0 && processAlive(pid))) {
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {
+        return null;
+      }
+      continue;
+    }
+    if (waitMs <= 0) return null;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
   }
   return null;
 }
@@ -352,16 +357,6 @@ export function processAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Whether a pid-file lock currently belongs to a live process. */
-export function pidLockLive(dir, name) {
-  try {
-    const pid = Number(fs.readFileSync(path.join(dir, name), "utf8"));
-    return pid > 0 && processAlive(pid);
   } catch {
     return false;
   }

@@ -1,7 +1,6 @@
-// PreToolUse: bind the avenor message and peers tools to this Antigravity
-// conversation's broker record, and refuse any call whose model supplied a
-// host peer binding argument itself. Handles both Antigravity's lazy
-// `call_mcp_tool` wrapper and direct MCP tool names.
+// PreToolUse: bind Avenor's message and peers tools to this Antigravity
+// conversation's broker record. Refuses any call where the model supplied a
+// peer binding argument, covering both `call_mcp_tool` and direct MCP names.
 
 import {
   isAvenorServerName,

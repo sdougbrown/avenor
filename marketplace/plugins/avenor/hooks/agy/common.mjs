@@ -6,7 +6,6 @@
 import { execFile } from "node:child_process";
 
 import {
-  PEER_BINDINGS,
   RECORD_VERSION,
   BrokerRefusal,
   acquirePidLock,
@@ -20,7 +19,6 @@ import {
   logLineFor,
   peerDirForHost,
   peerRootFor,
-  pidLockLive,
   postAuthed,
   postJSON,
   processAlive,
@@ -36,7 +34,6 @@ import {
 } from "../peer-common.mjs";
 
 export {
-  PEER_BINDINGS,
   RECORD_VERSION,
   BrokerRefusal,
   acquirePidLock,
@@ -44,7 +41,6 @@ export {
   avenorHome,
   framePeerMessage,
   getAuthed,
-  pidLockLive,
   postAuthed,
   postJSON,
   processAlive,
@@ -162,9 +158,9 @@ export function deliverMessage(conversationID, text, { title = "Avenor peer mess
 }
 
 /**
- * Check whether the Antigravity Language Server still serves this conversation.
- * Returns `{ alive: false, reason }` only on a terminal refusal (LS gone or
- * conversation deleted); transient errors keep the poller alive.
+ * Check whether the Antigravity Language Server serves this conversation.
+ * Returns status "alive" on RPC success, "gone" on a terminal refusal (LS gone
+ * or conversation deleted), or "error" on transient/unrecognized failures.
  */
 export function checkConversationAlive(conversationID, { timeoutMs = LIVENESS_TIMEOUT_MS, env = process.env } = {}) {
   const bin = agentapiBin(env);
@@ -176,14 +172,14 @@ export function checkConversationAlive(conversationID, { timeoutMs = LIVENESS_TI
       (error, stdout, stderr) => {
         const outcome = parseAgentapiOutcome(error, stdout, stderr);
         if (outcome.ok) {
-          resolve({ alive: true, reason: "" });
+          resolve({ status: "alive", reason: "" });
           return;
         }
         if (conversationGone(outcome.reason)) {
-          resolve({ alive: false, reason: outcome.reason });
+          resolve({ status: "gone", reason: outcome.reason });
           return;
         }
-        resolve({ alive: true, reason: outcome.reason });
+        resolve({ status: "error", reason: outcome.reason });
       },
     );
   });

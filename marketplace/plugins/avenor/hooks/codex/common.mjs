@@ -1,8 +1,7 @@
-// Shared state and transport for the Codex peer layer. Command hooks cannot
-// share module memory the way Claude's mods layer does, so the session's
-// identity lives in a 0600 record under the avenor home and every hook reads it
-// from there. Host-agnostic peer machinery lives in ../peer-common.mjs; this
-// file binds it to the "codex" host and adds Codex's `codex queue` delivery.
+// Shared state and transport for the Codex peer layer. Command hooks run as
+// separate processes, so each session's identity lives in a mode-0600 record
+// under the avenor home. Host-agnostic peer machinery lives in
+// ../peer-common.mjs; this file binds it to "codex" and adds `codex queue`.
 
 import { execFile } from "node:child_process";
 

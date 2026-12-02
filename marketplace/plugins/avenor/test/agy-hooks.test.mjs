@@ -14,11 +14,13 @@ import test from "node:test"
 
 import {
   asksDirFor,
+  checkConversationAlive,
   conversationGone,
   identityPlan,
   isAvenorServerName,
   parseAgentapiOutcome,
   parseDirectAvenorTool,
+  peerDirFor,
   readRecord,
   recordPathFor,
   writeRecord,
@@ -340,9 +342,76 @@ test("sidecar discovers agy peers, records inbound asks, and pushes framed messa
 
     const askRecord = JSON.parse(await readFile(join(asksDirFor(home, CONV), askID + ".json"), "utf8"))
     assert.deepEqual(askRecord, { message_id: askID, asker_run_id: "claude-peer" })
+
+    // A revoked credential must not respawn on the next scan interval.
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.equal(pollCount, 2, "revoked credential must not respawn a poll loop")
   } finally {
     sidecar.kill("SIGTERM")
     await new Promise((resolve) => sidecar.on("close", resolve))
     await broker.close()
+  }
+})
+
+test("checkConversationAlive separates alive, gone, and transient errors", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-liveness-"))
+  const mkBin = async (name, body) => {
+    const p = join(dir, name)
+    await writeFile(p, "#!/usr/bin/env node\n" + body + "\n", "utf8")
+    await chmod(p, 0o755)
+    return p
+  }
+  const okBin = await mkBin("ok", 'process.stdout.write(JSON.stringify({ response: {} }))')
+  const goneBin = await mkBin("gone", 'process.stdout.write(JSON.stringify({ error: "rpc error: connection refused" }))')
+  const errBin = await mkBin("err", 'process.stdout.write(JSON.stringify({ error: "rpc error: deadline exceeded" }))')
+
+  assert.equal((await checkConversationAlive(CONV, { env: { ...process.env, AVENOR_AGY_BIN: okBin } })).status, "alive")
+  assert.equal((await checkConversationAlive(CONV, { env: { ...process.env, AVENOR_AGY_BIN: goneBin } })).status, "gone")
+  assert.equal((await checkConversationAlive(CONV, { env: { ...process.env, AVENOR_AGY_BIN: errBin } })).status, "error")
+  assert.equal((await checkConversationAlive(CONV, { env: { ...process.env, AVENOR_AGY_BIN: join(dir, "missing-bin") } })).status, "error")
+})
+
+test("sidecar aborts in-flight poll and releases poller.lock on SIGTERM", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-shutdown-"))
+  let pollStartedResolve
+  const pollStarted = new Promise((resolve) => { pollStartedResolve = resolve })
+  const pendingRes = []
+  const server = http.createServer((_req, res) => {
+    pollStartedResolve()
+    pendingRes.push(res)
+  })
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const brokerUrl = "http://127.0.0.1:" + server.address().port
+
+  const sidecar = spawn(process.execPath, [SIDECAR], {
+    env: cleanEnv({ AVENOR_HOME: home }),
+    stdio: "ignore",
+  })
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: brokerUrl,
+      run_id: "agy-hang01",
+      run_token: "tok_hang",
+      label: "agy-hang",
+    }, home)
+
+    await Promise.race([
+      pollStarted,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("poll never started")), 10000)),
+    ])
+    const lockPath = join(peerDirFor(home, CONV), "poller.lock")
+    await stat(lockPath)
+
+    sidecar.kill("SIGTERM")
+    await Promise.race([
+      new Promise((resolve) => sidecar.on("close", resolve)),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("sidecar did not exit on SIGTERM")), 5000)),
+    ])
+    await assert.rejects(() => stat(lockPath), { code: "ENOENT" })
+  } finally {
+    for (const r of pendingRes) { try { r.end() } catch {} }
+    server.close()
   }
 })
