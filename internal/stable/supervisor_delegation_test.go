@@ -183,6 +183,48 @@ func TestRequireBoundParentRefusesARetiredChildRuntime(t *testing.T) {
 	}
 }
 
+// TestRunChildDoesNotReRegisterASpawnedChild pins that the direct-run goroutine
+// does not mint a broker run the spawn path already registered: spawn records
+// the run before it returns, so a caller can retire that record between the two,
+// and a second EnsureRun would bring back a run with no consumer behind it.
+func TestRunChildDoesNotReRegisterASpawnedChild(t *testing.T) {
+	t.Parallel()
+	provider := &stableScriptedProvider{attempt: 0}
+	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "child-reregister"), MaxRuntimes: 1})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	child := &childRuntime{
+		id:          "rt_spawned",
+		provider:    provider,
+		session:     runtime.Session{SessionID: "ses_spawned"},
+		eventWriter: stableTestSink{},
+		done:        make(chan struct{}),
+		promptCh:    make(chan struct{}, 1),
+		cancelFn:    cancel,
+	}
+	registerSyntheticChild(t, sup, child, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
+	// What spawn leaves behind: a registered run and its token on the child.
+	token := sup.ensureChildBrokerRun(child)
+	if token == "" {
+		t.Fatal("spawn-time registration minted no token")
+	}
+	if !sup.broker.DeleteRunIfToken(child.id, token) {
+		t.Fatal("the registered run could not be retired")
+	}
+
+	go sup.runChild(ctx, child, "work", 0, 0)
+	// runDone closes after the run goroutine's teardown, so the registration the
+	// goroutine makes (or skips) has already happened by the time it fires.
+	select {
+	case <-child.runDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the child's run goroutine did not finish")
+	}
+	if rec := sup.broker.GetRun(child.id); rec != nil {
+		t.Fatalf("runChild re-registered the retired run %s", child.id)
+	}
+}
+
 // TestRequireBoundParentRefusesAnUnknownRuntime pins the closed default: an id
 // that is neither a binding nor a runtime this supervisor runs names no inbox,
 // so it is refused rather than adopted.

@@ -328,7 +328,11 @@ export async function registerAndWriteFor(host, sessionID, {
   if (existing !== null && existing.provisioned === true) {
     throw new Error("the provisioned run " + existing.run_id + " already has its inbound consumer; restart the launcher");
   }
-  if (existing !== null) plan.runID = "";
+  // A stale register-plan id is dropped so the broker mints a fresh one. An
+  // attach plan's run id is the launch's own, and the one-shot grant is bound
+  // to it: blanking it sends an attach the broker must reject as
+  // "missing run_id or token", losing a still-usable grant.
+  if (existing !== null && plan.kind === "register") plan.runID = "";
 
   const registered = await registerOrAttachFor(host, plan);
   let derived = false;

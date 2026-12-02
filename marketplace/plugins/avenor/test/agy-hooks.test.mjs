@@ -280,6 +280,51 @@ test("SessionStart registers once with mode-0600 record and PreInvocation reuses
   }
 })
 
+test("SessionStart attaches with the launch's run id when a stale record is on disk", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-attach-"))
+  const calls = []
+  const broker = await startFakeBroker((method, url, body) => {
+    calls.push({ method, url, body })
+    if (url === "/heartbeat") return { status: 404, body: { error: "run not found" } }
+    if (url === "/attach") return { body: { run_id: "rt_launch", token: "run_own" } }
+    if (url === "/poll-control") return { status: 401, body: { error: "stop test poller" } }
+    return { status: 404, body: {} }
+  })
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: broker.url,
+      run_id: "agy-dead01",
+      run_token: "stale_token",
+      label: "agy-stale",
+      provisioned: false,
+      created_at: Date.now(),
+    }, home)
+
+    await runSessionStart({
+      home,
+      env: {
+        AVENOR_BROKER_URL: broker.url,
+        AVENOR_RUN_ID: "rt_launch",
+        AVENOR_BROKER_TOKEN: "launch_grant",
+      },
+      payload: { conversationId: CONV, hookEventName: "SessionStart", cwd: home },
+    })
+
+    const attach = calls.filter((c) => c.url === "/attach")
+    assert.equal(attach.length, 1, JSON.stringify(calls))
+    assert.deepEqual(attach[0].body, { run_id: "rt_launch", token: "launch_grant" })
+
+    const record = readRecord(CONV, home)
+    assert.equal(record.run_id, "rt_launch")
+    assert.equal(record.run_token, "run_own")
+    assert.equal(record.provisioned, true)
+  } finally {
+    await broker.close()
+  }
+})
+
 test("sidecar discovers agy peers, records inbound asks, and pushes framed messages via agentapi", async () => {
   const home = await mkdtemp(join(tmpdir(), "agy-sidecar-"))
   const captureFile = join(home, "captured.json")
