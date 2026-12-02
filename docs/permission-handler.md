@@ -26,6 +26,26 @@ The default timeout is 10 minutes. The default polling cadence is 500 millisecon
 
 Avenor emits the canonical `permission.request` NDJSON event once, with `resolver: "file"`, before the handler writes the request file. Downstream listeners can react in parallel with the file-based protocol without receiving a duplicate request event.
 
+## Answering from another agent
+
+A parent agent supervising a run does not need a control connection to answer it. The supervisor
+derives a file handler for a spawned run that has a sentinel file and no auto-approve or decider, so
+the run's pending request is held while its agent waits. `status` publishes that handler's base as
+`perm_base` next to the `permission` record, and the answer is one command:
+
+```sh
+avenor status --socket /run/avenor.sock --runtime rt_01J9ZTFROM    # pending_permission, perm_base
+avenor answer --option allow --message "approved: the diff is read-only" /state/rt_01J9ZTFROM.done.perm
+```
+
+The pending `permission.request` names the request id and the options it offers; `--option` must be
+one of them. The message is what the blocked backend reads in the decided call's result. Answer
+inside the request's own window — the file handler's timeout, and the backend's asker-chain timeout,
+both bound how long the run stays answerable.
+
+A poo child receives this as the `avenor_answer_permission` tool, and only when the run was spawned
+with `delegation`.
+
 ### Request file
 
 The `.req` file is JSON:

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sdougbrown/avenor/internal/permission"
 )
 
 // writeReqFile writes a minimal .req file with the given options to dir/<name>.req
@@ -359,6 +361,36 @@ func TestRunAnswerResponseContent(t *testing.T) {
 	}
 	if resp.Message != "looks good" {
 		t.Errorf("message = %q, want %q", resp.Message, "looks good")
+	}
+}
+
+// TestRunAnswerWritesWhereTheHandlerReads pins the pairing a caller outside the
+// control socket depends on: the answer lands at the path permission.FilePaths
+// derives for the base the run's file handler waits on, so answering this way
+// unblocks an ask without a socket connection.
+func TestRunAnswerWritesWhereTheHandlerReads(t *testing.T) {
+	dir := t.TempDir()
+	permBase := writeReqFile(t, dir, "run.done.perm", []string{"allow", "deny"})
+	requestPath, responsePath := permission.FilePaths(permBase)
+	if _, err := os.Stat(requestPath); err != nil {
+		t.Fatalf("the request is not at the handler's path %s: %v", requestPath, err)
+	}
+
+	code, stderr := answerRun([]string{"--option", "allow", "--message", "ship it", permBase})
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+	}
+
+	data, err := os.ReadFile(responsePath)
+	if err != nil {
+		t.Fatalf("the answer is not at the handler's response path %s: %v", responsePath, err)
+	}
+	var resp answerResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		t.Fatalf("parse response: %v", err)
+	}
+	if resp.OptionID != "allow" || resp.Message != "ship it" {
+		t.Fatalf("response = %+v, want allow with the message", resp)
 	}
 }
 

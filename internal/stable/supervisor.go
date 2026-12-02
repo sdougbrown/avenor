@@ -4974,6 +4974,17 @@ func (s *Supervisor) liveRuntimeCount() int {
 	return s.countRuntimesLocked(true)
 }
 
+// permBase is the file resolver's base for this run: <base>.req is the
+// published request and <base>.req.response is the answer a caller writes when
+// it holds no control connection. Empty when the run has no file handler, so a
+// caller reads its absence as "this run is answered some other way".
+func (rt *childRuntime) permBase() string {
+	if rt.fileHandler == nil {
+		return ""
+	}
+	return rt.fileHandler.BasePath
+}
+
 func (s *Supervisor) listRuntimes() []map[string]any {
 	s.controlMu.Lock()
 	defer s.controlMu.Unlock()
@@ -5015,6 +5026,9 @@ func (s *Supervisor) listRuntimes() []map[string]any {
 			// True once a pending request exhausted its decider retries (harness
 			// spawns or direct-model calls); it stays pending for a human gate.
 			"permission_decider_exhausted": rt.permissionDeciderExhausted,
+		}
+		if base := rt.permBase(); base != "" {
+			entry["perm_base"] = base
 		}
 		if rt.permissionDecider != nil {
 			entry["permission_decider"] = rt.permissionDecider.Entry
@@ -6269,6 +6283,9 @@ func (s *Supervisor) RuntimeStatus(rtID string) (any, error) {
 		// True once a pending request exhausted its decider retries (harness
 		// spawns or direct-model calls); it stays pending for a human gate.
 		"permission_decider_exhausted": rt.permissionDeciderExhausted,
+	}
+	if base := rt.permBase(); base != "" {
+		entry["perm_base"] = base
 	}
 	if rt.permissionDecider != nil {
 		entry["permission_decider"] = rt.permissionDecider.Entry

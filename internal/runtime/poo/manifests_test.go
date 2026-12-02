@@ -413,10 +413,10 @@ func TestFeedInstructionMatchesManifest(t *testing.T) {
 func ptr(s string) *string { return &s }
 
 // TestDelegationManifests pins the leaf/delegating split: a child that did not
-// opt in gets avenor_message alone, and a delegating child gets the four
-// supervisor tools beside it, each with the socket and its own run baked into
-// argv. The model cannot name a different parent or supervisor, because those
-// values are not in any input schema and the tool call refuses extra keys.
+// opt in gets avenor_message alone, and a delegating child gets the supervisor
+// tools beside it, each with the socket and its own run baked into argv. The
+// model cannot name a different parent or supervisor, because those values are
+// not in any input schema and the tool call refuses extra keys.
 func TestDelegationManifests(t *testing.T) {
 	root := t.TempDir()
 	leaf, err := renderManifests(root, "http://example.com:80", "rt_leaf", "/tmp/supervisor.sock", false)
@@ -453,7 +453,7 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"avenor_message", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result"} {
+	for _, name := range []string{"avenor_message", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_answer_permission"} {
 		if !slices.Contains(catalog.Names(), name) {
 			t.Fatalf("delegating tools = %v, missing %s", catalog.Names(), name)
 		}
@@ -473,6 +473,11 @@ func TestDelegationManifests(t *testing.T) {
 		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
 		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
+		// The answer tool names no socket: it writes the request's response file
+		// beside the perm base it was given, so it works from any process holding
+		// that base. Non-positional bindings sort first, then the base last.
+		{"avenor_answer_permission", map[string]any{"perm_base": "/state/rt_child.done.perm", "option": "allow"}, []string{"answer", "--option=allow", "/state/rt_child.done.perm"}},
+		{"avenor_answer_permission", map[string]any{"perm_base": "/state/rt_child.done.perm", "option": "deny", "message": "use the test harness"}, []string{"answer", "--message=use the test harness", "--option=deny", "/state/rt_child.done.perm"}},
 	} {
 		plan, err := catalog.Plan(tc.tool, tc.args)
 		if err != nil {

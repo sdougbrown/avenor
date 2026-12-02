@@ -23,6 +23,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/looprunner"
+	"github.com/sdougbrown/avenor/internal/permission"
 	"github.com/sdougbrown/avenor/internal/phaseconfig"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
@@ -2666,6 +2667,57 @@ func TestRuntimeStatusAndListRuntimesSurfaceAutoApproveFalse(t *testing.T) {
 	}
 	if got, ok := list[0]["auto_approve"].(bool); !ok || got {
 		t.Errorf("listRuntimes auto_approve = %v, want bool false", list[0]["auto_approve"])
+	}
+}
+
+func TestRuntimeStatusAndListRuntimesSurfacePermBase(t *testing.T) {
+	t.Parallel()
+	sup := newTestSupervisor(t, Config{
+		ControlSocket: "/tmp/test-perm-base.sock",
+		MaxRuntimes:   2,
+	})
+	// A run with the file resolver carries the base a caller outside the control
+	// socket writes its answer beside; a run answered some other way carries
+	// none, so the key's absence is what tells a caller there is no request file.
+	handler := &permission.FileHandler{BasePath: "/state/rt_perm.done.perm"}
+	handled := &childRuntime{
+		id:          "rt_perm",
+		done:        make(chan struct{}),
+		promptCh:    make(chan struct{}, 1),
+		fileHandler: handler,
+	}
+	bare := &childRuntime{
+		id:       "rt_bare",
+		done:     make(chan struct{}),
+		promptCh: make(chan struct{}, 1),
+	}
+	registerSyntheticChild(t, sup, handled, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
+	registerSyntheticChild(t, sup, bare, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
+	finishUnrunChildAtCleanup(t, sup, handled)
+	finishUnrunChildAtCleanup(t, sup, bare)
+
+	statusAny, err := sup.RuntimeStatus(handled.id)
+	if err != nil {
+		t.Fatalf("RuntimeStatus: %v", err)
+	}
+	status := statusAny.(map[string]any)
+	if got, _ := status["perm_base"].(string); got != handler.BasePath {
+		t.Errorf("RuntimeStatus perm_base = %q, want %q", got, handler.BasePath)
+	}
+
+	list := sup.listRuntimes()
+	bases := make(map[string]string, len(list))
+	for _, entry := range list {
+		id, _ := entry["runtime_id"].(string)
+		if base, ok := entry["perm_base"].(string); ok {
+			bases[id] = base
+		}
+	}
+	if got := bases[handled.id]; got != handler.BasePath {
+		t.Errorf("listRuntimes perm_base = %q, want %q", got, handler.BasePath)
+	}
+	if got, present := bases[bare.id]; present {
+		t.Errorf("listRuntimes published perm_base for a run with no file handler: %q", got)
 	}
 }
 

@@ -507,9 +507,10 @@ avenor spawn --socket /run/avenor/conversation.sock --parent-run-id rt_01J9ZTFRO
 `$AVENOR_SOCKET`) and never reads `$AVENOR_PARENT_RUN_ID`. The supervisor
 checks that the parent is a live runtime before adopting it, so a retired run's
 id is refused. `--delegation` gives the spawned poo child its own
-`avenor_spawn`, `avenor_status`, `avenor_await` and `avenor_result` entries,
-each fixed to the supervisor socket and the child's own run id; it requires
-messaging. `--delegation=false` refuses delegation a selected roster entry
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
+`avenor_answer_permission` entries; the four that address the supervisor are
+fixed to its socket and the child's own run id, and the answer entry writes the
+response file the child's `perm_base` names. It requires messaging. `--delegation=false` refuses delegation a selected roster entry
 declares. `--agent` and `--label` are shared with the conversation form.
 
 Results are the supervisor's spawn result as JSON, including `runtime_id`,
@@ -531,7 +532,7 @@ and must be at least 1 when given. A nested child names its attachment with
 `--socket` and `--parent-run-id` instead of the conversation coordinates; the
 runtime is then queried directly, with no conversation binding to look up.
 The result is the supervisor's status snapshot as JSON: `status`, `phase`,
-`pending_permission`, `final_output` and the launch identity.
+`pending_permission`, `perm_base`, `final_output` and the launch identity.
 
 ## avenor result
 
@@ -611,7 +612,7 @@ Spawn flags (all optional):
 | `--no-park` | End the run when its turn succeeds instead of parking it for follow-up prompts. Releases the backend immediately; a prompt queued before the run ended still runs as its next turn, and once it has ended it cannot be prompted, so a follow-up has to resume it in a new runtime, which keeps the opt-out (see [stable.md](stable.md#spawning-child-runtimes)) |
 | `--persist-sessions` | Persist the backend session (see [backends.md](backends.md#persisted-sessions-and-resume)) |
 | `--messaging` | Request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. |
-| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await` and `avenor_result` entries on this supervisor, fixed to the child's own run as parent. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
+| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and `avenor_answer_permission` entries on this supervisor, fixed to the child's own run as parent. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
 | `--timeout` | Overall session timeout (Go duration: `30s`, `5m`, etc.) |
 | `--max-retries` | Maximum retry attempts on transient failure |
 | `--launch-wrapper` | Opaque argv prefix placed in front of the backend process command; repeatable, each use adds one element (e.g. `--launch-wrapper nice --launch-wrapper -n --launch-wrapper 5`). Avenor does not interpret the wrapper — see [backends.md](backends.md#launch-wrapper) |
@@ -777,6 +778,8 @@ avenor answer [flags] <perm-base>
 ```
 
 The permission handler expects files at `<perm-base>.req` (request) and `<perm-base>.req.response` (response). Flags may appear before or after `<perm-base>`; the examples below show them before the path. Repeating a flag on the same side of the path keeps the last value. Giving the same flag on both sides is an error, so a later flag cannot silently override an earlier one across the path.
+
+A run whose supervisor derived a file handler publishes that base as `perm_base` in its status, and `perm_base` is the `<perm-base>` this command takes. A caller that can read a run's status can therefore answer it without the path convention or a control-socket connection.
 
 ### Flags
 
