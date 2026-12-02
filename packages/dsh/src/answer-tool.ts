@@ -42,6 +42,26 @@ export interface ToolDefinitionLike {
   execute(args: unknown, exec?: ToolExecContext): Promise<unknown>
 }
 
+/**
+ * The raw JSON Schema the registry accepts for a tool's output: no authoring
+ * DSL types. `tools.register` asserts this raw subset, where the only types
+ * are object/array/string/number/integer/boolean/null — `{ type: 'json' }`, the
+ * DSL's shorthand, throws at registration and rolls the whole plugin back,
+ * tools included. One hoisted constant so the registry contract is stated once.
+ */
+export const toolOutputSchema = { type: 'object', properties: {}, additionalProperties: true }
+
+/**
+ * The shared render convention: a result's `text` field wins when it is a
+ * non-empty string, otherwise the whole value is dumped as JSON.
+ */
+export function renderTextOrDump(value: unknown): ContentBlock[] {
+  const record = (value ?? {}) as { text?: unknown }
+  const text =
+    typeof record.text === 'string' && record.text !== '' ? record.text : JSON.stringify(value)
+  return [{ type: 'text', text }]
+}
+
 function parseAnswerRequest(args: unknown): AnswerRequest {
   if (typeof args !== 'object' || args === null) throw new Error('args must be an object')
   const record = args as Record<string, unknown>
