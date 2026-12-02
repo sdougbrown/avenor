@@ -1,0 +1,7 @@
+{
+  "command": "node",
+  "args": ["../../hooks/agy/sidecar.mjs"],
+  "restart_policy": "on-failure",
+  "description": "Polls the Avenor broker for inbound peer messages and pushes them into active Antigravity conversations.",
+  "display_name": "Avenor Peer Poller"
+}

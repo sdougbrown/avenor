@@ -1,8 +1,30 @@
-# Avenor plugin (Claude Code and Codex)
+# Avenor plugin (Claude Code, Codex, and Antigravity)
 
 Delegate work to independent avenor runs and supervise them without leaving the
 conversation. The plugin ships the Avenor MCP server (`avenor mcp`) plus the
 skill set that teaches a model how to drive it.
+
+## Antigravity (`agy`) peer layer
+
+`.antigravity-plugin/plugin.json`, `mcp_config.json`, `hooks.json`, and
+`sidecars/peer-poller/sidecar.json` form the native Antigravity plugin:
+- `SessionStart` and `PreInvocation` (`hooks/agy/session-start.mjs`) register
+  the conversation as its own broker run (`agy-<hex>`, default label
+  `agy-<repo>`) and store a mode-0600 identity record under
+  `$AVENOR_HOME/peers/agy/<conversationId>/identity.json`.
+- `PreToolUse` (`hooks/agy/pre-tool-use.mjs`) binds Avenor's `message`
+  (non-`resume`) and `peers` tools via `agy_peer_file` for both lazy
+  `call_mcp_tool` calls and direct MCP tool names, and denies calls carrying
+  model-supplied peer binding arguments.
+- `sidecars/peer-poller` (`hooks/agy/sidecar.mjs`) runs as an Antigravity
+  sidecar (receiving `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`),
+  long-polls `/poll-control` for active conversations owned by the Language
+  Server, records inbound asks for `message(action="reply")`, and pushes each
+  framed message via `agy agentapi send-message`.
+
+See [agy-plugin.md](../../../docs/agy-plugin.md) and
+[agy-peers.md](../../../skills/verify-avenor/features/agy-peers.md) for setup,
+sidecar enablement, and proof state.
 
 ## Codex peer layer (issue #486)
 

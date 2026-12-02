@@ -199,7 +199,7 @@ function peerRecordUrlAccepted(url) {
   return LOOPBACK_OR_HTTPS.test(url.replace(/^[A-Za-z][A-Za-z0-9+.-]*:/, (scheme) => scheme.toLowerCase()))
 }
 
-const PEER_BINDINGS = ["claude_peer_file", "codex_peer_file"]
+const PEER_BINDINGS = ["claude_peer_file", "codex_peer_file", "agy_peer_file"]
 
 /**
  * The avenor MCP server answers every peers call as the supervisor, so a

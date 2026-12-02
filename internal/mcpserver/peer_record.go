@@ -27,6 +27,7 @@ import (
 const (
 	codexPeerFileArg  = "codex_peer_file"
 	claudePeerFileArg = "claude_peer_file"
+	agyPeerFileArg    = "agy_peer_file"
 )
 
 // peerBinding is the session record one call names: the host that wrote it
@@ -49,6 +50,7 @@ var peerHosts = []struct {
 }{
 	{"codex", codexPeerFileArg, "Codex", true},
 	{"claude", claudePeerFileArg, "Claude", false},
+	{"agy", agyPeerFileArg, "Antigravity", true},
 }
 
 // peerRecordVersion is the only record shape this reader understands.

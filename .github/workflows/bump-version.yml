@@ -170,7 +170,8 @@ jobs:
         run: |
           for f in \
             marketplace/plugins/avenor/.claude-plugin/plugin.json \
-            marketplace/plugins/avenor/.codex-plugin/plugin.json; do
+            marketplace/plugins/avenor/.codex-plugin/plugin.json \
+            marketplace/plugins/avenor/.antigravity-plugin/plugin.json; do
             jq --arg v "${{ steps.versioning.outputs.plugin_version }}" '.version = $v' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
           done
           jq --arg v "${{ steps.versioning.outputs.plugin_version }}" '.plugins[0].version = $v' .claude-plugin/marketplace.json > .claude-plugin/marketplace.json.tmp && mv .claude-plugin/marketplace.json.tmp .claude-plugin/marketplace.json

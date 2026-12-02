@@ -1,0 +1,12 @@
+{
+  "name": "avenor",
+  "version": "0.17.0",
+  "description": "Inspect available local backends, delegate work to independent agents, and supervise their runs through Avenor.",
+  "author": {
+    "name": "Doug Brown",
+    "url": "https://github.com/sdougbrown"
+  },
+  "homepage": "https://avenor.douggo.com/",
+  "repository": "https://github.com/sdougbrown/avenor",
+  "logo": "assets/logo.png"
+}

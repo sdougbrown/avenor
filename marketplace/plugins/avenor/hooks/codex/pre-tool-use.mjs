@@ -13,7 +13,7 @@ const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
 
 // Every property the MCP server reads as a host's record path (peerHosts in
 // internal/mcpserver/peer_record.go).
-const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file"];
+const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file", "agy_peer_file"];
 
 if (!/__(message|peers)$/.test(toolName)) {
   passThrough();

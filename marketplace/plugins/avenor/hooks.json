@@ -1,0 +1,30 @@
+{
+  "avenor-peer": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy/session-start.mjs",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy/session-start.mjs",
+        "timeout": 15
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "call_mcp_tool|.*avenor.*(message|peers)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/agy/pre-tool-use.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
