@@ -50,15 +50,24 @@ func (e *ErrOptionNotOffered) Error() string {
 // the caller pointed at something that is not a published request.
 var ErrRequestMalformed = errors.New("permission request file is malformed")
 
+// ErrMessageRequired reports an answer that selects an option the request asks
+// a message for.
+var ErrMessageRequired = errors.New("permission option requires a message")
+
 // ErrResponseExists reports a response already at the path under a request
 // that did not ask for it to be replaced.
 var ErrResponseExists = errors.New("permission response already exists")
 
+// wireOption is one option the request offers.
+type wireOption struct {
+	OptionID        string `json:"optionId"`
+	Kind            string `json:"kind"`
+	RequiresMessage bool   `json:"requiresMessage"`
+}
+
 // wireRequest is the part of the published request this package reads.
 type wireRequest struct {
-	Options []struct {
-		OptionID string `json:"optionId"`
-	} `json:"options"`
+	Options []wireOption `json:"options"`
 }
 
 // wireResponse is what the handler parses back off disk.
@@ -85,18 +94,26 @@ func Respond(base string, response Response) error {
 		return fmt.Errorf("%w: parse %s: %v", ErrRequestMalformed, requestPath, err)
 	}
 	valid := make([]string, 0, len(request.Options))
-	offered := false
+	var chosen *wireOption
 	for _, option := range request.Options {
 		if option.OptionID == "" {
 			continue
 		}
 		valid = append(valid, option.OptionID)
 		if option.OptionID == response.OptionID {
-			offered = true
+			option := option
+			chosen = &option
 		}
 	}
-	if !offered {
+	if chosen == nil {
 		return &ErrOptionNotOffered{OptionID: response.OptionID, Valid: valid}
+	}
+	// The option decides whether the answer needs words, the same way the
+	// handler's own reply path reads it: the model reads that text in the
+	// decided call's result, so an empty one leaves it a decision with no
+	// reason.
+	if chosen.RequiresMessage && response.Message == "" {
+		return fmt.Errorf("%w: option_id %q", ErrMessageRequired, response.OptionID)
 	}
 
 	outcome := "selected"

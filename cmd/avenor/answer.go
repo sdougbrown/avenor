@@ -118,7 +118,7 @@ func answerWrite(permBase string, flags answerFlags, errOut io.Writer) int {
 		// pointed at a run that is not asking.
 		fmt.Fprintf(errOut, "avenor answer: %v\n", err)
 		return 2
-	case errors.Is(err, permission.ErrResponseExists):
+	case errors.Is(err, permission.ErrMessageRequired), errors.Is(err, permission.ErrResponseExists):
 		fmt.Fprintf(errOut, "avenor answer: %v; pass --force to overwrite\n", err)
 		return 2
 	}
