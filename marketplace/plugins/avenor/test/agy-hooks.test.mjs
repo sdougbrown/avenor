@@ -415,3 +415,64 @@ test("sidecar aborts in-flight poll and releases poller.lock on SIGTERM", async 
     server.close()
   }
 })
+
+test("sidecar re-checks a gone conversation after TTL and adopts it once LS recovers", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-gone-ttl-"))
+  const stateFile = join(home, "ls-state.txt")
+  await writeFile(stateFile, "gone", "utf8")
+  const fakeAgy = join(home, "fake-agy")
+  await writeFile(fakeAgy, [
+    "#!/usr/bin/env node",
+    'import fs from "node:fs";',
+    `const mode = fs.readFileSync(${JSON.stringify(stateFile)}, "utf8").trim();`,
+    'if (mode === "gone") {',
+    '  process.stdout.write(JSON.stringify({ response: {}, error: "rpc error: connection refused" }) + "\\n");',
+    '} else {',
+    '  process.stdout.write(JSON.stringify({ response: { alive: true } }) + "\\n");',
+    '}',
+  ].join("\n"), "utf8")
+  await chmod(fakeAgy, 0o755)
+
+  let polledResolve
+  const polled = new Promise((resolve) => { polledResolve = resolve })
+  const broker = await startFakeBroker((_method, url) => {
+    if (url === "/poll-control") {
+      polledResolve()
+      return { status: 401, body: { error: "done" } }
+    }
+    return { status: 200, body: {} }
+  })
+
+  const sidecar = spawn(process.execPath, [SIDECAR], {
+    env: cleanEnv({
+      AVENOR_HOME: home,
+      AVENOR_AGY_BIN: fakeAgy,
+      ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:1",
+      AVENOR_AGY_GONE_RECHECK_MS: "200",
+    }),
+    stdio: "ignore",
+  })
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: broker.url,
+      run_id: "agy-ttl01",
+      run_token: "tok_ttl",
+      label: "agy-ttl",
+    }, home)
+
+    // Let the first scan observe "gone" and cache it, then flip LS back to alive.
+    await new Promise((r) => setTimeout(r, 300))
+    await writeFile(stateFile, "alive", "utf8")
+
+    await Promise.race([
+      polled,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("sidecar never re-checked gone conversation")), 10000)),
+    ])
+  } finally {
+    sidecar.kill("SIGTERM")
+    await new Promise((resolve) => sidecar.on("close", resolve))
+    await broker.close()
+  }
+})

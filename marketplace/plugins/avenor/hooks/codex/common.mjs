@@ -28,6 +28,7 @@ import {
   recordPathForHost,
   registerOrAttachFor,
   releasePidLock,
+  rememberAskFor,
   withSessionLockFor,
   writeRecordFor,
 } from "../peer-common.mjs";
@@ -96,6 +97,10 @@ export function registerOrAttach(plan, fetchPost) {
 
 export function withSessionLock(sessionID, fn) {
   return withSessionLockFor(HOST, sessionID, fn);
+}
+
+export function rememberAsk(sessionID, ask, home = avenorHome()) {
+  return rememberAskFor(HOST, sessionID, ask, home);
 }
 
 /**

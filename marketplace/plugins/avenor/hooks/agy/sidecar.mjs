@@ -26,13 +26,33 @@ import {
 const SCAN_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 5000;
 const LIVENESS_INTERVAL_MS = 30000;
+const GONE_RECHECK_MS = positiveMs(process.env.AVENOR_AGY_GONE_RECHECK_MS, 60000);
 
 const active = new Map(); // conversationID -> { stop: () => void }
 const rejected = new Map(); // conversationID -> "run_id:run_token"
-const goneCache = new Map(); // conversationID -> identity.json mtimeMs
+const goneCache = new Map(); // conversationID -> { mtime, until }
 const heldLocks = new Set();
 const shutdownController = new AbortController();
 let stopping = false;
+
+function positiveMs(raw, fallback) {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function markGone(convID, mtime) {
+  goneCache.set(convID, { mtime, until: Date.now() + GONE_RECHECK_MS });
+}
+
+function isGoneCached(convID, mtime) {
+  const entry = goneCache.get(convID);
+  if (!entry) return false;
+  if (entry.mtime !== mtime || Date.now() >= entry.until) {
+    goneCache.delete(convID);
+    return false;
+  }
+  return true;
+}
 
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
@@ -75,7 +95,7 @@ async function scanPeers() {
     if (peerDirFor(undefined, convID) === "") continue;
     const mtime = recordMtime(convID);
     if (mtime === 0) continue;
-    if (goneCache.get(convID) === mtime) continue;
+    if (isGoneCached(convID, mtime)) continue;
     const record = readRecord(convID);
     if (record === null) continue;
     if (rejected.get(convID) === credKey(record)) continue;
@@ -83,7 +103,7 @@ async function scanPeers() {
     if (process.env.ANTIGRAVITY_LS_ADDRESS) {
       const check = await checkConversationAlive(convID);
       if (check.status === "gone") {
-        goneCache.set(convID, mtime);
+        markGone(convID, mtime);
         continue;
       }
       if (check.status !== "alive") continue;
@@ -177,7 +197,7 @@ async function deliver(id, sessionDir, rec, ask) {
     const pushed = await deliverMessage(id, frame, { title });
     if (pushed.ok) return true;
     if (conversationGone(pushed.reason)) {
-      goneCache.set(id, recordMtime(id));
+      markGone(id, recordMtime(id));
       logLine(id, "poller stopped: Antigravity no longer serves conversation " + id + " (" + pushed.reason + ")");
       await finishRun(id, rec);
       return false;
@@ -195,7 +215,7 @@ async function shouldStopForGoneLS(id, rec) {
   if (!process.env.ANTIGRAVITY_LS_ADDRESS) return false;
   const check = await checkConversationAlive(id);
   if (check.status !== "gone") return false;
-  goneCache.set(id, recordMtime(id));
+  markGone(id, recordMtime(id));
   logLine(id, "poller stopped: Antigravity session ended (" + check.reason + ")");
   await finishRun(id, rec);
   return true;
