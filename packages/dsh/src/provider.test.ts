@@ -12,7 +12,7 @@ import {
 import { permissionNotice, toPendingPermission, type PendingPermission } from './permission.js'
 import { diagnosticFor, stopReasonFor, toSubagentResult, type AvenorTerminal } from './stop-reason.js'
 import { getEventListeners } from 'node:events'
-import type { SubagentProvider, SubagentStartRequest, UserMessageLike } from './types.js'
+import type { ParentAgent, SubagentProvider, SubagentStartRequest, UserMessageLike } from './types.js'
 
 function terminal(overrides: Partial<AvenorTerminal> = {}): AvenorTerminal {
   return { runId: 'run-1', status: 'done', ready: true, output: 'finished', ...overrides }
@@ -75,15 +75,12 @@ function fakeSeam(): FakeSeam {
 function fakeParent(status: 'idle' | 'running' = 'running') {
   const injected: UserMessageLike[] = []
   const followed: UserMessageLike[] = []
-  return {
-    injected,
-    followed,
-    parent: {
-      status,
-      inject: (message: UserMessageLike) => injected.push(message),
-      followup: (message: UserMessageLike) => followed.push(message),
-    },
+  const parent: ParentAgent = {
+    status,
+    inject: (message: UserMessageLike) => injected.push(message),
+    followup: (message: UserMessageLike) => followed.push(message),
   }
+  return { injected, followed, parent }
 }
 
 /** `start` is optional on the seam's provider shape; this provider always has it. */
@@ -399,6 +396,134 @@ describe('avenor subagent provider', () => {
     })
 
     expect(cancels).toBe(1)
+  })
+
+  it('tracks a started run for inbound delivery until it settles', async () => {
+    const fake = fakeSeam()
+    const remembered: string[] = []
+    const forgotten: string[] = []
+    let inbound = 0
+    const bound: string[] = []
+    const stopped: string[] = []
+    const tracker = {
+      async bind(sessionId: string) {
+        bound.push(sessionId)
+        return { runId: 'bound-1' }
+      },
+      remember(runId: string) {
+        remembered.push(runId)
+      },
+      forget(runId: string) {
+        forgotten.push(runId)
+      },
+      ensureInbound(_sessionId: string) {
+        inbound += 1
+      },
+      stopInbound(sessionId: string) {
+        stopped.push(sessionId)
+      },
+    }
+
+    const request = {
+      ...startRequest('work'),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    const run = await startRun(createAvenorProvider(fake.seam, tracker), request)
+    expect(bound).toEqual(['sess-1'])
+    expect(remembered).toEqual(['run-1'])
+    expect(inbound).toBe(1)
+    expect((fake.requests[0] as { messaging?: boolean; parentRunId?: string }).messaging).toBe(true)
+    expect((fake.requests[0] as { parentRunId?: string }).parentRunId).toBe('bound-1')
+
+    fake.settle(terminal())
+    await run.result
+    expect(forgotten).toEqual(['run-1'])
+    // The session's only delegation is gone, so the poll loop stops.
+    expect(stopped).toEqual(['sess-1'])
+  })
+
+  it('stops the inbound loop only when the last live delegation is forgotten', async () => {
+    const stopped: string[] = []
+    const tracker = {
+      async bind(sessionId: string) {
+        return { runId: `bound-${sessionId}` }
+      },
+      remember() {},
+      forget() {},
+      ensureInbound() {},
+      stopInbound(sessionId: string) {
+        stopped.push(sessionId)
+      },
+    }
+    // Two handles with independent lifecycles: the provider must count the
+    // session's live delegations, not just any settle.
+    const gates: Array<(value: AvenorTerminal) => void> = []
+    let spawns = 0
+    const seam: AvenorSeam = {
+      async spawn() {
+        spawns += 1
+        const runId = `run-${spawns}`
+        const done = new Promise<AvenorTerminal>((resolve) => {
+          gates.push(resolve)
+        })
+        return {
+          runId,
+          done,
+          cancel: async () => {},
+        }
+      },
+    }
+    const provider = createAvenorProvider(seam, tracker)
+    const request = {
+      ...startRequest('work'),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    const first = await startRun(provider, request)
+    const second = await startRun(provider, request)
+    gates[0]({ ...terminal(), runId: 'run-1' })
+    await first.result
+    // One delegation is still live, so the loop keeps polling.
+    expect(stopped).toEqual([])
+    gates[1]({ ...terminal(), runId: 'run-2' })
+    await second.result
+    expect(stopped).toEqual(['sess-1'])
+  })
+
+  it('releases the delegation when done rejects instead of resolving', async () => {
+    const forgotten: string[] = []
+    const stopped: string[] = []
+    const tracker = {
+      async bind() {
+        return { runId: 'bound-1' }
+      },
+      remember() {},
+      forget(runId: string) {
+        forgotten.push(runId)
+      },
+      ensureInbound() {},
+      stopInbound(sessionId: string) {
+        stopped.push(sessionId)
+      },
+    }
+    const seam: AvenorSeam = {
+      async spawn() {
+        return {
+          runId: 'run-1',
+          done: Promise.reject(new Error('tools.result threw')),
+          cancel: async () => {},
+        }
+      },
+    }
+    const provider = createAvenorProvider(seam, tracker)
+    const request = {
+      ...startRequest('work'),
+      parent: { ...fakeParent().parent, session: { id: 'sess-1' } },
+    }
+    const run = await startRun(provider, request)
+    await expect(run.result).rejects.toThrow('tools.result threw')
+    // The rejection path still releases the count and the parents registration.
+    expect(forgotten).toEqual(['run-1'])
+    expect(stopped).toEqual(['sess-1'])
   })
 
   it('propagates a start failure instead of minting a run', async () => {

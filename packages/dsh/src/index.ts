@@ -3,8 +3,8 @@ import {
   validateSpawnSelection,
 } from '@dougbots/avenor-core'
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
-import { messageToolDefinition, peersToolDefinition, type LazyMessagingHost } from './message-tools.js'
-import { createLazyMessagingHost, HOST_RUN_ID } from './messaging.js'
+import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
+import { createMessagingRuntime, HOST_RUN_ID, type MessagingRuntime } from './messaging.js'
 import {
   createAvenorProvider,
   createCoreSeam,
@@ -23,7 +23,11 @@ export const inject = ['subagents', 'tools']
  * new selection knob cannot be dropped here.
  */
 export type HostConfig = AvenorSelection & {
-  /** Make each delegated child addressable in Avenor's broker. */
+  /**
+   * Bind each session's conversation and make its children messaging children
+   * of it. Defaults on; `false` leaves the spawns one-shot and the tools
+   * send-only.
+   */
   readonly messaging?: boolean
   /** The run id a messaging-enabled child addresses; defaults to `supervisor`. */
   readonly parentRunId?: string
@@ -60,17 +64,35 @@ const defaultSeamFactory: SeamFactory = ({ selection, messaging, parentRunId }) 
     ...(messaging ? { messaging: true, parentRunId } : {}),
   })
 
+export interface RegisterDeps {
+  readonly answer?: AnswerDeps
+  readonly makeSeam?: SeamFactory
+  readonly runtime?: MessagingRuntime
+}
+
 /**
- * Register the provider and the answer tool. Kept separate from `apply` so
- * tests can supply an answerer and a seam without a running broker.
+ * Register the provider, the answer tool, and the messaging tools. Kept
+ * separate from `apply` so tests can supply an answerer, a seam, and a runtime
+ * without a running broker.
  */
 export function register(
   ctx: HostContext,
   config: HostConfig = {},
-  answer: AnswerDeps = defaultAnswer,
-  makeSeam: SeamFactory = defaultSeamFactory,
-  getMessagingHost: LazyMessagingHost = createLazyMessagingHost(),
-): void {
+  deps: RegisterDeps = {},
+): MessagingRuntime {
+  const answer = deps.answer ?? defaultAnswer
+  const makeSeam = deps.makeSeam ?? defaultSeamFactory
+  // Messaging defaults on: each session binds its own conversation, so its
+  // children are addressable without a bundle row opting in.
+  const messaging = config.messaging !== false
+  const parentRunId = config.parentRunId || HOST_RUN_ID
+  const runtime =
+    deps.runtime ??
+    // The host context offers no logger, so delivery errors go to stderr.
+    createMessagingRuntime({
+      onError: (error) => console.error('[dsh-avenor] inbound delivery error:', error),
+    })
+
   // Fail activation, not the first delegation: the same selection check core's
   // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.
   validateSpawnSelection({
@@ -82,23 +104,25 @@ export function register(
   })
   ctx.subagents.registerProvider(
     createAvenorProvider(
-      makeSeam({
-        selection: selectionOf(config),
-        messaging: config.messaging === true,
-        parentRunId: config.parentRunId || HOST_RUN_ID,
-      }),
+      makeSeam({ selection: selectionOf(config), messaging, parentRunId }),
+      messaging ? runtime : undefined,
     ),
   )
   ctx.tools.register(answerToolDefinition(answer))
 
-  ctx.tools.register(messageToolDefinition(getMessagingHost))
-  ctx.tools.register(peersToolDefinition(getMessagingHost))
+  // The tools speak through the runtime, which routes each call by the
+  // calling session: activation starts no broker work.
+  ctx.tools.register(messageToolDefinition(runtime))
+  ctx.tools.register(peersToolDefinition(runtime))
+  return runtime
 }
 
 /**
  * Cordis entry point. `config` is the patch row's `config` object, so a profile
  * chooses the delegated child's route in YAML rather than in code.
  */
-export function apply(ctx: HostContext, config: HostConfig = {}): void {
-  register(ctx, config)
+export function apply(ctx: HostContext, config: HostConfig = {}, deps: RegisterDeps = {}): void {
+  const runtime = register(ctx, config, deps)
+  // Cordis runs the effect callback now and its returned disposer on unload.
+  if (ctx.effect) ctx.effect(() => () => runtime.stop())
 }

@@ -1,57 +1,30 @@
 import {
+  createBrokerChildBroker,
+  createChildMessageProvider,
   createHostMessageProvider,
   getSupervisorClient,
   isGenerationMismatchError,
   messageTool,
   peersTool,
+  postBroker,
   SUPERVISOR_RUN_ID,
+  type MessageProvider,
+  type PendingAsk,
 } from '@dougbots/avenor-core'
+import { inboundFrameToAsk, inboundMessage } from './inbound.js'
+import type { ParentAgent } from './types.js'
 
 /** The control client the supervisor hands out; a superset of MessageClient. */
 export type MessagingClient = Awaited<ReturnType<typeof getSupervisorClient>>['client']
+type PendingAskMap = Map<string, PendingAsk>
 
-/** The broker identity a host surface answers as. */
+/** The broker identity a host surface answers as when it has no binding. */
 export const HOST_RUN_ID = SUPERVISOR_RUN_ID
 
-export interface MessagingHost {
-  /** The run id children address when they message the harness back. */
-  readonly hostRunId: string
-  message(args: unknown): Promise<unknown>
-  peers(args: unknown): Promise<unknown>
-}
-
-export interface MessagingHostOptions {
-  readonly client: MessagingClient
-  readonly supervisorId: string
-}
-
-/**
- * Bind Avenor's message router to this harness's supervisor.
- *
- * The router is core's, so the six actions and their failure text exist once.
- * What is harness-specific is the surface: a host provider reads the peer
- * listing and the inbound ask map through the control client, and answers as
- * the `supervisor` run.
- */
-export async function createMessagingHost(options: MessagingHostOptions): Promise<MessagingHost> {
-  const { generation } = await options.client.messagePreflight()
-
-  const provider = createHostMessageProvider({
-    surface: 'dsh-host',
-    supervisorId: options.supervisorId,
-    generation,
-    client: options.client,
-  })
-  // No inbound poll runs in this surface, so no ask-claim pair is installed:
-  // core's contract is `pendingAsks` absent = no inbound, and the sibling MCP
-  // host installs no claims either. When a receive loop lands here it should
-  // pass the real pending-ask map and its own poll generation.
-
-  return {
-    hostRunId: SUPERVISOR_RUN_ID,
-    message: (args) => messageTool(args, provider),
-    peers: (args) => peersTool(args, provider),
-  }
+/** The two calls the message tools make, routed by the calling session. */
+export interface MessagingSurface {
+  message(args: unknown, sessionId?: string): Promise<unknown>
+  peers(args: unknown, sessionId?: string): Promise<unknown>
 }
 
 /**
@@ -68,14 +41,17 @@ export async function createMessagingHost(options: MessagingHostOptions): Promis
 export function createLazyMessagingHost(
   getClient: () => Promise<{ client: MessagingClient; supervisorId: string }> = () =>
     getSupervisorClient(undefined),
+  pendingAsks?: PendingAskMap,
+  hooks?: { onBuild?: () => void; pollGeneration?: () => number },
 ): () => Promise<MessagingHost> {
   let binding: { client: MessagingClient; host: MessagingHost; raw: MessagingHost } | undefined
 
   async function buildHost(session: { client: MessagingClient; supervisorId: string }) {
-    const raw = await createMessagingHost(session)
+    const raw = await createMessagingHost({ ...session, pendingAsks, pollGeneration: hooks?.pollGeneration })
     // Wrap the raw host so each dispatch carries the retry-once policy, and
     // cache the wrapper so callers get a stable host object per client.
     binding = { client: session.client, host: wrap(raw), raw }
+    hooks?.onBuild?.()
     return binding
   }
 
@@ -104,5 +80,354 @@ export function createLazyMessagingHost(
     const session = await getClient()
     if (binding && binding.client === session.client) return binding.host
     return (await buildHost(session)).host
+  }
+}
+
+export interface MessagingHost {
+  /** The run id children address when they message the harness back. */
+  readonly hostRunId: string
+  message(args: unknown): Promise<unknown>
+  peers(args: unknown): Promise<unknown>
+}
+
+export interface MessagingHostOptions {
+  readonly client: MessagingClient
+  readonly supervisorId: string
+  /** The runtime's inbound ask map, so a delivered ask and its reply agree. */
+  readonly pendingAsks?: PendingAskMap
+  /** The poll generation a claim is scoped to; advances on host rebuilds. */
+  readonly pollGeneration?: () => number
+}
+
+/**
+ * Bind Avenor's message router to this harness's supervisor.
+ *
+ * The router is core's, so the six actions and their failure text exist once.
+ * What is harness-specific is the surface: a host provider reads the peer
+ * listing and the inbound ask map through the control client, and answers as
+ * the `supervisor` run.
+ */
+export async function createMessagingHost(options: MessagingHostOptions): Promise<MessagingHost> {
+  const { generation } = await options.client.messagePreflight()
+  // Core's provider installs the ask-claim pair when a pending-ask map is
+  // present: a reply releases its claim only if the ask was delivered. The
+  // poll generation is the host's live counter, so a claim recorded before a
+  // rebuild cannot satisfy a restore after it.
+  const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
+
+  const provider = createHostMessageProvider({
+    surface: 'dsh-host',
+    supervisorId: options.supervisorId,
+    generation,
+    client: options.client,
+    pendingAsks,
+    pollGeneration: options.pollGeneration,
+  })
+
+  return {
+    hostRunId: SUPERVISOR_RUN_ID,
+    message: (args) => messageTool(args, provider),
+    peers: (args) => peersTool(args, provider),
+  }
+}
+
+/**
+ * One native conversation's inbox. A DeepSeek Harness session binds as host
+ * `dsh`, so each session mints its own run and its children address that run
+ * rather than sharing the supervisor's single inbox.
+ */
+export interface BoundConversation {
+  readonly sessionId: string
+  readonly runId: string
+  readonly brokerUrl: string
+  readonly token: string
+}
+
+export interface BrokerFramePayload {
+  readonly id?: string
+  readonly message?: string
+  readonly expects_reply?: boolean
+  readonly from_run_id?: string
+  readonly from?: string
+}
+
+/** One frame from the broker's control feed; the fields this plugin reads. */
+export interface BrokerFrame {
+  /** Mirrors pi's parse gate: only an agent_message frame is a peer message. */
+  readonly type?: string
+  readonly id?: string
+  readonly from_run_id?: string
+  readonly sender?: string
+  /** Some brokers JSON-encode the payload as a string on the wire. */
+  readonly payload?: BrokerFramePayload | string
+}
+
+export interface MessagingRuntimeOptions {
+  /** Overrides the lazily built broker-backed host for sessionless calls. */
+  readonly host?: () => Promise<MessagingHost>
+  /** Binds one session's conversation; defaults to the control client's message_bind. */
+  readonly bind?: (sessionId: string) => Promise<BoundConversation>
+  /** Reads one bound conversation's feed; defaults to the broker's /poll-control. */
+  readonly poll?: (bound: BoundConversation) => Promise<BrokerFrame[]>
+  /** Builds the provider a bound session speaks through; injectable for tests. */
+  readonly boundProvider?: (bound: BoundConversation) => MessageProvider
+  /** The runtime's inbound ask map; injectable so tests can observe it. */
+  readonly pendingAsks?: PendingAskMap
+  readonly pollIntervalMs?: number
+  readonly onError?: (error: unknown) => void
+}
+
+export interface MessagingRuntime extends MessagingSurface {
+  /** The lazily built broker-backed host a sessionless call falls back to. */
+  host(): Promise<MessagingHost>
+  /** Bind (or reuse) a session's conversation; the run id is the spawn parent. */
+  bind(sessionId: string): Promise<BoundConversation>
+  remember(runId: string, parent: ParentAgent): void
+  forget(runId: string): void
+  parentFor(runId: string): ParentAgent | undefined
+  registerAsk(messageId: string, fromRunId: string): void
+  ensureInbound(sessionId: string): void
+  /** Stop the session's inbound poll; the next `ensureInbound` restarts it. */
+  stopInbound(sessionId: string): void
+  stop(): void
+}
+
+export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): MessagingRuntime {
+  const parents = new Map<string, ParentAgent>()
+  const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
+  const bindings = new Map<string, Promise<BoundConversation>>()
+  const boundProviders = new Map<string, MessageProvider>()
+  const loops = new Map<string, { stop(): void }>()
+  const poll = options.poll ?? pollControl
+  const pollIntervalMs = options.pollIntervalMs ?? 1000
+  // Advances on every host build (including a rebuild after a supervisor
+  // restart), so ask claims are scoped to the supervisor that issued them.
+  let pollGeneration = 0
+  const defaultHost = (asks: PendingAskMap) =>
+    createLazyMessagingHost(() => getSupervisorClient(undefined), asks, {
+      onBuild: () => {
+        pollGeneration += 1
+      },
+      pollGeneration: () => pollGeneration,
+    })
+  let controlPromise: Promise<{ client: MessagingClient; supervisorId: string }> | undefined
+  let hostPromise: Promise<MessagingHost> | undefined
+
+  const control = () => {
+    controlPromise ??= getSupervisorClient(undefined)
+    return controlPromise
+  }
+
+  const runtime: MessagingRuntime = {
+    host() {
+      // The lazy host carries the cache-successes-only and retry-once policy
+      // for calls that arrive without a session to bind.
+      hostPromise ??= (options.host ?? defaultHost(pendingAsks))()
+      const pending = hostPromise
+      pending.catch(() => {
+        if (hostPromise === pending) hostPromise = undefined
+      })
+      return pending
+    },
+    async message(args, sessionId) {
+      if (sessionId === undefined) return (await runtime.host()).message(args)
+      return messageTool(args, await providerFor(sessionId))
+    },
+    async peers(args, sessionId) {
+      if (sessionId === undefined) return (await runtime.host()).peers(args)
+      return peersTool(args, await providerFor(sessionId))
+    },
+    bind(sessionId) {
+      let pending = bindings.get(sessionId)
+      if (!pending) {
+        const binder = options.bind ?? (async (id: string) => bindSession(await control(), id))
+        pending = binder(sessionId)
+        bindings.set(sessionId, pending)
+        // Cache successes only: a transient bind failure must not poison the
+        // session's slot, so the next call re-binds.
+        pending.catch(() => {
+          if (bindings.get(sessionId) === pending) {
+            bindings.delete(sessionId)
+            boundProviders.delete(sessionId)
+          }
+        })
+      }
+      return pending
+    },
+    remember(runId, parent) {
+      parents.set(runId, parent)
+    },
+    forget(runId) {
+      parents.delete(runId)
+    },
+    parentFor(runId) {
+      return parents.get(runId)
+    },
+    registerAsk(messageId, fromRunId) {
+      // Keep the first registration on an id conflict: a peer replaying
+      // another peer's ask id must not redirect that ask's reply to itself.
+      const existing = pendingAsks.get(messageId)
+      if (existing && existing.from_run_id !== fromRunId) return
+      pendingAsks.set(messageId, { from_run_id: fromRunId, message_id: messageId })
+    },
+    ensureInbound(sessionId) {
+      if (loops.has(sessionId)) return
+      loops.set(
+        sessionId,
+        startInboundLoop({ sessionId, runtime, poll, pollIntervalMs, onError: options.onError }),
+      )
+    },
+    stopInbound(sessionId) {
+      const loop = loops.get(sessionId)
+      if (loop === undefined) return
+      loop.stop()
+      loops.delete(sessionId)
+    },
+    stop() {
+      for (const loop of loops.values()) loop.stop()
+      loops.clear()
+    },
+  }
+
+  /**
+   * A call with a session speaks as that conversation's own run. A reply's ask
+   * edge lives on that run, so answering from the supervisor's identity is
+   * refused as edge-absent; the child provider talks to the broker with the
+   * bound credentials instead.
+   */
+  async function providerFor(sessionId: string): Promise<MessageProvider> {
+    const bound = await runtime.bind(sessionId)
+    let provider = boundProviders.get(sessionId)
+    if (provider === undefined) {
+      if (options.boundProvider) {
+        provider = options.boundProvider(bound)
+      } else {
+        provider = createChildMessageProvider({
+          surface: 'dsh-child',
+          runId: bound.runId,
+          broker: createBrokerChildBroker({
+            brokerUrl: bound.brokerUrl,
+            runId: bound.runId,
+            token: bound.token,
+          }),
+          pendingAsks,
+          pollGeneration: () => pollGeneration,
+        })
+      }
+      boundProviders.set(sessionId, provider)
+    }
+    return provider
+  }
+
+  return runtime
+}
+
+async function bindSession(
+  control: { client: MessagingClient },
+  sessionId: string,
+): Promise<BoundConversation> {
+  const bound = await control.client.messageBind({ host: 'dsh', session_id: sessionId })
+  return { sessionId, runId: bound.run_id, brokerUrl: bound.broker_url, token: bound.run_token }
+}
+
+/** Read one conversation's feed: the queue its bound run consumes. */
+export async function pollControl(bound: BoundConversation): Promise<BrokerFrame[]> {
+  const frames = await postBroker(
+    { brokerUrl: bound.brokerUrl, runId: bound.runId, token: bound.token },
+    '/poll-control',
+    {},
+    fetch,
+    AbortSignal.timeout(10_000),
+  )
+  return Array.isArray(frames) ? (frames as BrokerFrame[]) : []
+}
+
+/**
+ * Deliver one inbound frame to the agent that started its sender.
+ *
+ * The broker reports the sender as a runtime id (`rt_N`) in `from_run_id` and
+ * the public run id in `sender`; both are registered, because which one names a
+ * delegation depends on where the spawn was made.
+ */
+export function deliverFrame(runtime: MessagingRuntime, frame: BrokerFrame): boolean {
+  // The parse keeps the broker-stamped sender trusted over a sender-writable
+  // payload field, and drops a frame whose sender or asker cannot be resolved.
+  const ask = inboundFrameToAsk(frame)
+  if (ask === undefined) return false
+
+  const parent = runtime.parentFor(ask.fromRunId) ?? runtime.parentFor(frame.sender ?? '')
+  if (parent === undefined) return false
+
+  const message = inboundMessage(ask)
+  if (parent.status === 'running') parent.inject(message)
+  else parent.followup(message)
+
+  if (ask.expectsReply) runtime.registerAsk(ask.messageId, ask.fromRunId)
+  return true
+}
+
+export interface InboundLoopOptions {
+  readonly sessionId: string
+  readonly runtime: MessagingRuntime
+  readonly poll: (bound: BoundConversation) => Promise<BrokerFrame[]>
+  readonly pollIntervalMs: number
+  readonly onError?: (error: unknown) => void
+}
+
+/**
+ * Poll one conversation's feed until stopped. A failed poll reports and
+ * continues: a broker that is briefly unreachable must not end delivery. The
+ * same holds for a failed bind — the loop reports it and retries on the next
+ * tick, so a bind that later succeeds recovers delivery.
+ */
+export function startInboundLoop(options: InboundLoopOptions): { stop(): void } {
+  let stopped = false
+
+  const pause = () => new Promise((resolve) => setTimeout(resolve, options.pollIntervalMs))
+
+  const run = async (): Promise<void> => {
+    // Mirrors pi's peer-poll gate: report the 1st and 3rd consecutive failure
+    // of the loop, then stay quiet until a successful tick resets the counter,
+    // so a persistent broker outage does not log one line per tick per session.
+    let consecutiveFailures = 0
+    const report = (error: unknown) => {
+      consecutiveFailures += 1
+      if (consecutiveFailures === 1 || consecutiveFailures === 3) options.onError?.(error)
+    }
+
+    while (!stopped) {
+      let bound: BoundConversation
+      try {
+        bound = await options.runtime.bind(options.sessionId)
+      } catch (error) {
+        report(error)
+        await pause()
+        continue
+      }
+      // A stop that landed while the bind was suspended must not let the
+      // in-flight cycle poll.
+      if (stopped) return
+      try {
+        // Deliver the whole polled batch before honoring a stop: the frames
+        // are already queued in this batch, and dropping the tail would lose
+        // the settled child's final tell or ask.
+        for (const frame of await options.poll(bound)) {
+          deliverFrame(options.runtime, frame)
+        }
+        consecutiveFailures = 0
+      } catch (error) {
+        report(error)
+      }
+      // One pause per turn: a poll that returns empty must yield the event
+      // loop, or delivery would spin and starve every timer in the host.
+      await pause()
+    }
+  }
+
+  void run()
+  return {
+    stop() {
+      stopped = true
+    },
   }
 }

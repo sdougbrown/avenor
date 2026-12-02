@@ -13,6 +13,11 @@ export interface AnswerDeps {
   answer(request: AnswerRequest): Promise<{ ok: boolean }>
 }
 
+/** The bit of the executor's context a tool needs to know who is calling. */
+export interface ToolExecContext {
+  readonly agent?: { readonly session?: { readonly id?: string } }
+}
+
 /**
  * A tool definition as `ctx.tools.register` consumes it.
  *
@@ -34,7 +39,7 @@ export interface ToolDefinitionLike {
     readonly schema: unknown
     render(args: unknown, value: unknown): ContentBlock[]
   }
-  execute(args: unknown): Promise<unknown>
+  execute(args: unknown, exec?: ToolExecContext): Promise<unknown>
 }
 
 function parseAnswerRequest(args: unknown): AnswerRequest {

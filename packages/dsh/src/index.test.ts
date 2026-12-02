@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'bun:test'
 import { apply, inject, register, type HostConfig, type SeamRequest } from './index.js'
 import type { AvenorSeam } from './provider.js'
-import type { MessagingHost } from './messaging.js'
-import type { HostContext, SubagentProvider } from './types.js'
+import type { MessagingRuntime } from './messaging.js'
+import type { HostContext, ParentAgent, SubagentProvider } from './types.js'
 
 function fakeContext() {
   const providers: SubagentProvider[] = []
   const tools: unknown[] = []
+  const effects: Array<() => void> = []
   const ctx: HostContext = {
     subagents: {
       registerProvider(provider) {
@@ -20,11 +21,14 @@ function fakeContext() {
         return () => {}
       },
     },
+    effect(scope) {
+      effects.push((scope() ?? (() => {})) as () => void)
+      return () => {}
+    },
   }
-  return { ctx, providers, tools }
+  return { ctx, providers, tools, effects }
 }
 
-/** A seam that never runs anything, recording the request it was built from. */
 function recordingSeamFactory() {
   const requests: SeamRequest[] = []
   const seam: AvenorSeam = {
@@ -41,20 +45,52 @@ function recordingSeamFactory() {
   }
 }
 
-function fakeMessagingHost() {
+function fakeRuntime() {
   const calls: string[] = []
-  const host: MessagingHost = {
-    hostRunId: 'supervisor',
+  const parents = new Map<string, ParentAgent>()
+  const runtime: MessagingRuntime = {
     async message() {
-      calls.push('message')
       return { outcome: 'sent' }
     },
     async peers() {
-      calls.push('peers')
       return { outcome: 'listed' }
     },
+    host: async () => ({
+      hostRunId: 'supervisor',
+      async message() {
+        return { outcome: 'sent' }
+      },
+      async peers() {
+        return { outcome: 'listed' }
+      },
+    }),
+    async bind(sessionId) {
+      calls.push(`bind:${sessionId}`)
+      return { sessionId, runId: 'bound-1', brokerUrl: 'http://127.0.0.1:1', token: 'tok' }
+    },
+    remember(runId, parent) {
+      calls.push(`remember:${runId}`)
+      parents.set(runId, parent)
+    },
+    forget(runId) {
+      calls.push(`forget:${runId}`)
+      parents.delete(runId)
+    },
+    parentFor: (runId) => parents.get(runId),
+    registerAsk(messageId) {
+      calls.push(`ask:${messageId}`)
+    },
+    ensureInbound(sessionId) {
+      calls.push(`inbound:${sessionId}`)
+    },
+    stopInbound(sessionId) {
+      calls.push(`stop-inbound:${sessionId}`)
+    },
+    stop() {
+      calls.push('stop')
+    },
   }
-  return { host, calls, getMessagingHost: async () => host }
+  return { runtime, calls }
 }
 
 const toolNames = (tools: unknown[]) =>
@@ -68,14 +104,11 @@ describe('plugin entry', () => {
   it('registers the provider and the three tools', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
-    const messaging = fakeMessagingHost()
-    register(
-      fake.ctx,
-      {},
-      { answer: async () => ({ ok: true }) },
-      seams.makeSeam,
-      messaging.getMessagingHost,
-    )
+    register(fake.ctx, {}, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
 
     expect(fake.providers.map((provider) => provider.name)).toEqual(['avenor'])
     expect(fake.providers[0].inheritsParentContext).toBe(false)
@@ -86,38 +119,49 @@ describe('plugin entry', () => {
     ])
   })
 
+  it('passes the row config through to the child selection', () => {
+    const fake = fakeContext()
+    const seams = recordingSeamFactory()
+    const config: HostConfig = { backend: 'dsh', model: 'grace/qwen' }
+
+    register(fake.ctx, config, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
+
+    expect(seams.requests).toEqual([
+      { selection: { backend: 'dsh', model: 'grace/qwen' }, messaging: true, parentRunId: 'supervisor' },
+    ])
+  })
+
+  it('omits unset selection fields rather than passing empty strings', () => {
+    const fake = fakeContext()
+    const seams = recordingSeamFactory()
+    register(fake.ctx, { agent: 'planner' }, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
+
+    expect(seams.requests).toEqual([
+      { selection: { agent: 'planner' }, messaging: true, parentRunId: 'supervisor' },
+    ])
+  })
+
   it('publishes output schemas the tool registry accepts', () => {
     const fake = fakeContext()
-    register(
-      fake.ctx,
-      {},
-      { answer: async () => ({ ok: true }) },
-      recordingSeamFactory().makeSeam,
-      fakeMessagingHost().getMessagingHost,
-    )
+    register(fake.ctx, {}, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: recordingSeamFactory().makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
     // tools.register asserts the raw JSON Schema subset; an authoring-only type
     // such as 'json' throws there and takes the plugin's other tools with it.
     const allowed = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null', undefined]
     for (const tool of fake.tools as Array<{ name: string; output: { schema: { type?: string } } }>) {
       expect(allowed).toContain(tool.output.schema.type)
     }
-  })
-
-  it('passes the row config through to the child selection', () => {
-    const fake = fakeContext()
-    const seams = recordingSeamFactory()
-    // Direct identity only: roster_entry is present in the roster-mode case
-    // below, where core's validator refuses the direct fields.
-    const config: HostConfig = {
-      backend: 'dsh',
-      model: 'grace/qwen',
-    }
-
-    register(fake.ctx, config, { answer: async () => ({ ok: true }) }, seams.makeSeam)
-
-    expect(seams.requests).toEqual([
-      { selection: { backend: 'dsh', model: 'grace/qwen' }, messaging: false, parentRunId: 'supervisor' },
-    ])
   })
 
   it('passes a roster-only row through to the child selection', () => {
@@ -128,46 +172,61 @@ describe('plugin entry', () => {
       rosterEntry: 'reviewer',
     }
 
-    register(fake.ctx, config, { answer: async () => ({ ok: true }) }, seams.makeSeam)
+    register(fake.ctx, config, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
 
     expect(seams.requests).toEqual([
-      { selection: { rosterFile: '/roster.json', rosterEntry: 'reviewer' }, messaging: false, parentRunId: 'supervisor' },
+      { selection: { rosterFile: '/roster.json', rosterEntry: 'reviewer' }, messaging: true, parentRunId: 'supervisor' },
     ])
   })
 
-  it('binds messaging to the supervisor by default when enabled', () => {
+  it('binds messaging to the supervisor by default', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
-    register(fake.ctx, { messaging: true }, { answer: async () => ({ ok: true }) }, seams.makeSeam)
+    register(fake.ctx, {}, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
 
+    // Messaging defaults on: each session binds its own conversation, so its
+    // children are addressable without a bundle row opting in.
     expect(seams.requests).toEqual([
       { selection: {}, messaging: true, parentRunId: 'supervisor' },
+    ])
+  })
+
+  it('leaves spawns one-shot when messaging is off', () => {
+    const fake = fakeContext()
+    const seams = recordingSeamFactory()
+    register(fake.ctx, { messaging: false }, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
+
+    expect(seams.requests).toEqual([
+      { selection: {}, messaging: false, parentRunId: 'supervisor' },
     ])
   })
 
   it('falls back to the supervisor host run for an empty parentRunId', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
-    register(
-      fake.ctx,
-      { messaging: true, parentRunId: '' },
-      { answer: async () => ({ ok: true }) },
-      seams.makeSeam,
-    )
+    register(fake.ctx, { parentRunId: '' }, {
+      answer: { answer: async () => ({ ok: true }) },
+      makeSeam: seams.makeSeam,
+      runtime: fakeRuntime().runtime,
+    })
 
     // An empty parentRunId would produce `parent_run_id: ''`, which the Go
     // spawn gate treats as unset and skips EnsureRun and the parent note.
     expect(seams.requests).toEqual([
       { selection: {}, messaging: true, parentRunId: 'supervisor' },
     ])
-  })
-
-  it('omits unset selection fields rather than passing empty strings', () => {
-    const fake = fakeContext()
-    const seams = recordingSeamFactory()
-    register(fake.ctx, { agent: 'planner' }, { answer: async () => ({ ok: true }) }, seams.makeSeam)
-
-    expect(seams.requests[0]?.selection).toEqual({ agent: 'planner' })
   })
 
   it('rejects an invalid selection at activation time', () => {
@@ -180,11 +239,16 @@ describe('plugin entry', () => {
     expect(fake.providers).toHaveLength(0)
     expect(fake.tools).toHaveLength(0)
   })
-
-  it('registers both halves from apply', () => {
+  it('registers everything from apply and stops the runtime on unload', () => {
     const fake = fakeContext()
-    apply(fake.ctx)
+    const parts = fakeRuntime()
+    apply(fake.ctx, {}, { runtime: parts.runtime })
+
     expect(fake.providers).toHaveLength(1)
     expect(fake.tools).toHaveLength(3)
+    expect(parts.calls).toEqual([])
+
+    for (const dispose of fake.effects) dispose()
+    expect(parts.calls).toEqual(['stop'])
   })
 })

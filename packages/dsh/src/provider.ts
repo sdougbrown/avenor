@@ -29,13 +29,33 @@ export interface AvenorSeam {
       readonly prompt: string
       readonly cwd?: string
       readonly label?: string
+      /** Bind the child to the calling session's conversation. */
+      readonly messaging?: boolean
+      /** The bound run id a messaging child addresses. */
+      readonly parentRunId?: string
     },
     onPending: (runId: string, permission: PendingPermission) => void,
   ): Promise<AvenorHandle>
 }
 
+/**
+ * What the plugin tracks outside one run: which agent started it (so an inbound
+ * frame can reach that agent) and whether the receive loop is running.
+ */
+export interface DelegationTracker {
+  /** Bind (or reuse) the calling session's conversation; returns its run id. */
+  bind(sessionId: string): Promise<{ runId: string }>
+  remember(runId: string, parent: ParentAgent): void
+  forget(runId: string): void
+  ensureInbound(sessionId: string): void
+  /** Stop the session's inbound poll; the next delegation restarts it. */
+  stopInbound(sessionId: string): void
+}
+
 export interface AvenorHandle {
   readonly runId: string
+  /** The broker's runtime id (`rt_N`); inbound frames name the sender this way. */
+  readonly runtimeId?: string
   /** Resolves once the run is terminal — never while it waits for a decision. */
   readonly done: Promise<AvenorTerminal>
   cancel(): Promise<void>
@@ -63,6 +83,7 @@ export interface CoreTools {
     readonly parent_run_id?: string
   } & AvenorSelection): Promise<{
     readonly run_id: string
+    readonly runtime_id?: string
   }>
   result(request: {
     readonly runId: string
@@ -160,15 +181,19 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
 
   return {
     async spawn(request, onPending) {
+      const messaging = request.messaging ?? options.messaging === true
+      const parentRunId = request.parentRunId ?? options.parentRunId
       const spawned = await tools.spawn({
         prompt: request.prompt,
         ...(request.cwd === undefined ? {} : { dir: request.cwd }),
         ...(request.label === undefined ? {} : { label: request.label }),
         ...selection,
-        ...(options.messaging === true
+        // A per-request binding wins: a messaging child must name its session's
+        // bound run, not the seam's baked fallback.
+        ...(messaging === true
           ? {
               messaging: true,
-              ...(options.parentRunId === undefined ? {} : { parent_run_id: options.parentRunId }),
+              ...(parentRunId === undefined ? {} : { parent_run_id: parentRunId }),
             }
           : {}),
       })
@@ -233,6 +258,7 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
       let killed = false
       return {
         runId,
+        ...(spawned.runtime_id === undefined ? {} : { runtimeId: spawned.runtime_id }),
         done,
         async cancel() {
           if (killed || settled) return
@@ -296,7 +322,13 @@ export function permissionMessage(runId: string, permission: PendingPermission):
  * run per start, wakes the parent on a permission request, and maps the run's
  * terminal state onto the subagent result.
  */
-export function createAvenorProvider(seam: AvenorSeam): SubagentProvider {
+export function createAvenorProvider(
+  seam: AvenorSeam,
+  tracker?: DelegationTracker,
+): SubagentProvider {
+  // The inbound poll runs only while the session has a delegation live; this
+  // count decides when the last one ended and the loop can stop.
+  const liveDelegations = new Map<string, number>()
   return {
     name: 'avenor',
     capabilities: NO_START_CAPABILITIES,
@@ -312,14 +344,49 @@ export function createAvenorProvider(seam: AvenorSeam): SubagentProvider {
           `avenor provider is text-only: prompt contains a "${nonText.type}" block the delegation would drop; send text only`,
         )
       }
+
+      // A messaging child must name the session's bound run, not the
+      // supervisor, or its messages would ride an inbox no session reads.
+      const sessionId = request.parent.session?.id
+      const binding = tracker !== undefined && sessionId !== undefined
+        ? await tracker.bind(sessionId)
+        : undefined
+
       const handle = await seam.spawn(
         {
           prompt: promptText(request.prompt),
           ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
           ...(request.label === undefined ? {} : { label: request.label }),
+          ...(binding === undefined ? {} : { messaging: true, parentRunId: binding.runId }),
         },
         (runId, permission) => notifyParent(request.parent, runId, permission),
       )
+
+      if (tracker !== undefined) {
+        // The broker names the sender by runtime id and the public run id in
+        // different fields, so both are registered.
+        tracker.remember(handle.runId, request.parent)
+        if (handle.runtimeId !== undefined) tracker.remember(handle.runtimeId, request.parent)
+        if (sessionId !== undefined) {
+          tracker.ensureInbound(sessionId)
+          liveDelegations.set(sessionId, (liveDelegations.get(sessionId) ?? 0) + 1)
+        }
+      }
+      // Both the result and dispose paths call this; once per handle.
+      const forgottenHandles = new Set<string>()
+      const forget = (): void => {
+        if (forgottenHandles.has(handle.runId)) return
+        forgottenHandles.add(handle.runId)
+        tracker?.forget(handle.runId)
+        if (handle.runtimeId !== undefined) tracker?.forget(handle.runtimeId)
+        if (sessionId === undefined) return
+        const live = (liveDelegations.get(sessionId) ?? 1) - 1
+        if (live > 0) liveDelegations.set(sessionId, live)
+        else {
+          liveDelegations.delete(sessionId)
+          tracker?.stopInbound(sessionId)
+        }
+      }
 
       const onAbort = (): void => {
         void handle.cancel()
@@ -332,10 +399,20 @@ export function createAvenorProvider(seam: AvenorSeam): SubagentProvider {
 
       return {
         id: handle.runId,
-        result: handle.done.then(toSubagentResult),
+        result: handle.done
+          .then((terminal) => toSubagentResult(terminal))
+          .finally(() => {
+            // A settled child — resolved or rejected — sends nothing more;
+            // forget it before the manager disposes, so a late frame cannot
+            // reach an agent that moved on. `finally` covers a rejected `done`
+            // (e.g. a tools.result throw), where `.then` alone would leak the
+            // delegation count and the parents registration.
+            forget()
+          }),
         dispose: async () => {
           request.signal.removeEventListener('abort', onAbort)
           await handle.cancel()
+          forget()
         },
       }
     },
