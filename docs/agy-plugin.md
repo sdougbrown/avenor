@@ -49,4 +49,4 @@ Validate the plugin manifest and layout:
 agy plugin validate ./marketplace/plugins/avenor
 ```
 
-See [agy-peers.md](../skills/verify-avenor/features/agy-peers.md) for the live drive, proof state, and known limits.
+See `skills/verify-avenor/features/agy-peers.md` for the live drive, proof state, and known limits.
