@@ -44,7 +44,9 @@ export interface AvenorSeam {
  */
 export interface DelegationTracker {
   /** Bind (or reuse) the calling session's conversation; returns its run id. */
-  bind(sessionId: string): Promise<{ runId: string }>
+  bind(sessionId: string, seed?: { dir?: string }): Promise<{ runId: string }>
+  /** The parent's working directory, the best name seed when the tool omits cwd. */
+  dirFor?(parent: ParentAgent): string | undefined
   remember(runId: string, parent: ParentAgent): void
   forget(runId: string): void
   ensureInbound(sessionId: string): void
@@ -348,9 +350,15 @@ export function createAvenorProvider(
       // A messaging child must name the session's bound run, not the
       // supervisor, or its messages would ride an inbox no session reads.
       const sessionId = request.parent.session?.id
-      const binding = tracker !== undefined && sessionId !== undefined
-        ? await tracker.bind(sessionId)
-        : undefined
+      let binding: { runId: string } | undefined
+      if (tracker !== undefined && sessionId !== undefined) {
+        // The name seed prefers the parent's tracked directory: a delegation
+        // may have been given a cwd away from the parent's repo, and the
+        // conversation belongs to the parent. The delegation cwd is the
+        // fallback when the tracker has no directory.
+        const dir = tracker.dirFor?.(request.parent) ?? request.cwd
+        binding = await tracker.bind(sessionId, dir === undefined ? undefined : { dir })
+      }
 
       const handle = await seam.spawn(
         {

@@ -1,17 +1,22 @@
 import { describe, it, expect } from 'bun:test'
+import { execSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import {
   createLazyMessagingHost,
   createMessagingHost,
   createMessagingRuntime,
   deliverFrame,
   HOST_RUN_ID,
+  publishBoundName,
   startInboundLoop,
   type BoundConversation,
   type BrokerFrame,
   type MessagingClient,
   type MessagingRuntime,
 } from './messaging.js'
-import { createChildMessageProvider, type MessageProvider, type PendingAsk } from '@dougbots/avenor-core'
+import { createChildMessageProvider, runTail, type MessageProvider, type PendingAsk } from '@dougbots/avenor-core'
 import type { ParentAgent, UserMessageLike } from './types.js'
 
 function fakeClient() {
@@ -329,13 +334,92 @@ describe('messaging runtime', () => {
         binds += 1
         return bound(sessionId)
       },
+      publishName: async () => 'test-label',
       poll: async () => [],
     })
-    const first = await runtime.bind('sess-1')
+    const first = await runtime.bind('sess-1', { dir: '/repo' })
     const again = await runtime.bind('sess-1')
     expect(binds).toBe(1)
     expect(first.runId).toBe('bound-1')
     expect(again.runId).toBe('bound-1')
+  })
+
+  it('publishes the bound run name once, from the bind seed', async () => {
+    const published: string[] = []
+    let binds = 0
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => {
+        binds += 1
+        return bound(sessionId)
+      },
+      publishName: async (bound, dir) => {
+        published.push(`${bound.runId}:${dir}`)
+        return 'dsh-avenor'
+      },
+      poll: async () => [],
+    })
+    await runtime.bind('sess-1', { dir: '/repo' })
+    await runtime.bind('sess-1', { dir: '/repo' })
+    expect(binds).toBe(1)
+    expect(published).toEqual(['bound-1:/repo'])
+  })
+
+  it('marks the session named only after a successful publish and retries a failed one', async () => {
+    const published: string[] = []
+    let attempts = 0
+    let resolveSecond!: (label: string) => void
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: (value, dir) => {
+        attempts += 1
+        if (attempts === 1) return Promise.reject(new Error('broker down'))
+        published.push(`${value.runId}:${dir}`)
+        return new Promise<string>((resolve) => {
+          resolveSecond = resolve
+        })
+      },
+      poll: async () => [],
+    })
+    // The first publish fails: the session stays unnamed and a later
+    // delegation retries instead of being skipped.
+    await runtime.bind('sess-1', { dir: '/repo' })
+    expect(published).toEqual([])
+    // The second bind joins the failed publish's tail, sees the session
+    // unnamed, and starts a fresh publish.
+    await runtime.bind('sess-1', { dir: '/repo' })
+    expect(published).toEqual(['bound-1:/repo'])
+    // Settling the retry marks the session named, so no republish follows.
+    resolveSecond('dsh-avenor')
+    await runtime.bind('sess-1', { dir: '/repo' })
+    expect(published).toEqual(['bound-1:/repo'])
+  })
+
+  it('shares one in-flight publish between binds that arrive while it is unresolved', async () => {
+    const published: string[] = []
+    let calls = 0
+    let release!: (label: string) => void
+    const gate = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: (value, dir) => {
+        calls += 1
+        published.push(`${value.runId}:${dir}`)
+        return gate
+      },
+      poll: async () => [],
+    })
+    await runtime.bind('sess-1', { dir: '/repo' })
+    // The second bind lands while the first publish is still pending: it must
+    // join the in-flight publish rather than start a duplicate.
+    const second = runtime.bind('sess-1', { dir: '/repo' })
+    await Promise.resolve()
+    expect(calls).toBe(1)
+    expect(published).toEqual(['bound-1:/repo'])
+    release('dsh-avenor')
+    await second
+    expect(calls).toBe(1)
   })
 
   it('routes a message call as the calling session run', async () => {
@@ -760,5 +844,126 @@ describe('inbound loop', () => {
     const frozen = await settle(() => polls)
     expect(frozen).toBe(0)
     created.stop()
+  })
+})
+
+describe('bound name publish', () => {
+  const runId = 'rt-abcdef123'
+  const boundOf = (): BoundConversation => ({ sessionId: 's1', runId, brokerUrl: 'http://127.0.0.1:1', token: 'tok' })
+
+  function recordingFetch(routes: (url: string, init: RequestInit | undefined) => { status?: number; body?: unknown }) {
+    const calls: Array<{ path: string; method: string; body: Record<string, unknown> | undefined }> = []
+    const impl = (async (input: unknown, init?: RequestInit) => {
+      const path = String(input).replace(/^[a-z]+:\/\/[^/]+/i, '')
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+      calls.push({ path, method: init?.method ?? 'GET', body })
+      const route = routes(String(input), init)
+      return Response.json(route.body ?? {}, { status: route.status ?? 200 })
+    }) as unknown as typeof fetch
+    return { calls, impl }
+  }
+
+  function tempRepo(): { dir: string; base: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'dshlbl-'))
+    execSync('git init -q', { cwd: dir })
+    return { dir, base: basename(execSync('git rev-parse --show-toplevel', { cwd: dir }).toString().trim()) }
+  }
+
+  it('publishes the derived label as a default rename so a later rename outranks it', async () => {
+    const { dir, base } = tempRepo()
+    // The listing carries only the bound run itself, unnamed (its label is its
+    // run id), so no label is taken.
+    const { calls, impl } = recordingFetch(() => ({ body: { sessions: [{ run_id: runId, label: runId }] } }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}`)
+    const renames = calls.filter(call => call.path === '/rename')
+    expect(renames).toHaveLength(1)
+    expect(renames[0].body?.name).toBe(`dsh-${base}`)
+    expect(renames[0].body?.session_id).toBe('')
+    expect(renames[0].body?.default).toBe(true)
+    // A derived label must not take the harness-name slot a human-chosen name owns.
+    expect(calls.some(call => call.path === '/session_name')).toBe(false)
+  })
+
+  it('skips the derived rename when the listing already names the run', async () => {
+    const { dir } = tempRepo()
+    // A rename that landed while the reads were in flight is a person's
+    // choice: it wins, and no derived rename is posted.
+    const { calls, impl } = recordingFetch(() => ({ body: { sessions: [{ run_id: runId, label: 'my-name' }] } }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe('my-name')
+    expect(calls.filter(call => call.path === '/rename')).toHaveLength(0)
+  })
+
+  it('takes the run-id tail when another peer already holds the derived label', async () => {
+    const { dir, base } = tempRepo()
+    const { calls, impl } = recordingFetch(() => ({ body: { sessions: [{ run_id: 'other-run', label: `dsh-${base}` }] } }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}-${runTail(runId)}`)
+    expect(calls.filter(call => call.path === '/rename')).toHaveLength(1)
+  })
+
+  it('takes the run-id tail when the listing arrives with a peers error', async () => {
+    const { dir, base } = tempRepo()
+    const { impl } = recordingFetch(() => ({
+      body: { sessions: [{ run_id: 'other-run', label: `dsh-${base}` }], peers_error: 'one shard failed' },
+    }))
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}-${runTail(runId)}`)
+  })
+
+  it('takes the run-id tail when the peers listing cannot be read', async () => {
+    const { dir, base } = tempRepo()
+    const { calls, impl } = recordingFetch((url) =>
+      url.endsWith('/sessions') ? { status: 500 } : { body: { run_id: runId, label: 'x' } },
+    )
+    const label = await publishBoundName(boundOf(), dir, impl)
+    expect(label).toBe(`dsh-${base}-${runTail(runId)}`)
+  })
+
+})
+
+describe('naming', () => {
+  it('resolves the bind without waiting for the name publish', async () => {
+    let release!: (label: string) => void
+    const gate = new Promise<string>((resolve) => {
+      release = resolve
+    })
+    let publishStarted = false
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: () => {
+        publishStarted = true
+        return gate
+      },
+      poll: async () => [],
+    })
+    const boundConversation = await runtime.bind('sess-1', { dir: '/repo' })
+    // The publish is in flight but unresolved: bind must not block on it.
+    expect(boundConversation.runId).toBe('bound-1')
+    expect(publishStarted).toBe(true)
+    release('dsh-avenor')
+    await gate
+  })
+
+  it('publishes when a later bind supplies the directory', async () => {
+    const published: string[] = []
+    const runtime = createMessagingRuntime({
+      bind: async (sessionId) => bound(sessionId),
+      publishName: async (value, dir) => {
+        published.push(`${value.runId}:${dir}`)
+        return 'dsh-avenor'
+      },
+      poll: async () => [],
+    })
+    // A tool call binds first, with no directory.
+    await runtime.bind('sess-1')
+    expect(published).toEqual([])
+    // The delegation that follows knows the directory.
+    await runtime.bind('sess-1', { dir: '/repo' })
+    expect(published).toEqual(['bound-1:/repo'])
+    // A second seed does not republish.
+    await runtime.bind('sess-1', { dir: '/other' })
+    expect(published).toEqual(['bound-1:/repo'])
   })
 })

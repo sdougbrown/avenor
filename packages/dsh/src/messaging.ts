@@ -1,13 +1,17 @@
+import { hostname as osHostname } from 'node:os'
 import {
   createBrokerChildBroker,
   createChildMessageProvider,
   createHostMessageProvider,
+  defaultHostLabel,
   getSupervisorClient,
+  gitToplevel,
   isGenerationMismatchError,
   messageTool,
   peersTool,
   postBroker,
   SUPERVISOR_RUN_ID,
+  takenLabelsFromListing,
   type MessageProvider,
   type PendingAsk,
 } from '@dougbots/avenor-core'
@@ -162,15 +166,28 @@ export interface BrokerFrame {
   readonly payload?: BrokerFramePayload | string
 }
 
+export interface BindSeed {
+  /** The session's working directory, used to name its conversation. */
+  readonly dir?: string
+}
+
 export interface MessagingRuntimeOptions {
   /** Overrides the lazily built broker-backed host for sessionless calls. */
   readonly host?: () => Promise<MessagingHost>
   /** Binds one session's conversation; defaults to the control client's message_bind. */
-  readonly bind?: (sessionId: string) => Promise<BoundConversation>
+  readonly bind?: (sessionId: string, seed?: BindSeed) => Promise<BoundConversation>
+  /**
+   * Publishes the bound run's display name; defaults to the broker's
+   * `/rename` route with the derived default label. Injectable so a test can
+   * observe the label without a broker.
+   */
+  readonly publishName?: (bound: BoundConversation, dir: string) => Promise<string | undefined>
   /** Reads one bound conversation's feed; defaults to the broker's /poll-control. */
   readonly poll?: (bound: BoundConversation) => Promise<BrokerFrame[]>
   /** Builds the provider a bound session speaks through; injectable for tests. */
   readonly boundProvider?: (bound: BoundConversation) => MessageProvider
+  /** The calling agent's working directory, used to name a conversation. */
+  readonly dirFor?: (parent: ParentAgent) => string | undefined
   /** The runtime's inbound ask map; injectable so tests can observe it. */
   readonly pendingAsks?: PendingAskMap
   readonly pollIntervalMs?: number
@@ -181,7 +198,8 @@ export interface MessagingRuntime extends MessagingSurface {
   /** The lazily built broker-backed host a sessionless call falls back to. */
   host(): Promise<MessagingHost>
   /** Bind (or reuse) a session's conversation; the run id is the spawn parent. */
-  bind(sessionId: string): Promise<BoundConversation>
+  bind(sessionId: string, seed?: BindSeed): Promise<BoundConversation>
+  dirFor(parent: ParentAgent): string | undefined
   remember(runId: string, parent: ParentAgent): void
   forget(runId: string): void
   parentFor(runId: string): ParentAgent | undefined
@@ -196,6 +214,10 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
   const parents = new Map<string, ParentAgent>()
   const pendingAsks = options.pendingAsks ?? (new Map() as PendingAskMap)
   const bindings = new Map<string, Promise<BoundConversation>>()
+  const named = new Set<string>()
+  // The publish promise still in flight per session, so a second bind joins it
+  // instead of starting a duplicate.
+  const inflightPublish = new Map<string, Promise<void>>()
   const boundProviders = new Map<string, MessageProvider>()
   const loops = new Map<string, { stop(): void }>()
   const poll = options.poll ?? pollControl
@@ -237,11 +259,11 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
       if (sessionId === undefined) return (await runtime.host()).peers(args)
       return peersTool(args, await providerFor(sessionId))
     },
-    bind(sessionId) {
+    bind(sessionId, seed) {
       let pending = bindings.get(sessionId)
       if (!pending) {
         const binder = options.bind ?? (async (id: string) => bindSession(await control(), id))
-        pending = binder(sessionId)
+        pending = binder(sessionId, seed)
         bindings.set(sessionId, pending)
         // Cache successes only: a transient bind failure must not poison the
         // session's slot, so the next call re-binds.
@@ -252,7 +274,45 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
           }
         })
       }
-      return pending
+      // Naming is not part of the memoized bind: the first bind can come from a
+      // tool call with no directory, and the delegation that follows is the
+      // call that knows where the session lives. Naming runs once, whenever a
+      // seed finally supplies a directory.
+      return pending.then(async (bound) => {
+        if (!seed?.dir || named.has(sessionId)) return bound
+        const dir = seed.dir
+        // A second bind that lands while the first publish is still in flight
+        // joins it instead of starting a duplicate.
+        const existing = inflightPublish.get(sessionId)
+        if (existing) await existing
+        if (named.has(sessionId)) return bound
+        const publish = options.publishName ?? publishBoundName
+        // The derived label is informational: nothing on the spawn path reads
+        // it, so publishing must never hold the bind's result. A slow or hung
+        // git/broker delays only the name, not the delegation. The session is
+        // marked named only on success, so a transient failure retries at the
+        // next delegation instead of leaving the run-id label forever.
+        const task = (async () => {
+          try {
+            await publish(bound, dir)
+            named.add(sessionId)
+          } catch {
+            // The next delegation retries.
+          }
+        })()
+        inflightPublish.set(sessionId, task)
+        void task.finally(() => {
+          if (inflightPublish.get(sessionId) === task) inflightPublish.delete(sessionId)
+        })
+        return bound
+      })
+    },
+    dirFor(parent) {
+      try {
+        return options.dirFor?.(parent)
+      } catch {
+        return undefined
+      }
     },
     remember(runId, parent) {
       parents.set(runId, parent)
@@ -328,6 +388,62 @@ async function bindSession(
 ): Promise<BoundConversation> {
   const bound = await control.client.messageBind({ host: 'dsh', session_id: sessionId })
   return { sessionId, runId: bound.run_id, brokerUrl: bound.broker_url, token: bound.run_token }
+}
+
+/**
+ * Name the bound run the way pi names its host run, so a child can address the
+ * harness by label instead of being told a run id.
+ *
+ * The label pairs the host with the working directory's repo (or its basename)
+ * and takes a run-id tail when there is nothing better to distinguish it, which
+ * is the same rule the other surfaces use.
+ */
+export async function publishBoundName(
+  bound: BoundConversation,
+  dir: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | undefined> {
+  const toplevel = await gitToplevel(dir).catch(() => '')
+  const broker = createBrokerChildBroker(
+    { brokerUrl: bound.brokerUrl, runId: bound.runId, token: bound.token },
+    fetchImpl,
+    { requestTimeoutMs: 5000 },
+  )
+  let listing: Awaited<ReturnType<typeof broker.peers>> | null = null
+  try {
+    // A listing with a peers_error carries detail, which the tail rule reads
+    // as an unreadable listing; a transport failure reads the same way.
+    listing = await broker.peers()
+  } catch {
+    listing = null
+  }
+  const taken = listing ? takenLabelsFromListing(listing, bound.runId) ?? null : null
+  const label = defaultHostLabel({
+    host: 'dsh',
+    hostname: osHostname(),
+    brokerUrl: bound.brokerUrl,
+    dir,
+    toplevel,
+    runId: bound.runId,
+    taken,
+  })
+  if (label === '') return undefined
+  // A rename that landed while the git and peers reads were in flight is a
+  // person's choice: it outranks the derived default, so keep it and treat
+  // the session as named. A label equal to the minted run id is not a name.
+  const own = listing?.peers.find(peer => peer.run_id === bound.runId)
+  if (own?.label && own.label !== bound.runId) return own.label
+  try {
+    // The derived label rides the /rename route marked as a default, so a
+    // later rename of the conversation outranks it; /session_name stays for a
+    // name a human chose.
+    await broker.rename({ name: label, default: true })
+    return label
+  } catch {
+    // A name that cannot be published leaves the run addressable by id; it is
+    // not a reason to fail the bind.
+    return undefined
+  }
 }
 
 /** Read one conversation's feed: the queue its bound run consumes. */
