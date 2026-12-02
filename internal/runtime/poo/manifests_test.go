@@ -474,11 +474,11 @@ func TestDelegationManifests(t *testing.T) {
 		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
 		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
-		// The answer entry addresses the supervisor like its siblings and names
-		// the caller's own run as the credential, so the supervisor can hold the
-		// answer to the parent edge and refuse a run answering itself.
-		{"avenor_answer_permission", map[string]any{"runtime": "rt_child", "option": "allow"}, []string{"control", "--socket=/tmp/supervisor.sock", "answer-child-permission", "--parent-run-id=rt_parent", "--option=allow", "--runtime=rt_child"}},
-		{"avenor_answer_permission", map[string]any{"runtime": "rt_child", "option": "deny", "message": "use the test harness"}, []string{"control", "--socket=/tmp/supervisor.sock", "answer-child-permission", "--parent-run-id=rt_parent", "--message=use the test harness", "--option=deny", "--runtime=rt_child"}},
+		// The answer entry carries the caller's own run as its parent and the
+		// child's token on stdin: the supervisor holds the answer to the token,
+		// so the token never appears in argv and a sibling never holds one.
+		{"avenor_answer_permission", map[string]any{"answer_token": "tok_child", "runtime": "rt_child", "option": "allow"}, []string{"control", "--socket=/tmp/supervisor.sock", "answer-child-permission", "--answer-token-stdin", "--option=allow", "--runtime=rt_child"}},
+		{"avenor_answer_permission", map[string]any{"answer_token": "tok_child", "runtime": "rt_child", "option": "deny", "message": "use the test harness"}, []string{"control", "--socket=/tmp/supervisor.sock", "answer-child-permission", "--answer-token-stdin", "--message=use the test harness", "--option=deny", "--runtime=rt_child"}},
 	} {
 		plan, err := catalog.Plan(tc.tool, tc.args)
 		if err != nil {
@@ -486,6 +486,21 @@ func TestDelegationManifests(t *testing.T) {
 		}
 		if len(plan.Argv) < 1+len(tc.want) || plan.Argv[0] != exe || !reflect.DeepEqual(plan.Argv[1:1+len(tc.want)], tc.want) {
 			t.Fatalf("%s argv = %v, want %v after the executable", tc.tool, plan.Argv, tc.want)
+		}
+	}
+
+	answerPlan, err := catalog.Plan("avenor_answer_permission", map[string]any{
+		"answer_token": "tok_child", "runtime": "rt_child", "option": "allow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answerPlan.Stdin == nil || *answerPlan.Stdin != "tok_child" {
+		t.Fatalf("the answer token does not ride stdin: %v", answerPlan.Stdin)
+	}
+	for _, arg := range answerPlan.Argv {
+		if strings.Contains(arg, "tok_child") {
+			t.Fatalf("the answer token reached argv: %q", arg)
 		}
 	}
 

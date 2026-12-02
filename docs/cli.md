@@ -612,7 +612,7 @@ Spawn flags (all optional):
 | `--no-park` | End the run when its turn succeeds instead of parking it for follow-up prompts. Releases the backend immediately; a prompt queued before the run ended still runs as its next turn, and once it has ended it cannot be prompted, so a follow-up has to resume it in a new runtime, which keeps the opt-out (see [stable.md](stable.md#spawning-child-runtimes)) |
 | `--persist-sessions` | Persist the backend session (see [backends.md](backends.md#persisted-sessions-and-resume)) |
 | `--messaging` | Request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. |
-| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and `avenor_answer_permission` entries on this supervisor. All five are fixed to the child's own run; the answer entry answers only a run it spawned. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
+| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and `avenor_answer_permission` entries on this supervisor. All five are fixed to the child's own run; the answer entry takes the child's `answer_token` from stdin and answers only a run it spawned. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
 | `--timeout` | Overall session timeout (Go duration: `30s`, `5m`, etc.) |
 | `--max-retries` | Maximum retry attempts on transient failure |
 | `--launch-wrapper` | Opaque argv prefix placed in front of the backend process command; repeatable, each use adds one element (e.g. `--launch-wrapper nice --launch-wrapper -n --launch-wrapper 5`). Avenor does not interpret the wrapper — see [backends.md](backends.md#launch-wrapper) |
@@ -648,18 +648,19 @@ avenor control --socket /tmp/avenor.sock interrupt-and-prompt "stop and refocus"
 
 #### answer-child-permission
 
-Answer a pending request of a run this one spawned. The proof is the parent run id the caller
-presents. The supervisor compares it with the one the child recorded at spawn, so a delegated
-agent answers its children and cannot answer itself. No owner record is involved.
+Answer a pending request of a run this one spawned. The proof is the `answer_token` the spawn
+result reported. That token reaches the spawner alone, so a delegated agent answers its children and
+cannot answer itself or a sibling. No owner record is involved.
 
 ```sh
 avenor control --socket /tmp/avenor.sock answer-child-permission \
-  --parent-run-id run_of_the_caller --runtime rt-01J9ZTFROM \
-  --option allow --message "approved: the diff is read-only"
+  --answer-token-stdin --runtime rt_01J9ZTFROM \
+  --option allow --message "approved: the diff is read-only" < "$SPAWN_ANSWER_TOKEN"
 ```
 
-`--request-id` is needed only when the child publishes no request file. A run the caller did not
-spawn is refused.
+`--answer-token-stdin` keeps the credential out of argv, which every process of the same user can
+read. `--request-id` is needed only when the child publishes no request file. A run whose token the
+caller does not hold is refused.
 
 #### answer-permission `<request-id>` `<option-id>` [runtime-id]
 

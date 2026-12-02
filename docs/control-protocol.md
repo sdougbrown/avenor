@@ -165,13 +165,13 @@ Returns the current state snapshot:
 
 #### `answer_child_permission`
 
-Answers the pending request of a run this one spawned. No ownership is required. The parent run id
-the caller presents is the proof, and the supervisor compares it with the one the child recorded at
-spawn. A run answers a child, never itself.
+Answers the pending request of a run this one spawned. No ownership is required. The proof is the
+`answer_token` the spawn result reported, which reaches the spawner alone. A run answers a child it
+spawned, never itself and never a sibling.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"answer_child_permission","params":{
-  "parent_run_id":"run_of_the_caller","runtime_id":"rt_1","option_id":"allow","message":"optional"}}
+  "answer_token":"<from the spawn result>","runtime_id":"rt_1","option_id":"allow","message":"optional"}}
 ```
 
 `request_id` is needed only when the child publishes no request file. The reply is

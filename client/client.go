@@ -700,13 +700,14 @@ func (c *Client) PromptWithRequestID(runtimeID, text, requestID string) error {
 }
 
 // AnswerChildPermission answers a pending permission request of a run this one
-// spawned. The parent run id is the proof the supervisor holds the answer to, so
-// a run presents its own and cannot answer itself.
-func (c *Client) AnswerChildPermission(parentRunID, runtimeID, requestID, optionID, message string) error {
+// spawned. The answer token the spawn result carried is the proof the supervisor
+// holds the answer to, so a run presents the credential it was given for that
+// child and cannot answer a run it did not create.
+func (c *Client) AnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error {
 	params := map[string]string{
-		"parent_run_id": parentRunID,
-		"runtime_id":    runtimeID,
-		"option_id":     optionID,
+		"answer_token": answerToken,
+		"runtime_id":   runtimeID,
+		"option_id":    optionID,
 	}
 	if requestID != "" {
 		params["request_id"] = requestID

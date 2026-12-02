@@ -258,8 +258,9 @@ func TestOwnerRejectionForMutatingMethods(t *testing.T) {
 }
 
 // TestAnswerChildPermissionNeedsNoOwner covers the credential the delegation tool
-// carries: a nested run answers a child by presenting its own parent run id, so
-// the verb is reachable without the owner record the other answer path needs.
+// carries: a nested run answers a child by presenting the token its spawn result
+// reported, so the verb is reachable without the owner record the other answer
+// path needs.
 func TestAnswerChildPermissionNeedsNoOwner(t *testing.T) {
 	s, _ := NewTestServer(NewState("run_1", "", 0))
 	mock := &mockStableHandler{}
@@ -273,17 +274,17 @@ func TestAnswerChildPermissionNeedsNoOwner(t *testing.T) {
 	conn := mustDial(t, path)
 	defer conn.Close()
 	params, _ := json.Marshal(map[string]string{
-		"parent_run_id": "run_parent",
-		"runtime_id":    "rt_child",
-		"option_id":     "allow",
-		"message":       "ship it",
+		"answer_token": "tok_child",
+		"runtime_id":   "rt_child",
+		"option_id":    "allow",
+		"message":      "ship it",
 	})
 	_ = writeReq(t, conn, Request{JSONRPC: "2.0", ID: 1, Method: "answer_child_permission", Params: params})
 	resp := readResp(t, conn)
 	if resp.Error != nil {
 		t.Fatalf("a non-owner answer was refused: %+v", resp.Error)
 	}
-	want := childAnswerCall{parentRunID: "run_parent", runtimeID: "rt_child", optionID: "allow", message: "ship it"}
+	want := childAnswerCall{answerToken: "tok_child", runtimeID: "rt_child", optionID: "allow", message: "ship it"}
 	if mock.childAnswer != want {
 		t.Fatalf("supervisor was asked to answer %+v, want %+v", mock.childAnswer, want)
 	}
@@ -2322,15 +2323,15 @@ func (m *mockStableHandler) RuntimeAnswerPermission(runtimeID, requestID, option
 	return nil
 }
 
-func (m *mockStableHandler) RuntimeAnswerChildPermission(parentRunID, runtimeID, requestID, optionID, message string) error {
-	m.childAnswer = childAnswerCall{parentRunID, runtimeID, requestID, optionID, message}
+func (m *mockStableHandler) RuntimeAnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error {
+	m.childAnswer = childAnswerCall{answerToken, runtimeID, requestID, optionID, message}
 	return m.childAnswerErr
 }
 
 // childAnswerCall is one answer the supervisor was asked to deliver on the
 // caller's parent edge.
 type childAnswerCall struct {
-	parentRunID string
+	answerToken string
 	runtimeID   string
 	requestID   string
 	optionID    string

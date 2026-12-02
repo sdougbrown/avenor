@@ -75,20 +75,22 @@
       "output": {"mode": "raw"}
     },
     "avenor_answer_permission": {
-      "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission with the request details; pass that runtime with the option id the request offers, and give a message when the child should read why. The supervisor holds the answer to the parent edge, so this answers a run you spawned and no other, yourself included.",
-      "command": [{{json .Executable}}, "control", {{json .SocketFlag}}, "answer-child-permission", {{json .ParentRunIDFlag}}],
+      "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission with the request details; pass that runtime and the option id the request offers, plus the child's answer_token that avenor_spawn returned, which is the proof the supervisor holds the answer to. Nothing but that token answers a run, so a sibling cannot answer another sibling's ask and no run can answer its own.",
+      "command": [{{json .Executable}}, "control", {{json .SocketFlag}}, "answer-child-permission"],
       "inputSchema": {
         "type": "object",
         "properties": {
+          "answer_token": {"type": "string", "description": "The answer_token avenor_spawn reported for this child. It rides stdin, so it stays out of argv and process listings."},
           "runtime": {"type": "string", "description": "The child runtime whose request is pending, as avenor_status reports it."},
           "option": {"type": "string", "description": "The option id to select, as the child's permission record offers it (an ask from a poo session offers allow and deny)."},
           "request_id": {"type": "string", "description": "The request id the child's permission.request named. Needed when the child publishes no request file."},
           "message": {"type": "string", "description": "Free text the child's model reads in the decided call's result."}
         },
-        "required": ["runtime", "option"],
+        "required": ["answer_token", "runtime", "option"],
         "additionalProperties": false
       },
       "bindings": [
+        {"property": "answer_token", "style": "stdin", "flag": "--answer-token-stdin"},
         {"property": "runtime", "style": "equals", "flag": "--runtime"},
         {"property": "option", "style": "equals", "flag": "--option"},
         {"property": "request_id", "style": "equals", "flag": "--request-id"},

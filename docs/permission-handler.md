@@ -36,13 +36,15 @@ From the supervisor, held to the parent edge:
 
 ```sh
 avenor control --socket /run/avenor.sock answer-child-permission \
-  --parent-run-id run_of_the_caller --runtime rt_01J9ZTFROM \
-  --option allow --message "approved: the diff is read-only"
+  --answer-token-stdin --runtime rt_01J9ZTFROM \
+  --option allow --message "approved: the diff is read-only" < "$SPAWN_ANSWER_TOKEN"
 ```
 
-The supervisor compares `--parent-run-id` with the run id the child recorded at spawn. A run answers
-a child it spawned and nothing else, itself included. This is the path to give a delegated agent:
-the tool cannot clear the gate the agent just tripped. It needs no owner record.
+The credential is the `answer_token` the spawn result reported. It reaches that one caller and no
+other run, so a run answers a child it spawned and nothing else, itself and its siblings included.
+`--answer-token-stdin` keeps the token out of argv, which every process of the same user can read.
+This is the path to give a delegated agent: the tool cannot clear a gate it did not create, and it
+needs no owner record.
 
 From any process holding the paths:
 

@@ -11,11 +11,11 @@ import (
 	"github.com/sdougbrown/avenor/internal/permission"
 )
 
-// TestRuntimeAnswerChildPermissionHoldsTheParentEdge covers the credential the
-// delegation tool presents: a run answers the children it spawned, and presenting
-// its own run id for itself is refused, so the tool cannot clear the gate the run
-// just tripped.
-func TestRuntimeAnswerChildPermissionHoldsTheParentEdge(t *testing.T) {
+// TestRuntimeAnswerChildPermissionHoldsTheAnswerToken covers the credential the
+// delegation tool presents: a run answers the children whose token its spawn
+// result carried, and a sibling holding the parent run id all siblings share
+// cannot answer, so the tool cannot clear a peer's gate or its own.
+func TestRuntimeAnswerChildPermissionHoldsTheAnswerToken(t *testing.T) {
 	t.Parallel()
 	sup := newTestSupervisor(t, Config{
 		ControlSocket: "/tmp/test-answer-child.sock",
@@ -32,14 +32,14 @@ func TestRuntimeAnswerChildPermissionHoldsTheParentEdge(t *testing.T) {
 		done:        make(chan struct{}),
 		promptCh:    make(chan struct{}, 1),
 		parentID:    "rt_parent",
-		parentRunID: "run_parent",
+		answerToken: "tok_child",
 		fileHandler: handler,
 	}
 	registerSyntheticChild(t, sup, child, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
 	finishUnrunChildAtCleanup(t, sup, child)
 
 	// The parent answers its child: the response lands where the handler reads.
-	if err := sup.RuntimeAnswerChildPermission("run_parent", child.id, "", "allow", "ship it"); err != nil {
+	if err := sup.RuntimeAnswerChildPermission("tok_child", child.id, "", "allow", "ship it"); err != nil {
 		t.Fatalf("parent answer: %v", err)
 	}
 	response, err := os.ReadFile(responsePath)
@@ -50,20 +50,23 @@ func TestRuntimeAnswerChildPermissionHoldsTheParentEdge(t *testing.T) {
 		t.Fatalf("response = %q, want the allow option", got)
 	}
 
-	// The same run answering itself is refused: its own run id is not its parent.
+	// A sibling holding the parent run id every sibling shares is refused: that
+	// id is not the credential.
 	if err := os.Remove(responsePath); err != nil {
 		t.Fatalf("clear response: %v", err)
 	}
-	err = sup.RuntimeAnswerChildPermission("run_child", child.id, "", "allow", "")
-	if !errors.Is(err, control.ErrNotASpawnedChild) {
-		t.Fatalf("self answer = %v, want ErrNotASpawnedChild", err)
+	for _, presented := range []string{"run_parent", "tok_sibling"} {
+		err := sup.RuntimeAnswerChildPermission(presented, child.id, "", "allow", "")
+		if !errors.Is(err, control.ErrNotASpawnedChild) {
+			t.Fatalf("answer presented %q = %v, want ErrNotASpawnedChild", presented, err)
+		}
 	}
-	// A sibling's run id is refused the same way.
-	if err := sup.RuntimeAnswerChildPermission("run_sibling", child.id, "", "allow", ""); !errors.Is(err, control.ErrNotASpawnedChild) {
-		t.Fatalf("sibling answer = %v, want ErrNotASpawnedChild", err)
+	// A caller that presents nothing is told what it is missing.
+	if err := sup.RuntimeAnswerChildPermission("", child.id, "", "allow", ""); err == nil || errors.Is(err, control.ErrNotASpawnedChild) {
+		t.Fatalf("answer with no token = %v, want a missing-credential error", err)
 	}
 	// An option the request does not offer is refused rather than written.
-	err = sup.RuntimeAnswerChildPermission("run_parent", child.id, "", "escalate", "")
+	err = sup.RuntimeAnswerChildPermission("tok_child", child.id, "", "escalate", "")
 	var notOffered *permission.ErrOptionNotOffered
 	if !errors.As(err, &notOffered) {
 		t.Fatalf("unoffered option = %v, want ErrOptionNotOffered", err)

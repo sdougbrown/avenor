@@ -448,7 +448,8 @@ func app() *clicontract.App {
 						Name:  "answer-child-permission",
 						Short: "answer a pending permission request of a run this one spawned",
 						Flags: []clicontract.Flag{
-							parentRunFlag(),
+							{Name: "answer-token", Kind: clicontract.String, Usage: "the answer_token avenor spawn reported for this child; read it from stdin with --answer-token-stdin to keep it off argv"},
+							{Name: "answer-token-stdin", Kind: clicontract.Bool, Usage: "read the answer token from stdin to EOF"},
 							{Name: "runtime", Kind: clicontract.String, Usage: "the child runtime whose request is pending", Required: true},
 							{Name: "option", Kind: clicontract.String, Usage: "option id to select", Required: true},
 							{Name: "request-id", Kind: clicontract.String, Usage: "the request id the child's permission.request named, needed only when the child publishes no request file"},
