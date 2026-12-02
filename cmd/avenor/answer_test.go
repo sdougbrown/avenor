@@ -406,6 +406,25 @@ func TestRunAnswerRefusesSentinelWithAPath(t *testing.T) {
 	}
 }
 
+// TestRunAnswerNamesTheRemedyAnOptionAsksFor keeps each refusal pointing at the
+// flag that fixes it: an option that requires a message is answered with
+// --message, and --force cannot help because nothing was written yet.
+func TestRunAnswerNamesTheRemedyAnOptionAsksFor(t *testing.T) {
+	dir := t.TempDir()
+	permBase := filepath.Join(dir, "run.env.perm")
+	request := `{"request_id":"3","options":[{"optionId":"allow","kind":"allow","requiresMessage":true}]}`
+	if err := os.WriteFile(permBase+".req", []byte(request), 0o600); err != nil {
+		t.Fatalf("publish request: %v", err)
+	}
+	code, stderr := answerRun([]string{"--option", "allow", permBase})
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2; stderr: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "--message") || strings.Contains(stderr, "--force") {
+		t.Fatalf("stderr = %q, want the message remedy and no force hint", stderr)
+	}
+}
+
 func TestRunAnswerResponseAllFieldsPresent(t *testing.T) {
 	// Even with no --message, all three fields must be present in the JSON.
 	dir := t.TempDir()
