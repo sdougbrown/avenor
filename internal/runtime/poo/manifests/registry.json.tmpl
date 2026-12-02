@@ -75,20 +75,20 @@
       "output": {"mode": "raw"}
     },
     "avenor_answer_permission": {
-      "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission with the request details, and carries perm_base: pass that here with the option id the request offers. The answer is written as the request's response file, and the message, when you give one, is what the child's model reads in the decided call's result.",
+      "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission with the request details and its sentinel_file: pass that sentinel here with the option id the request offers. The answer is written as the request's response file, and the message, when you give one, is what the child's model reads in the decided call's result.",
       "command": [{{json .Executable}}, "answer"],
       "inputSchema": {
         "type": "object",
         "properties": {
-          "perm_base": {"type": "string", "description": "The child's perm_base, as avenor_status reports it."},
+          "sentinel": {"type": "string", "description": "The child's sentinel_file, as avenor_status reports it. The permission request file is derived from it."},
           "option": {"type": "string", "description": "The option id to select, as the child's permission record offers it (an ask from a poo session offers allow and deny)."},
           "message": {"type": "string", "description": "Free text the child's model reads in the decided call's result."}
         },
-        "required": ["perm_base", "option"],
+        "required": ["sentinel", "option"],
         "additionalProperties": false
       },
       "bindings": [
-        {"property": "perm_base", "style": "positional"},
+        {"property": "sentinel", "style": "equals", "flag": "--sentinel"},
         {"property": "option", "style": "equals", "flag": "--option"},
         {"property": "message", "style": "equals", "flag": "--message"}
       ],

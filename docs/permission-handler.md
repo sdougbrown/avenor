@@ -30,13 +30,18 @@ Avenor emits the canonical `permission.request` NDJSON event once, with `resolve
 
 A parent agent supervising a run does not need a control connection to answer it. The supervisor
 derives a file handler for a spawned run that has a sentinel file and no auto-approve or decider, so
-the run's pending request is held while its agent waits. `status` publishes that handler's base as
-`perm_base` next to the `permission` record, and the answer is one command:
+the run's pending request is held while its agent waits. `status` publishes that run's
+`sentinel_file` next to the `permission` record, and the answer is one command:
 
 ```sh
-avenor status --socket /run/avenor.sock --runtime rt_01J9ZTFROM    # pending_permission, perm_base
-avenor answer --option allow --message "approved: the diff is read-only" /state/rt_01J9ZTFROM.done.perm
+avenor status --socket /run/avenor.sock --runtime rt_01J9ZTFROM    # pending_permission, sentinel_file
+avenor answer --sentinel /state/rt_01J9ZTFROM/sentinel.env \
+  --option allow --message "approved: the diff is read-only"
 ```
+
+`--sentinel` derives the base the handler waits on, so a caller needs no knowledge of the
+`.perm` convention. A caller that already holds the base passes it as the positional argument
+instead.
 
 The pending `permission.request` names the request id and the options it offers; `--option` must be
 one of them. The message is what the blocked backend reads in the decided call's result. Answer

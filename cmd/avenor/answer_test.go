@@ -364,18 +364,20 @@ func TestRunAnswerResponseContent(t *testing.T) {
 	}
 }
 
-// TestRunAnswerWritesWhereTheHandlerReads pins where an answer lands: the path
-// permission.FilePaths derives for the base a run's file handler waits on, so
-// answering from outside the supervisor unblocks the ask.
-func TestRunAnswerWritesWhereTheHandlerReads(t *testing.T) {
+// TestRunAnswerDerivesTheHandlersBaseFromASentinel pins where an answer lands
+// for the sentinel form: the path permission.FilePaths derives for the base a
+// run's file handler waits on, so a caller holding only the sentinel avenor
+// spawn reported still answers the ask.
+func TestRunAnswerDerivesTheHandlersBaseFromASentinel(t *testing.T) {
 	dir := t.TempDir()
-	permBase := writeReqFile(t, dir, "run.done.perm", []string{"allow", "deny"})
+	permBase := writeReqFile(t, dir, "run.env.perm", []string{"allow", "deny"})
+	sentinel := filepath.Join(dir, "run.env")
 	requestPath, responsePath := permission.FilePaths(permBase)
 	if _, err := os.Stat(requestPath); err != nil {
 		t.Fatalf("the request is not at the handler's path %s: %v", requestPath, err)
 	}
 
-	code, stderr := answerRun([]string{"--option", "allow", "--message", "ship it", permBase})
+	code, stderr := answerRun([]string{"--sentinel", sentinel, "--option", "allow", "--message", "ship it"})
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
 	}
@@ -390,6 +392,17 @@ func TestRunAnswerWritesWhereTheHandlerReads(t *testing.T) {
 	}
 	if resp.OptionID != "allow" || resp.Message != "ship it" {
 		t.Fatalf("response = %+v, want allow with the message", resp)
+	}
+}
+
+// TestRunAnswerRefusesSentinelWithAPath covers the pair: a sentinel derives the
+// base, so naming both is a usage error rather than a silent preference.
+func TestRunAnswerRefusesSentinelWithAPath(t *testing.T) {
+	dir := t.TempDir()
+	permBase := writeReqFile(t, dir, "run.env.perm", []string{"allow"})
+	code, stderr := answerRun([]string{"--sentinel", filepath.Join(dir, "run.env"), "--option", "allow", permBase})
+	if code == 0 || !strings.Contains(stderr, "drop the path") {
+		t.Fatalf("exit code = %d, stderr = %q; want a refusal naming the path", code, stderr)
 	}
 }
 

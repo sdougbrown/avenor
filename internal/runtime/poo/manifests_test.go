@@ -474,11 +474,12 @@ func TestDelegationManifests(t *testing.T) {
 		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
 		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
-		// No socket is baked in here: the tool writes an answer beside the perm
-		// base it was given, so any process holding that base can answer. The
-		// library puts every flag before the one positional.
-		{"avenor_answer_permission", map[string]any{"perm_base": "/state/rt_child.done.perm", "option": "allow"}, []string{"answer", "--option=allow", "/state/rt_child.done.perm"}},
-		{"avenor_answer_permission", map[string]any{"perm_base": "/state/rt_child.done.perm", "option": "deny", "message": "use the test harness"}, []string{"answer", "--message=use the test harness", "--option=deny", "/state/rt_child.done.perm"}},
+		// No socket is baked in here: the tool names the child's sentinel and
+		// the command derives the request file from it, so the answer lands
+		// beside a base the caller never spells and a run's own sentinel is
+		// no more than what its status already published.
+		{"avenor_answer_permission", map[string]any{"sentinel": "/state/rt_child/sentinel.env", "option": "allow"}, []string{"answer", "--option=allow", "--sentinel=/state/rt_child/sentinel.env"}},
+		{"avenor_answer_permission", map[string]any{"sentinel": "/state/rt_child/sentinel.env", "option": "deny", "message": "use the test harness"}, []string{"answer", "--message=use the test harness", "--option=deny", "--sentinel=/state/rt_child/sentinel.env"}},
 	} {
 		plan, err := catalog.Plan(tc.tool, tc.args)
 		if err != nil {

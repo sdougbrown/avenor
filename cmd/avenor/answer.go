@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/sdougbrown/avenor/internal/cli"
 	"github.com/sdougbrown/avenor/internal/durablefile"
 	clicontract "github.com/sdougbrown/cli-contract"
 )
@@ -44,12 +45,42 @@ type answerFlags struct {
 // both parse passes' semantics collapse into cobra's native interspersed
 // flag parsing (last flag wins; duplicate detection is dropped).
 func handleAnswer(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+	base, err := answerPermBase(inv)
+	if err != nil {
+		return nil, err
+	}
 	flags := answerFlagsFromInvocation(inv)
-	code := answerWrite(inv.Args[0], flags, stderr)
+	code := answerWrite(base, flags, stderr)
 	if code == 0 {
 		return nil, nil
 	}
 	return exitCode(code), nil
+}
+
+// answerPermBase resolves the base the response belongs beside: the path the
+// caller named, or the one a run's sentinel derives. A caller holding the
+// sentinel needs no knowledge of the derivation; the input contract cannot
+// express "exactly one of a flag and a positional", so the pair is checked
+// here, before any file is read.
+func answerPermBase(inv clicontract.Invocation) (string, error) {
+	sentinel := inv.Flags["sentinel"]
+	nameSupplied := len(inv.Args) > 0
+	named := ""
+	if nameSupplied {
+		named = inv.Args[0]
+	}
+	switch {
+	case sentinel != "" && nameSupplied:
+		return "", usageErrorf("avenor answer: --sentinel derives the perm base; drop the path")
+	case sentinel != "":
+		return cli.DerivePermBase(sentinel), nil
+	case nameSupplied:
+		// An explicitly empty path reaches the read of ".req" and fails there,
+		// which is the answer origin gives it.
+		return named, nil
+	default:
+		return "", usageErrorf("avenor answer: --sentinel or a perm-base path is required")
+	}
 }
 
 // answerFlagsFromInvocation builds the answer flags from the declared

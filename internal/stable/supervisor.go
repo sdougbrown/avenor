@@ -4974,17 +4974,6 @@ func (s *Supervisor) liveRuntimeCount() int {
 	return s.countRuntimesLocked(true)
 }
 
-// permBase reports the base this run's file handler serves, or "" when the run
-// has none. The request is written to <base>.req and the answer belongs in
-// <base>.req.response, so a caller that opens no control connection can still
-// answer. A caller reads "" as "this run is answered another way".
-func (rt *childRuntime) permBase() string {
-	if rt.fileHandler == nil {
-		return ""
-	}
-	return rt.fileHandler.BasePath
-}
-
 func (s *Supervisor) listRuntimes() []map[string]any {
 	s.controlMu.Lock()
 	defer s.controlMu.Unlock()
@@ -5026,9 +5015,6 @@ func (s *Supervisor) listRuntimes() []map[string]any {
 			// True once a pending request exhausted its decider retries (harness
 			// spawns or direct-model calls); it stays pending for a human gate.
 			"permission_decider_exhausted": rt.permissionDeciderExhausted,
-		}
-		if base := rt.permBase(); base != "" {
-			entry["perm_base"] = base
 		}
 		if rt.permissionDecider != nil {
 			entry["permission_decider"] = rt.permissionDecider.Entry
@@ -6283,9 +6269,6 @@ func (s *Supervisor) RuntimeStatus(rtID string) (any, error) {
 		// True once a pending request exhausted its decider retries (harness
 		// spawns or direct-model calls); it stays pending for a human gate.
 		"permission_decider_exhausted": rt.permissionDeciderExhausted,
-	}
-	if base := rt.permBase(); base != "" {
-		entry["perm_base"] = base
 	}
 	if rt.permissionDecider != nil {
 		entry["permission_decider"] = rt.permissionDecider.Entry

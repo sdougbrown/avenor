@@ -147,13 +147,14 @@ func app() *clicontract.App {
 				Name:  "answer",
 				Short: "answer a pending permission request from its request file",
 				Positionals: []clicontract.Positional{
-					{Name: "perm-base", Required: true},
+					{Name: "perm-base"},
 				},
 				Flags: []clicontract.Flag{
 					{Name: "option", Kind: clicontract.String, Usage: "option id to select", Required: true},
 					{Name: "message", Kind: clicontract.String, Usage: "free-text message to include in the response"},
 					{Name: "outcome", Kind: clicontract.String, Usage: "outcome: selected or cancelled", Default: "selected"},
 					{Name: "force", Kind: clicontract.Bool, Usage: "overwrite an existing response file"},
+					{Name: "sentinel", Kind: clicontract.String, Usage: "a run's sentinel file, which derives the perm base instead of naming it (the path avenor spawn reports as sentinel_file)"},
 				},
 				Handle: handleAnswer,
 			},

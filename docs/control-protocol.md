@@ -155,9 +155,6 @@ Returns the current state snapshot:
 - `last_event` — the event type of the most recent published event.
 - `retry_attempt` / `max_retries` — counts for automatic retry after backend errors.
 - `pending_permission` — true when a permission request is waiting for an answer. It is cleared when the runtime ends, so an ended runtime never reports a request no live turn can answer.
-- `perm_base` — the file resolver's base for this run, present only when the run has a file
-  permission handler. The request is at `<perm_base>.req` and the answer belongs at
-  `<perm_base>.req.response`, so a caller that holds a connection to no socket can still answer.
 - `permission` — the full permission request object (all fields from the `permission.request` event), or null.
   A backend that publishes its request as a nested `toolCall` leaves the flat fields empty, so Avenor
   adds `description` (the backend's tool title, else its command, else the tool-call kind) and
