@@ -471,14 +471,14 @@ export function deliverFrame(runtime: MessagingRuntime, frame: BrokerFrame): boo
   const ask = inboundFrameToAsk(frame)
   if (ask === undefined) return false
 
-  const parent = runtime.parentFor(ask.fromRunId) ?? runtime.parentFor(frame.sender ?? '')
+  const parent = runtime.parentFor(ask.from_run_id) ?? runtime.parentFor(frame.sender ?? '')
   if (parent === undefined) return false
 
   const message = inboundMessage(ask)
   if (parent.status === 'running') parent.inject(message)
   else parent.followup(message)
 
-  if (ask.expectsReply) runtime.registerAsk(ask.messageId, ask.fromRunId)
+  if (ask.expects_reply) runtime.registerAsk(ask.message_id, ask.from_run_id)
   return true
 }
 

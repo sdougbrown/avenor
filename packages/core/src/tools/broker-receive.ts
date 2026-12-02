@@ -1,4 +1,7 @@
 import { getSupervisorClient as realGetSupervisorClient } from './get-supervisor-client.js'
+import type { PeerAsk as InboundAsk } from '../broker-frame.js'
+
+export type { InboundAsk }
 
 export interface BrokerReceiveArgs {
   supervisorId?: string
@@ -6,14 +9,6 @@ export interface BrokerReceiveArgs {
   generation?: string
   /** Bound on the receive wait; the caller owns it, so the tool adds no default. */
   timeout_ms?: number
-}
-
-export interface InboundAsk {
-  from_run_id: string
-  message_id: string
-  message: string
-  /** Mirrors the payload's expects_reply: true only for an ask, the sole decider for the reply instruction. */
-  expects_reply: boolean
 }
 
 export interface BrokerReceiveResult {

@@ -109,6 +109,16 @@ export {
 } from './messaging-text.js'
 export type { MessageOutcome } from './messaging-text.js'
 export {
+  formatInboundAskBody,
+  inboundAskDisplay,
+  parseControlMessage,
+} from './broker-frame.js'
+export type {
+  InboundAskBodyOptions,
+  InboundAskDisplay,
+  PeerAsk,
+} from './broker-frame.js'
+export {
   ToolError,
   assertMessageInput,
   assertPeersInput,
