@@ -14,6 +14,10 @@ import { MESSAGE_ID, escapeNonPrintable } from "./wire.js";
 
 export const RECORD_VERSION = 1;
 
+// Every property the MCP server reads as a host's record path (peerHosts in
+// internal/mcpserver/peer_record.go).
+export const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file", "agy_peer_file"];
+
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** One JSON object from the hook's stdin, already closed by the host. */

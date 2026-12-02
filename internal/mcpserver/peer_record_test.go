@@ -415,17 +415,27 @@ func TestReadCodexPeerRecordBrokerURLs(t *testing.T) {
 
 // TestHooksStripEveryPeerBinding pins the properties the plugin hooks refuse or
 // replace to the ones the server reads (peerHosts): a host added to the table
-// must be named by each hook, or a model could supply that host's record path.
+// must be named in each binding source, and each command-hook PreToolUse must
+// read the shared PEER_BINDINGS list.
 func TestHooksStripEveryPeerBinding(t *testing.T) {
-	for _, hook := range []string{"hooks/register.js", "hooks/codex/pre-tool-use.mjs", "hooks/agy/pre-tool-use.mjs"} {
+	for _, source := range []string{"hooks/register.js", "hooks/peer-common.mjs"} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "marketplace", "plugins", "avenor", source))
+		if err != nil {
+			t.Fatalf("read %s: %v", source, err)
+		}
+		for _, h := range peerHosts {
+			if !strings.Contains(string(src), `"`+h.arg+`"`) {
+				t.Errorf("%s does not name the %s binding property %q", source, h.host, h.arg)
+			}
+		}
+	}
+	for _, hook := range []string{"hooks/codex/pre-tool-use.mjs", "hooks/agy/pre-tool-use.mjs"} {
 		src, err := os.ReadFile(filepath.Join("..", "..", "marketplace", "plugins", "avenor", hook))
 		if err != nil {
 			t.Fatalf("read %s: %v", hook, err)
 		}
-		for _, h := range peerHosts {
-			if !strings.Contains(string(src), `"`+h.arg+`"`) {
-				t.Errorf("%s does not name the %s binding property %q", hook, h.host, h.arg)
-			}
+		if !strings.Contains(string(src), "PEER_BINDINGS") {
+			t.Errorf("%s does not use shared PEER_BINDINGS", hook)
 		}
 	}
 }

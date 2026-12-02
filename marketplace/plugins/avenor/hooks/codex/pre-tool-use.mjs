@@ -5,15 +5,11 @@
 // carries one the model supplied is refused, so a model cannot point the server
 // at another session's record.
 
-import { peerDirFor, readHookInput, readRecord, recordPathFor } from "./common.mjs";
+import { PEER_BINDINGS, peerDirFor, readHookInput, readRecord, recordPathFor } from "./common.mjs";
 
 const input = await readHookInput();
 const sessionID = typeof input.session_id === "string" ? input.session_id : "";
 const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
-
-// Every property the MCP server reads as a host's record path (peerHosts in
-// internal/mcpserver/peer_record.go).
-const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file", "agy_peer_file"];
 
 if (!/__(message|peers)$/.test(toolName)) {
   passThrough();

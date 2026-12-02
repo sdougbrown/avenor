@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 import test from "node:test"
 
 import {
+  PEER_BINDINGS,
   asksDirFor,
   checkConversationAlive,
   conversationGone,
@@ -168,7 +169,7 @@ test("PreToolUse binds direct MCP tool names and passes through resume and unrel
 })
 
 test("PreToolUse refuses spoofed peer binding arguments from any host", async () => {
-  for (const binding of ["claude_peer_file", "codex_peer_file", "agy_peer_file"]) {
+  for (const binding of PEER_BINDINGS) {
     for (const bound of [false, true]) {
       const lazy = await runPreToolUse({
         toolName: "call_mcp_tool",

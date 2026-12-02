@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-import { recordPathFor, writeRecord } from "../hooks/codex/common.mjs"
+import { PEER_BINDINGS, recordPathFor, writeRecord } from "../hooks/codex/common.mjs"
 
 const HOOK = fileURLToPath(new URL("../hooks/codex/pre-tool-use.mjs", import.meta.url))
 const SESSION = "01a1-pretool"
@@ -38,7 +38,7 @@ test("a bound call gets the thread's record path", async () => {
 })
 
 test("a call the model bound itself is refused, whichever host's path it names", async () => {
-  for (const name of ["claude_peer_file", "codex_peer_file", "agy_peer_file"]) {
+  for (const name of PEER_BINDINGS) {
     for (const bound of [false, true]) {
       const { output } = await run({ args: { action: "list", [name]: "/tmp/peers/claude/x/identity.json" }, bound })
       assert.equal(output.hookSpecificOutput.permissionDecision, "deny", name + " bound=" + bound)
@@ -65,7 +65,7 @@ test("the message tool is bound, refused and passed through like the peers tool"
   // Resume is the supervisor's authority: the unbound surface keeps serving it.
   assert.deepEqual((await run({ tool, args: { action: "resume", target: "x", message: "y" }, bound: true })).output, {})
 
-  for (const name of ["claude_peer_file", "codex_peer_file", "agy_peer_file"]) {
+  for (const name of PEER_BINDINGS) {
     const refused = await run({ tool, args: { action: "tell", target: "x", message: "y", [name]: "/x" }, bound: true })
     assert.equal(refused.output.hookSpecificOutput.permissionDecision, "deny", name)
   }

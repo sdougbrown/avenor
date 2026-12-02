@@ -3,6 +3,7 @@
 // peer binding argument, covering both `call_mcp_tool` and direct MCP names.
 
 import {
+  PEER_BINDINGS,
   isAvenorServerName,
   parseDirectAvenorTool,
   peerDirFor,
@@ -10,10 +11,6 @@ import {
   readRecord,
   recordPathFor,
 } from "./common.mjs";
-
-// Every property the MCP server reads as a host's record path (peerHosts in
-// internal/mcpserver/peer_record.go).
-const PEER_BINDINGS = ["codex_peer_file", "claude_peer_file", "agy_peer_file"];
 
 const input = await readHookInput();
 const conversationID = typeof input.conversationId === "string" ? input.conversationId : "";

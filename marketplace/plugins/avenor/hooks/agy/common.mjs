@@ -6,6 +6,7 @@
 import { execFile } from "node:child_process";
 
 import {
+  PEER_BINDINGS,
   RECORD_VERSION,
   BrokerRefusal,
   acquirePidLock,
@@ -35,6 +36,7 @@ import {
 } from "../peer-common.mjs";
 
 export {
+  PEER_BINDINGS,
   RECORD_VERSION,
   BrokerRefusal,
   acquirePidLock,
