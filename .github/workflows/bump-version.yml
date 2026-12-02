@@ -163,7 +163,10 @@ jobs:
 
       - name: Regenerate lockfile
         if: steps.target.outputs.bump_packages == 'true'
-        run: bun install
+        # A plain install treats the lockfile's workspace versions as current
+        # and leaves them stale, which then fails the publish job's
+        # --frozen-lockfile. --force re-reads each workspace package.json.
+        run: bun install --force
 
       - name: Bump plugin manifests
         if: steps.target.outputs.bump_plugin == 'true'
