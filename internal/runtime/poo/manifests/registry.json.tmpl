@@ -75,7 +75,7 @@
       "output": {"mode": "raw"}
     },
     "avenor_answer_permission": {
-      "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission with the request details; pass that runtime and the option id the request offers, plus the child's answer_token that avenor_spawn returned, which is the proof the supervisor holds the answer to. Nothing but that token answers a run, so a sibling cannot answer another sibling's ask and no run can answer its own.",
+      "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission, carries the child's runtime_id, and puts the options the request offers in its permission record. Pass those with the answer_token that avenor_spawn returned for that child: the token is what the supervisor holds the answer to. A sibling cannot answer another sibling's request, and no run can answer its own.",
       "command": [{{json .Executable}}, "control", {{json .SocketFlag}}, "answer-child-permission"],
       "inputSchema": {
         "type": "object",
