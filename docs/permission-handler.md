@@ -35,11 +35,11 @@ the run's pending request is held while its agent waits. `status` publishes that
 
 ```sh
 avenor status --socket /run/avenor.sock --runtime rt_01J9ZTFROM    # pending_permission, sentinel_file
-avenor answer --sentinel /state/rt_01J9ZTFROM/sentinel.env \
+avenor answer --sentinel-file /state/rt_01J9ZTFROM/sentinel.env \
   --option allow --message "approved: the diff is read-only"
 ```
 
-`--sentinel` derives the base the handler waits on, so a caller needs no knowledge of the
+`--sentinel-file` derives the base the handler waits on, so a caller needs no knowledge of the
 `.perm` convention. A caller that already holds the base passes it as the positional argument
 instead.
 

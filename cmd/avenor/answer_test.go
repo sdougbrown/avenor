@@ -377,7 +377,7 @@ func TestRunAnswerDerivesTheHandlersBaseFromASentinel(t *testing.T) {
 		t.Fatalf("the request is not at the handler's path %s: %v", requestPath, err)
 	}
 
-	code, stderr := answerRun([]string{"--sentinel", sentinel, "--option", "allow", "--message", "ship it"})
+	code, stderr := answerRun([]string{"--sentinel-file", sentinel, "--option", "allow", "--message", "ship it"})
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr: %s", code, stderr)
 	}
@@ -400,7 +400,7 @@ func TestRunAnswerDerivesTheHandlersBaseFromASentinel(t *testing.T) {
 func TestRunAnswerRefusesSentinelWithAPath(t *testing.T) {
 	dir := t.TempDir()
 	permBase := writeReqFile(t, dir, "run.env.perm", []string{"allow"})
-	code, stderr := answerRun([]string{"--sentinel", filepath.Join(dir, "run.env"), "--option", "allow", permBase})
+	code, stderr := answerRun([]string{"--sentinel-file", filepath.Join(dir, "run.env"), "--option", "allow", permBase})
 	if code == 0 || !strings.Contains(stderr, "drop the path") {
 		t.Fatalf("exit code = %d, stderr = %q; want a refusal naming the path", code, stderr)
 	}

@@ -478,8 +478,8 @@ func TestDelegationManifests(t *testing.T) {
 		// the command derives the request file from it, so the answer lands
 		// beside a base the caller never spells and a run's own sentinel is
 		// no more than what its status already published.
-		{"avenor_answer_permission", map[string]any{"sentinel": "/state/rt_child/sentinel.env", "option": "allow"}, []string{"answer", "--option=allow", "--sentinel=/state/rt_child/sentinel.env"}},
-		{"avenor_answer_permission", map[string]any{"sentinel": "/state/rt_child/sentinel.env", "option": "deny", "message": "use the test harness"}, []string{"answer", "--message=use the test harness", "--option=deny", "--sentinel=/state/rt_child/sentinel.env"}},
+		{"avenor_answer_permission", map[string]any{"sentinel_file": "/state/rt_child/sentinel.env", "option": "allow"}, []string{"answer", "--option=allow", "--sentinel-file=/state/rt_child/sentinel.env"}},
+		{"avenor_answer_permission", map[string]any{"sentinel_file": "/state/rt_child/sentinel.env", "option": "deny", "message": "use the test harness"}, []string{"answer", "--message=use the test harness", "--option=deny", "--sentinel-file=/state/rt_child/sentinel.env"}},
 	} {
 		plan, err := catalog.Plan(tc.tool, tc.args)
 		if err != nil {

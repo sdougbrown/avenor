@@ -80,15 +80,15 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "sentinel": {"type": "string", "description": "The child's sentinel_file, as avenor_status reports it. The permission request file is derived from it."},
+          "sentinel_file": {"type": "string", "description": "The child's sentinel_file, as avenor_status reports it. The permission request file is derived from it."},
           "option": {"type": "string", "description": "The option id to select, as the child's permission record offers it (an ask from a poo session offers allow and deny)."},
           "message": {"type": "string", "description": "Free text the child's model reads in the decided call's result."}
         },
-        "required": ["sentinel", "option"],
+        "required": ["sentinel_file", "option"],
         "additionalProperties": false
       },
       "bindings": [
-        {"property": "sentinel", "style": "equals", "flag": "--sentinel"},
+        {"property": "sentinel_file", "style": "equals", "flag": "--sentinel-file"},
         {"property": "option", "style": "equals", "flag": "--option"},
         {"property": "message", "style": "equals", "flag": "--message"}
       ],

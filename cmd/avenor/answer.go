@@ -63,7 +63,7 @@ func handleAnswer(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 // express "exactly one of a flag and a positional", so the pair is checked
 // here, before any file is read.
 func answerPermBase(inv clicontract.Invocation) (string, error) {
-	sentinel := inv.Flags["sentinel"]
+	sentinel := inv.Flags["sentinel-file"]
 	nameSupplied := len(inv.Args) > 0
 	named := ""
 	if nameSupplied {
@@ -71,7 +71,7 @@ func answerPermBase(inv clicontract.Invocation) (string, error) {
 	}
 	switch {
 	case sentinel != "" && nameSupplied:
-		return "", usageErrorf("avenor answer: --sentinel derives the perm base; drop the path")
+		return "", usageErrorf("avenor answer: --sentinel-file derives the perm base; drop the path")
 	case sentinel != "":
 		return cli.DerivePermBase(sentinel), nil
 	case nameSupplied:
@@ -79,7 +79,7 @@ func answerPermBase(inv clicontract.Invocation) (string, error) {
 		// which is the answer origin gives it.
 		return named, nil
 	default:
-		return "", usageErrorf("avenor answer: --sentinel or a perm-base path is required")
+		return "", usageErrorf("avenor answer: --sentinel-file or a perm-base path is required")
 	}
 }
 

@@ -779,7 +779,7 @@ avenor answer [flags] <perm-base>
 
 The permission handler expects files at `<perm-base>.req` (request) and `<perm-base>.req.response` (response). Flags may appear before or after `<perm-base>`; the examples below show them before the path. Repeating a flag on the same side of the path keeps the last value. Giving the same flag on both sides is an error, so a later flag cannot silently override an earlier one across the path.
 
-A run whose supervisor derived a file handler publishes that base's parent as `sentinel_file` in its status. `--sentinel` takes that path and derives the base. A caller reading a run's status therefore answers it without the path convention or a control-socket connection. The path form stays for callers that already hold the base; naming both is a usage error.
+A run whose supervisor derived a file handler publishes that base's parent as `sentinel_file` in its status. `--sentinel-file` takes that path and derives the base. A caller reading a run's status therefore answers it without the path convention or a control-socket connection. The path form stays for callers that already hold the base; naming both is a usage error.
 
 ### Flags
 
@@ -789,7 +789,7 @@ A run whose supervisor derived a file handler publishes that base's parent as `s
 | `--message` | (none) | Free-text message to include in the response |
 | `--outcome` | `selected` | Outcome: `selected` (approve) or `cancelled` (deny) |
 | `--force` | `false` | Overwrite an existing response file; by default, command errors if response already exists |
-| `--sentinel` | (none) | A run's sentinel file, whose perm base is derived instead of named. Takes the place of `<perm-base>` |
+| `--sentinel-file` | (none) | A run's sentinel file, whose perm base is derived instead of named. Takes the place of `<perm-base>` |
 
 ### Example
 

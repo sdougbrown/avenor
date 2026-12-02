@@ -154,7 +154,7 @@ func app() *clicontract.App {
 					{Name: "message", Kind: clicontract.String, Usage: "free-text message to include in the response"},
 					{Name: "outcome", Kind: clicontract.String, Usage: "outcome: selected or cancelled", Default: "selected"},
 					{Name: "force", Kind: clicontract.Bool, Usage: "overwrite an existing response file"},
-					{Name: "sentinel", Kind: clicontract.String, Usage: "a run's sentinel file, which derives the perm base instead of naming it (the path avenor spawn reports as sentinel_file)"},
+					{Name: "sentinel-file", Kind: clicontract.String, Usage: "a run's sentinel file, which derives the perm base instead of naming it (avenor spawn reports it as sentinel_file)"},
 				},
 				Handle: handleAnswer,
 			},
