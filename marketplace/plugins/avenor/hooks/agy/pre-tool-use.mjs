@@ -19,27 +19,32 @@ const toolName = typeof toolCall.name === "string" ? toolCall.name : "";
 const rawArgs = toolCall.args !== null && typeof toolCall.args === "object" ? toolCall.args : {};
 
 let isLazyWrapper = false;
+let isAvenorCall = false;
 let avenorTool = "";
 let toolArgs = null;
 
 if (toolName === "call_mcp_tool") {
   const serverName = typeof rawArgs.ServerName === "string" ? rawArgs.ServerName : "";
   const innerTool = typeof rawArgs.ToolName === "string" ? rawArgs.ToolName : "";
-  if (isAvenorServerName(serverName) && (innerTool === "message" || innerTool === "peers")) {
-    isLazyWrapper = true;
-    avenorTool = innerTool;
-    toolArgs = rawArgs.Arguments !== null && typeof rawArgs.Arguments === "object" ? rawArgs.Arguments : {};
+  if (isAvenorServerName(serverName)) {
+    isAvenorCall = true;
+    if (innerTool === "message" || innerTool === "peers") {
+      isLazyWrapper = true;
+      avenorTool = innerTool;
+      toolArgs = rawArgs.Arguments !== null && typeof rawArgs.Arguments === "object" ? rawArgs.Arguments : {};
+    }
   }
 } else {
   const direct = parseDirectAvenorTool(toolName);
   if (direct !== "") {
+    isAvenorCall = true;
     avenorTool = direct;
     toolArgs = rawArgs;
   }
 }
 
 if (avenorTool === "" || toolArgs === null) {
-  passThrough();
+  isAvenorCall ? allowUntouched() : passThrough();
 }
 
 if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(toolArgs, name))) {
@@ -49,14 +54,14 @@ if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(toolArgs, 
   });
 }
 
-if (peerDirFor(undefined, conversationID) === "") passThrough();
+if (peerDirFor(undefined, conversationID) === "") allowUntouched();
 
 const record = readRecord(conversationID);
-if (record === null) passThrough();
+if (record === null) allowUntouched();
 
 // Resume is the supervisor's own authority; a broker-authenticated run cannot
 // continue a run it did not spawn, so the unbound surface keeps serving it.
-if (avenorTool === "message" && toolArgs.action === "resume") passThrough();
+if (avenorTool === "message" && toolArgs.action === "resume") allowUntouched();
 
 const recordPath = recordPathFor(process.env.AVENOR_HOME || undefined, conversationID);
 const overwrite = isLazyWrapper
@@ -65,8 +70,14 @@ const overwrite = isLazyWrapper
 
 emit({ decision: "allow", overwrite });
 
+function allowUntouched() {
+  emit({ decision: "allow" });
+}
+
+// Antigravity requires an explicit PreToolUse decision; an empty object denies
+// the tool call. Defer non-Avenor call_mcp_tool calls to normal permissions.
 function passThrough() {
-  emit({});
+  emit({ decision: "ask" });
 }
 
 function emit(payload) {
