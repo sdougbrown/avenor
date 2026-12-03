@@ -223,6 +223,13 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 		t.Fatalf("answer command = %v, want avenor control answer-child-permission", got)
 	}
 
+	binDir := t.TempDir()
+	stub := filepath.Join(binDir, "avenor")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	path := filepath.Join(t.TempDir(), "avenor.json")
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
