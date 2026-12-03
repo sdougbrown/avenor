@@ -493,9 +493,9 @@ launch is refused rather than adopted. The child runs the backend the
 conversation runs: a poo conversation spawns `poo` children, a pi conversation
 `pi` ones, and an OpenCode conversation `opencode-acp` ones. `--backend`
 overrides that inference. `--agent` names the agent profile the supervisor
-resolves, and `--model` overrides the backend model that profile or the
-conversation would otherwise use. `--prompt` and `--prompt-stdin` are mutually
-exclusive.
+resolves. `--model` and `--thinking` override the backend model and reasoning
+level that profile or the conversation would otherwise use. `--prompt` and
+`--prompt-stdin` are mutually exclusive.
 
 A nested run uses the run-scoped form instead of a conversation binding:
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -155,7 +156,7 @@ func TestBoundSpawnForwardsTheModelOverride(t *testing.T) {
 	var out, stderr bytes.Buffer
 	args := boundCommandArgs("spawn", socket,
 		"--prompt", "work", "--dir", t.TempDir(),
-		"--agent", "worker", "--model", "openai-codex/gpt-6.2-sol")
+		"--agent", "worker", "--model", "openai-codex/gpt-6.2-sol", "--thinking", "high")
 	if code := runDeclared(args, &out, &stderr); code != 0 {
 		t.Fatalf("spawn exit = %d, stderr = %s", code, &stderr)
 	}
@@ -166,8 +167,26 @@ func TestBoundSpawnForwardsTheModelOverride(t *testing.T) {
 	if params["model"] != "openai-codex/gpt-6.2-sol" {
 		t.Fatalf("spawn model = %v, want the caller's override", params["model"])
 	}
+	if params["thinking"] != "high" {
+		t.Fatalf("spawn thinking = %v, want the caller's level", params["thinking"])
+	}
 	if params["agent"] != "worker" {
 		t.Fatalf("spawn agent = %v, want the profile beside the model", params["agent"])
+	}
+}
+
+// TestBoundSpawnRefusesAnUnknownThinkingLevel pins the validation before any
+// socket traffic: a level the runtime does not know is a usage error, not a
+// spawn the supervisor has to refuse.
+func TestBoundSpawnRefusesAnUnknownThinkingLevel(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"spawn", "--socket", filepath.Join(t.TempDir(), "s.sock"), "--parent-run-id", "rt_parent",
+		"--prompt", "work", "--dir", t.TempDir(), "--thinking", "ultra"}
+	if code := runDeclared(args, &out, &stderr); code != 2 {
+		t.Fatalf("spawn exit = %d, want usage exit 2; stderr = %s", code, &stderr)
+	}
+	if !strings.Contains(stderr.String(), "thinking") {
+		t.Fatalf("spawn stderr = %q, want it to name the thinking level", &stderr)
 	}
 }
 
