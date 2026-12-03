@@ -15,17 +15,38 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 )
 
-// controlClient dials the control socket named by the persistent --socket
-// flag; owner verbs attach the parent-owner credential.
+// controlClient dials the control socket the invocation names; owner verbs
+// attach the parent-owner credential. An explicit socket is used as given. With
+// none, the bind coordinates resolve the conversation's derived supervisor, so
+// a configured session reaches `avenor control` without a socket path.
 func controlClient(inv clicontract.Invocation, owner bool) (*client.Client, error) {
-	socket := inv.Flags["socket"]
-	if socket == "" {
-		return nil, usageErrorf("avenor control: --socket is required")
+	socket, err := controlSocket(inv)
+	if err != nil {
+		return nil, err
 	}
 	if owner {
 		return client.AttachOwner(socket)
 	}
 	return client.Dial(socket)
+}
+
+// controlSocket resolves the supervisor a control verb dials: the explicit
+// socket (or AVENOR_SOCKET), else the socket derived from the bind coordinates.
+func controlSocket(inv clicontract.Invocation) (string, error) {
+	if socket := orDefault(inv.Flags["socket"], os.Getenv(envControlSocket)); socket != "" {
+		return socket, nil
+	}
+	coords := boundCoordinates{
+		host:    orDefault(inv.Flags["bind-host"], os.Getenv(envBindHost)),
+		session: orDefault(inv.Flags["bind-session"], os.Getenv(envBindSession)),
+	}
+	if coords.host == "" && coords.session == "" {
+		return "", usageErrorf("avenor control: --socket is required (or --bind-host and --bind-session)")
+	}
+	if err := coords.complete(); err != nil {
+		return "", fmt.Errorf("avenor control: %w", err)
+	}
+	return coords.socket, nil
 }
 
 // handleControlStatus prints one runtime's snapshot, or every runtime's.

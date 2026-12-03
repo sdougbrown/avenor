@@ -1,0 +1,317 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/avenor/internal/messaging"
+	poofeed "github.com/sdougbrown/poo/feed"
+	"github.com/sdougbrown/poo/tool/cliregistry"
+)
+
+type renderedFeed struct {
+	Version int `json:"version"`
+	Feeds   map[string]struct {
+		Command []string          `json:"command"`
+		Env     map[string]string `json:"env"`
+	} `json:"feeds"`
+}
+
+type renderedTool struct {
+	Command []string          `json:"command"`
+	Env     map[string]string `json:"env"`
+	Timeout string            `json:"timeout"`
+	Schema  struct {
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	} `json:"inputSchema"`
+	Bindings []struct {
+		Property string `json:"property"`
+		Style    string `json:"style"`
+		Flag     string `json:"flag"`
+	} `json:"bindings"`
+}
+
+type renderedRegistry struct {
+	Version int                     `json:"version"`
+	Tools   map[string]renderedTool `json:"tools"`
+}
+
+// renderManifest runs one manifest verb and returns its raw stdout.
+func renderManifest(t *testing.T, args ...string) []byte {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	if code := runDeclared(append([]string{"manifest"}, args...), &stdout, &stderr); code != 0 {
+		t.Fatalf("manifest %v exit = %d, stderr = %s", args, code, &stderr)
+	}
+	return stdout.Bytes()
+}
+
+func decodeFeed(t *testing.T, data []byte) renderedFeed {
+	t.Helper()
+	var feed renderedFeed
+	if err := json.Unmarshal(data, &feed); err != nil {
+		t.Fatalf("feed is not valid JSON: %v\n%s", err, data)
+	}
+	if feed.Version != 1 {
+		t.Fatalf("feed version = %d, want 1", feed.Version)
+	}
+	return feed
+}
+
+func decodeRegistry(t *testing.T, data []byte) renderedRegistry {
+	t.Helper()
+	var registry renderedRegistry
+	if err := json.Unmarshal(data, &registry); err != nil {
+		t.Fatalf("registry is not valid JSON: %v\n%s", err, data)
+	}
+	if registry.Version != 1 {
+		t.Fatalf("registry version = %d, want 1", registry.Version)
+	}
+	return registry
+}
+
+func TestManifestFeedBoundConversation(t *testing.T) {
+	feed := decodeFeed(t, renderManifest(t, "feed", "--bind-host", "poo"))
+	entry, ok := feed.Feeds["avenor-inbox"]
+	if !ok {
+		t.Fatalf("feed = %+v, want avenor-inbox", feed)
+	}
+	if want := []string{"avenor", "feed", "broker"}; !reflect.DeepEqual(entry.Command, want) {
+		t.Fatalf("feed command = %v, want %v", entry.Command, want)
+	}
+	wantEnv := map[string]string{"AVENOR_BIND_HOST": "poo", "AVENOR_BIND_SESSION": sessionIDReference}
+	if !reflect.DeepEqual(entry.Env, wantEnv) {
+		t.Fatalf("feed env = %v, want %v", entry.Env, wantEnv)
+	}
+}
+
+func TestManifestFeedCarriesAttachmentAndParentBroker(t *testing.T) {
+	feed := decodeFeed(t, renderManifest(t, "feed",
+		"--bind-host", "poo",
+		"--parent-broker-env",
+		"--socket", "/run/conversation.sock",
+		"--lock-dir", "/state/locks",
+		"--asks-dir", "/state/asks",
+	))
+	entry := feed.Feeds["avenor-inbox"]
+	wantCommand := []string{"avenor", "feed", "broker", "--socket=/run/conversation.sock", "--lock-dir=/state/locks", "--asks-dir=/state/asks"}
+	if !reflect.DeepEqual(entry.Command, wantCommand) {
+		t.Fatalf("feed command = %v, want %v", entry.Command, wantCommand)
+	}
+	for name, value := range map[string]string{
+		"AVENOR_BIND_HOST":           "poo",
+		"AVENOR_BIND_SESSION":        sessionIDReference,
+		"AVENOR_PARENT_BROKER_URL":   "env:AVENOR_PARENT_BROKER_URL",
+		"AVENOR_PARENT_BROKER_TOKEN": "env:AVENOR_PARENT_BROKER_TOKEN",
+	} {
+		if entry.Env[name] != value {
+			t.Errorf("feed env[%q] = %q, want %q", name, entry.Env[name], value)
+		}
+	}
+	// The parsed manifest is what a host feeds to poo.
+	path := filepath.Join(t.TempDir(), "avenor.json")
+	if err := os.WriteFile(path, renderManifest(t, "feed", "--bind-host", "poo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := poofeed.Load(path); err != nil {
+		t.Fatalf("poo rejects the feed manifest: %v", err)
+	}
+}
+
+func TestManifestFeedBrokerEnvironment(t *testing.T) {
+	feed := decodeFeed(t, renderManifest(t, "feed", "--broker-env"))
+	entry := feed.Feeds["avenor-inbox"]
+	wantEnv := map[string]string{
+		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",
+		"AVENOR_RUN_ID":       "env:AVENOR_RUN_ID",
+		"AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN",
+	}
+	if !reflect.DeepEqual(entry.Env, wantEnv) {
+		t.Fatalf("feed env = %v, want the broker trio", entry.Env)
+	}
+	for _, unwanted := range []string{"AVENOR_BIND_HOST", "AVENOR_BIND_SESSION"} {
+		if _, ok := entry.Env[unwanted]; ok {
+			t.Errorf("feed env carries %s in --broker-env mode", unwanted)
+		}
+	}
+}
+
+func TestManifestAttachmentRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"neither", []string{"feed"}, "--bind-host or --broker-env is required"},
+		{"both", []string{"feed", "--bind-host", "poo", "--broker-env"}, "--bind-host and --broker-env are mutually exclusive"},
+		{"registry neither", []string{"cli-registry"}, "--bind-host or --broker-env is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := runDeclared(append([]string{"manifest"}, tc.args...), &stdout, &stderr); code != 2 {
+				t.Fatalf("exit = %d, want usage exit 2; stderr = %s", code, &stderr)
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("stderr = %q, want %q", stderr.String(), tc.want)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want nothing on a usage refusal", stdout.String())
+			}
+		})
+	}
+}
+
+func TestManifestCLIRegistryMessageOnlyByDefault(t *testing.T) {
+	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo"))
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message"}) {
+		t.Fatalf("tools = %v, want avenor_message alone", names)
+	}
+	message := registry.Tools["avenor_message"]
+	if want := []string{"avenor", "message"}; !reflect.DeepEqual(message.Command, want) {
+		t.Fatalf("message command = %v, want %v", message.Command, want)
+	}
+	wantEnv := map[string]string{"AVENOR_BIND_HOST": "poo", "AVENOR_BIND_SESSION": sessionIDReference}
+	if !reflect.DeepEqual(message.Env, wantEnv) {
+		t.Fatalf("message env = %v, want %v", message.Env, wantEnv)
+	}
+	if message.Timeout != (messaging.MaxWait + 30*time.Second).String() {
+		t.Fatalf("message timeout = %q", message.Timeout)
+	}
+}
+
+func TestManifestCLIRegistryDelegationBound(t *testing.T) {
+	data := renderManifest(t, "cli-registry", "--bind-host", "poo", "--delegation")
+	registry := decodeRegistry(t, data)
+	want := []string{"avenor_answer_permission", "avenor_await", "avenor_message", "avenor_result", "avenor_spawn", "avenor_status"}
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, want) {
+		t.Fatalf("tools = %v, want %v", names, want)
+	}
+	wantEnv := map[string]string{"AVENOR_BIND_HOST": "poo", "AVENOR_BIND_SESSION": sessionIDReference}
+	for name, tool := range registry.Tools {
+		if !reflect.DeepEqual(tool.Env, wantEnv) {
+			t.Errorf("%s env = %v, want the bind coordinates", name, tool.Env)
+		}
+	}
+	spawn := registry.Tools["avenor_spawn"]
+	if want := []string{"avenor", "spawn"}; !reflect.DeepEqual(spawn.Command, want) {
+		t.Fatalf("spawn command = %v, want %v", spawn.Command, want)
+	}
+	for _, forbidden := range []string{"--backend=poo", "--parent-run-id="} {
+		if slices.ContainsFunc(spawn.Command, func(arg string) bool { return strings.HasPrefix(arg, forbidden) }) {
+			t.Fatalf("spawn command %v hardcodes %s", spawn.Command, forbidden)
+		}
+	}
+	// The model-facing spawn forwards both overrides; the run-scoped manifest
+	// used to drop them, so they are the canonical surface now.
+	for _, property := range []string{"model", "thinking"} {
+		if _, ok := spawn.Schema.Properties[property]; !ok {
+			t.Errorf("spawn schema is missing %q", property)
+		}
+		if !hasBinding(spawn, property) {
+			t.Errorf("spawn schema property %q has no binding", property)
+		}
+	}
+	if got := registry.Tools["avenor_answer_permission"].Command; !reflect.DeepEqual(got, []string{"avenor", "control", "answer-child-permission"}) {
+		t.Fatalf("answer command = %v, want avenor control answer-child-permission", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "avenor.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := cliregistry.Load(path)
+	if err != nil {
+		t.Fatalf("poo rejects the CLI-registry manifest: %v", err)
+	}
+	plan, err := catalog.Plan("avenor_spawn", map[string]any{
+		"prompt": "work", "dir": "/work", "model": "openai-codex/gpt-6.2-sol", "thinking": "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--model=openai-codex/gpt-6.2-sol", "--thinking=high"} {
+		if !slices.Contains(plan.Argv, flag) {
+			t.Errorf("spawn argv = %v, missing %s", plan.Argv, flag)
+		}
+	}
+	answer, err := catalog.Plan("avenor_answer_permission", map[string]any{
+		"answer_token": "tok_child", "runtime": "rt_child", "option": "allow",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer.Stdin == nil || *answer.Stdin != "tok_child" {
+		t.Fatalf("answer token does not ride stdin: %v", answer.Stdin)
+	}
+	await, err := catalog.Plan("avenor_await", map[string]any{"target": "rt_child"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAwait := []string{"avenor", "await", "--until=done", "--print-output", "--format=json", "--timeout=35m", "rt_child"}
+	// The loader resolves the manifest's bare executable against PATH, so only
+	// the arguments are compared literally.
+	if len(await.Argv) != len(wantAwait) || !reflect.DeepEqual(await.Argv[1:], wantAwait[1:]) {
+		t.Fatalf("await argv = %v, want %v", await.Argv, wantAwait)
+	}
+}
+
+func TestManifestCLIRegistryBrokerEnvironment(t *testing.T) {
+	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--broker-env", "--delegation"))
+	wantEnv := map[string]string{
+		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",
+		"AVENOR_RUN_ID":       "env:AVENOR_RUN_ID",
+		"AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN",
+	}
+	for name, tool := range registry.Tools {
+		if !reflect.DeepEqual(tool.Env, wantEnv) {
+			t.Errorf("%s env = %v, want the broker trio", name, tool.Env)
+		}
+	}
+	if got := registry.Tools["avenor_spawn"].Command; !reflect.DeepEqual(got, []string{"avenor", "spawn"}) {
+		t.Fatalf("spawn command = %v", got)
+	}
+}
+
+func TestManifestExecutableAndSocketOverride(t *testing.T) {
+	feed := decodeFeed(t, renderManifest(t, "feed", "--bind-host", "poo", "--executable", "/opt/avenor", "--socket", "/run/s.sock"))
+	entry := feed.Feeds["avenor-inbox"]
+	if entry.Command[0] != "/opt/avenor" || !slices.Contains(entry.Command, "--socket=/run/s.sock") {
+		t.Fatalf("feed command = %v, want /opt/avenor with the fixed socket", entry.Command)
+	}
+	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo", "--executable", "/opt/avenor", "--socket", "/run/s.sock", "--delegation"))
+	if got := registry.Tools["avenor_spawn"].Command; !reflect.DeepEqual(got, []string{"/opt/avenor", "spawn", "--socket=/run/s.sock"}) {
+		t.Fatalf("spawn command = %v", got)
+	}
+	if got := registry.Tools["avenor_answer_permission"].Command; !reflect.DeepEqual(got, []string{"/opt/avenor", "control", "--socket=/run/s.sock", "answer-child-permission"}) {
+		t.Fatalf("answer command = %v", got)
+	}
+	if got := registry.Tools["avenor_message"].Command; !reflect.DeepEqual(got, []string{"/opt/avenor", "message", "--socket=/run/s.sock"}) {
+		t.Fatalf("message command = %v", got)
+	}
+}
+
+func sortedToolNames(registry renderedRegistry) []string {
+	names := make([]string, 0, len(registry.Tools))
+	for name := range registry.Tools {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func hasBinding(tool renderedTool, property string) bool {
+	for _, binding := range tool.Bindings {
+		if binding.Property == property {
+			return true
+		}
+	}
+	return false
+}

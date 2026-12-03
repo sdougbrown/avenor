@@ -17,6 +17,10 @@ type exitCode int
 // failureResult carries a structured refusal with a nonzero exit status.
 type failureResult map[string]any
 
+// rawOutput is written verbatim: a handler that already rendered its bytes
+// owns the framing instead of the adapter's JSON indentation.
+type rawOutput []byte
+
 // avenorAdapter routes the library's dispatch through Avenor's conventions:
 // handlers that print their own output return nil or an exitCode, other
 // results are written as one JSON value, and nothing lands on stdout for
@@ -37,12 +41,16 @@ func (avenorAdapter) Validate(inv clicontract.Invocation) error { return nil }
 
 // Write emits one indented JSON value for any non-nil machine-readable
 // result a handler returns — maps, slices, or future types — so an
-// unrecognized result can never be silently dropped. Handlers that print
-// their own output return nil or an exitCode, which Write skips.
+// unrecognized result can never be silently dropped. rawOutput is written as
+// given, and handlers that print their own output return nil or an exitCode,
+// which Write skips.
 func (avenorAdapter) Write(w io.Writer, result any) error {
-	switch result.(type) {
+	switch value := result.(type) {
 	case exitCode, nil:
 		return nil
+	case rawOutput:
+		_, err := w.Write(value)
+		return err
 	}
 	data, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
