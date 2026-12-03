@@ -11,6 +11,8 @@
           "dir": {"type": "string", "description": "The child's working directory."},
           "label": {"type": "string", "description": "A short display label, unique per conversation."},
           "agent": {"type": "string", "description": "An optional named agent role."},
+          "model": {"type": "string", "description": "An optional backend model for this child, overriding the profile or conversation default."},
+          "thinking": {"type": "string", "description": "An optional reasoning level for this child: off, minimal, low, medium, high, xhigh, or max."},
           "delegation": {"type": "boolean", "description": "Give this child its own delegation tools, so it can spawn further runs. Off by default."}
         },
         "required": ["prompt", "dir"],
@@ -21,6 +23,8 @@
         {"property": "dir", "style": "equals", "flag": "--dir"},
         {"property": "label", "style": "equals", "flag": "--label"},
         {"property": "agent", "style": "equals", "flag": "--agent"},
+        {"property": "model", "style": "equals", "flag": "--model"},
+        {"property": "thinking", "style": "equals", "flag": "--thinking"},
         {"property": "delegation", "style": "equals", "flag": "--delegation"}
       ],
       "output": {"mode": "raw"}
