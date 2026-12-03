@@ -136,36 +136,56 @@ test("PreToolUse binds direct MCP tool names and passes through resume and unrel
     agy_peer_file: recordPathFor(direct.home, CONV),
   })
 
-  // Resume stays on the supervisor surface.
+  // Resume stays on the supervisor surface, allowed without overwrite.
   const resume = await runPreToolUse({
     toolName: "call_mcp_tool",
     args: { ServerName: "avenor", ToolName: "message", Arguments: { action: "resume", target: "x", message: "go" } },
     bound: true,
   })
-  assert.deepEqual(resume.output, {})
+  assert.deepEqual(resume.output, { decision: "allow" })
 
-  // Other tools on avenor or other MCP servers pass through untouched.
-  const spawnCall = await runPreToolUse({
-    toolName: "call_mcp_tool",
-    args: { ServerName: "avenor", ToolName: "spawn", Arguments: { prompt: "hi" } },
-    bound: true,
-  })
-  assert.deepEqual(spawnCall.output, {})
+  // Other Avenor tools such as spawn and status are allowed untouched.
+  for (const serverName of ["avenor", "avenor_avenor", "plugin_avenor_avenor"]) {
+    const spawnCall = await runPreToolUse({
+      toolName: "call_mcp_tool",
+      args: { ServerName: serverName, ToolName: "spawn", Arguments: { prompt: "hi" } },
+      bound: true,
+    })
+    assert.deepEqual(spawnCall.output, { decision: "allow" }, serverName)
+  }
 
+  // Non-Avenor lazy MCP calls defer to Antigravity's permission prompt.
   const otherServer = await runPreToolUse({
     toolName: "call_mcp_tool",
     args: { ServerName: "other", ToolName: "message", Arguments: { claude_peer_file: "/x" } },
     bound: true,
   })
-  assert.deepEqual(otherServer.output, {})
+  assert.deepEqual(otherServer.output, { decision: "ask" })
 
-  // Unbound session passes through.
+  // Unrecognized non-lazy tool names also defer to Antigravity's permission prompt.
+  const unrecognizedDirect = await runPreToolUse({
+    toolName: "other_avenor_message_helper",
+    args: {},
+    bound: true,
+  })
+  assert.deepEqual(unrecognizedDirect.output, { decision: "ask" })
+
+  // Unbound Avenor sessions are allowed without overwrite.
   const unbound = await runPreToolUse({
     toolName: "call_mcp_tool",
     args: { ServerName: "avenor", ToolName: "peers", Arguments: { action: "list" } },
     bound: false,
   })
-  assert.deepEqual(unbound.output, {})
+  assert.deepEqual(unbound.output, { decision: "allow" })
+
+  // Invalid conversation ID on an Avenor tool still allows without overwrite.
+  const invalidConv = await runPreToolUse({
+    toolName: "call_mcp_tool",
+    args: { ServerName: "avenor", ToolName: "peers", Arguments: { action: "list" } },
+    bound: false,
+    conversationId: "../escape",
+  })
+  assert.deepEqual(invalidConv.output, { decision: "allow" })
 })
 
 test("PreToolUse refuses spoofed peer binding arguments from any host", async () => {
@@ -186,6 +206,22 @@ test("PreToolUse refuses spoofed peer binding arguments from any host", async ()
       assert.equal(direct.output.decision, "deny", "direct " + binding + " bound=" + bound)
     }
   }
+
+  // Spoof refusal still runs before the resume and invalid-conversationId allow paths.
+  const spoofResume = await runPreToolUse({
+    toolName: "call_mcp_tool",
+    args: { ServerName: "avenor", ToolName: "message", Arguments: { action: "resume", target: "x", message: "go", agy_peer_file: "/tmp/x" } },
+    bound: true,
+  })
+  assert.equal(spoofResume.output.decision, "deny")
+
+  const spoofInvalidConv = await runPreToolUse({
+    toolName: "call_mcp_tool",
+    args: { ServerName: "avenor", ToolName: "peers", Arguments: { action: "list", agy_peer_file: "/tmp/x" } },
+    bound: false,
+    conversationId: "../escape",
+  })
+  assert.equal(spoofInvalidConv.output.decision, "deny")
 })
 
 test("parseAgentapiOutcome treats JSON error envelopes as failures even on exit 0", () => {
