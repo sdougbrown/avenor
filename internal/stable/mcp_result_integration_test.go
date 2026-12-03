@@ -819,10 +819,15 @@ func (d legacyInboxDriver) reply(t *testing.T, askID, text string) {
 // SDK client runs subscriptions/listen in a background goroutine and returns only
 // when that stream ends, so the revision without resources/subscribe has to be
 // driven frame by frame.
+//
+// Frames are kept, not just consumed: a notification can arrive while a wait
+// for something else is running, and the next wait still has to find it.
 type rawMCPStream struct {
 	t      *testing.T
 	to     *io.PipeWriter
 	frames chan map[string]any
+	// unread holds the frames an earlier wait read past, in arrival order.
+	unread []map[string]any
 }
 
 // serveRawMCP serves one bound MCP server over pipes and starts reading its
@@ -898,12 +903,19 @@ func (s *rawMCPStream) call(id int, method string, params map[string]any) {
 	s.send(map[string]any{"id": id, "method": method, "params": params})
 }
 
-// await returns the next frame matching match.
+// await returns the next frame matching match, keeping the frames it read past
+// for the next wait.
 func (s *rawMCPStream) await(what string, match func(map[string]any) bool) map[string]any {
 	s.t.Helper()
 	deadline := time.After(30 * time.Second)
 	var seen []map[string]any
 	for {
+		for i, frame := range s.unread {
+			if match(frame) {
+				s.unread = append(s.unread[:i], s.unread[i+1:]...)
+				return frame
+			}
+		}
 		select {
 		case frame, ok := <-s.frames:
 			if !ok {
@@ -913,8 +925,9 @@ func (s *rawMCPStream) await(what string, match func(map[string]any) bool) map[s
 			if match(frame) {
 				return frame
 			}
+			s.unread = append(s.unread, frame)
 		case <-deadline:
-			s.t.Fatalf("timed out waiting for %s; frames seen: %#v", what, seen)
+			s.t.Fatalf("timed out waiting for %s; frames seen: %#v; unread: %#v", what, seen, s.unread)
 		}
 	}
 }
