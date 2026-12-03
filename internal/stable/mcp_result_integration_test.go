@@ -919,7 +919,7 @@ func (s *rawMCPStream) await(what string, match func(map[string]any) bool) map[s
 		select {
 		case frame, ok := <-s.frames:
 			if !ok {
-				s.t.Fatalf("the server closed the stream while waiting for %s; frames seen: %#v", what, seen)
+				s.t.Fatalf("the server closed the stream while waiting for %s; frames seen: %#v; unread: %#v", what, seen, s.unread)
 			}
 			seen = append(seen, frame)
 			if match(frame) {
