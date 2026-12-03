@@ -208,6 +208,8 @@ func spawnCommand() *clicontract.Command {
 			clicontract.Flag{Name: "prompt-stdin", Kind: clicontract.Bool, Usage: "read the task text from stdin to EOF (mutually exclusive with --prompt)"},
 			clicontract.Flag{Name: "dir", Kind: clicontract.String, Usage: "working directory for the child", Required: true},
 			clicontract.Flag{Name: "agent", Kind: clicontract.String, Usage: "agent name the supervisor's roster resolves"},
+			clicontract.Flag{Name: "model", Kind: clicontract.String, Usage: "backend-specific model id; overrides the agent or conversation default"},
+			clicontract.Flag{Name: "thinking", Kind: clicontract.String, Usage: "reasoning level: off, minimal, low, medium, high, xhigh, or max"},
 			clicontract.Flag{Name: "label", Kind: clicontract.String, Usage: "free-form label for log correlation"},
 			clicontract.Flag{Name: "backend", Kind: clicontract.String, Usage: "runtime backend for the child; defaults to the harness the bound conversation runs"},
 			clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "give the child its own spawn, status, await and result tools on this supervisor"},
@@ -248,6 +250,10 @@ func handleBoundSpawn(ctx context.Context, inv clicontract.Invocation, _ io.Writ
 			return nil, fmt.Errorf("avenor spawn: %w", err)
 		}
 	}
+	thinking := inv.Flags["thinking"]
+	if err := runtime.ValidateThinking(thinking); err != nil {
+		return nil, usageErrorf("avenor spawn: %v", err)
+	}
 	c, boundRunID, err := attachBoundCommand(ctx, coords)
 	if err != nil {
 		return nil, fmt.Errorf("avenor spawn: %w", err)
@@ -275,7 +281,7 @@ func handleBoundSpawn(ctx context.Context, inv clicontract.Invocation, _ io.Writ
 			params["backend"] = backend
 		}
 	}
-	for _, field := range []struct{ flag, key string }{{"agent", "agent"}, {"label", "label"}} {
+	for _, field := range []struct{ flag, key string }{{"agent", "agent"}, {"model", "model"}, {"thinking", "thinking"}, {"label", "label"}} {
 		if value := inv.Flags[field.flag]; value != "" {
 			params[field.key] = value
 		}

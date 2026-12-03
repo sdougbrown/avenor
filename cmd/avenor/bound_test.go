@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -141,6 +142,51 @@ func TestBoundSpawnNamesTheBoundConversation(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"runtime_id": "rt_child"`) {
 		t.Fatalf("spawn stdout = %s, want the supervisor's spawn result", &out)
+	}
+}
+
+// TestBoundSpawnForwardsTheModelOverride pins the model a caller names: the
+// bound spawn passes it through to the supervisor, which hands it to the child
+// backend. It sits beside --agent because a model override can run one agent
+// profile on another model.
+func TestBoundSpawnForwardsTheModelOverride(t *testing.T) {
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+
+	var out, stderr bytes.Buffer
+	args := boundCommandArgs("spawn", socket,
+		"--prompt", "work", "--dir", t.TempDir(),
+		"--agent", "worker", "--model", "openai-codex/gpt-6.2-sol", "--thinking", "high")
+	if code := runDeclared(args, &out, &stderr); code != 0 {
+		t.Fatalf("spawn exit = %d, stderr = %s", code, &stderr)
+	}
+	if _, _, spawned := handler.calls(); spawned != 1 {
+		t.Fatalf("spawns = %d, want one gated spawn", spawned)
+	}
+	params := handler.spawned[0]
+	if params["model"] != "openai-codex/gpt-6.2-sol" {
+		t.Fatalf("spawn model = %v, want the caller's override", params["model"])
+	}
+	if params["thinking"] != "high" {
+		t.Fatalf("spawn thinking = %v, want the caller's level", params["thinking"])
+	}
+	if params["agent"] != "worker" {
+		t.Fatalf("spawn agent = %v, want the profile beside the model", params["agent"])
+	}
+}
+
+// TestBoundSpawnRefusesAnUnknownThinkingLevel pins the validation before any
+// socket traffic: a level the runtime does not know is a usage error, not a
+// spawn the supervisor has to refuse.
+func TestBoundSpawnRefusesAnUnknownThinkingLevel(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"spawn", "--socket", filepath.Join(t.TempDir(), "s.sock"), "--parent-run-id", "rt_parent",
+		"--prompt", "work", "--dir", t.TempDir(), "--thinking", "ultra"}
+	if code := runDeclared(args, &out, &stderr); code != 2 {
+		t.Fatalf("spawn exit = %d, want usage exit 2; stderr = %s", code, &stderr)
+	}
+	if !strings.Contains(stderr.String(), "thinking") {
+		t.Fatalf("spawn stderr = %q, want it to name the thinking level", &stderr)
 	}
 }
 
