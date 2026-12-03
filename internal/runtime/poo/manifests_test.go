@@ -504,6 +504,20 @@ func TestDelegationManifests(t *testing.T) {
 		}
 	}
 
+	// The canonical spawn forwards the model and thinking overrides a caller
+	// names, so the run-scoped registry does not silently drop them.
+	modelPlan, err := catalog.Plan("avenor_spawn", map[string]any{
+		"prompt": "work", "dir": "/tmp/work", "model": "openai-codex/gpt-6.2-sol", "thinking": "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--model=openai-codex/gpt-6.2-sol", "--thinking=high"} {
+		if !slices.Contains(modelPlan.Argv, flag) {
+			t.Fatalf("avenor_spawn argv = %v, missing %s", modelPlan.Argv, flag)
+		}
+	}
+
 	awaitPlan, err := catalog.Plan("avenor_await", map[string]any{"target": "rt_child"})
 	if err != nil {
 		t.Fatal(err)

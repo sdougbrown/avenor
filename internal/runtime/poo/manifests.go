@@ -3,24 +3,18 @@ package poo
 import (
 	"bytes"
 	"crypto/sha256"
-	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"text/template"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/appdir"
 	"github.com/sdougbrown/avenor/internal/askclaim"
 	"github.com/sdougbrown/avenor/internal/durablefile"
 	"github.com/sdougbrown/avenor/internal/feed"
-	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/manifest"
 )
-
-//go:embed manifests/*.tmpl
-var manifestTemplates embed.FS
 
 var avenorExecutable = os.Executable
 var manifestMaxAge = 7 * 24 * time.Hour
@@ -49,32 +43,32 @@ func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegati
 	if err != nil {
 		return manifestContent{}, err
 	}
-	data := struct {
-		Executable, LockFlag, AsksFlag, Timeout string
-		Delegation                              bool
-		SocketFlag, ParentRunIDFlag             string
-	}{
-		Executable:      executable,
-		LockFlag:        "--lock-dir=" + feed.DefaultLockDir(stateHome),
-		AsksFlag:        "--asks-dir=" + asks,
-		Timeout:         (messaging.MaxWait + 30*time.Second).String(),
-		Delegation:      delegation,
-		SocketFlag:      "--socket=" + controlSocket,
-		ParentRunIDFlag: "--parent-run-id=" + runID,
+	brokerEnv := map[string]string{
+		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",
+		"AVENOR_RUN_ID":       "env:AVENOR_RUN_ID",
+		"AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN",
 	}
-	jsonString := func(s string) string { b, _ := json.Marshal(s); return string(b) }
-	t, err := template.New("manifests").Funcs(template.FuncMap{"json": jsonString}).ParseFS(manifestTemplates, "manifests/*.tmpl")
+	socketFlag := "--socket=" + controlSocket
+	parentRunIDFlag := "--parent-run-id=" + runID
+	spec := manifest.Spec{
+		FeedCommand:    []string{executable, "feed", "broker", "--lock-dir=" + feed.DefaultLockDir(stateHome), "--asks-dir=" + asks},
+		FeedEnv:        brokerEnv,
+		MessageCommand: []string{executable, "message", "--asks-dir=" + asks},
+		MessageEnv:     brokerEnv,
+		Delegation:     delegation,
+	}
+	if delegation {
+		spec.SpawnCommand = []string{executable, "spawn", socketFlag, parentRunIDFlag, "--backend=poo"}
+		spec.StatusCommand = []string{executable, "status", socketFlag, parentRunIDFlag}
+		spec.AwaitCommand = []string{executable, "await", socketFlag, "--until=done", "--print-output", "--format=json", "--timeout=35m"}
+		spec.ResultCommand = []string{executable, "result", socketFlag, parentRunIDFlag}
+		spec.AnswerCommand = []string{executable, "control", socketFlag, "answer-child-permission"}
+	}
+	feedJSON, registryJSON, err := manifest.Render(spec)
 	if err != nil {
 		return manifestContent{}, err
 	}
-	var feed, registry bytes.Buffer
-	if err := t.ExecuteTemplate(&feed, "feed.json.tmpl", data); err != nil {
-		return manifestContent{}, err
-	}
-	if err := t.ExecuteTemplate(&registry, "registry.json.tmpl", data); err != nil {
-		return manifestContent{}, err
-	}
-	return manifestContent{feed.Bytes(), registry.Bytes()}, nil
+	return manifestContent{feedJSON, registryJSON}, nil
 }
 
 func publishManifests(stateHome string, content manifestContent) (manifestPaths, error) {

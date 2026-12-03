@@ -3,8 +3,9 @@
   "tools": {
 {{if .Delegation}}    "avenor_spawn": {
       "description": "Start a child run on this supervisor. It returns when the child is registered, not when its work is done. The result carries runtime_id, session_id, sentinel_file and answer_token. Use runtime_id with avenor_status, avenor_await and avenor_result, and answer_token with avenor_answer_permission. Your run is the child's parent, so its messages arrive in your inbox.",
-      "command": [{{json .Executable}}, "spawn", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}, "--backend=poo"],
-      "inputSchema": {
+      "command": {{json .SpawnCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "inputSchema": {
         "type": "object",
         "properties": {
           "prompt": {"type": "string", "description": "The task for the child."},
@@ -31,8 +32,9 @@
     },
     "avenor_status": {
       "description": "Read one child's status once: state, phase, and whether a permission is pending. It does not wait. Call it while a child runs, and answer a pending permission with avenor_answer_permission before you wait again.",
-      "command": [{{json .Executable}}, "status", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}],
-      "inputSchema": {
+      "command": {{json .StatusCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "inputSchema": {
         "type": "object",
         "properties": {
           "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."}
@@ -47,8 +49,9 @@
     },
     "avenor_await": {
       "description": "Wait until one child reaches a terminal state, then return its final output. Include background: true in every call. A foreground wait blocks your turn, so you cannot answer the child while it runs. A background wait returns at once, and its result arrives as a message when the child settles. One call is one window: the session's job timeout bounds it, so a child that outlives the window takes another await. Exit 0 means the child finished. 10 means it failed, 11 means it hit its phase timeout, and 12 means it was killed. 124 means your wait timed out before the child finished. 20 means the child is waiting on a permission: answer it with avenor_answer_permission, then await again. Give the wall-clock timeout a margin over the work you expect.",
-      "command": [{{json .Executable}}, "await", {{json .SocketFlag}}, "--until=done", "--print-output", "--format=json", "--timeout=35m"],
-      "timeout": "36m",
+      "command": {{json .AwaitCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "timeout": "36m",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -64,8 +67,9 @@
     },
     "avenor_result": {
       "description": "Read one ended child's complete final reply. It reads once and returns; for a run still going, call avenor_await.",
-      "command": [{{json .Executable}}, "result", {{json .SocketFlag}}, {{json .ParentRunIDFlag}}],
-      "inputSchema": {
+      "command": {{json .ResultCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "inputSchema": {
         "type": "object",
         "properties": {
           "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."}
@@ -80,8 +84,9 @@
     },
     "avenor_answer_permission": {
       "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission, carries the child's runtime_id, and puts the options the request offers in its permission record. Pass those with the answer_token that avenor_spawn returned for that child: the token is what the supervisor holds the answer to. A sibling cannot answer another sibling's request, and no run can answer its own.",
-      "command": [{{json .Executable}}, "control", {{json .SocketFlag}}, "answer-child-permission"],
-      "inputSchema": {
+      "command": {{json .AnswerCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "inputSchema": {
         "type": "object",
         "properties": {
           "answer_token": {"type": "string", "description": "The answer_token avenor_spawn reported for this child. It rides stdin, so it stays out of argv and process listings."},
@@ -104,8 +109,8 @@
     },
 {{end}}    "avenor_message": {
       "description": "Tell, ask, reply to or withdraw an Avenor message",
-      "command": [{{json .Executable}}, "message", {{json .AsksFlag}}],
-      "env": {"AVENOR_BROKER_URL": "env:AVENOR_BROKER_URL", "AVENOR_RUN_ID": "env:AVENOR_RUN_ID", "AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN"},
+      "command": {{json .MessageCommand}},
+      "env": {{json .MessageEnv}},
       "timeout": {{json .Timeout}},
       "inputSchema": {
         "type": "object",
