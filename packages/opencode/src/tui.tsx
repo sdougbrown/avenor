@@ -99,7 +99,7 @@ function Runs(props: { panel: PanelInput; sessionID: string }) {
 export default Plugin.define({
   id: 'dougbots.avenor.tui',
   setup(context) {
-    context.ui.slot({
+    const disposePanel = context.ui.slot({
       append: 'session.panel',
       render: panel => (
         <Show when={panel.name === AvenorPanel.id && panel.sessionID} keyed>
@@ -107,7 +107,7 @@ export default Plugin.define({
         </Show>
       ),
     })
-    context.ui.slot({
+    const disposeApp = context.ui.slot({
       append: 'app',
       render: () => {
         context.keymap.layer(() => ({
@@ -124,5 +124,9 @@ export default Plugin.define({
         return null
       },
     })
+    return () => {
+      disposeApp()
+      disposePanel()
+    }
   },
 })
