@@ -548,6 +548,46 @@ A nested child uses `--socket` and `--parent-run-id` here too, the same
 run-scoped form as `status`. The result is `{"final_output": "…"}`. It is not a wait: call `status --wait
 turn_complete` first when the turn may still be running.
 
+## avenor manifest
+
+Print the canonical feed and CLI-registry manifests as JSON, the same templates
+a run-scoped poo child receives:
+
+```sh
+avenor manifest feed --bind-host poo
+avenor manifest cli-registry --bind-host poo --delegation
+avenor manifest feed --bind-host poo --parent-broker-env
+```
+
+Each entry names its supervisor one way. `--bind-host` emits
+`AVENOR_BIND_HOST` and `AVENOR_BIND_SESSION` (poo's `session:id` reference, which
+resolves to the session running the entry), so the manifest serves any
+conversation on that host. `--broker-env` instead emits
+`AVENOR_BROKER_URL`, `AVENOR_RUN_ID` and `AVENOR_BROKER_TOKEN` as `env:`
+references. The two are mutually exclusive and one is required. `--socket`
+adds `--socket=<path>` to every emitted command, fixing the supervisor instead
+of deriving one. `--executable` overrides the `avenor` command the entries
+invoke.
+
+`--delegation` needs bind coordinates. With `--broker-env` the delegation
+entries have no supervisor to address — the broker environment reaches the feed
+broker, not the spawn, status, await, result and answer verbs — so
+`manifest cli-registry --broker-env --delegation` is refused.
+
+`manifest feed` accepts `--parent-broker-env`, which adds
+`AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
+session joining an outer broker, and `--lock-dir`/`--asks-dir` to replace the
+feed's defaults. It is accepted with a `--broker-env` attachment, but the
+parent-broker references are inert there — nothing in that feed reads them. It
+is meant for a `--bind-host` attachment, where the feed's supervisor inherits
+them. `manifest cli-registry`
+emits `avenor_message` alone unless `--delegation` is set, which adds
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
+`avenor_answer_permission`. The spawn entry
+carries the `model` and `thinking` overrides, and the answer entry reaches the
+supervisor through its bind coordinates, reading the child's `answer_token` on
+stdin.
+
 ## avenor control
 
 Send commands to a running supervisor or standalone run with a control socket. The supervisor must be listening on `--control-socket`.
@@ -560,7 +600,9 @@ avenor control --socket /tmp/avenor.sock <command> [args...]
 
 | Flag | Required | Description |
 |------|----------|-------------|
-| `--socket` | yes | Control socket path |
+| `--socket` | no | Control socket path (default `AVENOR_SOCKET`); with neither, `--bind-host` and `--bind-session` derive the conversation's supervisor socket |
+| `--bind-host` | no | Native host of the configured conversation (default `AVENOR_BIND_HOST`) |
+| `--bind-session` | no | Native session ID of the configured conversation (default `AVENOR_BIND_SESSION`) |
 
 ### Commands
 

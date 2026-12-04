@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "feeds": {
+    "avenor-inbox": {
+      "description": "Receive Avenor messages",
+      "command": {{json .FeedCommand}},
+      "env": {{json .FeedEnv}},
+      "on_idle": "wake",
+      "restart": true
+    }
+  }
+}

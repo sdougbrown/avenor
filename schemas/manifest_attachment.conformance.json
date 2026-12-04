@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "description": "Manifest attachment conformance fixture. The shared ValidateAttachment function is exercised by the conformance test and the `avenor manifest` verb handlers; only the conformance test loads this file. The errorContains field gives a substring expected in the evaluator error message for invalid cases (empty for valid cases) so test failures name the specific validation error, not just the case name.",
+  "cases": [
+    { "name": "bind host", "input": { "bind_host": "poo" }, "valid": true, "errorContains": "" },
+    { "name": "broker env", "input": { "broker_env": true }, "valid": true, "errorContains": "" },
+    { "name": "bind host with delegation", "input": { "bind_host": "poo", "delegation": true }, "valid": true, "errorContains": "" },
+    { "name": "broker env without delegation", "input": { "broker_env": true, "delegation": false }, "valid": true, "errorContains": "" },
+    { "name": "neither attachment", "input": {}, "valid": false, "errorContains": "--bind-host or --broker-env is required" },
+    { "name": "both attachments", "input": { "bind_host": "poo", "broker_env": true }, "valid": false, "errorContains": "--bind-host and --broker-env are mutually exclusive" },
+    { "name": "broker env with delegation", "input": { "broker_env": true, "delegation": true }, "valid": false, "errorContains": "--delegation requires bind coordinates" },
+    { "name": "delegation alone", "input": { "delegation": true }, "valid": false, "errorContains": "--bind-host or --broker-env is required" }
+  ]
+}

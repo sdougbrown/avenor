@@ -1,0 +1,98 @@
+package manifest
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"text/template"
+	"time"
+
+	"github.com/sdougbrown/avenor/internal/messaging"
+)
+
+//go:embed templates/*.tmpl
+var templates embed.FS
+
+// Spec is everything one manifest pair is rendered from. The commands are
+// complete argv including the executable, and each env map is the environment
+// the runtime attaches to the entries it belongs to.
+type Spec struct {
+	FeedCommand    []string
+	FeedEnv        map[string]string
+	MessageCommand []string
+	MessageEnv     map[string]string
+
+	// Delegation includes the spawn, status, await, result and answer
+	// entries. DelegationEnv is their shared environment; a run-scoped child
+	// leaves it empty because its supervisor coordinates ride in argv.
+	Delegation    bool
+	DelegationEnv map[string]string
+	SpawnCommand  []string
+	StatusCommand []string
+	AwaitCommand  []string
+	ResultCommand []string
+	AnswerCommand []string
+}
+
+// MessageTimeout is the budget the message entry declares, a margin over the
+// router's own wait.
+func MessageTimeout() time.Duration { return messaging.MaxWait + 30*time.Second }
+
+// Render returns the feed manifest and the CLI-registry manifest for spec.
+func Render(spec Spec) (feed, registry []byte, err error) {
+	if feed, err = RenderFeed(spec); err != nil {
+		return nil, nil, err
+	}
+	if registry, err = RenderRegistry(spec); err != nil {
+		return nil, nil, err
+	}
+	return feed, registry, nil
+}
+
+// RenderFeed returns just the feed manifest.
+func RenderFeed(spec Spec) ([]byte, error) {
+	if len(spec.FeedCommand) == 0 {
+		return nil, fmt.Errorf("feed command is required")
+	}
+	return execute(spec, "feed.json.tmpl")
+}
+
+// RenderRegistry returns just the CLI-registry manifest.
+func RenderRegistry(spec Spec) ([]byte, error) {
+	if len(spec.MessageCommand) == 0 {
+		return nil, fmt.Errorf("message command is required")
+	}
+	if spec.Delegation {
+		for name, command := range map[string][]string{
+			"spawn":  spec.SpawnCommand,
+			"status": spec.StatusCommand,
+			"await":  spec.AwaitCommand,
+			"result": spec.ResultCommand,
+			"answer": spec.AnswerCommand,
+		} {
+			if len(command) == 0 {
+				return nil, fmt.Errorf("delegation manifest requires the %s command", name)
+			}
+		}
+	}
+	return execute(spec, "registry.json.tmpl")
+}
+
+// execute parses the embedded templates and renders one of them.
+func execute(spec Spec, name string) ([]byte, error) {
+	data := struct {
+		Spec
+		Timeout string
+	}{Spec: spec, Timeout: MessageTimeout().String()}
+	jsonValue := func(value any) string { b, _ := json.Marshal(value); return string(b) }
+	t, err := template.New("manifests").Funcs(template.FuncMap{"json": jsonValue}).ParseFS(templates, "templates/*.tmpl")
+	if err != nil {
+		return nil, err
+	}
+	var buffer bytes.Buffer
+	if err := t.ExecuteTemplate(&buffer, name, data); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}

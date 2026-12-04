@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/askclaim"
 	avenorfeed "github.com/sdougbrown/avenor/internal/feed"
+	"github.com/sdougbrown/avenor/internal/manifest"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	poofeed "github.com/sdougbrown/poo/feed"
@@ -77,7 +78,7 @@ func TestMessagingManifests(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := append([]string{exe, "message", "--asks-dir=" + asks}, tc.flags...)
-		if !reflect.DeepEqual(plan.Argv, want) || plan.Timeout != messaging.MaxWait+30*time.Second {
+		if !reflect.DeepEqual(plan.Argv, want) || plan.Timeout != manifest.MessageTimeout() {
 			t.Errorf("plan: %+v want %q", plan, want)
 		}
 		switch {
@@ -501,6 +502,20 @@ func TestDelegationManifests(t *testing.T) {
 	for _, arg := range answerPlan.Argv {
 		if strings.Contains(arg, "tok_child") {
 			t.Fatalf("the answer token reached argv: %q", arg)
+		}
+	}
+
+	// The canonical spawn forwards the model and thinking overrides a caller
+	// names, so the run-scoped registry does not silently drop them.
+	modelPlan, err := catalog.Plan("avenor_spawn", map[string]any{
+		"prompt": "work", "dir": "/tmp/work", "model": "openai-codex/gpt-6.2-sol", "thinking": "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--model=openai-codex/gpt-6.2-sol", "--thinking=high"} {
+		if !slices.Contains(modelPlan.Argv, flag) {
+			t.Fatalf("avenor_spawn argv = %v, missing %s", modelPlan.Argv, flag)
 		}
 	}
 

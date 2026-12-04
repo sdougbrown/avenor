@@ -30,6 +30,7 @@ func app() *clicontract.App {
 			runCmd,
 			feedCommand(),
 			messageCommand(),
+			manifestCommand(),
 			spawnCommand(),
 			statusCommand(),
 			resultCommand(),
@@ -352,11 +353,9 @@ func app() *clicontract.App {
 				},
 			},
 			{
-				Name:  "control",
-				Short: "drive a running supervisor over its control socket",
-				PersistentFlags: []clicontract.Flag{
-					{Name: "socket", Kind: clicontract.String, Usage: "control socket path (required)"},
-				},
+				Name:            "control",
+				Short:           "drive a running supervisor over its control socket",
+				PersistentFlags: bindCoordinateFlags(),
 				Subcommands: []*clicontract.Command{
 					{
 						Name:  "status",
