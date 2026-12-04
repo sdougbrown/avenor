@@ -353,8 +353,8 @@ func app() *clicontract.App {
 				},
 			},
 			{
-				Name:  "control",
-				Short: "drive a running supervisor over its control socket",
+				Name:            "control",
+				Short:           "drive a running supervisor over its control socket",
 				PersistentFlags: bindCoordinateFlags(),
 				Subcommands: []*clicontract.Command{
 					{

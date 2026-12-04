@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "description": "Manifest attachment conformance fixture. Consumed verbatim by internal/manifest (Go, via ValidateAttachment) and the `avenor manifest` verb handlers so both exercise the exact same valid and invalid attachments. The errorContains field gives a substring expected in the evaluator error message for invalid cases (empty for valid cases) so test failures name the specific validation error, not just the case name.",
+  "cases": [
+    { "name": "bind host", "input": { "bind_host": "poo" }, "valid": true, "errorContains": "" },
+    { "name": "broker env", "input": { "broker_env": true }, "valid": true, "errorContains": "" },
+    { "name": "bind host with delegation", "input": { "bind_host": "poo", "delegation": true }, "valid": true, "errorContains": "" },
+    { "name": "broker env without delegation", "input": { "broker_env": true, "delegation": false }, "valid": true, "errorContains": "" },
+    { "name": "neither attachment", "input": {}, "valid": false, "errorContains": "--bind-host or --broker-env is required" },
+    { "name": "both attachments", "input": { "bind_host": "poo", "broker_env": true }, "valid": false, "errorContains": "--bind-host and --broker-env are mutually exclusive" },
+    { "name": "broker env with delegation", "input": { "broker_env": true, "delegation": true }, "valid": false, "errorContains": "--delegation requires bind coordinates: a broker-env attachment leaves the delegation entries no supervisor to address" }
+  ]
+}

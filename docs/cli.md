@@ -556,7 +556,7 @@ a run-scoped poo child receives:
 ```sh
 avenor manifest feed --bind-host poo
 avenor manifest cli-registry --bind-host poo --delegation
-avenor manifest feed --broker-env --parent-broker-env
+avenor manifest feed --bind-host poo --parent-broker-env
 ```
 
 Each entry names its supervisor one way. `--bind-host` emits
@@ -569,12 +569,20 @@ adds `--socket=<path>` to every emitted command, fixing the supervisor instead
 of deriving one. `--executable` overrides the `avenor` command the entries
 invoke.
 
+`--delegation` needs bind coordinates. With `--broker-env` the delegation
+entries have no supervisor to address — the broker environment reaches the feed
+broker, not the spawn, status, await, result and answer verbs — so
+`manifest cli-registry --broker-env --delegation` is refused.
+
 `manifest feed` accepts `--parent-broker-env`, which adds
 `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
 session joining an outer broker, and `--lock-dir`/`--asks-dir` to replace the
-feed's defaults. `manifest cli-registry` emits `avenor_message` alone unless
-`--delegation` is set, which adds `avenor_spawn`, `avenor_status`,
-`avenor_await`, `avenor_result` and `avenor_answer_permission`. The spawn entry
+feed's defaults. Only `avenor stable` and the supervisor a feed starts read the
+parent-broker variables, and a `--broker-env` feed broker starts no supervisor,
+so the flag belongs with a `--bind-host` attachment. `manifest cli-registry`
+emits `avenor_message` alone unless `--delegation` is set, which adds
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
+`avenor_answer_permission`. The spawn entry
 carries the `model` and `thinking` overrides, and the answer entry reaches the
 supervisor through its bind coordinates, reading the child's `answer_token` on
 stdin.

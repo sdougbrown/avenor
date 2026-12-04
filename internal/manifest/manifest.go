@@ -1,7 +1,3 @@
-// Package manifest renders Avenor's canonical feed and CLI-registry
-// manifests. Both the run-scoped manifests a poo child receives and the
-// manifests `avenor manifest` prints for a host session come from these
-// templates, so the two surfaces describe the same tools.
 package manifest
 
 import (

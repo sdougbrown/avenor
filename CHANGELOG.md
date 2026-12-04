@@ -21,6 +21,20 @@
   `model` and `thinking` schema properties bind to `--model` and `--thinking`, so
   a poo child can place a spawn on another model or reasoning level without a
   manifest edit.
+- `avenor manifest feed` and `avenor manifest cli-registry`: print the canonical
+  manifests as JSON, the same templates a run-scoped poo child receives, so a
+  host registers its conversation without copying argv. `--bind-host` emits the
+  bind coordinates, `--broker-env` the broker trio as `env:` references, and
+  `--socket` fixes the supervisor on every entry. `manifest cli-registry --delegation`
+  adds the spawn, status, await, result and answer entries.
+  Documented in [docs/cli.md](docs/cli.md#avenor-manifest).
+- `avenor control` resolves its supervisor from `--bind-host` and
+  `--bind-session` (or `AVENOR_BIND_HOST`/`AVENOR_BIND_SESSION`) when `--socket`
+  is unset, and treats `AVENOR_SOCKET` as the explicit socket's default, so a
+  configured session drives its conversation's supervisor without a socket
+  path. An explicit socket still wins over the derived one, and an owner verb
+  attaches to the derived socket the same way. Documented in
+  [docs/cli.md](docs/cli.md#avenor-control).
 - `message_bind` serves a `dsh` host: a DeepSeek Harness session binds its own conversation and inbox, minting one broker run per session the way `opencode` and `poo` do, and the spawns it starts name that run as `parent_run_id`. A harness runs many sessions in one process, so per-session runs are what let each session's children reach the session that spawned them. Documented in [docs/messaging.md](docs/messaging.md) and [docs/control-protocol.md](docs/control-protocol.md).
 - `dsh` backend: Avenor spawns `dsh --profile acp` and drives DeepSeek Harness over ACP, so DSH joins the runtime list with its session lifecycle, permission relay, and per-session model selection. Pass a model as `provider/model`; Avenor encodes it into the JSON pair DSH's config option expects, and omitting it keeps the `acp` profile's pinned model. `dsh` must resolve on `PATH`, and a launch without DSH credentials succeeds and fails at the first prompt rather than at spawn. Documented in [docs/backends.md](docs/backends.md).
 - `--bind-host` and `--bind-session` on `avenor await`: a configured host session names its conversation the way its other registered commands do, and await dials the supervisor socket those coordinates derive — no socket in argv, no socket scan. Naming one coordinate without the other exits 2 before any dial. The coordinates derive the path only: await keeps its credential-free dial and never reads the conversation's binding. Documented in [docs/cli.md](docs/cli.md#avenor-await).
@@ -34,6 +48,13 @@
 
 ### Changed
 
+- `avenor manifest cli-registry --broker-env --delegation` is refused before it
+  prints a manifest. A broker-env attachment leaves the delegation entries no
+  supervisor to address: the children scrub `AVENOR_BIND_HOST`,
+  `AVENOR_BIND_SESSION` and `AVENOR_CONTROL_SOCKET`, and a bare socket names no
+  conversation, so the emitted commands could never reach their parent. The
+  refusal names the conflict and exits 2. Documented in
+  [docs/cli.md](docs/cli.md#avenor-manifest).
 - Workflow controller adapters now run through a dedicated supervisor command runner (`internal/commandrunner`) instead of the controller's own exec, capture and kill code: the adapter executable is invoked directly (no shell, no `PATH` lookup) with only its manifest's allowlisted environment, in its own process group, under the manifest's `timeout_ms`, with stdout and stderr captured only up to `max_stdout_bytes`/`max_stderr_bytes` and stderr redacted. A response the adapter left open behind a descendant that escaped its process group is refused instead of parsed — the capture may be cut short, so it never becomes a gate result — and the refused call is a transient poll failure, so the gate stays parked and the next poll tries again. Documented in [docs/workflow-controller.md](docs/workflow-controller.md).
 - The poo `avenor_message` manifest now delivers the entry's `message` argument through stdin (`--message-stdin`) instead of argv (`--message`), so message text — newlines included — never appears in the child process's arguments. A present message rides stdin even when explicitly empty; an absent message (withdraw, a message-less ask) emits no flag at all. Avenor now requires a poo with stdin delivery ([poo#112](https://github.com/sdougbrown/poo/pull/112)): an older poo cannot load the stdin binding. Documented in [docs/backends.md](docs/backends.md) and [docs/messaging.md](docs/messaging.md).
 - `avenor await` now attaches to a one-shot `avenor run --control-socket` server. The server's `list`, runtime-scoped `status`, and `result` verbs report its single run, and the run's events are indexed under its run id, so `--until done` and `--print-output` follow that run the way they follow a supervisor runtime.

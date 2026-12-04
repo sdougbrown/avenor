@@ -31,8 +31,7 @@ func manifestCommand() *clicontract.Command {
 					clicontract.Flag{Name: "lock-dir", Kind: clicontract.String, Usage: "feed lock directory; omitted uses avenor feed broker's default"},
 					clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory; omitted uses avenor feed broker's default"},
 				),
-				InputRules: manifestAttachmentRules(),
-				Handle:     handleManifestFeed,
+				Handle: handleManifestFeed,
 			},
 			{
 				Name:  "cli-registry",
@@ -41,8 +40,7 @@ func manifestCommand() *clicontract.Command {
 					clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "include the spawn, status, await, result and answer permission entries alongside avenor_message"},
 					clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory for avenor_message; omitted uses its default"},
 				),
-				InputRules: manifestAttachmentRules(),
-				Handle:     handleManifestCLIRegistry,
+				Handle: handleManifestCLIRegistry,
 			},
 		},
 	}
@@ -56,18 +54,6 @@ func manifestAttachmentFlags() []clicontract.Flag {
 		{Name: "broker-env", Kind: clicontract.Bool, Usage: "attach the entries through AVENOR_BROKER_URL, AVENOR_RUN_ID and AVENOR_BROKER_TOKEN instead of bind coordinates"},
 		{Name: "socket", Kind: clicontract.String, Usage: "control socket the entries target instead of one derived from the bind coordinates"},
 		{Name: "executable", Kind: clicontract.String, Usage: "executable the emitted commands invoke", Default: "avenor"},
-	}
-}
-
-// manifestAttachmentRules refuse a call that names neither attachment or both:
-// the entries reach one supervisor exactly one way.
-func manifestAttachmentRules() []*clicontract.Rule {
-	either := clicontract.Or(clicontract.Truthy("bind-host"), clicontract.Truthy("broker-env"))
-	return []*clicontract.Rule{
-		clicontract.EnabledOn("bind-host", either, "--bind-host or --broker-env is required"),
-		clicontract.EnabledOn("broker-env", either, "--bind-host or --broker-env is required"),
-		clicontract.EnabledOn("bind-host", clicontract.Not(clicontract.Truthy("broker-env")), "--bind-host and --broker-env are mutually exclusive"),
-		clicontract.EnabledOn("broker-env", clicontract.Not(clicontract.Truthy("bind-host")), "--bind-host and --broker-env are mutually exclusive"),
 	}
 }
 
@@ -124,15 +110,16 @@ func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, 
 
 // manifestAttachment resolves the one attachment a manifest names into the
 // environment its entries run with, plus the socket flag they carry when the
-// caller fixed one.
+// caller fixed one. The attachment rules live in the shared Umpire schema.
 func manifestAttachment(inv clicontract.Invocation, command string) (map[string]string, string, error) {
 	host := inv.Flags["bind-host"]
 	brokerEnv := inv.Bools["broker-env"]
-	switch {
-	case host == "" && !brokerEnv:
-		return nil, "", usageErrorf("%s: --bind-host or --broker-env is required", command)
-	case host != "" && brokerEnv:
-		return nil, "", usageErrorf("%s: --bind-host and --broker-env are mutually exclusive", command)
+	if err := manifest.ValidateAttachment(manifest.AttachmentInput{
+		BindHost:   host,
+		BrokerEnv:  brokerEnv,
+		Delegation: inv.Bools["delegation"],
+	}); err != nil {
+		return nil, "", usageErrorf("%s: %v", command, err)
 	}
 	env := map[string]string{}
 	if host != "" {

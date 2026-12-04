@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "fields": {
+    "bind_host": {
+      "isEmpty": "string",
+      "description": "Native host whose conversation the entries serve, or empty for a broker-env attachment."
+    },
+    "broker_env": {
+      "type": "boolean",
+      "description": "The entries attach through AVENOR_BROKER_URL, AVENOR_RUN_ID and AVENOR_BROKER_TOKEN instead of bind coordinates."
+    },
+    "delegation": {
+      "type": "boolean",
+      "description": "The registry includes the spawn, status, await, result and answer entries alongside avenor_message."
+    }
+  },
+  "rules": [
+    {
+      "type": "disables",
+      "when": {
+        "op": "and",
+        "exprs": [
+          {
+            "op": "present",
+            "field": "bind_host"
+          },
+          {
+            "op": "truthy",
+            "field": "broker_env"
+          }
+        ]
+      },
+      "targets": [
+        "bind_host"
+      ],
+      "reason": "--bind-host and --broker-env are mutually exclusive"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "bind_host",
+      "when": {
+        "op": "or",
+        "exprs": [
+          {
+            "op": "present",
+            "field": "bind_host"
+          },
+          {
+            "op": "truthy",
+            "field": "broker_env"
+          }
+        ]
+      },
+      "reason": "--bind-host or --broker-env is required"
+    },
+    {
+      "type": "disables",
+      "when": {
+        "op": "and",
+        "exprs": [
+          {
+            "op": "truthy",
+            "field": "broker_env"
+          },
+          {
+            "op": "truthy",
+            "field": "delegation"
+          }
+        ]
+      },
+      "targets": [
+        "delegation"
+      ],
+      "reason": "--delegation requires bind coordinates: a broker-env attachment leaves the delegation entries no supervisor to address"
+    }
+  ]
+}

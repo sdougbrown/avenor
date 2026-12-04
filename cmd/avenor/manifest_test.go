@@ -153,6 +153,7 @@ func TestManifestAttachmentRefusals(t *testing.T) {
 		{"neither", []string{"feed"}, "--bind-host or --broker-env is required"},
 		{"both", []string{"feed", "--bind-host", "poo", "--broker-env"}, "--bind-host and --broker-env are mutually exclusive"},
 		{"registry neither", []string{"cli-registry"}, "--bind-host or --broker-env is required"},
+		{"registry broker env with delegation", []string{"cli-registry", "--broker-env", "--delegation"}, "--delegation requires bind coordinates: a broker-env attachment leaves the delegation entries no supervisor to address"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -222,6 +223,16 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	if got := registry.Tools["avenor_answer_permission"].Command; !reflect.DeepEqual(got, []string{"avenor", "control", "answer-child-permission"}) {
 		t.Fatalf("answer command = %v, want avenor control answer-child-permission", got)
 	}
+	// Every emitted entry names the fixed supervisor, not just the commands
+	// asserted individually above.
+	socket := "/run/conversation.sock"
+	socketed := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo", "--socket", socket, "--delegation"))
+	for _, name := range want {
+		tool := socketed.Tools[name]
+		if !slices.Contains(tool.Command, "--socket="+socket) {
+			t.Errorf("%s command = %v, missing --socket=%s", name, tool.Command, socket)
+		}
+	}
 
 	binDir := t.TempDir()
 	stub := filepath.Join(binDir, "avenor")
@@ -271,19 +282,21 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 }
 
 func TestManifestCLIRegistryBrokerEnvironment(t *testing.T) {
-	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--broker-env", "--delegation"))
+	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--broker-env"))
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message"}) {
+		t.Fatalf("tools = %v, want avenor_message alone", names)
+	}
 	wantEnv := map[string]string{
 		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",
 		"AVENOR_RUN_ID":       "env:AVENOR_RUN_ID",
 		"AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN",
 	}
-	for name, tool := range registry.Tools {
-		if !reflect.DeepEqual(tool.Env, wantEnv) {
-			t.Errorf("%s env = %v, want the broker trio", name, tool.Env)
-		}
+	message := registry.Tools["avenor_message"]
+	if !reflect.DeepEqual(message.Env, wantEnv) {
+		t.Fatalf("message env = %v, want the broker trio", message.Env)
 	}
-	if got := registry.Tools["avenor_spawn"].Command; !reflect.DeepEqual(got, []string{"avenor", "spawn"}) {
-		t.Fatalf("spawn command = %v", got)
+	if got := message.Command; !reflect.DeepEqual(got, []string{"avenor", "message"}) {
+		t.Fatalf("message command = %v", got)
 	}
 }
 
