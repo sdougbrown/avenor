@@ -143,6 +143,15 @@ describe('setupAvenor', () => {
     expect(signal.aborted).toBe(true)
   })
 
+  test('still exposes Avenor tools if the transcript RPC cannot register', async () => {
+    const { ctx, added, disposed } = makeV2Ctx()
+    ctx.rpc.register = async () => { throw new Error('RPC unavailable') }
+    const cleanup = await setupAvenor(ctx as never)
+    expect(added.map(tool => tool.name)).toContain('avenor_spawn')
+    await cleanup()
+    expect(disposed).toEqual(['tool', 'permission', 'session.prompt'])
+  })
+
   test('prompt hook reformats channel blocks before admission', async () => {
     const { ctx, sessionHooks } = makeV2Ctx()
     await setupAvenor(ctx as never)

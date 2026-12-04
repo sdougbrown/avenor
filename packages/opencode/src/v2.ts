@@ -252,12 +252,16 @@ export async function setupAvenor(ctx: V2Context): Promise<() => void> {
   const core = createAvenorCore(v2Host(ctx), { retainPanelHistory: true })
   const registrations: Array<{ dispose(): Promise<void> | void }> = []
 
-  registrations.push(await ctx.rpc.register(AvenorPanel, {
-    snapshot: async (input) => {
-      const { sessionID, runId } = input as { sessionID: string; runId?: string }
-      return core.panelSnapshot(sessionID, runId)
-    },
-  }))
+  try {
+    registrations.push(await ctx.rpc.register(AvenorPanel, {
+      snapshot: async (input) => {
+        const { sessionID, runId } = input as { sessionID: string; runId?: string }
+        return core.panelSnapshot(sessionID, runId)
+      },
+    }))
+  } catch (error) {
+    console.warn('[avenor] transcript panel unavailable:', error instanceof Error ? error.message : error)
+  }
 
   registrations.push(await ctx.tool.transform((editor) => {
     const directories = new Map<string, string>()
