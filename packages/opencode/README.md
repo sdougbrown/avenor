@@ -50,6 +50,20 @@ When a run is dispatched with `avenor_spawn`, the plugin:
 
 MCP clients render their own results.
 
+## View run transcripts in OpenCode 2
+
+In an OpenCode terminal session, enter `/avenor` or select **Open Avenor Runs**
+from the command palette. The read-only panel opens the transcript directly
+when the session has one run. With several runs, press `r` to pick one.
+
+The transcript follows new output until you scroll back. It shows recent
+messages, tool activity, and the final result, when available. Within the panel,
+press `f` for full screen or `Esc` to close it.
+
+Only runs dispatched by the current conversation appear. Recent completed
+runs remain available until the server plugin reloads or the plugin's shared
+history evicts them. The panel does not load older runs from disk.
+
 ## Tools
 
 ### `avenor_spawn`

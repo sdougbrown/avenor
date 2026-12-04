@@ -29,6 +29,7 @@ function makeV2Ctx() {
   const registration = (name: string) => ({ dispose: async () => { disposed.push(name) } })
   const ctx = {
     location: { directory: '/plugin/location' },
+    rpc: { register: async () => registration('rpc') },
     tool: {
       transform: async (callback: (editor: { add: (tool: Record<string, any>) => void }) => Promise<void>) => {
         await callback({ add: (tool) => added.push(tool) })
@@ -137,7 +138,7 @@ describe('setupAvenor', () => {
     const cleanup = await setupAvenor(ctx as never)
     expect(disposed).toEqual([])
     await cleanup()
-    expect(disposed).toEqual(['tool', 'permission', 'session.prompt'])
+    expect(disposed).toEqual(['rpc', 'tool', 'permission', 'session.prompt'])
     const signal = subscribeOptions[0]!.signal as AbortSignal
     expect(signal.aborted).toBe(true)
   })
@@ -168,6 +169,7 @@ describe('setupAvenor', () => {
   test('an event stream that throws does not break setup or cleanup', async () => {
     const ctx = {
       location: { directory: '/plugin/location' },
+      rpc: { register: async () => ({ dispose: () => {} }) },
       tool: { transform: async (cb: (e: { add: (t: unknown) => void }) => Promise<void>) => cb({ add: () => {} }) },
       permission: { hook: async () => {} },
       session: { hook: async () => {} },

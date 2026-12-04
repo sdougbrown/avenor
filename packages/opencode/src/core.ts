@@ -66,6 +66,8 @@ import {
   runWorkflowTool,
 } from '@dougbots/avenor-core'
 
+import type { PanelRun, PanelSnapshot, PanelTranscript } from './panel-rpc.js'
+
 type TrackedRun = {
   runId: string
   runtimeId?: string
@@ -136,6 +138,7 @@ type FeedProcess = {
 
 /** The process seams a test can replace; production uses node's own. */
 export interface AvenorCoreOptions {
+  retainPanelHistory?: boolean
   /** Start one long-lived child; defaults to node:child_process spawn. */
   spawnProcess?: (argv: string[], env: NodeJS.ProcessEnv) => ChildProcess
   /** Run one short-lived CLI call to completion; defaults to spawn + collect. */
@@ -483,6 +486,7 @@ export function stepEndedInfo(
  * adapter registers through its own domains.
  */
 export type AvenorCore = Hooks & {
+  panelSnapshot(sessionID: string, runId?: string): PanelSnapshot
   onSessionIdle(sessionID: string): Promise<void>
   onSessionAppeared(sessionID: string, directory?: string): Promise<void>
   onSessionRenamed(sessionID: string, title: string | undefined): Promise<void>
@@ -499,6 +503,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   const runAvenorCommand = options.runCommand ?? defaultRunCommand
   const readGitToplevel = options.gitToplevel ?? gitToplevel
   const trackedRuns = new Map<string, TrackedRun>()
+  const completedRuns = new Map<string, { sessionID: string; run: PanelRun; transcript: PanelTranscript }>()
   const activeMonitors = new Map<string, ActiveMonitor>()
   const sessionIdToRunId = new Map<string, string>()
   const runtimeIdToRunId = new Map<string, string>()
@@ -511,6 +516,48 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     for (const [runtimeId, mappedRunId] of [...runtimeIdToRunId.entries()]) {
       if (mappedRunId === runId) runtimeIdToRunId.delete(runtimeId)
     }
+  }
+
+  function panelTranscript(snapshot?: RunSnapshotView, finalOutput = snapshot?.final_output): PanelTranscript {
+    const transcript: PanelTranscript = (snapshot?.transcript ?? []).flatMap(({ kind, text, title, status }) => {
+      if (kind === 'thought' || kind === 'status' || kind === 'session') return []
+      const content = kind === 'tool' ? [title, status, text].filter(Boolean).join(' — ') : text ?? title
+      return content ? [{ kind, text: content }] : []
+    })
+    if (finalOutput && !transcript.some(entry => entry.kind === 'assistant' && entry.text === finalOutput)) {
+      transcript.push({ kind: 'result', text: finalOutput.slice(-16_000) })
+    }
+    return transcript
+  }
+
+  function retainCompletedRun(run: TrackedRun, status: string, finalOutput?: string, fallback?: RunSnapshotView): void {
+    if (!options.retainPanelHistory || trackedRuns.get(run.runId) !== run) return
+    const observed = run.lastSnapshot
+    const snapshot = observed?.ended || !fallback ? observed : fallback
+    const terminal = isTerminalStatus(status) ? status : terminalStatus(snapshot ?? createRunSnapshot())
+    completedRuns.set(run.runId, {
+      sessionID: run.orchestratorSessionId,
+      run: { runId: run.runId, label: run.label, status: terminal },
+      transcript: panelTranscript(snapshot, finalOutput),
+    })
+    if (completedRuns.size > 32) completedRuns.delete(completedRuns.keys().next().value!)
+  }
+
+  function panelSnapshot(sessionID: string, runId?: string): PanelSnapshot {
+    const active = [...trackedRuns.values()].filter(run => run.orchestratorSessionId === sessionID).reverse()
+    const completed = [...completedRuns.values()].filter(run => run.sessionID === sessionID).reverse()
+    const runs = [
+      ...active.map(run => ({
+        runId: run.runId,
+        label: run.label,
+        status: run.lastSnapshot?.phase ?? (run.monitoring ? 'running' : 'pending'),
+      })),
+      ...completed.map(entry => entry.run),
+    ]
+    const selected = runId ?? (runs.length === 1 ? runs[0]?.runId : undefined)
+    const run = active.find(run => run.runId === selected)
+    const transcript = run ? panelTranscript(run.lastSnapshot) : completed.find(entry => entry.run.runId === selected)?.transcript ?? []
+    return { runs, transcript }
   }
 
   function registerSessionId(sessionId: string | undefined, runtimeId: string | undefined, runId: string): void {
@@ -768,6 +815,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         run.orchestratorSessionId,
         buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output),
       )
+      retainCompletedRun(run, terminalStatus(outcome.snapshot, inspection?.status), inspection?.final_output, outcome.snapshot)
       unregisterRun(run.runId)
       return
     }
@@ -1954,6 +2002,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           if (outcome.kind === 'terminal') {
             const inspection = await loadInspection(run)
             const snapshot = inspection?.snapshot ?? outcome.snapshot
+            retainCompletedRun(run, terminalStatus(outcome.snapshot, inspection?.status), inspection?.final_output, outcome.snapshot)
             unregisterRun(result.run_id)
             return {
               title: `${result.label} — ${terminalStatus(snapshot, inspection?.status)}`,
@@ -2036,6 +2085,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
               signal: context.abort,
             })
             if (result.ready) {
+              if (run && options.retainPanelHistory && trackedRuns.get(run.runId) === run) {
+                const inspection = run.lastSnapshot?.ended ? undefined : await loadInspection(run)
+                retainCompletedRun(run, result.status, result.output, inspection?.snapshot)
+              }
               unregisterRun(args.run_id)
             } else if (run) {
               void monitorRun(run).catch(console.error)
@@ -2240,6 +2293,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   return {
     ...hooks,
+    panelSnapshot,
     // Handlers the V2 adapter registers through its own domains. The hooks
     // above carry the same behavior for the V1 generation, except where the
     // generations differ: V1 has no created event, so its hook binds on the
