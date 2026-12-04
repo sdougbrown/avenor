@@ -9,9 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/manifest"
 	poofeed "github.com/sdougbrown/poo/feed"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -153,7 +152,8 @@ func TestManifestAttachmentRefusals(t *testing.T) {
 		{"neither", []string{"feed"}, "--bind-host or --broker-env is required"},
 		{"both", []string{"feed", "--bind-host", "poo", "--broker-env"}, "--bind-host and --broker-env are mutually exclusive"},
 		{"registry neither", []string{"cli-registry"}, "--bind-host or --broker-env is required"},
-		{"registry broker env with delegation", []string{"cli-registry", "--broker-env", "--delegation"}, "--delegation requires bind coordinates: a broker-env attachment leaves the delegation entries no supervisor to address"},
+		{"registry delegation alone", []string{"cli-registry", "--delegation"}, "--bind-host or --broker-env is required"},
+		{"registry broker env with delegation", []string{"cli-registry", "--broker-env", "--delegation"}, "--delegation requires bind coordinates"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -183,7 +183,7 @@ func TestManifestCLIRegistryMessageOnlyByDefault(t *testing.T) {
 	if !reflect.DeepEqual(message.Env, wantEnv) {
 		t.Fatalf("message env = %v, want %v", message.Env, wantEnv)
 	}
-	if message.Timeout != (messaging.MaxWait + 30*time.Second).String() {
+	if message.Timeout != manifest.MessageTimeout().String() {
 		t.Fatalf("message timeout = %q", message.Timeout)
 	}
 }

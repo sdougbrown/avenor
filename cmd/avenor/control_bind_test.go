@@ -207,3 +207,39 @@ func TestControlRequiresSocketOrCompleteCoordinates(t *testing.T) {
 		})
 	}
 }
+
+// TestControlExplicitSocketStillRefusesHalfConversation pins the refusal when an
+// explicit socket meets a half conversation: the coordinates name no session, so
+// the call refuses even though a supervisor is named — a socket alone is not a
+// conversation, and a half one is not a session.
+func TestControlExplicitSocketStillRefusesHalfConversation(t *testing.T) {
+	t.Run("flag", func(t *testing.T) {
+		clearControlCoordinates(t)
+		// The server is live so the refusal cannot be a dial failure; it lands
+		// in coordinate resolution, before any dial.
+		socket := startOwnerControlServer(t, &boundHandler{bound: liveBinding()})
+
+		var stdout, stderr bytes.Buffer
+		args := []string{"control", "--socket", socket, "--bind-host", "poo", "status"}
+		if code := runDeclared(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit = %d, want usage exit 2; stderr = %s", code, &stderr)
+		}
+		if !strings.Contains(stderr.String(), "required together") {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), "required together")
+		}
+	})
+	t.Run("env", func(t *testing.T) {
+		clearControlCoordinates(t)
+		socket := startOwnerControlServer(t, &boundHandler{bound: liveBinding()})
+		t.Setenv(envControlSocket, socket)
+		t.Setenv(envBindHost, "poo") // envBindSession stays empty: half a conversation.
+
+		var stdout, stderr bytes.Buffer
+		if code := runDeclared([]string{"control", "status"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("exit = %d, want usage exit 2; stderr = %s", code, &stderr)
+		}
+		if !strings.Contains(stderr.String(), "required together") {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), "required together")
+		}
+	})
+}

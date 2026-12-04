@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/askclaim"
 	avenorfeed "github.com/sdougbrown/avenor/internal/feed"
+	"github.com/sdougbrown/avenor/internal/manifest"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	poofeed "github.com/sdougbrown/poo/feed"
@@ -77,7 +78,7 @@ func TestMessagingManifests(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := append([]string{exe, "message", "--asks-dir=" + asks}, tc.flags...)
-		if !reflect.DeepEqual(plan.Argv, want) || plan.Timeout != messaging.MaxWait+30*time.Second {
+		if !reflect.DeepEqual(plan.Argv, want) || plan.Timeout != manifest.MessageTimeout() {
 			t.Errorf("plan: %+v want %q", plan, want)
 		}
 		switch {
