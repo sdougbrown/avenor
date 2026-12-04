@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/durablefile"
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/manifest"
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 var avenorExecutable = os.Executable
@@ -44,9 +45,9 @@ func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegati
 		return manifestContent{}, err
 	}
 	brokerEnv := map[string]string{
-		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",
-		"AVENOR_RUN_ID":       "env:AVENOR_RUN_ID",
-		"AVENOR_BROKER_TOKEN": "env:AVENOR_BROKER_TOKEN",
+		runtime.EnvBrokerURL:   "env:" + runtime.EnvBrokerURL,
+		runtime.EnvBrokerRunID: "env:" + runtime.EnvBrokerRunID,
+		runtime.EnvBrokerToken: "env:" + runtime.EnvBrokerToken,
 	}
 	socketFlag := "--socket=" + controlSocket
 	parentRunIDFlag := "--parent-run-id=" + runID
