@@ -476,7 +476,100 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
+function transcriptToolContext(sessionID: string) {
+  return { ...toolContext(sessionID), ask: () => { throw new Error('Unexpected permission request') } }
+}
+
 describe('AvenorPlugin', () => {
+  it('shows live and finished transcript entries only in the spawning session', async () => {
+    const inspection = await inspectToolMock()
+    inspectToolMock.mockResolvedValueOnce({ ...inspection, status: { ...inspection.status, status: 'running' } })
+    const stream = makeEventClient([
+      { event: 'session.start', runtime_id: 'rt-1', seq: 1 },
+      { event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 2, delta: 'Hello' },
+      { event: 'avenor.tool.start', runtime_id: 'rt-1', seq: 3, id: 'tool-1', title: 'Read report' },
+      { event: 'session.end', runtime_id: 'rt-1', seq: 4, final_output: 'final answer', stop_reason: 'end_turn' },
+    ])
+    dialQueue.push(stream)
+    const core = createAvenorCore({
+      promptAsync: async () => {}, getMessage: async () => undefined, getSessionTitle: async () => undefined,
+    }, { retainPanelHistory: true })
+    const liveOutput: string[] = []
+    await (core.tool?.avenor_spawn as any).execute({ wait: true }, {
+      ...toolContext('panel-parent'),
+      metadata: () => {
+        liveOutput.push(...core.panelSnapshot('panel-parent').transcript.map(entry => entry.text))
+      },
+    })
+
+    expect(liveOutput).toContain('Hello')
+    const finished = core.panelSnapshot('panel-parent', 'run-1')
+    expect(finished.runs).toEqual([{ runId: 'run-1', label: 'test run', status: 'done' }])
+    expect(finished.transcript.some(entry => entry.kind === 'tool' && entry.text.includes('Read report'))).toBe(true)
+    expect(finished.transcript.map(entry => entry.text)).toContain('final answer')
+    expect(core.panelSnapshot('other-session', 'run-1')).toEqual({ runs: [], transcript: [] })
+  })
+
+  it('retains a background transcript after the completion notice without duplicating the answer', async () => {
+    const stream = makeEventClient([
+      { event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 1, delta: 'final answer' },
+      { event: 'session.end', runtime_id: 'rt-1', seq: 2, final_output: 'final answer' },
+    ])
+    dialQueue.push(stream)
+    let notified = false
+    const core = createAvenorCore({
+      promptAsync: async (_sessionID, text) => { if (text.includes('finished with status')) notified = true },
+      getMessage: async () => undefined, getSessionTitle: async () => undefined,
+    }, { retainPanelHistory: true })
+    await core.tool!.avenor_spawn.execute({ wait: false }, transcriptToolContext('panel-parent'))
+
+    await waitFor(() => notified && core.panelSnapshot('panel-parent').runs[0]?.status === 'done', 'the background transcript')
+    expect(core.panelSnapshot('panel-parent').transcript).toEqual([{ kind: 'assistant', text: 'final answer' }])
+    await core.tool!.avenor_shutdown.execute({}, transcriptToolContext('panel-parent'))
+    expect(core.panelSnapshot('panel-parent').runs[0]?.status).toBe('done')
+  })
+
+  it('retains the inspected transcript when avenor_result finishes an observed run', async () => {
+    const stream = makeEventClient([
+      { event: 'session.start', runtime_id: 'rt-1', seq: 1 },
+      { event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 2, delta: 'still running' },
+      { event: 'agent.status', runtime_id: 'rt-1', seq: 3, phase: 'running' },
+    ], { hangAfterExhausted: true })
+    dialQueue.push(stream)
+    const core = createAvenorCore({
+      promptAsync: async () => {}, getMessage: async () => undefined, getSessionTitle: async () => undefined,
+    }, { retainPanelHistory: true })
+    const context = transcriptToolContext('panel-parent')
+    await core.tool!.avenor_spawn.execute({ wait: false }, context)
+    await waitFor(() => core.panelSnapshot('panel-parent').transcript.some(entry => entry.text === 'still running'), 'the live transcript')
+
+    await core.tool!.avenor_result.execute({ run_id: 'run-1' }, context)
+    expect(stream.closeMock).toHaveBeenCalledTimes(1)
+    await core.tool!.avenor_shutdown.execute({}, context)
+    expect(core.panelSnapshot('panel-parent')).toEqual({
+      runs: [{ runId: 'run-1', label: 'test run', status: 'done' }],
+      transcript: [{ kind: 'assistant', text: 'final answer' }],
+    })
+  })
+
+  it('evicts the oldest completed transcript across conversations without sharing history across plugin instances', async () => {
+    const host = { promptAsync: async () => {}, getMessage: async () => undefined, getSessionTitle: async () => undefined }
+    const core = createAvenorCore(host, { retainPanelHistory: true })
+    const other = createAvenorCore(host, { retainPanelHistory: true })
+    for (let index = 0; index < 33; index++) {
+      spawnToolMock.mockResolvedValueOnce({
+        run_id: `run-${index}`, runtime_id: 'rt-1', label: `run ${index}`, supervisor_id: '/tmp/avenor.sock',
+      })
+      dialQueue.push(makeEventClient([{ event: 'session.end', runtime_id: 'rt-1', seq: 1 }]))
+      await core.tool!.avenor_spawn.execute({ wait: true }, transcriptToolContext(index === 0 ? 'first-parent' : 'panel-parent'))
+    }
+    expect(core.panelSnapshot('first-parent', 'run-0')).toEqual({ runs: [], transcript: [] })
+    expect(core.panelSnapshot('panel-parent').runs.map(run => run.runId)).toEqual(
+      Array.from({ length: 32 }, (_, index) => `run-${32 - index}`),
+    )
+    expect(other.panelSnapshot('panel-parent', 'run-32')).toEqual({ runs: [], transcript: [] })
+  })
+
   it('preserves roster selectors and effective identity in host metadata', () => {
     expect(hostIdentityMetadata({
       rosterFile: '/repo/roster.json',

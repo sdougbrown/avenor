@@ -2,6 +2,7 @@ import type { Plugin } from '@opencode/plugin'
 import { tool } from '@opencode-ai/plugin'
 
 import { createAvenorCore, type AvenorCore, type PermissionAsk, type PluginHost } from './core.js'
+import { AvenorPanel } from './panel-rpc.js'
 
 type V2Context = Plugin.Context
 
@@ -248,8 +249,19 @@ export function createV2EventHandler(
  * equivalent, so generated channel blocks are only reformatted on admission.
  */
 export async function setupAvenor(ctx: V2Context): Promise<() => void> {
-  const core = createAvenorCore(v2Host(ctx))
+  const core = createAvenorCore(v2Host(ctx), { retainPanelHistory: true })
   const registrations: Array<{ dispose(): Promise<void> | void }> = []
+
+  try {
+    registrations.push(await ctx.rpc.register(AvenorPanel, {
+      snapshot: async (input) => {
+        const { sessionID, runId } = input as { sessionID: string; runId?: string }
+        return core.panelSnapshot(sessionID, runId)
+      },
+    }))
+  } catch (error) {
+    console.warn('[avenor] transcript panel unavailable:', error instanceof Error ? error.message : error)
+  }
 
   registrations.push(await ctx.tool.transform((editor) => {
     const directories = new Map<string, string>()
