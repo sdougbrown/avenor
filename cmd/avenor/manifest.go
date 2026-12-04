@@ -59,7 +59,7 @@ func manifestAttachmentFlags() []clicontract.Flag {
 
 // handleManifestFeed prints the feed manifest.
 func handleManifestFeed(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
-	env, socketFlag, err := manifestAttachment(inv, "avenor manifest feed")
+	env, socketFlag, err := resolveManifestAttachment(inv, "avenor manifest feed")
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func handleManifestFeed(ctx context.Context, inv clicontract.Invocation, stderr 
 
 // handleManifestCLIRegistry prints the CLI-registry manifest.
 func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
-	env, socketFlag, err := manifestAttachment(inv, "avenor manifest cli-registry")
+	env, socketFlag, err := resolveManifestAttachment(inv, "avenor manifest cli-registry")
 	if err != nil {
 		return nil, err
 	}
@@ -108,10 +108,10 @@ func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, 
 	return rawOutput(registry), nil
 }
 
-// manifestAttachment resolves the one attachment a manifest names into the
+// resolveManifestAttachment resolves the one attachment a manifest names into the
 // environment its entries run with, plus the socket flag they carry when the
 // caller fixed one. The attachment rules live in the shared Umpire schema.
-func manifestAttachment(inv clicontract.Invocation, command string) (map[string]string, string, error) {
+func resolveManifestAttachment(inv clicontract.Invocation, command string) (map[string]string, string, error) {
 	host := inv.Flags["bind-host"]
 	brokerEnv := inv.Bools["broker-env"]
 	if err := manifest.ValidateAttachment(manifest.AttachmentInput{

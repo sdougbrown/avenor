@@ -577,9 +577,10 @@ broker, not the spawn, status, await, result and answer verbs — so
 `manifest feed` accepts `--parent-broker-env`, which adds
 `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
 session joining an outer broker, and `--lock-dir`/`--asks-dir` to replace the
-feed's defaults. Only `avenor stable` and the supervisor a feed starts read the
-parent-broker variables, and a `--broker-env` feed broker starts no supervisor,
-so the flag belongs with a `--bind-host` attachment. `manifest cli-registry`
+feed's defaults. It is accepted with a `--broker-env` attachment, but the
+parent-broker references are inert there — nothing in that feed reads them. It
+is meant for a `--bind-host` attachment, where the feed's supervisor inherits
+them. `manifest cli-registry`
 emits `avenor_message` alone unless `--delegation` is set, which adds
 `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
 `avenor_answer_permission`. The spawn entry
