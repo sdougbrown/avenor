@@ -148,6 +148,41 @@ func TestControlAnswerChildPermissionDerivesTheSocket(t *testing.T) {
 	}
 }
 
+// TestControlOwnerVerbDerivesTheSocket pins an owner-gated verb against the
+// derived socket: the bind coordinates resolve the conversation's supervisor
+// and the spawn attaches to it as its owner.
+func TestControlOwnerVerbDerivesTheSocket(t *testing.T) {
+	clearControlCoordinates(t)
+	handler := &gatedHandler{}
+	startConversationSocketServer(t, handler, "poo", "ses_owner")
+
+	var stdout, stderr bytes.Buffer
+	args := []string{"control", "spawn", "--bind-host", "poo", "--bind-session", "ses_owner", "--prompt", "work"}
+	if code := runDeclared(args, &stdout, &stderr); code != 0 {
+		t.Fatalf("control spawn exit = %d, stderr = %s", code, &stderr)
+	}
+	if len(handler.calls) != 1 || handler.calls[0] != "spawn" {
+		t.Fatalf("calls = %v, want the derived supervisor to observe one spawn", handler.calls)
+	}
+}
+
+// TestControlSocketFromEnvironment pins the AVENOR_SOCKET default for control:
+// a configured supervisor needs no flag and no conversation.
+func TestControlSocketFromEnvironment(t *testing.T) {
+	clearControlCoordinates(t)
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+	t.Setenv(envControlSocket, socket)
+
+	var stdout, stderr bytes.Buffer
+	if code := runDeclared([]string{"control", "status", "rt_child"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("control status exit = %d, stderr = %s", code, &stderr)
+	}
+	if len(handler.statuses) != 1 || handler.statuses[0] != "rt_child" {
+		t.Fatalf("status reads = %v, want one read on AVENOR_SOCKET", handler.statuses)
+	}
+}
+
 // TestControlRequiresSocketOrCompleteCoordinates pins the usage refusals: no
 // attachment names no supervisor, and half a conversation names no session.
 func TestControlRequiresSocketOrCompleteCoordinates(t *testing.T) {
