@@ -33,18 +33,12 @@ func controlClient(inv clicontract.Invocation, owner bool) (*client.Client, erro
 // controlSocket resolves the supervisor a control verb dials: the explicit
 // socket (or AVENOR_SOCKET), else the socket derived from the bind coordinates.
 func controlSocket(inv clicontract.Invocation) (string, error) {
-	if socket := orDefault(inv.Flags["socket"], os.Getenv(envControlSocket)); socket != "" {
-		return socket, nil
+	coords, _, err := boundOptionalCoordinates(inv, "avenor control")
+	if err != nil {
+		return "", err
 	}
-	coords := boundCoordinates{
-		host:    orDefault(inv.Flags["bind-host"], os.Getenv(envBindHost)),
-		session: orDefault(inv.Flags["bind-session"], os.Getenv(envBindSession)),
-	}
-	if coords.host == "" && coords.session == "" {
+	if coords.socket == "" {
 		return "", usageErrorf("avenor control: --socket is required (or --bind-host and --bind-session)")
-	}
-	if err := coords.complete(); err != nil {
-		return "", fmt.Errorf("avenor control: %w", err)
 	}
 	return coords.socket, nil
 }
