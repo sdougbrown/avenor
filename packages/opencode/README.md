@@ -262,7 +262,8 @@ supervisor a conversation is bound to drops it.
 
 ## Dependencies
 
-- **Peer:** `@opencode-ai/plugin` v1.15.3 (the runtime that host agents use to mount plugins); `@opentui/core` and `@opentui/solid` 0.7.0 and `solid-js` 1.9.12 (the TUI runtimes the `./tui` part renders against, pinned to the exact versions the OpenTUI 0.7.0 peer chain requires so the flat plugin install stays consistent)
+- **Peer:** `@opencode-ai/plugin` v1.15.3 (the runtime that host agents use to mount plugins)
+- **Dependencies:** `@opentui/solid` 0.7.0 and `solid-js` 1.9.12 — the TUI runtimes the `./tui` part renders against. They must be ordinary dependencies: OpenCode's installer is npm/arborist, and declared UI peers interact badly with the engine-aware placement of `@opencode-ai/plugin`'s optional `@opentui/core` peer (`@opentui/core` 0.7.0 needs Node >=26.4.0, so npm steers the optional range to an old 0.5.10 and the required peer cannot be placed). `@opentui/core` itself arrives transitively at the exact version `@opentui/solid` pins.
 - **Host-provided:** `@opencode/plugin` is resolved to the OpenCode host's own module instances at load time and is deliberately not declared — a copy in the flat plugin install tree clashes with the host's `effect` version.
 
 `src/tui.tsx` carries `/** @jsxImportSource @opentui/solid */` because it ships as raw TSX that the host transpiles; without the pragma, Bun defaults to React's JSX runtime and the panel load fails.
