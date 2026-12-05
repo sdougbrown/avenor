@@ -623,6 +623,10 @@ type rawInboxClient struct {
 	frames chan map[string]any
 	mu     sync.Mutex
 	seen   []map[string]any
+	// unread holds the frames an earlier wait read past, in arrival
+	// order: a notification can arrive while a wait for something else
+	// is running, and the next wait still has to find it.
+	unread []map[string]any
 }
 
 // newRawInboxClient serves s over raw pipes and starts reading its frames.
@@ -692,11 +696,18 @@ func (c *rawInboxClient) notify(method string, params map[string]any) {
 	c.send(map[string]any{"method": method, "params": params})
 }
 
-// await returns the next frame matching match, remembering every frame it read.
+// await returns the next frame matching match, remembering every frame it read
+// and keeping the ones it read past for the next wait.
 func (c *rawInboxClient) await(what string, match func(map[string]any) bool) map[string]any {
 	c.t.Helper()
 	deadline := time.After(10 * time.Second)
 	for {
+		for i, frame := range c.unread {
+			if match(frame) {
+				c.unread = append(c.unread[:i], c.unread[i+1:]...)
+				return frame
+			}
+		}
 		select {
 		case frame, ok := <-c.frames:
 			if !ok {
@@ -708,11 +719,13 @@ func (c *rawInboxClient) await(what string, match func(map[string]any) bool) map
 			if match(frame) {
 				return frame
 			}
+			c.unread = append(c.unread, frame)
 		case <-deadline:
 			c.mu.Lock()
 			seen := append([]map[string]any(nil), c.seen...)
+			unread := append([]map[string]any(nil), c.unread...)
 			c.mu.Unlock()
-			c.t.Fatalf("timed out waiting for %s; frames seen: %#v", what, seen)
+			c.t.Fatalf("timed out waiting for %s; frames seen: %#v; unread: %#v", what, seen, unread)
 		}
 	}
 }
