@@ -1,6 +1,6 @@
 {
   "name": "@dougbots/avenor-opencode",
-  "version": "0.30.3",
+  "version": "0.30.4",
   "type": "module",
   "repository": {
     "type": "git",
@@ -34,7 +34,10 @@
     "@dougbots/avenor-core": "workspace:*"
   },
   "peerDependencies": {
-    "@opencode-ai/plugin": "1.15.3"
+    "@opencode-ai/plugin": "1.15.3",
+    "@opentui/core": "0.7.0",
+    "@opentui/solid": "0.7.0",
+    "solid-js": "1.9.12"
   },
   "devDependencies": {
     "@opencode-ai/plugin": "1.15.3",
