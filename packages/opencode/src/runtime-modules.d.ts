@@ -13,11 +13,18 @@ declare module 'opentui:runtime-module:solid-js' {
 }
 
 declare module 'opentui:runtime-module:%40opentui%2Fsolid%2Fjsx-runtime' {
-  import type { JSX as SolidJSX } from 'solid-js'
+  import type { JSX } from '@opentui/solid/jsx-runtime'
 
-  export function jsx(type: any, props?: Record<string, any> | null): SolidJSX.Element
+  // The element map is open (any string matches its index signature) and a
+  // permissive overload would swallow excess-property failures, so component
+  // calls take a plain props record while string tags are closed to the tags
+  // this file uses. A typo'd tag or intrinsic prop now fails typecheck; only
+  // props passed to components stay unchecked.
+  type IntrinsicTag = 'box' | 'text' | 'scrollbox'
+  export function jsx<K extends IntrinsicTag>(type: K, props: JSX.IntrinsicElements[K]): JSX.Element
+  export function jsx(type: (...args: any[]) => any, props: Record<string, any>): JSX.Element
   export const jsxs: typeof jsx
-  export function Fragment(props: { children?: SolidJSX.Element }): SolidJSX.Element
+  export function Fragment(props: { children?: JSX.Element }): JSX.Element
 }
 
 declare module 'opentui:runtime-module:%40opencode%2Fplugin%2Ftui' {
