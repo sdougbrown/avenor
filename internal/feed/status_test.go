@@ -97,14 +97,20 @@ func waitForLines(t *testing.T, out *lockedBuffer, n int) []string {
 // waitForListCalls waits until the source has been read at least n times.
 func waitForListCalls(t *testing.T, source *fakeStatusSource, n int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	waitForListCallsWithin(t, source, n, 2*time.Second)
+}
+
+// waitForListCallsWithin bounds the wait for a source read.
+func waitForListCallsWithin(t *testing.T, source *fakeStatusSource, n int, d time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		if source.listCalls() >= n {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("source read %d times, want at least %d", source.listCalls(), n)
+	t.Fatalf("source read %d times, want at least %d within %s", source.listCalls(), n, d)
 }
 
 // TestStatusStreamsChanges proves the feed writes the startup value and then
@@ -118,7 +124,7 @@ func TestStatusStreamsChanges(t *testing.T) {
 	runner := Status{
 		Source:   source,
 		Out:      out,
-		Nested:   func(context.Context, []map[string]any) int { return 3 },
+		Nested:   func(_ context.Context, runs []map[string]any) int { return len(runs) },
 		Debounce: time.Millisecond,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -126,15 +132,15 @@ func TestStatusStreamsChanges(t *testing.T) {
 	go func() { done <- runner.Run(ctx) }()
 
 	first := decodeStatus(t, waitForLines(t, out, 1)[0])
-	if first.Runs.Running != 1 || first.NestedTotal != 3 || first.Errors != 0 {
-		t.Fatalf("startup value = %+v, want one running run and three nested", first)
+	if first.Runs.Running != 1 || first.NestedTotal != 1 || first.Errors != 0 {
+		t.Fatalf("startup value = %+v, want one running run and one nested", first)
 	}
 
 	source.setRuns(nil)
 	source.events <- "session.end"
 	second := decodeStatus(t, waitForLines(t, out, 2)[1])
-	if second.Runs.Running != 0 || second.NestedTotal != 3 {
-		t.Fatalf("changed value = %+v, want no running runs", second)
+	if second.Runs.Running != 0 || second.NestedTotal != 0 {
+		t.Fatalf("changed value = %+v, want no running runs and no nested", second)
 	}
 
 	cancel()
@@ -199,6 +205,58 @@ func TestStatusSuppressesUnchangedValue(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
+	// A later change must land at index 1. A broken suppression would have
+	// inserted the repeated unchanged line there instead.
+	source.setRuns([]map[string]any{{"status": "running"}, {"status": "running"}})
+	source.events <- "session.start"
+	changed := decodeStatus(t, waitForLines(t, out, 2)[1])
+	if changed.Runs.Running != 2 {
+		t.Fatalf("changed value = %+v, want two running runs", changed)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runner did not stop on cancellation")
+	}
+}
+
+// TestStatusCoalescesABurst proves a continuous event stream refreshes on its
+// first window instead of postponing the refresh forever.
+func TestStatusCoalescesABurst(t *testing.T) {
+	source := &fakeStatusSource{
+		runs:   []map[string]any{{"status": "running"}},
+		events: make(chan string, 256),
+	}
+	out := &lockedBuffer{}
+	runner := Status{Source: source, Out: out, Debounce: 50 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan int, 1)
+	go func() { done <- runner.Run(ctx) }()
+
+	waitForLines(t, out, 1)
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				source.events <- "agent.status"
+			}
+		}
+	}()
+	// The arm-once window fires at 50 ms; a reset-per-event would not fire
+	// until 50 ms after the burst stops.
+	waitForListCallsWithin(t, source, 2, 300*time.Millisecond)
+	close(stop)
 	cancel()
 	select {
 	case code := <-done:

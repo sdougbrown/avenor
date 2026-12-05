@@ -38,6 +38,11 @@ func (h *statusListHandler) setRuns(runs []map[string]any) {
 	h.runs = runs
 }
 
+// exitAsFeedStatusChild runs the real command in a child test process.
+func exitAsFeedStatusChild() {
+	os.Exit(runDeclared([]string{"feed", "status", "--socket", os.Getenv("AVENOR_FEED_STATUS_SOCKET")}, os.Stdout, os.Stderr))
+}
+
 // TestFeedStatusRequiresASupervisor pins the usage error when no attachment is
 // named: the feed cannot guess a supervisor.
 func TestFeedStatusRequiresASupervisor(t *testing.T) {
@@ -126,16 +131,33 @@ func decodeFeedStatus(t *testing.T, line string) statusWire {
 }
 
 // TestFeedStatusStreamsTheRunSet drives the real command against a control
-// server: one data line at start, a second when the run set changes.
+// server: one data line at start, a second when the run set changes, and a
+// nested descendant counted through the production socket root.
 func TestFeedStatusStreamsTheRunSet(t *testing.T) {
 	if os.Getenv("AVENOR_FEED_STATUS_CHILD") == "1" {
-		os.Exit(runDeclared([]string{"feed", "status", "--socket", os.Getenv("AVENOR_FEED_STATUS_SOCKET")}, os.Stdout, os.Stderr))
+		exitAsFeedStatusChild()
 	}
-	handler := &statusListHandler{runs: []map[string]any{{"status": "running", "phase": "working"}}}
+	home := t.TempDir()
+	t.Setenv("AVENOR_HOME", home)
+	sockets := filepath.Join(home, "sockets")
+	if err := os.MkdirAll(sockets, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := &statusListHandler{runs: []map[string]any{{
+		"status":  "running",
+		"phase":   "working",
+		"backend": "pi",
+		"pid":     float64(424242),
+	}}}
 	srv, _ := controltest.NewServer(control.NewState("run_1", "", 0))
 	srv.SetStableHandler(handler)
 	socket := filepath.Join(t.TempDir(), "control.sock")
 	startOwnerControlServerAt(t, srv, socket)
+
+	nested, _ := controltest.NewServer(control.NewState("run_nested", "", 0))
+	nested.SetStableHandler(&statusListHandler{runs: []map[string]any{{"status": "running"}}})
+	startOwnerControlServerAt(t, nested, filepath.Join(sockets, "avenor-mcp-424242.sock"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -166,9 +188,9 @@ func TestFeedStatusStreamsTheRunSet(t *testing.T) {
 		t.Fatalf("feed printed no startup line: %q", stderr.String())
 	}
 	first := decodeFeedStatus(t, scanner.Text())
-	if first.Runs.Running != 1 {
+	if first.Runs.Running != 1 || first.NestedTotal != 1 {
 		stop()
-		t.Fatalf("startup value = %+v, want one running run", first)
+		t.Fatalf("startup value = %+v, want one running run and one nested", first)
 	}
 
 	handler.setRuns(nil)
@@ -178,7 +200,7 @@ func TestFeedStatusStreamsTheRunSet(t *testing.T) {
 		t.Fatalf("feed did not print the changed run set: %q", stderr.String())
 	}
 	second := decodeFeedStatus(t, scanner.Text())
-	if second.Runs.Running != 0 {
+	if second.Runs.Running != 0 || second.NestedTotal != 0 {
 		stop()
 		t.Fatalf("changed value = %+v, want no running runs", second)
 	}
@@ -188,5 +210,53 @@ func TestFeedStatusStreamsTheRunSet(t *testing.T) {
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("feed exit: %v, stderr %q", err, stderr.String())
+	}
+}
+
+// TestFeedStatusExitsWhenTheSupervisorStops proves a lost supervisor ends the
+// feed instead of leaving it blocked.
+func TestFeedStatusExitsWhenTheSupervisorStops(t *testing.T) {
+	if os.Getenv("AVENOR_FEED_STATUS_CHILD") == "1" {
+		exitAsFeedStatusChild()
+	}
+	handler := &statusListHandler{runs: []map[string]any{{"status": "running"}}}
+	srv, _ := controltest.NewServer(control.NewState("run_1", "", 0))
+	srv.SetStableHandler(handler)
+	socket := filepath.Join(t.TempDir(), "control.sock")
+	startOwnerControlServerAt(t, srv, socket)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFeedStatusExitsWhenTheSupervisorStops$")
+	cmd.Env = append(os.Environ(),
+		"AVENOR_FEED_STATUS_CHILD=1",
+		"AVENOR_FEED_STATUS_SOCKET="+socket,
+		"AVENOR_SOCKET=",
+		"AVENOR_BIND_HOST=",
+		"AVENOR_BIND_SESSION=",
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(stdout)
+	if !scanner.Scan() {
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		_ = cmd.Wait()
+		t.Fatalf("feed printed no startup line: %q", stderr.String())
+	}
+	_ = decodeFeedStatus(t, scanner.Text())
+
+	if err := srv.Stop(); err != nil {
+		t.Fatalf("stop the supervisor: %v", err)
+	}
+	err = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 1 {
+		t.Fatalf("feed exit code = %d (err %v), want 1 after the supervisor stopped", code, err)
 	}
 }

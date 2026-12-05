@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sdougbrown/avenor/client"
@@ -19,7 +20,11 @@ const maxNestedDepth = 99
 
 // nestedWalkTimeout bounds the whole nested walk, so a tree of slow or hung
 // child supervisors cannot stall a status refresh.
-const nestedWalkTimeout = 5 * time.Second
+const nestedWalkTimeout = 10 * time.Second
+
+// nestedDialConcurrency bounds dials in flight, mirroring the pi extension's
+// limiter. A wider tree must not serialize into the walk budget.
+const nestedDialConcurrency = 16
 
 // maxNestedSupervisors bounds how many child supervisors one walk dials. A
 // supervisor that reports an unbounded fan-out cannot turn a refresh into
@@ -31,20 +36,33 @@ const maxNestedSupervisors = 256
 type NestedDial func(ctx context.Context, socket string) ([]map[string]any, error)
 
 // DialNestedSupervisor reads a nested supervisor's run list over its control
-// socket.
+// socket. The dial itself runs beside the timeout, so a connect that hangs
+// cannot outlast the walk budget; a client that resolves late is closed.
 func DialNestedSupervisor(ctx context.Context, socket string) ([]map[string]any, error) {
-	c, err := client.Dial(socket)
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
 	ctx, cancel := context.WithTimeout(ctx, nestedDialTimeout)
 	defer cancel()
-	var runs []map[string]any
-	if err := c.CallContext(ctx, "list", nil, &runs); err != nil {
-		return nil, err
+	type result struct {
+		runs []map[string]any
+		err  error
 	}
-	return runs, nil
+	done := make(chan result, 1)
+	go func() {
+		c, err := client.Dial(socket)
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		defer c.Close()
+		var runs []map[string]any
+		err = c.CallContext(ctx, "list", nil, &runs)
+		done <- result{runs: runs, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-done:
+		return result.runs, result.err
+	}
 }
 
 // CountNested counts active descendants of the runs on one supervisor. A pi
@@ -61,48 +79,98 @@ func CountNested(ctx context.Context, runs []map[string]any, socketDir func() (s
 	}
 	ctx, cancel := context.WithTimeout(ctx, nestedWalkTimeout)
 	defer cancel()
-	seen := map[int]bool{}
-	visited := 0
-	total := 0
+	walk := &nestedWalk{
+		ctx:  ctx,
+		root: root,
+		dial: dial,
+		sem:  make(chan struct{}, nestedDialConcurrency),
+		seen: map[int]bool{},
+	}
 	for _, run := range runs {
-		if ctx.Err() != nil {
-			break
-		}
 		pid, ok := activePiPID(run)
-		if !ok || seen[pid] {
+		if !ok || !walk.claim(pid) {
 			continue
 		}
-		seen[pid] = true
-		total += countDescendants(ctx, root, pid, dial, seen, &visited, 1)
+		walk.start(pid, 1)
 	}
-	return total
+	walk.wg.Wait()
+	return walk.total
 }
 
-// countDescendants counts the active runs on one nested supervisor and
-// recurses through its own pi children.
-func countDescendants(ctx context.Context, root string, pid int, dial NestedDial, seen map[int]bool, visited *int, depth int) int {
-	if depth > maxNestedDepth || *visited >= maxNestedSupervisors || ctx.Err() != nil {
-		return 0
+// nestedWalk is one concurrent traversal. Dials run through sem, while the
+// seen set, visited count and total are guarded because children finish on
+// their own goroutines.
+type nestedWalk struct {
+	ctx  context.Context
+	root string
+	dial NestedDial
+	sem  chan struct{}
+	wg   sync.WaitGroup
+	mu   sync.Mutex
+	seen map[int]bool
+
+	visited int
+	total   int
+}
+
+// claim reserves one child PID for the walk; a second sighting is not counted.
+func (w *nestedWalk) claim(pid int) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.seen[pid] {
+		return false
 	}
-	*visited++
-	children, err := dial(ctx, filepath.Join(root, "avenor-mcp-"+strconv.Itoa(pid)+".sock"))
+	w.seen[pid] = true
+	return true
+}
+
+// start launches one supervisor read. Adding to the wait group from inside a
+// running read is safe because the parent's own Done has not run yet.
+func (w *nestedWalk) start(pid, depth int) {
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.descend(pid, depth)
+	}()
+}
+
+// descend reads one supervisor and starts its active pi children.
+func (w *nestedWalk) descend(pid, depth int) {
+	if depth > maxNestedDepth || w.ctx.Err() != nil {
+		return
+	}
+	w.mu.Lock()
+	if w.visited >= maxNestedSupervisors {
+		w.mu.Unlock()
+		return
+	}
+	w.visited++
+	w.mu.Unlock()
+
+	select {
+	case w.sem <- struct{}{}:
+	case <-w.ctx.Done():
+		return
+	}
+	children, err := w.dial(w.ctx, filepath.Join(w.root, "avenor-mcp-"+strconv.Itoa(pid)+".sock"))
+	<-w.sem
 	if err != nil {
-		return 0
+		return
 	}
-	total := 0
+
 	for _, child := range children {
 		if !activeRun(child) {
 			continue
 		}
-		total++
+		w.mu.Lock()
+		w.total++
+		w.mu.Unlock()
 		childPID, ok := activePiPID(child)
-		if !ok || seen[childPID] {
+		if !ok || depth+1 > maxNestedDepth || !w.claim(childPID) {
 			continue
 		}
-		seen[childPID] = true
-		total += countDescendants(ctx, root, childPID, dial, seen, visited, depth+1)
+		w.start(childPID, depth+1)
 	}
-	return total
 }
 
 // activeRun reports whether a nested run's raw status is still live. A missing
