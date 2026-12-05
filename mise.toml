@@ -103,6 +103,23 @@ description = "Test Go packages (without board frontend)"
 sources = ["**/*.go", "go.mod", "go.sum"]
 run = "mkdir -p .cache/go-build .cache/go-mod && GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/go-mod go test ./..."
 
+# GO_TEST_SHARD_INDEX/GO_TEST_SHARD_TOTAL deal the packages round-robin, so
+# the shards together test every package exactly once and a new package joins a
+# shard on its own. GO_TEST_SKIP excludes packages (internal/stable is
+# race-tested in its own CI job, so the plain run skips it).
+# No sources: the shard is chosen by environment, which mise does not treat as
+# a cache input, so a cached run would silently skip a shard.
+[tasks.go-test-shard]
+description = "Test one shard of Go packages (GO_TEST_SHARD_INDEX / GO_TEST_SHARD_TOTAL / GO_TEST_SKIP)"
+run = """
+mkdir -p .cache/go-build .cache/go-mod
+go list ./... | grep -vxF ${GO_TEST_SKIP:+-e "$GO_TEST_SKIP"} -e '' \
+  | awk -v i="${GO_TEST_SHARD_INDEX:-0}" -v n="${GO_TEST_SHARD_TOTAL:-1}" 'NR % n == i % n' \
+  > .cache/go-test-packages
+if [ ! -s .cache/go-test-packages ]; then echo "go-test-shard: shard $GO_TEST_SHARD_INDEX of $GO_TEST_SHARD_TOTAL is empty" >&2; exit 1; fi
+GOCACHE=$PWD/.cache/go-build GOMODCACHE=$PWD/.cache/go-mod go test $(cat .cache/go-test-packages)
+"""
+
 [tasks.build]
 description = "Build the avenor Go binary and all JS packages"
 depends = ["go-build", "js-build"]
