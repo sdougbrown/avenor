@@ -44,6 +44,20 @@ jobs:
       - name: Setup mise
         uses: jdx/mise-action@v2
 
+      # The mise Go tasks put GOCACHE and GOMODCACHE under .cache/, which
+      # setup-go's default cache does not cover. Without this, every run
+      # recompiles the whole module and re-downloads it.
+      - name: Cache Go build and module caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/go-build
+            .cache/go-mod
+          key: go-cache-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-cache-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-cache-${{ runner.os }}-
+
       - name: Build Go binary
         run: mise run go-build
 
