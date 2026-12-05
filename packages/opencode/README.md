@@ -262,6 +262,8 @@ supervisor a conversation is bound to drops it.
 
 ## Dependencies
 
-- **Peer:** `@opencode-ai/plugin` v1.15.3 (the runtime that host agents use to mount plugins); `@opentui/core` and `@opentui/solid` 0.7.0 and `solid-js` 1.9.12 (the TUI runtimes the `./tui` part renders against, pinned to the exact versions the OpenTUI 0.7.0 peer chain requires)
-- **Runtime:** `@opencode/plugin` (the `./tui` export ships as raw TSX that the OpenCode TUI transpiles, so the TUI runtime import must resolve in consumer installs; the built server entrypoint still has no runtime reference to it)
+- **Peer:** `@opencode-ai/plugin` v1.15.3 (the runtime that host agents use to mount plugins)
+- **Host-provided:** `@opencode/plugin`, `@opentui/core`, `@opentui/solid`, and `solid-js` are resolved to the OpenCode host's own module instances at load time and are deliberately not declared as dependencies or peers — copies in the flat plugin install tree clash with the host's own versions (for example `effect`).
+
+`src/tui.tsx` carries `/** @jsxImportSource @opentui/solid */` because it ships as raw TSX that the host transpiles; without the pragma, Bun defaults to React's JSX runtime and the panel load fails.
 - **Binary:** `avenor` must be available on `PATH` or at `AVENOR_BIN` (checked at first tool invocation, not at plugin load time)
