@@ -88,7 +88,7 @@
     },
     "packages/opencode": {
       "name": "@dougbots/avenor-opencode",
-      "version": "0.30.5",
+      "version": "0.30.6",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
         "@opentui/solid": "0.7.0",
