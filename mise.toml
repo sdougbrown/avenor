@@ -113,7 +113,11 @@ run = "mkdir -p .cache/go-build .cache/go-mod && GOCACHE=$PWD/.cache/go-build GO
 description = "Test one shard of Go packages (GO_TEST_SHARD_INDEX / GO_TEST_SHARD_TOTAL / GO_TEST_SKIP)"
 run = """
 mkdir -p .cache/go-build .cache/go-mod
-go list ./... | grep -vxF ${GO_TEST_SKIP:+-e "$GO_TEST_SKIP"} -e '' \
+# Resolve each skip pattern to the import paths go list prints: matching the
+# pattern against the list as a string would miss, since a pattern like
+# ./internal/stable is not the import path github.com/.../internal/stable.
+skip=$(for p in ${GO_TEST_SKIP:-}; do go list "$p"; done)
+go list ./... | grep -vxF ${skip:+-e "$skip"} -e '' \
   | awk -v i="${GO_TEST_SHARD_INDEX:-0}" -v n="${GO_TEST_SHARD_TOTAL:-1}" 'NR % n == i % n' \
   > .cache/go-test-packages
 if [ ! -s .cache/go-test-packages ]; then echo "go-test-shard: shard $GO_TEST_SHARD_INDEX of $GO_TEST_SHARD_TOTAL is empty" >&2; exit 1; fi
