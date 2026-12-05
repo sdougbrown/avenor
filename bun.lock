@@ -13,7 +13,7 @@
     },
     "packages/board": {
       "name": "@dougbots/avenor-board",
-      "version": "0.29.0",
+      "version": "0.30.0",
       "devDependencies": {
         "@types/bun": "^1.3.12",
         "solid-js": "^1.9.0",
@@ -24,7 +24,7 @@
     },
     "packages/core": {
       "name": "@dougbots/avenor-core",
-      "version": "0.29.0",
+      "version": "0.30.0",
       "dependencies": {
         "@umpire/core": "1.0.1",
         "@umpire/json": "1.0.0",
@@ -39,7 +39,7 @@
     },
     "packages/dsh": {
       "name": "@dougbots/avenor-dsh",
-      "version": "0.29.0",
+      "version": "0.30.0",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
       },
@@ -52,7 +52,7 @@
     },
     "packages/escalation-bridge": {
       "name": "@dougbots/avenor-escalation-bridge",
-      "version": "0.29.0",
+      "version": "0.30.0",
       "bin": {
         "avenor-escalation-bridge": "./dist/cli.js",
       },
@@ -68,7 +68,7 @@
     },
     "packages/mcp": {
       "name": "@dougbots/avenor-mcp",
-      "version": "0.29.0",
+      "version": "0.30.0",
       "bin": {
         "avenor-mcp": "./dist/index.js",
       },
@@ -88,9 +88,10 @@
     },
     "packages/opencode": {
       "name": "@dougbots/avenor-opencode",
-      "version": "0.29.0",
+      "version": "0.30.1",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
+        "@opencode/plugin": "2.2.1",
       },
       "devDependencies": {
         "@opencode-ai/plugin": "1.15.3",
@@ -106,11 +107,14 @@
       },
       "peerDependencies": {
         "@opencode-ai/plugin": "1.15.3",
+        "@opentui/core": "~0.7.0",
+        "@opentui/solid": "~0.7.0",
+        "solid-js": ">=1.9.0 <2",
       },
     },
     "packages/pi": {
       "name": "@dougbots/avenor-pi",
-      "version": "0.29.0",
+      "version": "0.30.0",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
       },
