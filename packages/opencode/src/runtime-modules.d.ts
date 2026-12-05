@@ -1,7 +1,8 @@
 /**
- * The runtime modules OpenCode's TUI loader injects for plugin code. tui.tsx
- * imports the host's Solid runtime through these ids; see the note there for
- * why bare specifiers cannot be used from an installed package.
+ * The runtime modules OpenCode's terminal UI (TUI) loader injects for plugin
+ * code. tui.tsx imports the host's Solid runtime through these ids; see the
+ * note there for why bare specifiers cannot be used from an installed
+ * package.
  *
  * `jsx` is typed loosely (per-call props are unchecked, like the string-tag
  * JSX it replaces); it still returns the renderer's JSX.Element so slot

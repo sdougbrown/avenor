@@ -1,16 +1,16 @@
-// The host's Solid runtime is reached through OpenCode's loader virtual
-// modules, not bare specifiers. A bare `solid-js` import from the installed
-// package binds this file to a second Solid instance whose updates the
-// renderer never observes, so the panel paints once and freezes
-// (anomalyco/opencode#39986, #48883, #62289). JSX syntax would regenerate a
-// bare jsx-runtime import inside the loader's blind spot, so the tree below
-// calls `jsx` directly with accessor props, the shape the Solid transform
-// emits for local plugins.
+// Reach the host's Solid runtime through OpenCode's loader virtual modules,
+// not through bare specifiers. From an installed package, a bare `solid-js`
+// import binds to a second Solid instance. Its updates never reach the
+// renderer, so the panel paints once and freezes
+// (anomalyco/opencode#39986, #48883, #62289). JSX syntax regenerates a bare
+// jsx-runtime import inside the loader's blind spot. The tree below calls
+// `jsx` directly with accessor props — the shape the Solid transform emits
+// for local plugins.
 //
-// This file ships unbuilt (package.json `files` lists it raw; nothing here
-// compiles or tests it). Do not re-add JSX syntax or bare
-// `solid-js` / `@opentui/*` imports — no local check would fail, but the
-// installed panel would freeze again.
+// This file ships unbuilt: package.json `files` lists it raw, and nothing
+// here compiles or tests it. Do not re-add JSX syntax or bare
+// `solid-js` / `@opentui/*` imports. No local check fails when you do, but
+// the installed panel freezes again.
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from 'opentui:runtime-module:solid-js'
 import { Fragment, jsx, jsxs } from 'opentui:runtime-module:%40opentui%2Fsolid%2Fjsx-runtime'
 import { Plugin, usePlugin } from 'opentui:runtime-module:%40opencode%2Fplugin%2Ftui'
