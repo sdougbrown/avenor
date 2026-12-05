@@ -52,9 +52,11 @@ jobs:
 
   go-race:
     strategy:
-      # One runner per shard: internal/stable dominates the race step, so
-      # its own runner keeps the other race packages off the same cores.
-      # fail-fast stays off: a failure in one shard must not cancel the other,
+      # internal/stable dominates the race step and is split across its own
+      # runners by test name (scripts/race-shard.sh deals the package's tests
+      # round-robin, so the shards are disjoint and together run every test).
+      # Every other race package stays on one runner.
+      # fail-fast stays off: a failure in one shard must not cancel the others,
       # or the surviving result hides which package set regressed.
       #
       # Every package whose tests declare t.Parallel() belongs to a shard:
@@ -62,10 +64,14 @@ jobs:
       # package left out of the race job is never race-checked.
       fail-fast: false
       matrix:
-        shard:
-          - { name: supervisor, packages: ./internal/stable }
-          - name: control-plane
-            packages: "./client ./internal/control ./internal/cli ./internal/runtime/broker ./internal/messaging/... ./internal/workflow ./internal/workflowcontroller"
+        include:
+          - { name: supervisor-0, packages: ./internal/stable, shard: 0 }
+          - { name: supervisor-1, packages: ./internal/stable, shard: 1 }
+          - { name: supervisor-2, packages: ./internal/stable, shard: 2 }
+          - { name: supervisor-3, packages: ./internal/stable, shard: 3 }
+          - { name: control-plane, packages: "./client ./internal/control ./internal/cli ./internal/runtime/broker ./internal/messaging/... ./internal/workflow ./internal/workflowcontroller" }
+    env:
+      RACE_SHARDS: 4
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -78,8 +84,14 @@ jobs:
 
       # Two passes under the race detector on the concurrency-heavy packages,
       # so an intermittent race or ordering bug fails here rather than later.
-      - name: Race-test ${{ matrix.shard.name }} packages
-        run: go test -race -count=2 ${{ matrix.shard.packages }}
+      # A matrix entry with a shard runs only its share of the package's tests.
+      - name: Race-test ${{ matrix.name }} packages
+        run: |
+          args=()
+          if [ -n "${{ matrix.shard }}" ]; then
+            args+=(-run "$(scripts/race-shard.sh ${{ matrix.packages }} ${{ matrix.shard }} $RACE_SHARDS)")
+          fi
+          go test -race -count=2 "${args[@]}" ${{ matrix.packages }}
 
   python:
     runs-on: ubuntu-latest
