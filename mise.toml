@@ -116,7 +116,7 @@ mkdir -p .cache/go-build .cache/go-mod
 # Resolve each skip pattern to the import paths go list prints: matching the
 # pattern against the list as a string would miss, since a pattern like
 # ./internal/stable is not the import path github.com/.../internal/stable.
-skip=$(for p in ${GO_TEST_SKIP:-}; do go list "$p"; done)
+skip=$(for p in ${GO_TEST_SKIP:-}; do go list "$p" || exit 1; done)
 go list ./... | grep -vxF ${skip:+-e "$skip"} -e '' \
   | awk -v i="${GO_TEST_SHARD_INDEX:-0}" -v n="${GO_TEST_SHARD_TOTAL:-1}" 'NR % n == i % n' \
   > .cache/go-test-packages
