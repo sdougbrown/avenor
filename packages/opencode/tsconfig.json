@@ -11,8 +11,6 @@
       "bun"
     ],
     "noEmit": true,
-    "jsx": "preserve",
-    "jsxImportSource": "@opentui/solid",
     "skipLibCheck": true
   },
   "include": [

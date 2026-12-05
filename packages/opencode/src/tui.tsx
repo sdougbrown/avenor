@@ -1,8 +1,21 @@
-/** @jsxImportSource @opentui/solid */
-import { Plugin, usePlugin } from '@opencode/plugin/tui'
+// Reach the host's Solid runtime through OpenCode's loader virtual modules,
+// not through bare specifiers. From an installed package, a bare `solid-js`
+// import binds to a second Solid instance. Its updates never reach the
+// renderer, so the panel paints once and freezes
+// (anomalyco/opencode#39986, #48883, #62289). JSX syntax regenerates a bare
+// jsx-runtime import inside the loader's blind spot. The tree below calls
+// `jsx` directly with accessor props — the shape the Solid transform emits
+// for local plugins.
+//
+// This file ships unbuilt: package.json `files` lists it raw, and nothing
+// here compiles or tests it. Do not re-add JSX syntax or bare
+// `solid-js` / `@opentui/*` imports. No local check fails when you do, but
+// the installed panel freezes again.
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from 'opentui:runtime-module:solid-js'
+import { Fragment, jsx, jsxs } from 'opentui:runtime-module:%40opentui%2Fsolid%2Fjsx-runtime'
+import { Plugin, usePlugin } from 'opentui:runtime-module:%40opencode%2Fplugin%2Ftui'
 import type { PanelInput } from '@opencode/plugin/tui/context'
-import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from 'solid-js'
-import { AvenorPanel, type PanelSnapshot } from './panel-rpc.js'
+import { AvenorPanel, type PanelRun, type PanelSnapshot, type PanelTranscript } from './panel-rpc.js'
 
 function Runs(props: { panel: PanelInput; sessionID: string }) {
   const context = usePlugin()
@@ -65,36 +78,94 @@ function Runs(props: { panel: PanelInput; sessionID: string }) {
     ],
   }))
 
-  return (
-    <box flexDirection="column" flexGrow={1} paddingX={1}>
-      <text fg={context.theme.text.base}>Avenor Runs</text>
-      <text fg={context.theme.text.muted} onMouseDown={() => void chooseRun()}>r Pick run · f Full screen · Esc Close</text>
-      <Show when={unavailable()}>
-        <text fg={context.theme.text.muted}>Could not refresh runs. Retrying…</text>
-      </Show>
-      <Show when={selected()} fallback={
-        <text fg={context.theme.text.muted}>
-          {!snapshot() ? (unavailable() ? '' : 'Loading runs…') : snapshot()?.runs.length ? 'Press r to pick a run.' : 'No Avenor runs in this session.'}
-        </text>
-      }>
-        {run => <>
-          <text fg={context.theme.text.base}>{run().label} · {run().status}</text>
-          <Show when={run().runId} keyed>
-            <scrollbox flexGrow={1} minHeight={0} stickyScroll stickyStart="bottom" focused={props.panel.focused}>
-              <Show when={snapshot()?.transcript.length} fallback={<text fg={context.theme.text.muted}>No transcript yet.</text>}>
-                <Index each={snapshot()?.transcript}>{entry => (
-                  <box flexDirection="column" marginTop={1}>
-                    <text fg={context.theme.text.muted}>{entry().kind}</text>
-                    <text fg={context.theme.text.base} wrapMode="word" selectable>{entry().text}</text>
-                  </box>
-                )}</Index>
-              </Show>
-            </scrollbox>
-          </Show>
-        </>}
-      </Show>
-    </box>
-  )
+  return jsx('box', {
+    flexDirection: 'column',
+    flexGrow: 1,
+    paddingX: 1,
+    get children() {
+      return [
+        jsx('text', { fg: context.theme.text.base, children: 'Avenor Runs' }),
+        jsx('text', {
+          fg: context.theme.text.muted,
+          onMouseDown: () => void chooseRun(),
+          children: 'r Pick run · f Full screen · Esc Close',
+        }),
+        jsx(Show, {
+          get when() { return unavailable() },
+          get children() {
+            return jsx('text', { fg: context.theme.text.muted, children: 'Could not refresh runs. Retrying…' })
+          },
+        }),
+        jsx(Show, {
+          get when() { return selected() },
+          get fallback() {
+            return jsx('text', {
+              fg: context.theme.text.muted,
+              get children() {
+                return !snapshot()
+                  ? (unavailable() ? '' : 'Loading runs…')
+                  : snapshot()?.runs.length ? 'Press r to pick a run.' : 'No Avenor runs in this session.'
+              },
+            })
+          },
+          children: (run: () => PanelRun) => jsxs(Fragment, {
+            get children() {
+              return [
+                jsx('text', {
+                  fg: context.theme.text.base,
+                  get children() { return `${run().label} · ${run().status}` },
+                }),
+                jsx(Show, {
+                  get when() { return run().runId },
+                  keyed: true,
+                  get children() {
+                    return jsx('scrollbox', {
+                      flexGrow: 1,
+                      minHeight: 0,
+                      stickyScroll: true,
+                      stickyStart: 'bottom',
+                      get focused() { return props.panel.focused },
+                      get children() {
+                        return jsx(Show, {
+                          get when() { return snapshot()?.transcript.length },
+                          get fallback() {
+                            return jsx('text', { fg: context.theme.text.muted, children: 'No transcript yet.' })
+                          },
+                          get children() {
+                            return jsx(Index, {
+                              get each() { return snapshot()?.transcript },
+                              children: (entry: () => PanelTranscript[number]) => jsx('box', {
+                                flexDirection: 'column',
+                                marginTop: 1,
+                                get children() {
+                                  return [
+                                    jsx('text', {
+                                      fg: context.theme.text.muted,
+                                      get children() { return entry().kind },
+                                    }),
+                                    jsx('text', {
+                                      fg: context.theme.text.base,
+                                      wrapMode: 'word',
+                                      selectable: true,
+                                      get children() { return entry().text },
+                                    }),
+                                  ]
+                                },
+                              }),
+                            })
+                          },
+                        })
+                      },
+                    })
+                  },
+                }),
+              ]
+            },
+          }),
+        }),
+      ]
+    },
+  })
 }
 
 export default Plugin.define({
@@ -102,11 +173,11 @@ export default Plugin.define({
   setup(context) {
     const disposePanel = context.ui.slot({
       append: 'session.panel',
-      render: panel => (
-        <Show when={panel.name === AvenorPanel.id && panel.sessionID} keyed>
-          {sessionID => <Runs panel={panel} sessionID={sessionID} />}
-        </Show>
-      ),
+      render: panel => jsx(Show, {
+        get when() { return panel.name === AvenorPanel.id && panel.sessionID },
+        keyed: true,
+        children: (sessionID: string) => jsx(Runs, { panel, sessionID }),
+      }),
     })
     const disposeApp = context.ui.slot({
       append: 'app',
