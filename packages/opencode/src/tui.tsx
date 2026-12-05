@@ -6,6 +6,11 @@
 // bare jsx-runtime import inside the loader's blind spot, so the tree below
 // calls `jsx` directly with accessor props, the shape the Solid transform
 // emits for local plugins.
+//
+// This file ships unbuilt (package.json `files` lists it raw; nothing here
+// compiles or tests it). Do not re-add JSX syntax or bare
+// `solid-js` / `@opentui/*` imports — no local check would fail, but the
+// installed panel would freeze again.
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from 'opentui:runtime-module:solid-js'
 import { Fragment, jsx, jsxs } from 'opentui:runtime-module:%40opentui%2Fsolid%2Fjsx-runtime'
 import { Plugin, usePlugin } from 'opentui:runtime-module:%40opencode%2Fplugin%2Ftui'
