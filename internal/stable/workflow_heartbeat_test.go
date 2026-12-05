@@ -123,7 +123,10 @@ func TestHeartbeatKeepsLeaseAliveWhileRuntimeLive(t *testing.T) {
 				filePath = action.writeCfg(t, t.TempDir())
 			}
 			template := dispatchActionTemplateJSONTTL(t, "tmpl-dispatch-"+action.name, "c1", action.name, filePath, 1)
-			f := newDispatchFixtureTemplate(t, action.name, 4, 4, template)
+			clock := newSweepClock()
+			f := newDispatchFixtureTemplate(t, action.name, 4, 4, template, func(sup *Supervisor) {
+				sup.testHooks.workflowNow = clock.Now
+			})
 			out, err := f.sup.dispatchWorkflowNode(t.Context(), f.dispatchRequest(nil))
 			if err != nil {
 				t.Fatalf("dispatchWorkflowNode: %v", err)
@@ -134,27 +137,35 @@ func TestHeartbeatKeepsLeaseAliveWhileRuntimeLive(t *testing.T) {
 			waitFor(t, "runtime registration", func() bool { return activeRuntimeCount(f.sup) == 1 })
 			waitHeartbeatEvents(t, f, 1)
 
-			// Over > 3×TTL the lease stays renewed (never in the past), the
-			// activation stays running with a live lease, and the attempt
-			// stays non-terminal.
-			deadline := time.Now().Add(3500 * time.Millisecond)
-			lastExpiry := time.Time{}
-			for time.Now().Before(deadline) {
+			// Cross > 3×TTL on the lease clock while the runtime is live. The
+			// clock is manual, so the window is deterministic: each cycle
+			// advances it, waits for a renewal stamped at the new time (the
+			// heartbeat's own ticker still runs on wall time), proves the
+			// renewal pushed ExpiresAt a full TTL past it, then sweeps. A
+			// wall-clock window would race the heartbeat goroutine against the
+			// sweep under load and fail a healthy heartbeat.
+			ttl := time.Second
+			for i := 1; i <= 4; i++ {
+				clock.Advance(900 * time.Millisecond)
+				want := clock.Now()
+				waitFor(t, "lease renewal stamped after the clock advance", func() bool {
+					act := workflowActivation(t, f)
+					return act.ActiveLease != nil && act.ActiveLease.LastHeartbeatAt != nil &&
+						act.ActiveLease.LastHeartbeatAt.Equal(want) &&
+						act.ActiveLease.ExpiresAt.Equal(want.Add(ttl))
+				})
 				if _, err := f.mgr.ExpireStaleLeases(); err != nil {
 					t.Fatalf("ExpireStaleLeases: %v", err)
 				}
 				act := workflowActivation(t, f)
 				if act.Status != workflow.ActivationRunning {
-					t.Fatalf("activation status = %s, want running (heartbeat must prevent expiry)", act.Status)
+					t.Fatalf("activation status = %s after sweep %d, want running (heartbeat must prevent expiry)", act.Status, i)
 				}
 				if act.ActiveLease == nil {
-					t.Fatal("activation lost its lease while the runtime is live")
+					t.Fatalf("activation lost its lease after sweep %d while the runtime is live", i)
 				}
-				if !act.ActiveLease.ExpiresAt.After(time.Now()) {
-					t.Fatalf("lease expiry %v is not in the future (heartbeat not renewing)", act.ActiveLease.ExpiresAt)
-				}
-				if act.ActiveLease.ExpiresAt.After(lastExpiry) {
-					lastExpiry = act.ActiveLease.ExpiresAt
+				if !act.ActiveLease.ExpiresAt.After(clock.Now()) {
+					t.Fatalf("lease expiry %v is not past the lease clock %v (heartbeat not renewing)", act.ActiveLease.ExpiresAt, clock.Now())
 				}
 				attempt := workflowAttempt(t, f, act)
 				switch attempt.Status {
@@ -162,15 +173,12 @@ func TestHeartbeatKeepsLeaseAliveWhileRuntimeLive(t *testing.T) {
 				default:
 					t.Fatalf("live attempt status = %s, want starting/running", attempt.Status)
 				}
-				time.Sleep(200 * time.Millisecond)
 			}
-			// The expiry actually advanced over the window (renewals landed).
-			act := workflowActivation(t, f)
-			if !act.ActiveLease.ExpiresAt.After(lastExpiry.Add(-2*time.Second)) || lastExpiry.IsZero() {
-				t.Fatalf("lease expiry advanced only to %v over 3.5s", lastExpiry)
-			}
-			if heartbeatEventCount(t, f) < 3 {
-				t.Fatalf("heartbeat events = %d, want at least 3 over 3.5s with a 1s TTL", heartbeatEventCount(t, f))
+			// Every advance produced its own renewal event: the initial one
+			// plus one per cycle (renewals at the same clock instant share an
+			// idempotency key and record once).
+			if got := heartbeatEventCount(t, f); got < 5 {
+				t.Fatalf("heartbeat events = %d, want at least 5 across 4 clock advances with a 1s TTL", got)
 			}
 
 			// No second attempt is claimable while the first is live.
