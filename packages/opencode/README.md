@@ -262,6 +262,6 @@ supervisor a conversation is bound to drops it.
 
 ## Dependencies
 
-- **Peer:** `@opencode-ai/plugin` v1.15.3 (the runtime that host agents use to mount plugins); `@opentui/core` and `@opentui/solid` ~0.7.0 and `solid-js` 1.9.x (the TUI runtimes the `./tui` part renders against)
+- **Peer:** `@opencode-ai/plugin` v1.15.3 (the runtime that host agents use to mount plugins); `@opentui/core` and `@opentui/solid` 0.7.0 and `solid-js` 1.9.12 (the TUI runtimes the `./tui` part renders against, pinned to the exact versions the OpenTUI 0.7.0 peer chain requires)
 - **Runtime:** `@opencode/plugin` (the `./tui` export ships as raw TSX that the OpenCode TUI transpiles, so the TUI runtime import must resolve in consumer installs; the built server entrypoint still has no runtime reference to it)
 - **Binary:** `avenor` must be available on `PATH` or at `AVENOR_BIN` (checked at first tool invocation, not at plugin load time)
