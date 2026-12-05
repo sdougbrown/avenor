@@ -117,8 +117,10 @@ func newDispatchFixtureTTL(t *testing.T, name string, maxRuntimes, maxTreeBudget
 }
 
 // newDispatchFixtureTemplate is newDispatchFixture with a caller-supplied
-// template instead of the default auto run template.
-func newDispatchFixtureTemplate(t *testing.T, name string, maxRuntimes, maxTreeBudget int, template []byte) *dispatchFixture {
+// template instead of the default auto run template. opts run against the
+// supervisor before the workflow barrier starts, so a test can install hooks
+// (such as a manual lease clock) that the barrier-time construction reads.
+func newDispatchFixtureTemplate(t *testing.T, name string, maxRuntimes, maxTreeBudget int, template []byte, opts ...func(*Supervisor)) *dispatchFixture {
 	t.Helper()
 	sup := newTestSupervisor(t, Config{
 		ControlSocket:   newStableSocketPath(t, name),
@@ -127,6 +129,9 @@ func newDispatchFixtureTemplate(t *testing.T, name string, maxRuntimes, maxTreeB
 		ShutdownTimeout: 0,
 		WorkflowRoot:    filepath.Join(t.TempDir(), "wfroot"),
 	})
+	for _, opt := range opts {
+		opt(sup)
+	}
 	mgr, cstore, err := sup.workflowBarrierResult()
 	if err != nil {
 		t.Fatalf("workflow barrier: %v", err)
