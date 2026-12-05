@@ -106,6 +106,7 @@ type runnerFixture struct {
 	release      chan struct{} // real-provider mode gate
 	closeOnce    sync.Once
 	exec         *runnerExecutor
+	workflowIDs  []string // workflows created by the test, in order
 }
 
 // releaseProvider unblocks every runtime blocked in the admission provider
@@ -176,6 +177,20 @@ func (f *runnerFixture) stop(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	_ = f.sup.broker.Stop()
 	f.sup.stopReaper()
+}
+
+// waitForReason is waitFor with a state dump on timeout, so a load-shaped
+// failure reports the controller's outcome, backoff, and capacity fields
+// instead of only the fact that the predicate never held.
+func waitForReason(t *testing.T, what string, cond func() bool, reason func() string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s (%s)", what, reason())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // addWorkflow registers the standard one-node auto-dispatch template under a
@@ -324,7 +339,7 @@ func TestControllerRunnerNeverExceedsMaxInflight(t *testing.T) {
 	t.Parallel()
 	f := newRunnerFixture(t, "runner-bound", "", 4, 4, true)
 	for _, name := range []string{"w1", "w2", "w3", "w4"} {
-		f.addWorkflow(t, "bound-"+name, "c1", "")
+		f.workflowIDs = append(f.workflowIDs, f.addWorkflow(t, "bound-"+name, "c1", ""))
 	}
 	f.enableController(t, "c1", 2)
 
@@ -367,15 +382,24 @@ func TestControllerRunnerNeverExceedsMaxInflight(t *testing.T) {
 	if max := maxActive.Load(); max > 2 {
 		t.Fatalf("peak live runtimes = %d, want <= max_inflight (2) and <= local admission", max)
 	}
-	waitFor(t, "all four attempts recorded", func() bool {
-		live := f.mgr.LiveAttempts()
+	// The second pair dispatches as the first pair goes terminal. The second
+	// pair can dispatch and finish between two samples: the runtime count only
+	// drops after each released child finishes teardown, and the executor
+	// completes its node immediately. So the fact to wait on is the durable
+	// one, all four attempts recorded, not "exactly two live" (which can be
+	// true only for an instant). The sampled peak above still proves the bound.
+	waitForReason(t, "all four attempts recorded", func() bool {
 		total := 0
-		for _, la := range live {
-			if la.ControllerID == "c1" {
-				total++
-			}
+		for _, wf := range f.workflowIDs {
+			total += len(f.workflowInstance(t, wf).Attempts)
 		}
-		return total == 2 && activeRuntimeCount(f.sup) == 2
+		return total == 4
+	}, func() string {
+		status, err := f.sup.WorkflowControllerStatus("c1")
+		if err != nil {
+			return fmt.Sprintf("controller status: %v; runtimes=%d", err, activeRuntimeCount(f.sup))
+		}
+		return fmt.Sprintf("runtimes=%d controller=%v", activeRuntimeCount(f.sup), status)
 	})
 	// Let the final two runtimes park before cleanup re-closes release.
 }
