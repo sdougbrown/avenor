@@ -795,8 +795,13 @@ func (c *Client) publishRuntimeEvent(ev Event) {
 
 // List returns all active runtimes from the stable supervisor.
 func (c *Client) List() ([]map[string]any, error) {
+	return c.ListContext(context.Background())
+}
+
+// ListContext lists every runtime on the supervisor, bounded by ctx.
+func (c *Client) ListContext(ctx context.Context) ([]map[string]any, error) {
 	var result []map[string]any
-	err := c.Call("list", nil, &result)
+	err := c.CallContext(ctx, "list", nil, &result)
 	return result, err
 }
 

@@ -33,12 +33,18 @@ func controlClient(inv clicontract.Invocation, owner bool) (*client.Client, erro
 // controlSocket resolves the supervisor a control verb dials: the explicit
 // socket (or AVENOR_SOCKET), else the socket derived from the bind coordinates.
 func controlSocket(inv clicontract.Invocation) (string, error) {
-	coords, _, err := boundOptionalCoordinates(inv, "avenor control")
+	return controlSocketFor(inv, "avenor control")
+}
+
+// controlSocketFor resolves the same attachment for one command, so a refusal
+// names the command that needs the socket.
+func controlSocketFor(inv clicontract.Invocation, command string) (string, error) {
+	coords, _, err := boundOptionalCoordinates(inv, command)
 	if err != nil {
 		return "", err
 	}
 	if coords.socket == "" {
-		return "", usageErrorf("avenor control: --socket is required (or --bind-host and --bind-session)")
+		return "", usageErrorf("%s: --socket is required (or --bind-host and --bind-session)", command)
 	}
 	return coords.socket, nil
 }
