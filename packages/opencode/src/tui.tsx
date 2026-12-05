@@ -1,3 +1,4 @@
+/** @jsxImportSource @opentui/solid */
 import { Plugin, usePlugin } from '@opencode/plugin/tui'
 import type { PanelInput } from '@opencode/plugin/tui/context'
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from 'solid-js'
