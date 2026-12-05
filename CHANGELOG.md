@@ -12,6 +12,14 @@
 
 ### Added
 
+- `avenor feed status`: stream the conversation's bound run set as poo
+  view-feed data (`{"data": {...}}`) for a footer or status widget. It attaches
+  to the supervisor the bind coordinates name, prints one line at start and one
+  whenever a lifecycle event changes the summary, and counts active descendants
+  across nested pi supervisors. The inbox feed still owns the supervisor; a
+  status feed that starts first fails, and the host's restart backoff retries
+  it until the supervisor is live. Documented in
+  [docs/cli.md](docs/cli.md#avenor-feed).
 - `avenor spawn --model <backend-model>` and `--thinking <level>` forward launch
   identity overrides to the bound supervisor. A conversation can run a named
   agent profile on another model or reasoning level without editing its role

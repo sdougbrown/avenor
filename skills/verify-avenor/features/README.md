@@ -12,6 +12,7 @@ state named in each file is the acceptance bar for that feature.
 | Permission answering | [permissions.md](permissions.md) | `avenor answer` + permission handler files |
 | Broker messages | [broker-messaging.md](broker-messaging.md) | spawned child ↔ supervisor ask/reply over the broker; the child-ask leg does not pass with the installed extension — [messaging.md](messaging.md#the-bound-generation) step 3 is the recipe that does |
 | Broker feed | [feed-broker.md](feed-broker.md) | `avenor feed broker` → poo feed NDJSON |
+| Status feed | [feed-status.md](feed-status.md) | `avenor feed status` → one `{"data": ...}` line per run-set change |
 | Messaging tools | [messaging.md](messaging.md) | `avenor_message` (six actions) + `avenor_peers` (list/rename/last) from a host session and its children |
 | Child message CLI | [message-cli.md](message-cli.md) | `avenor message --action tell|ask|reply|withdraw` as a broker child |
 | Owner message bind | [message-bind.md](message-bind.md) | owner-only `message_bind` over the stable control socket → credentials + typed refusals |

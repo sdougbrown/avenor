@@ -477,6 +477,44 @@ conversation through the binding. The coordinates are configuration — a manife
 fixes them in its argv and its env map, and no model-facing argument chooses
 them.
 
+## avenor feed
+
+Run a feed beside a host session. Two feeds serve one conversation:
+
+```sh
+avenor feed broker --bind-host poo --bind-session ID
+avenor feed status --bind-host poo --bind-session ID
+```
+
+`feed broker` derives the conversation's supervisor, starts it when nothing
+serves it, binds the conversation once, and writes each inbox message as one
+JSON line. It is the only feed that starts a supervisor. See
+[Bound conversations](#bound-conversations) for the derivation and the bind
+rules.
+
+`feed status` streams the conversation's bound run set as a poo view feed. Each
+line is one JSON object:
+
+```json
+{"data": {"runs": {"running": 2, "blocked": 1, "unavailable": 0}, "nested_total": 3, "unread": 0, "errors": 0}}
+```
+
+It writes one line when it starts and another whenever a lifecycle event
+(`session.start`, `session.end`, `agent.status`, `permission.request`,
+`permission.response`) changes the summary; a lagged notification also forces
+a refresh. It only attaches: if the inbox feed has not started the supervisor
+yet, the first attempt fails and the host's restart backoff retries it.
+`runs.running` counts active runs, `runs.blocked`
+counts runs with a pending permission, and `runs.unavailable` counts runs whose
+status cannot be named. `nested_total` counts active descendants across nested
+pi supervisors. `unread` is always 0: the supervisor has no read state for a
+CLI consumer. `errors` counts failed refreshes since the last successful one. A
+feed whose event stream ends exits 1 so the host restarts it.
+
+Both feeds take the bind-coordinate flags (`--socket`, `--bind-host`,
+`--bind-session`) and their environment defaults. `feed status` needs no
+conversation binding.
+
 ## avenor spawn
 
 Spawn a child run on the conversation's bound supervisor:

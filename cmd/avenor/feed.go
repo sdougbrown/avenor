@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/avenor/internal/supervisor"
 	"github.com/sdougbrown/cli-contract"
 )
 
@@ -30,6 +31,11 @@ func feedCommand() *clicontract.Command {
 			clicontract.Flag{Name: "lock-dir", Kind: clicontract.String, Usage: "feed lock directory"},
 			clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory"},
 		), Handle: handleFeedBroker,
+	}, {
+		Name:   "status",
+		Short:  "stream the bound run set as poo view-feed data",
+		Flags:  bindCoordinateFlags(),
+		Handle: handleFeedStatus,
 	}}}
 }
 
@@ -84,6 +90,72 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	return exitCode((feed.Broker{RunID: runID, Token: token, BrokerURL: brokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, AsksDir: inv.Flags["asks-dir"], Out: os.Stdout, Log: stderr}).Run(ctx)), nil
+}
+
+// feedStatusSource adapts a control client to the status feed's source.
+type feedStatusSource struct {
+	client *client.Client
+	events <-chan string
+}
+
+func (s *feedStatusSource) List(ctx context.Context) ([]map[string]any, error) {
+	return s.client.ListContext(ctx)
+}
+
+func (s *feedStatusSource) Events() <-chan string { return s.events }
+
+// handleFeedStatus streams the conversation's run set as view-feed data. It is
+// a poo view feed: each line is {"data": {...}}, and the host keeps the latest
+// value. The command only attaches; the inbox feed owns the supervisor. A status
+// feed that starts first exits 1, and the host's restart backoff retries it
+// until that supervisor is live.
+func handleFeedStatus(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+	socket, err := controlSocketFor(inv, "avenor feed status")
+	if err != nil {
+		return nil, err
+	}
+	c, err := client.Dial(socket)
+	if err != nil {
+		return nil, fmt.Errorf("avenor feed status: attach the supervisor at %s: %w", socket, err)
+	}
+	defer c.Close()
+	if err := c.Subscribe(nil); err != nil {
+		return nil, fmt.Errorf("avenor feed status: subscribe to the supervisor at %s: %w", socket, err)
+	}
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	events := make(chan string, 64)
+	supervisorEvents := c.Events()
+	go func() {
+		defer close(events)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event, ok := <-supervisorEvents:
+				if !ok {
+					return
+				}
+				select {
+				case events <- event.Event:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+
+	signal.Ignore(syscall.SIGPIPE)
+	runner := feed.Status{
+		Source: &feedStatusSource{client: c, events: events},
+		Out:    os.Stdout,
+		Log:    stderr,
+		Nested: func(ctx context.Context, runs []map[string]any) int {
+			return feed.CountNested(ctx, runs, supervisor.SocketDir, feed.DialNestedSupervisor)
+		},
+	}
+	return exitCode(runner.Run(ctx)), nil
 }
 
 // bindConversation binds the configured conversation on the supervisor the
