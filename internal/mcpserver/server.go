@@ -355,12 +355,12 @@ func NewServer(opts Options) (*Server, error) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "result",
-		Description: "Wait for a run to finish and return its complete final output. The wait budget is approximate: a single underlying status poll may add up to its own timeout.",
+		Description: "Wait for a run to finish and return its complete final output. The wait budget is approximate: a single underlying status poll may add up to its own timeout. When the response carries wait_clamped, the wait budget expired before the run finished. wait_hint carries the command to run in a background shell instead.",
 	}, s.handleAvenorResult)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "spawn",
-		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments.",
+		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. The response includes await_command, a ready-to-run avenor await shell command for waiting on the new run.",
 		InputSchema: publishedSpawnInputSchema(),
 	}, s.handleAvenorSpawn)
 
@@ -1103,6 +1103,13 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 	result := resultFromStatus(status, timedOut)
 	if clamped && timedOut {
 		result["wait_clamped"] = true
+		// Await resolves a run id, runtime id, or label, so the caller's own
+		// key works even when the status record carries no label.
+		target := stringField(status, "label")
+		if target == "" {
+			target = key
+		}
+		result["wait_hint"] = fmt.Sprintf("The wait budget expired before the run finished. Run avenor await %q --until done --socket %q in a background shell to be woken when it settles.", target, supervisorPath)
 	}
 	return nil, result, nil
 }
@@ -1359,10 +1366,13 @@ func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest
 		return nil, nil, fmt.Errorf("registry store: %w", err)
 	}
 
+	awaitCommand := fmt.Sprintf("avenor await %q --until done --socket %q", label, supervisorPath)
 	return nil, map[string]any{
 		"run_id":        runID,
 		"label":         label,
 		"supervisor_id": supervisorPath,
+		"await_command": awaitCommand,
+		"wait_hint":     "Run await_command in a background shell to be woken when the run settles. Without it, the result tool's budgeted wait can return early with wait_clamped.",
 	}, nil
 }
 

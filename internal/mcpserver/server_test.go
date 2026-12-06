@@ -1978,6 +1978,43 @@ func TestAvenorSpawn(t *testing.T) {
 	}
 }
 
+// The spawn response teaches the model how to wait: await_command names the
+// label (what avenor await resolves) and the supervisor socket. A run on the
+// MCP server's private supervisor is invisible to a socket scan from elsewhere.
+func TestAvenorSpawnResponseIncludesAwaitCommand(t *testing.T) {
+	fake := &fakeClient{
+		spawnResult: map[string]any{"runtime_id": "rt_spawn_hint", "session_id": "ses_spawn_hint"},
+	}
+	s, err := NewServer(Options{
+		Transport:     "stdio",
+		NoAutostart:   true,
+		ControlClient: fake,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, result, err := s.handleAvenorSpawn(context.Background(), nil, spawnArgs{
+		Label: "await-hint-check",
+		Dir:   "/tmp/test-repo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := result.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map[string]any, got %T", result)
+	}
+	supervisorID, _ := m["supervisor_id"].(string)
+	wantCommand := fmt.Sprintf("avenor await %q --until done --socket %q", "await-hint-check", supervisorID)
+	if m["await_command"] != wantCommand {
+		t.Errorf("await_command = %v, want %q", m["await_command"], wantCommand)
+	}
+	if hint, _ := m["wait_hint"].(string); !strings.Contains(hint, "background") {
+		t.Errorf("wait_hint = %v, want a background-shell nudge", m["wait_hint"])
+	}
+}
+
 func TestAvenorSpawnRosterSelectorAndResolvedIdentity(t *testing.T) {
 	rosterPath := filepath.Join(t.TempDir(), "roster.json")
 	fake := &fakeClient{

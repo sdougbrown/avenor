@@ -99,7 +99,7 @@ because each requires a different action.
 
 ```
 spawn(agent="jockey", dir="/path/to/repo", prompt="fix the tests")
-→ { "run_id": "...", "label": "...", "supervisor_id": "..." }
+→ { "run_id": "...", "label": "...", "supervisor_id": "...", "await_command": "...", "wait_hint": "..." }
 
 result(run_id="...")
 → { "status": "done", "ready": true, "output": "..." }
@@ -123,7 +123,7 @@ control without implementing a caller-side poll loop:
 
 ```
 spawn(agent="jockey", dir="/path/to/repo", prompt="fix the tests")
-→ { "run_id": "...", "label": "...", "supervisor_id": "..." }
+→ { "run_id": "...", "label": "...", "supervisor_id": "...", "await_command": "...", "wait_hint": "..." }
 
 status(run_id="...", wait_for="turn_complete", timeout="5m", view="lifecycle")
 → { "status": "done", "phase": "done" }
@@ -255,7 +255,7 @@ The MCP server redials an explicit supervisor socket (`--supervisor-socket`) whe
 
 - Send `idempotency_key` on `spawn` and on `message` with `action: "resume"` so retries never double-spawn. A retried key with different parameters fails with a tool error whose message contains `idempotency key reused with different parameters (key "...")`; an exhausted idempotency store fails with `idempotency capacity exhausted (capacity N)`. These arrive as failed tool calls (error text), not JSON-RPC error codes — the control-plane codes behind them are documented in `control-protocol.md`.
 - Poll `events` with `after_seq` starting at `0`, feeding back `latest_seq` to page forward.
-- A clamped wait returns `wait_clamped: true`; treat it as "poll again".
+- A clamped wait returns `wait_clamped: true` with a `wait_hint` naming the background `avenor await` to run instead of polling again.
 - Key namespaces are per supervisor and shared by every client: choose `idempotency_key` values that are unique to your client (for example prefix them with an identifier) — a colliding key with matching parameters returns the other client's run.
 
 For the full deployment walkthrough — service units, token generation, Tailscale exposure, containerized clients (Docker), and smoke tests — see `templates/remote-mcp/README.md` in the repository.
@@ -311,11 +311,13 @@ Because a roster entry defines the complete identity, a persona selected from a 
 {
   "run_id": "...",
   "label": "...",
-  "supervisor_id": "..."
+  "supervisor_id": "...",
+  "await_command": "avenor await \"...\" --until done --socket \"...\"",
+  "wait_hint": "Run await_command in a background shell to be woken when the run settles; ..."
 }
 ```
 
-The returned `run_id` is generated and unique. Pass it to other tools to query or control this run.
+The returned `run_id` is generated and unique. Pass it to other tools to query or control this run. `await_command` is ready to run as-is. It names the label (`avenor await` resolves a run ID, runtime ID, or label) and this run's supervisor socket. A socket scan from outside the MCP process cannot see that supervisor.
 
 ### `status`
 
@@ -367,7 +369,7 @@ Waits for one run and returns its complete final output without transcript or ra
 - `timeout` — maximum time to wait, such as `30s` or `5m`
 - `supervisor_id` — supervisor socket to query
 
-A terminal response has `ready: true` and includes the complete `output` when the backend exposed final assistant text. A blocked run returns its `pending_permission` immediately, even when its public status is still `running`, together with the `permission` record holding the request details. Answer the request before waiting again. If an older or unavailable control endpoint prevents lossless retrieval and a presentation fallback is returned, `output_truncated: true` and `output_event_path` make its possible truncation explicit; retry `result` or read the durable event path. If the result tool's own timeout expires, it returns the latest state with `ready: false` and `timed_out: true`; the underlying run keeps going.
+A terminal response has `ready: true` and includes the complete `output` when the backend exposed final assistant text. A blocked run returns its `pending_permission` immediately, even when its public status is still `running`, together with the `permission` record holding the request details. Answer the request before waiting again. If an older or unavailable control endpoint prevents lossless retrieval and a presentation fallback is returned, `output_truncated: true` and `output_event_path` make its possible truncation explicit; retry `result` or read the durable event path. If the result tool's own timeout expires, it returns the latest state with `ready: false` and `timed_out: true`; the underlying run keeps going. When the wait budget cuts the wait first, the response also carries `wait_clamped: true`. The `wait_hint` names the background `avenor await` to run instead of re-calling.
 
 ### `answer_permission`
 

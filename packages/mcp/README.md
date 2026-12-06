@@ -108,7 +108,7 @@ Start a new agent run.
 | `server_url` | no | Backend server URL, required by `opencode-http` unless configured by environment |
 | `supervisor_id` | no | Supervisor ID for multi-supervisor setups |
 
-Returns `{ run_id, label, supervisor_id }`. The `run_id` is what you pass to the other tools.
+Returns `{ run_id, label, supervisor_id, await_command, wait_hint }`. The `run_id` is what you pass to the other tools. `await_command` is a ready-to-run `avenor await` shell command; run it in a background shell to wait on the new run.
 
 #### Direct and roster modes
 

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,6 +136,12 @@ func TestMaxWaitClampsUnboundedResultWait(t *testing.T) {
 	if result["ready"] != false || result["timed_out"] != true || result["wait_clamped"] != true {
 		t.Fatalf("result = %#v, want ready=false, timed_out, wait_clamped", result)
 	}
+	// The clamp cut the wait: the response nudges the caller at the shell-side
+	// await instead of a re-call loop.
+	hint, _ := result["wait_hint"].(string)
+	if !strings.Contains(hint, "avenor await") || !strings.Contains(hint, "background") {
+		t.Fatalf("wait_hint = %#v, want a background avenor await nudge", result["wait_hint"])
+	}
 }
 
 func TestMaxWaitDoesNotFlagSatisfiedWait(t *testing.T) {
@@ -172,6 +179,9 @@ func TestMaxWaitDoesNotFlagSatisfiedWait(t *testing.T) {
 	}
 	if _, ok := res["wait_clamped"]; ok {
 		t.Fatalf("result = %#v, want no wait_clamped", res)
+	}
+	if _, ok := res["wait_hint"]; ok {
+		t.Fatalf("result = %#v, want no wait_hint without a clamped wait", res)
 	}
 }
 
