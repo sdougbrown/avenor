@@ -157,7 +157,10 @@ func call(action string, work func() (map[string]any, error)) (Result, error) {
 }
 
 func wait(client Client, input workflowInput, opts Options) (Result, error) {
-	requested := 30 * time.Second
+	// A caller-named timeout is the caller's own bound and passes through.
+	// No timeout means the caller named no bound, so the budget supplies one;
+	// the 30s default applies only when no budget is configured at all.
+	requested := time.Duration(0)
 	if input.Timeout != "" {
 		seconds, err := parseTimeoutSeconds(input.Timeout)
 		if err != nil {
@@ -169,6 +172,9 @@ func wait(client Client, input workflowInput, opts Options) (Result, error) {
 	clamped := false
 	if opts.ClampWait != nil {
 		effective, clamped = opts.ClampWait(requested)
+	}
+	if effective == 0 && input.Timeout == "" {
+		effective = 30 * time.Second
 	}
 	value, err := client.WorkflowWait(input.WorkflowID, effective)
 	if err != nil {
