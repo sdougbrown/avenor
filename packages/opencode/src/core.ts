@@ -139,6 +139,8 @@ type FeedProcess = {
 /** The process seams a test can replace; production uses node's own. */
 export interface AvenorCoreOptions {
   retainPanelHistory?: boolean
+  /** Enable background recovery on adapters that can dispose the core. */
+  peerRecoveryIntervalMs?: number
   /** Start one long-lived child; defaults to node:child_process spawn. */
   spawnProcess?: (argv: string[], env: NodeJS.ProcessEnv) => ChildProcess
   /** Run one short-lived CLI call to completion; defaults to spawn + collect. */
@@ -486,6 +488,7 @@ export function stepEndedInfo(
  * adapter registers through its own domains.
  */
 export type AvenorCore = Hooks & {
+  dispose(): void
   panelSnapshot(sessionID: string, runId?: string): PanelSnapshot
   onSessionIdle(sessionID: string): Promise<void>
   onSessionAppeared(sessionID: string, directory?: string): Promise<void>
@@ -855,11 +858,48 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   // The owner client the current bindings were minted under. A different
   // client means a fresh supervisor singleton, so every binding names a run
   // on a broker that no longer exists and must not be reused.
-  let bindingsClient: unknown | undefined
+  let bindingsClient: Awaited<ReturnType<typeof getSupervisorClient>>['client'] | undefined
   // Bumped whenever every binding is dropped. A bind or a handoff that started
   // under an older epoch is stale even when its client object is unchanged, so
   // a late answer can never revive a stopped feed.
   let bindEpoch = 0
+  // Which conversations to re-enrol survives losing a supervisor, unlike the
+  // bindings and credentials. Explicit shutdown and unload forget both.
+  let enrolledSessions = new Set<string>()
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+
+  function schedulePeerRecovery(sessions = enrolledSessions): void {
+    const delay = options.peerRecoveryIntervalMs
+    if (delay === undefined || recoveryTimer || sessions.size === 0 || sessions !== enrolledSessions) return
+    recoveryTimer = setTimeout(async () => {
+      // Keep the timer slot occupied while recovering: a successful bind must
+      // not schedule an overlapping pass. A shutdown replaces the enrolments.
+      try {
+        for (const sessionId of [...sessions]) {
+          if (sessions !== enrolledSessions) break
+          if (bindingsClient?.isClosed() || (!conversationFeeds.has(sessionId) && !pendingFeeds.has(sessionId))) {
+            await bindConversation(sessionId, { reanswer: true }).catch(error => {
+              if (sessions === enrolledSessions) console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
+            })
+          }
+        }
+      } finally {
+        if (sessions === enrolledSessions) {
+          recoveryTimer = undefined
+          schedulePeerRecovery(sessions)
+        }
+      }
+    }, delay)
+    recoveryTimer.unref()
+  }
+
+  function stopPeerRecovery(): void {
+    clearTimeout(recoveryTimer)
+    recoveryTimer = undefined
+    enrolledSessions = new Set()
+    resetConversationBindings()
+  }
 
   /**
    * Retire one consumer, and free its slot only while the slot still names it.
@@ -931,6 +971,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   async function bindConversation(sessionId: string, opts: { reanswer?: boolean } = {}): Promise<ConversationBinding> {
+    if (disposed) throw new Error('Avenor plugin unloaded')
     // The identity this call was made under. A reset that lands while the owner
     // client lookup is in flight drops every binding that call could mint, and
     // the answer may name the same client object, so only this epoch proves it
@@ -987,6 +1028,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       }
       conversationBindings.set(sessionId, binding)
       conversationProviders.set(sessionId, buildConversationProvider(binding))
+      enrolledSessions.add(sessionId)
+      schedulePeerRecovery()
       ensureFeed(sessionId, binding, epoch)
       void publishCurrentTitle(sessionId)
       return binding
@@ -2239,7 +2282,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           // dead run — but only the supervisor these bindings were minted on
           // can revoke them. A shutdown aimed at another supervisor leaves this
           // one's conversations, feeds and credentials untouched.
-          if (shutdownDropsConversations(args.supervisor_id)) resetConversationBindings()
+          if (shutdownDropsConversations(args.supervisor_id)) stopPeerRecovery()
           const result = await shutdownTool({
             supervisorId: args.supervisor_id,
             force: args.force,
@@ -2293,6 +2336,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   return {
     ...hooks,
+    dispose() {
+      disposed = true
+      stopPeerRecovery()
+    },
     panelSnapshot,
     // Handlers the V2 adapter registers through its own domains. The hooks
     // above carry the same behavior for the V1 generation, except where the

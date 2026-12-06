@@ -2509,6 +2509,80 @@ describe('AvenorPlugin', () => {
     expect(spawnProcessMock).toHaveBeenCalledTimes(2)
   })
 
+  it('restores both idle inboxes after supervisor loss even when the old feeds have not exited', async () => {
+    let closed = false
+    const old = { ...defaultClient, isClosed: () => closed }
+    const replacement = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: closed ? replacement : old,
+      supervisorId: '/tmp/avenor.sock',
+      isSingleton: true,
+      sup: null,
+    }))
+    messageBindMock.mockImplementation(async ({ session_id }) => ({
+      broker_url: closed ? 'http://new-broker.test' : 'http://broker.test',
+      run_id: `${session_id}-${closed ? 'new' : 'old'}`,
+      run_token: 'test-token',
+      generation: 'test-generation',
+      created: true,
+    }))
+    const received: string[] = []
+    const core = createAvenorCore({
+      promptAsync: async (sessionId, text) => { received.push(`${sessionId}:${text}`) },
+      getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 10 })
+    try {
+      await core.onSessionAppeared('one')
+      await core.onSessionAppeared('two')
+      const oldFeeds = spawnProcessMock.mock.results.map(result => result.value as any)
+      closed = true
+      await waitFor(() => oldFeeds.every(feed => feed.kill.mock.calls.length > 0), 'the stale feeds to stop without a turn')
+      expect(spawnProcessMock).toHaveBeenCalledTimes(2)
+      for (const feed of oldFeeds) feed.emit('close', 0, null)
+
+      await waitFor(() => spawnProcessMock.mock.calls.length === 4, 'both new feeds to start')
+      for (const [index, session] of ['one', 'two'].entries()) {
+        const [, env] = spawnProcessMock.mock.calls[index + 2]!
+        expect(env.AVENOR_RUN_ID).toBe(`${session}-new`)
+        const feed = spawnProcessMock.mock.results[index + 2]?.value as any
+        feed.stdout.push(`${JSON.stringify({ id: `msg-${session}`, from: 'test-peer', text: `hello ${session}` })}\n`)
+      }
+      await waitFor(() => received.length === 2, 'both idle sessions to receive a peer message')
+      expect(received.find(text => text.startsWith('one:'))).toContain('hello one')
+      expect(received.find(text => text.startsWith('two:'))).toContain('hello two')
+    } finally {
+      core.dispose()
+    }
+  })
+
+  it('does not start a replacement feed if the plugin unloads during recovery', async () => {
+    const owner = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: owner, supervisorId: '/tmp/avenor.sock', isSingleton: true, sup: null,
+    }))
+    const core = createAvenorCore({
+      promptAsync: async () => {}, getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 10 })
+    const bind = Promise.withResolvers<Awaited<ReturnType<typeof messageBindMock>>>()
+    try {
+      await core.onSessionAppeared('session-1')
+      messageBindMock.mockImplementationOnce(() => bind.promise)
+      const feed = spawnProcessMock.mock.results[0]?.value as any
+      feed.emit('exit', 1, null)
+      feed.emit('close', 1, null)
+      await waitFor(() => messageBindMock.mock.calls.length === 2, 'background recovery to reach the owner bind')
+      core.dispose()
+      bind.resolve({
+        broker_url: 'http://broker.test', run_id: 'replacement', run_token: 'test-token',
+        generation: 'test-generation', created: true,
+      })
+      await flush()
+      expect(spawnProcessMock).toHaveBeenCalledTimes(1)
+    } finally {
+      core.dispose()
+    }
+  })
+
   it('drops every conversation binding when the supervisor restarts', async () => {
     const first = {
       messagePreflight: async () => ({ generation: 'gen-1' }),

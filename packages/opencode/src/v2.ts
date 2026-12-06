@@ -249,7 +249,7 @@ export function createV2EventHandler(
  * equivalent, so generated channel blocks are only reformatted on admission.
  */
 export async function setupAvenor(ctx: V2Context): Promise<() => void> {
-  const core = createAvenorCore(v2Host(ctx), { retainPanelHistory: true })
+  const core = createAvenorCore(v2Host(ctx), { retainPanelHistory: true, peerRecoveryIntervalMs: 5_000 })
   const registrations: Array<{ dispose(): Promise<void> | void }> = []
 
   try {
@@ -288,6 +288,7 @@ export async function setupAvenor(ctx: V2Context): Promise<() => void> {
 
   return async () => {
     controller.abort()
+    core.dispose()
     await Promise.all(registrations.map(registration => Promise.resolve(registration?.dispose()).catch(() => undefined)))
   }
 }
