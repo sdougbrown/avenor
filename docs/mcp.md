@@ -255,7 +255,7 @@ The MCP server redials an explicit supervisor socket (`--supervisor-socket`) whe
 
 - Send `idempotency_key` on `spawn` and on `message` with `action: "resume"` so retries never double-spawn. A retried key with different parameters fails with a tool error whose message contains `idempotency key reused with different parameters (key "...")`; an exhausted idempotency store fails with `idempotency capacity exhausted (capacity N)`. These arrive as failed tool calls (error text), not JSON-RPC error codes — the control-plane codes behind them are documented in `control-protocol.md`.
 - Poll `events` with `after_seq` starting at `0`, feeding back `latest_seq` to page forward.
-- A clamped wait returns `wait_clamped: true` with a `wait_hint` naming the background `avenor await` to run instead of polling again.
+- A clamped `result` wait returns `wait_clamped: true` with a `wait_hint` naming the background `avenor await` to run instead of polling again. A clamped `status` wait returns only `wait_clamped: true`.
 - Key namespaces are per supervisor and shared by every client: choose `idempotency_key` values that are unique to your client (for example prefix them with an identifier) — a colliding key with matching parameters returns the other client's run.
 
 For the full deployment walkthrough — service units, token generation, Tailscale exposure, containerized clients (Docker), and smoke tests — see `templates/remote-mcp/README.md` in the repository.
@@ -317,7 +317,7 @@ Because a roster entry defines the complete identity, a persona selected from a 
 }
 ```
 
-The returned `run_id` is generated and unique. Pass it to other tools to query or control this run. `await_command` is ready to run as-is. It names the label (`avenor await` resolves a run ID, runtime ID, or label) and this run's supervisor socket. A socket scan from outside the MCP process cannot see that supervisor.
+The returned `run_id` is generated and unique. Pass it to other tools to query or control this run. `await_command` is ready to run as-is. It names the label (`avenor await` resolves a run ID, runtime ID, or label) and this run's supervisor socket. Naming the socket keeps the command correct on any deployment: another host's sockets are invisible to a scan, a custom socket can sit outside the scanned root, and a same-host scan can hit an ambiguous label.
 
 ### `status`
 
