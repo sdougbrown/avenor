@@ -171,7 +171,7 @@ func app() *clicontract.App {
 					{Name: "addr", Kind: clicontract.String, Usage: "address to listen on for HTTP transport", Default: "127.0.0.1:3748"},
 					{Name: "auth-token", Kind: clicontract.String, Usage: "bearer token required for HTTP transport (defaults to MCP_AUTH_TOKEN)"},
 					{Name: "auth-token-file", Kind: clicontract.String, Usage: "path to a mode-0600 file containing the bearer token for HTTP transport"},
-					{Name: "max-wait", Kind: clicontract.Duration, Usage: "approximate polling budget for blocking tools (0 disables)", Default: 25 * time.Second},
+					{Name: "max-wait", Kind: clicontract.Duration, Usage: "polling budget for blocking tools that name no timeout (0 disables; a call's own timeout is honored)", Default: 25 * time.Second},
 					{Name: "allowed-host", Kind: clicontract.Repeat, Usage: "exact tailnet hostname accepted on the HTTP transport (repeatable)"},
 					{Name: "mcp-launch-wrapper-policy", Kind: clicontract.String, Usage: "path to a launch_wrapper policy file forwarded to a supervisor this command autostarts (default: $AVENOR_MCP_LAUNCH_WRAPPER_POLICY, else launch-wrapper-policy.json under the avenor config home (XDG_CONFIG_HOME/avenor or ~/.config/avenor)); ignored when attaching to an existing supervisor, though a named file that is missing or malformed still fails"},
 					{Name: "bind-host", Kind: clicontract.String, Usage: "native host conversation this server is launched for; its bound broker run is the children's parent (with --bind-session, and optionally --bind-output-fd)"},

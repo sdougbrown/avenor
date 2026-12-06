@@ -351,17 +351,17 @@ func NewServer(opts Options) (*Server, error) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "status",
-		Description: "Get lifecycle status of avenor runs; optionally wait for terminal, phase_change, turn_complete, or permission. Without run_id, returns an object with runs (array of status objects) and count. The wait budget is approximate: a single underlying status poll may add up to its own timeout. A broker peer with no runtime answers with its identity and broker status only, and cannot be waited on. A label shared by several peers answers with the matching run ids.",
+		Description: "Get lifecycle status of avenor runs; optionally wait for terminal, phase_change, turn_complete, or permission. Without run_id, returns an object with runs (array of status objects) and count. An explicit timeout is honored within one status poll. Without one, the wait budget bounds the wait. A broker peer with no runtime answers with its identity and broker status only, and cannot be waited on. A label shared by several peers answers with the matching run ids.",
 	}, s.handleAvenorStatus)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "result",
-		Description: "Wait for a run to finish and return its complete final output. The wait budget is approximate: a single underlying status poll may add up to its own timeout. When the response carries wait_clamped, the wait budget expired before the run finished. wait_hint carries the command to run in a background shell instead.",
+		Description: "Wait for a run to finish and return its complete final output. An explicit timeout is honored within one status poll. Without one, the wait budget bounds the wait. When the response carries wait_clamped, the budget supplied the bound. wait_hint names the wait to run instead: the shell-side avenor await on stdio, another result call with an explicit timeout on HTTP.",
 	}, s.handleAvenorResult)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "spawn",
-		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. The response includes await_command, a ready-to-run avenor await shell command for waiting on the new run.",
+		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. On a stdio server the response includes await_command: a ready-to-run avenor await shell command for waiting on the new run. An HTTP server returns only wait_hint, guiding a backgrounded result call.",
 		InputSchema: publishedSpawnInputSchema(),
 	}, s.handleAvenorSpawn)
 
@@ -417,12 +417,15 @@ func NewServer(opts Options) (*Server, error) {
 }
 
 // clampWait applies the configured wait budget. A requested duration of 0
-// means unbounded. Returns the effective wait and whether the budget bit.
+// means the caller named no bound, so the budget supplies one. An explicit
+// timeout is the caller's own bound and is honored even past the budget: a
+// backgrounded call waits as long as the work takes. Returns the effective
+// wait and whether the budget supplied the bound.
 func (s *Server) clampWait(requested time.Duration) (time.Duration, bool) {
 	if s.opts.MaxWait <= 0 {
 		return requested, false
 	}
-	if requested == 0 || requested > s.opts.MaxWait {
+	if requested == 0 {
 		return s.opts.MaxWait, true
 	}
 	return requested, false
@@ -1116,7 +1119,11 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 		if target == "" {
 			target = key
 		}
-		result["wait_hint"] = fmt.Sprintf("The wait budget expired before the run finished. Run avenor await %s --until done --socket %s in a background shell to be woken when it settles.", shellquote.Quote(target), shellquote.Quote(supervisorPath))
+		if s.opts.Transport == "stdio" {
+			result["wait_hint"] = fmt.Sprintf("The wait budget expired before the run finished. Run avenor await %s --until done --socket %s in a background shell to be woken when it settles.", shellquote.Quote(target), shellquote.Quote(supervisorPath))
+		} else {
+			result["wait_hint"] = fmt.Sprintf("The wait budget expired before the run finished. Call result again with run_id %q and an explicit timeout, such as \"30m\", to wait longer. A background tool call works well when your harness supports one.", key)
+		}
 	}
 	return nil, result, nil
 }
@@ -1373,14 +1380,31 @@ func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest
 		return nil, nil, fmt.Errorf("registry store: %w", err)
 	}
 
-	awaitCommand := fmt.Sprintf("avenor await %s --until done --socket %s", shellquote.Quote(label), shellquote.Quote(supervisorPath))
-	return nil, map[string]any{
+	// A stdio client shares the supervisor's host, so the shell-side await can
+	// run where the client is. An HTTP client may be anywhere: its shell has
+	// no path to the Unix socket, so the response guides a backgrounded
+	// result call instead of naming a command that cannot run.
+	var awaitCommand string
+	var waitHint string
+	if s.opts.Transport == "stdio" {
+		awaitCommand = fmt.Sprintf("avenor await %s --until done --socket %s", shellquote.Quote(label), shellquote.Quote(supervisorPath))
+		waitHint = "Run await_command in a background shell to be woken when the run settles."
+	} else {
+		waitHint = "This client reaches the supervisor over the network, so a shell command naming the local socket cannot run where you are. Call result with run_id and an explicit timeout in a background tool call."
+	}
+	if s.opts.MaxWait > 0 {
+		waitHint += " Without a timeout of your own, the wait is budgeted and can return early with wait_clamped."
+	}
+	response := map[string]any{
 		"run_id":        runID,
 		"label":         label,
 		"supervisor_id": supervisorPath,
-		"await_command": awaitCommand,
-		"wait_hint":     "Run await_command in a background shell to be woken when the run settles. Without it, the result tool's budgeted wait can return early with wait_clamped.",
-	}, nil
+		"wait_hint":     waitHint,
+	}
+	if awaitCommand != "" {
+		response["await_command"] = awaitCommand
+	}
+	return nil, response, nil
 }
 
 func (s *Server) handleAvenorShutdown(ctx context.Context, req *mcp.CallToolRequest, args shutdownArgs) (*mcp.CallToolResult, any, error) {

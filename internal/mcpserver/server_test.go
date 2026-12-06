@@ -1989,6 +1989,7 @@ func TestAvenorSpawnResponseIncludesAwaitCommand(t *testing.T) {
 		Transport:     "stdio",
 		NoAutostart:   true,
 		ControlClient: fake,
+		MaxWait:       25 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2010,8 +2011,12 @@ func TestAvenorSpawnResponseIncludesAwaitCommand(t *testing.T) {
 	if m["await_command"] != wantCommand {
 		t.Errorf("await_command = %v, want %q", m["await_command"], wantCommand)
 	}
-	if hint, _ := m["wait_hint"].(string); !strings.Contains(hint, "background") {
+	hint, _ := m["wait_hint"].(string)
+	if !strings.Contains(hint, "background") {
 		t.Errorf("wait_hint = %v, want a background-shell nudge", m["wait_hint"])
+	}
+	if !strings.Contains(hint, "wait_clamped") {
+		t.Errorf("wait_hint = %v, want the budgeted-wait note under a configured budget", m["wait_hint"])
 	}
 }
 
@@ -2040,6 +2045,48 @@ func TestAvenorSpawnAwaitCommandQuotesMetacharacters(t *testing.T) {
 	command, _ := result.(map[string]any)["await_command"].(string)
 	if !strings.Contains(command, "'pwn$(id);`id`'") {
 		t.Fatalf("await_command = %q, want the label quoted as literal data", command)
+	}
+}
+
+// An HTTP client may be anywhere, so the shell command naming the local
+// socket is absent and the hint guides a backgrounded result call instead.
+func TestAvenorSpawnHTTPResponseOmitsAwaitCommand(t *testing.T) {
+	fake := &fakeClient{
+		spawnResult: map[string]any{"runtime_id": "rt_remote_hint", "session_id": "ses_remote_hint"},
+	}
+	s, err := NewServer(Options{
+		Transport:     "http",
+		AuthToken:     "test-token",
+		NoAutostart:   true,
+		ControlClient: fake,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, result, err := s.handleAvenorSpawn(context.Background(), nil, spawnArgs{
+		Label: "remote-hint-check",
+		Dir:   "/tmp/test-repo",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := result.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map[string]any, got %T", result)
+	}
+	if _, ok := m["await_command"]; ok {
+		t.Fatalf("response = %#v, want no await_command on an HTTP server", m)
+	}
+	hint, _ := m["wait_hint"].(string)
+	if !strings.Contains(hint, "result") || !strings.Contains(hint, "timeout") {
+		t.Fatalf("wait_hint = %#v, want a backgrounded result-call nudge", m["wait_hint"])
+	}
+	if strings.Contains(hint, "avenor await") || strings.Contains(hint, "--socket") {
+		t.Fatalf("wait_hint = %#v, want no shell command an HTTP client cannot run", m["wait_hint"])
+	}
+	if strings.Contains(hint, "wait_clamped") {
+		t.Fatalf("wait_hint = %#v, want no budget note with MaxWait unset", m["wait_hint"])
 	}
 }
 

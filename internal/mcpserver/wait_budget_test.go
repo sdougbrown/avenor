@@ -34,7 +34,9 @@ func newWaitBudgetServer(t *testing.T, maxWait time.Duration) (*Server, *fakeCli
 	return s, fake
 }
 
-func TestMaxWaitClampsOverMaxStatusWait(t *testing.T) {
+// An explicit timeout is the caller's own bound: it is honored even past the
+// budget, so a backgrounded call waits as long as the work takes.
+func TestExplicitStatusTimeoutHonoredPastBudget(t *testing.T) {
 	s, _ := newWaitBudgetServer(t, 25*time.Second)
 	start := s.clock()
 	_, result, err := s.handleAvenorStatus(context.Background(), nil, statusArgs{
@@ -44,11 +46,31 @@ func TestMaxWaitClampsOverMaxStatusWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := statusOutputMap(t, result)
+	if status["timed_out"] != true {
+		t.Fatalf("status = %#v, want timed_out", status)
+	}
+	if _, ok := status["wait_clamped"]; ok {
+		t.Fatalf("status = %#v, want no wait_clamped for an explicit timeout", status)
+	}
+	if elapsed := s.clock().Sub(start); elapsed < 10*time.Minute {
+		t.Fatalf("clock advanced %v, want at least the requested 10m", elapsed)
+	}
+}
+
+// A call that names no timeout gets the budget as its bound.
+func TestMaxWaitClampsDefaultStatusWait(t *testing.T) {
+	s, _ := newWaitBudgetServer(t, 25*time.Second)
+	start := s.clock()
+	_, result, err := s.handleAvenorStatus(context.Background(), nil, statusArgs{
+		RunID: "run-1", WaitFor: "terminal", View: "lifecycle",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := statusOutputMap(t, result)
 	if status["timed_out"] != true || status["wait_clamped"] != true {
 		t.Fatalf("status = %#v, want timed_out and wait_clamped", status)
 	}
-	// The wait polled until the clamp, not just flagged it: the fake clock
-	// advanced to at least the budget.
 	if elapsed := s.clock().Sub(start); elapsed < 25*time.Second {
 		t.Fatalf("clock advanced %v, want at least the 25s budget", elapsed)
 	}
@@ -144,6 +166,71 @@ func TestMaxWaitClampsUnboundedResultWait(t *testing.T) {
 	}
 }
 
+// An explicit result timeout is honored past the budget: a backgrounded call
+// waits as long as the caller asked, unflagged.
+func TestExplicitResultTimeoutHonoredPastBudget(t *testing.T) {
+	s, _ := newWaitBudgetServer(t, 25*time.Second)
+	start := s.clock()
+	_, value, err := s.handleAvenorResult(context.Background(), nil, resultArgs{RunID: "run-1", Timeout: "10m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := value.(map[string]any)
+	if result["ready"] != false || result["timed_out"] != true {
+		t.Fatalf("result = %#v, want ready=false, timed_out", result)
+	}
+	if _, ok := result["wait_clamped"]; ok {
+		t.Fatalf("result = %#v, want no wait_clamped for an explicit timeout", result)
+	}
+	if _, ok := result["wait_hint"]; ok {
+		t.Fatalf("result = %#v, want no wait_hint without a clamped wait", result)
+	}
+	if elapsed := s.clock().Sub(start); elapsed < 10*time.Minute {
+		t.Fatalf("clock advanced %v, want at least the requested 10m", elapsed)
+	}
+}
+
+// An HTTP client cannot run a shell command naming the local socket, so the
+// clamped hint guides another result call instead of the shell-side await.
+func TestMaxWaitHTTPResultHintNamesResultCall(t *testing.T) {
+	fake := &fakeClient{statusResult: map[string]any{"status": "running", "phase": "working"}}
+	s, err := NewServer(Options{
+		Transport:     "http",
+		AuthToken:     "test-token",
+		NoAutostart:   true,
+		ControlClient: fake,
+		MaxWait:       25 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+	s.clock = func() time.Time { return now }
+	s.sleep = func(ctx context.Context, delay time.Duration) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now = now.Add(delay)
+		return nil
+	}
+
+	_, value, err := s.handleAvenorResult(context.Background(), nil, resultArgs{RunID: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := value.(map[string]any)
+	if result["wait_clamped"] != true {
+		t.Fatalf("result = %#v, want wait_clamped", result)
+	}
+	hint, _ := result["wait_hint"].(string)
+	if !strings.Contains(hint, "result") || !strings.Contains(hint, "timeout") {
+		t.Fatalf("wait_hint = %#v, want a backgrounded result-call nudge", result["wait_hint"])
+	}
+	if strings.Contains(hint, "avenor await") || strings.Contains(hint, "socket") {
+		t.Fatalf("wait_hint = %#v, want no shell command an HTTP client cannot run", result["wait_hint"])
+	}
+}
+
 func TestMaxWaitDoesNotFlagSatisfiedWait(t *testing.T) {
 	fake := &fakeClient{statusResult: map[string]any{"status": "done"}}
 	s, err := NewServer(Options{
@@ -185,6 +272,9 @@ func TestMaxWaitDoesNotFlagSatisfiedWait(t *testing.T) {
 	}
 }
 
+// TestWorkflowWaitClampPassesEffectiveTimeout pins the workflow wait's bound:
+// the budget supplies it when the caller names no timeout, an explicit
+// timeout passes through, and MaxWait=0 leaves the tool's 30s default.
 func TestWorkflowWaitClampPassesEffectiveTimeout(t *testing.T) {
 	newS := func(maxWait time.Duration) (*Server, *fakeClient) {
 		s, fake := newWaitBudgetServer(t, maxWait)
@@ -201,7 +291,7 @@ func TestWorkflowWaitClampPassesEffectiveTimeout(t *testing.T) {
 		return result.StructuredContent.(map[string]any)
 	}
 
-	// Clamped: default 30s request exceeds the 25s budget.
+	// Clamped: the caller named no timeout, so the budget supplies the bound.
 	s, fake := newS(25 * time.Second)
 	fake.workflowWaitResult = map[string]any{"terminal": false, "timed_out": true}
 	result := call(s, `{"action":"wait","workflow_id":"wf-1"}`)

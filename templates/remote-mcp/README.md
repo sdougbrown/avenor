@@ -131,7 +131,7 @@ What a remote MCP caller should do:
 - send `idempotency_key` on `spawn` and on `message` with `action: "resume"` so retries never double-spawn
 - send `request_id` on `answer_permission` (required to retry a resolved answer)
 - poll `events` with `after_seq` starting at `0`, feeding back `latest_seq`
-- a clamped `result` wait returns `wait_clamped: true` with a `wait_hint` naming the background `avenor await` to run; a clamped `status` wait returns only `wait_clamped: true`
+- a clamped `result` wait returns `wait_clamped: true` with a `wait_hint` naming the wait to run instead — another `result` call with an explicit timeout, since this deployment's shell has no path to the supervisor socket; a clamped `status` wait returns only `wait_clamped: true`. A call that names its own timeout is honored within one status poll, so a backgrounded `result` call can wait for as long as the work takes
 - on `supervisor unavailable`, back off until the supervisor is ready, then retry with the same key
 
 ## Known limits
