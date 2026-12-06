@@ -27,6 +27,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/avenor/internal/shellquote"
 	"github.com/sdougbrown/avenor/internal/spawnselection"
 	"github.com/sdougbrown/avenor/internal/workflowtool"
 )
@@ -355,12 +356,12 @@ func NewServer(opts Options) (*Server, error) {
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "result",
-		Description: "Wait for a run to finish and return its complete final output. The wait budget is approximate: a single underlying status poll may add up to its own timeout.",
+		Description: "Wait for a run to finish and return its complete final output. The wait budget is approximate: a single underlying status poll may add up to its own timeout. When the response carries wait_clamped, the wait budget expired before the run finished. wait_hint carries the command to run in a background shell instead.",
 	}, s.handleAvenorResult)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "spawn",
-		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments.",
+		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. The response includes await_command, a ready-to-run avenor await shell command for waiting on the new run.",
 		InputSchema: publishedSpawnInputSchema(),
 	}, s.handleAvenorSpawn)
 
@@ -1103,6 +1104,19 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 	result := resultFromStatus(status, timedOut)
 	if clamped && timedOut {
 		result["wait_clamped"] = true
+		// Await resolves a runtime id, a listed run id, or a label. The
+		// runtime id resolves unconditionally, but the label is the friendlier
+		// name, and it is what spawn's await_command names.
+		target := stringField(status, "label")
+		if target == "" {
+			if rt := stringField(status, "runtime_id"); rt != "" {
+				target = rt
+			}
+		}
+		if target == "" {
+			target = key
+		}
+		result["wait_hint"] = fmt.Sprintf("The wait budget expired before the run finished. Run avenor await %s --until done --socket %s in a background shell to be woken when it settles.", shellquote.Quote(target), shellquote.Quote(supervisorPath))
 	}
 	return nil, result, nil
 }
@@ -1359,10 +1373,13 @@ func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest
 		return nil, nil, fmt.Errorf("registry store: %w", err)
 	}
 
+	awaitCommand := fmt.Sprintf("avenor await %s --until done --socket %s", shellquote.Quote(label), shellquote.Quote(supervisorPath))
 	return nil, map[string]any{
 		"run_id":        runID,
 		"label":         label,
 		"supervisor_id": supervisorPath,
+		"await_command": awaitCommand,
+		"wait_hint":     "Run await_command in a background shell to be woken when the run settles. Without it, the result tool's budgeted wait can return early with wait_clamped.",
 	}, nil
 }
 

@@ -108,7 +108,7 @@ Start a new agent run.
 | `server_url` | no | Backend server URL, required by `opencode-http` unless configured by environment |
 | `supervisor_id` | no | Supervisor ID for multi-supervisor setups |
 
-Returns `{ run_id, label, supervisor_id }`. The `run_id` is what you pass to the other tools.
+Returns `{ run_id, label, supervisor_id, await_command, wait_hint }`. The `run_id` is what you pass to the other tools. `await_command` is a ready-to-run `avenor await` shell command; run it in a background shell to wait on the new run.
 
 #### Direct and roster modes
 
@@ -148,7 +148,7 @@ Wait for a run to finish and return its complete final output without transcript
 | `timeout` | no | Maximum time to wait (for example `30s` or `5m`) |
 | `supervisor_id` | no | Supervisor ID for multi-supervisor setups |
 
-Terminal responses include `ready: true` and `output` when the backend exposed one. A pending permission returns immediately. If the result wait itself expires, the response has `ready: false` and `timed_out: true` without changing the run.
+Terminal responses include `ready: true` and `output` when the backend exposed one. A pending permission returns immediately. If the result wait itself expires, the response has `ready: false` and `timed_out: true` without changing the run. When the wait budget cut the wait first, it also carries `wait_clamped: true` and a `wait_hint` naming the background `avenor await` to run.
 
 ### `answer_permission`
 
