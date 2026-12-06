@@ -1,4 +1,4 @@
-import { extractEventText, isTerminalStatus, peersDetails, renderPeerList, resultOutput } from '@dougbots/avenor-core'
+import { extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, resultOutput } from '@dougbots/avenor-core'
 import type {
   InspectResult,
   PeersRouterResult,
@@ -40,7 +40,7 @@ type MessageArgs = {
   idempotency_key?: string
   payload?: unknown
 }
-type PeersArgs = { action?: string; name?: string; session_id?: string; target?: string }
+type PeersArgs = { action?: string; name?: string; session_id?: string; target?: string; working_on?: string; query?: string; repo?: string; harness?: string }
 type EventsArgs = { run_id?: string; types?: string[]; limit?: number; supervisor_id?: string }
 type ShutdownArgs = { supervisor_id?: string; force?: boolean }
 type WorkflowControllerStatusArgs = { controller_id?: string; supervisor_id?: string }
@@ -495,7 +495,9 @@ export function formatMessageOutput(args: MessageArgs, result: ProviderResult): 
 export function formatPeersOutput(args: PeersArgs, result: PeersRouterResult): RichToolResult {
   const text = result.action === 'list'
     ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
-    : result.text
+    : result.action === 'search'
+      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+      : result.text
   return {
     title: `Avenor peers — ${result.action}`,
     output: text || output(undefined, 'peers'),

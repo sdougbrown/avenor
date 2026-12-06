@@ -45,6 +45,10 @@ export interface PeerRecord {
   backend?: string
   model?: string
   dir?: string
+  /** The peer's self-published blurb; empty when it published none. */
+  working_on?: string
+  /** Unix seconds the peer last published the blurb. */
+  working_on_updated_at?: number
   /** Set by the router, never by the transport: the record is the caller's own session. */
   self?: boolean
 }
@@ -68,6 +72,8 @@ export interface ProviderResult {
   sessionId?: string
   label?: string
   previousLabel?: string
+  /** The blurb the update stored, empty when the update cleared it. */
+  workingOn?: string
   sentinelFile?: string
   onEvent?: string
   finalOutput?: string
@@ -155,6 +161,8 @@ export interface MessageProvider {
   }): Promise<ProviderResult>
   /** A broker-backed provider puts `default` on the wire; a host surface renames through its supervisor RPC with the name alone. */
   rename(req: RenameRequest): Promise<ProviderResult>
+  /** Publish, replace, or clear this session's own working-on blurb; an empty blurb clears it. Optional until every harness parity surface implements the write. */
+  updateWorkingOn?(workingOn: string): Promise<ProviderResult>
   last(runId: string, publicRunId?: string): Promise<ProviderResult>
   peers(): Promise<PeersProviderResult>
   /** Host surfaces that own a turn loop publish their own finished turn. */
@@ -193,18 +201,30 @@ export interface MessageInput {
 }
 
 export interface PeersInput {
-  action?: 'list' | 'rename' | 'last'
+  action?: 'list' | 'rename' | 'last' | 'update' | 'search'
   name?: string
   session_id?: string
   target?: string
+  working_on?: string
+  query?: string
+  repo?: string
+  harness?: string
 }
 
 export interface PeersRouterResult {
-  action: 'list' | 'rename' | 'last'
+  action: 'list' | 'rename' | 'last' | 'update' | 'search'
   outcome?: MessageOutcome
   text: string
   peers: PeerRecord[]
   renamed?: { run_id: string; label: string; previous_label: string }
+  updated?: { run_id: string; working_on: string }
+  search?: {
+    query: string
+    repo: string
+    harness: string
+    matches: PeerRecord[]
+  }
+  matched_on?: Record<string, string>
   last?: {
     run_id: string
     runtime_id: string
@@ -831,6 +851,77 @@ export async function executePeers(
     }
   }
 
+  if (action === 'update') {
+    if (!provider.updateWorkingOn) {
+      throw new ToolError(
+        'unsupported_action',
+        'publishing a working-on blurb is not available on this surface: its provider cannot set it',
+      )
+    }
+    let updated
+    try {
+      updated = await provider.updateWorkingOn(typed.working_on ?? '')
+    } catch (err) {
+      throw asToolError(err)
+    }
+    const runId = updated.runId ?? ''
+    const workingOn = updated.workingOn ?? ''
+    if (workingOn === '') {
+      return {
+        action,
+        outcome: 'cleared',
+        peers: [],
+        text: renderOutcome('peers_update', 'cleared', { run_id: quote(runId) }),
+        updated: { run_id: runId, working_on: '' },
+      }
+    }
+    return {
+      action,
+      outcome: 'updated',
+      peers: [],
+      text: renderOutcome('peers_update', 'updated', {
+        run_id: quote(runId),
+        working_on: quote(workingOn),
+      }),
+      updated: { run_id: runId, working_on: workingOn },
+    }
+  }
+
+  if (action === 'search') {
+    const query = typed.query ?? ''
+    const repo = typed.repo ?? ''
+    const harness = typed.harness ?? ''
+    if (query === '' && repo === '' && harness === '') {
+      throw invalidRequest('search', 'name what to search for: a query, a repo, or a harness')
+    }
+    let peers
+    try {
+      peers = await provider.peers()
+    } catch (err) {
+      throw asToolError(err)
+    }
+    const callerRunId = provider.caller().runId
+    const records = peers.peers.map(peer => {
+      const record = { ...peer }
+      if (record.run_id === callerRunId) record.self = true
+      else delete record.self
+      return record
+    })
+    const { matches, matchedOn } = matchPeers(records, query, repo, harness)
+    const result: PeersRouterResult = {
+      action,
+      peers: matches,
+      matched_on: matchedOn,
+      text: '',
+      search: { query, repo, harness, matches },
+    }
+    if (peers.detail !== undefined) {
+      result.outcome = 'lost'
+      result.text = renderOutcome('peers_list', 'lost', { detail: sanitize(peers.detail) })
+    }
+    return result
+  }
+
   const resolution = await resolveTarget(provider, typed.target ?? '')
   let last
   try {
@@ -874,7 +965,8 @@ export async function executePeers(
  */
 export function renderPeerList(records: PeerRecord[]): string {
   if (records.length === 0) return 'No other agent sessions connected.'
-  const lines = records.map(record => {
+  const lines: string[] = []
+  for (const record of records) {
     let line = `  ${record.run_id}`
     if (record.label) line = `  ${record.label} (${record.run_id})`
     if (record.self) line += ' (self)'
@@ -882,9 +974,136 @@ export function renderPeerList(records: PeerRecord[]): string {
       (value): value is string => typeof value === 'string' && value !== '',
     )
     if (attrs.length > 0) line += ` [${attrs.join(', ')}]`
-    return line
-  })
+    lines.push(line)
+    if (record.working_on) {
+      lines.push(`    working on: ${record.working_on}${workingOnAge(record.working_on_updated_at)}`)
+    }
+  }
   return `**Active sessions:**\n${lines.join('\n')}`
+}
+
+/**
+ * Render how long ago a blurb was published, mirroring the Go render: a stamp
+ * the writer never set adds nothing, so a hand-built record keeps the blurb
+ * line alone.
+ */
+function workingOnAge(at: number | undefined): string {
+  if (!at || at <= 0) return ''
+  const ageMs = Date.now() - at * 1000
+  const minutes = ageMs / 60_000
+  if (minutes < 1) return ' (updated just now)'
+  if (minutes < 60) return ` (updated ${Math.floor(minutes)}m ago)`
+  const hours = minutes / 60
+  if (hours < 24) return ` (updated ${Math.floor(hours)}h ago)`
+  return ` (updated ${Math.floor(hours / 24)}d ago)`
+}
+
+/**
+ * Render the search block the surfaces show for one peers `search` result,
+ * mirroring the Go render: the criteria the search ran with, then each matched
+ * peer with the reason it matched. A roster with no match is a sentence, not a
+ * block.
+ */
+export function renderPeerMatches(
+  records: PeerRecord[],
+  matchedOn: Record<string, string>,
+  query: string,
+  repo: string,
+  harness: string,
+): string {
+  const parts: string[] = []
+  if (query) parts.push(`query ${quote(query)}`)
+  if (repo) parts.push(`repo ${quote(repo)}`)
+  if (harness) parts.push(`harness ${quote(harness)}`)
+  const criteria = parts.join(', ')
+  if (records.length === 0) return `No peers match ${criteria}.`
+  const lines: string[] = []
+  for (const record of records) {
+    let line = `  ${record.run_id}`
+    if (record.label) line = `  ${record.label} (${record.run_id})`
+    if (record.self) line += ' (self)'
+    const attrs = [record.kind, record.status, record.backend, record.model].filter(
+      (value): value is string => typeof value === 'string' && value !== '',
+    )
+    if (attrs.length > 0) line += ` [${attrs.join(', ')}]`
+    lines.push(line)
+    lines.push(`    ${matchReason(record, matchedOn[record.run_id] ?? '', query, repo, harness)}`)
+  }
+  return `**Peers matching ${criteria}:**\n${lines.join('\n')}`
+}
+
+/**
+ * Apply the search's criteria in one pass, mirroring the Go filter: a record
+ * matches only when every asked criterion holds — the query against the label
+ * or the working-on blurb, then the repo and harness filters. The reasons name
+ * the fields that matched, in the record's field order, so the two languages
+ * cannot disagree on why a peer matched.
+ */
+function matchPeers(
+  records: PeerRecord[],
+  query: string,
+  repo: string,
+  harness: string,
+): { matches: PeerRecord[]; matchedOn: Record<string, string> } {
+  const matches: PeerRecord[] = []
+  const matchedOn: Record<string, string> = {}
+  for (const record of records) {
+    const on: string[] = []
+    let ok = true
+    if (query !== '') {
+      const queryOn: string[] = []
+      if (containsFold(record.label ?? '', query)) queryOn.push('label')
+      if (containsFold(record.working_on ?? '', query)) queryOn.push('working_on')
+      if (queryOn.length === 0) ok = false
+      else on.push(...queryOn)
+    }
+    if (ok && repo !== '') {
+      if (containsFold(record.dir ?? '', repo)) on.push('repo')
+      else ok = false
+    }
+    if (ok && harness !== '') {
+      if ((record.backend ?? '').toLowerCase() === harness.toLowerCase()) on.push('harness')
+      else ok = false
+    }
+    if (!ok) continue
+    matches.push(record)
+    matchedOn[record.run_id] = on.join(',')
+  }
+  return { matches, matchedOn }
+}
+
+function containsFold(value: string, substr: string): boolean {
+  return value.toLowerCase().includes(substr.toLowerCase())
+}
+
+function matchReason(
+  record: PeerRecord,
+  on: string,
+  query: string,
+  repo: string,
+  harness: string,
+): string {
+  const phrases: string[] = []
+  for (const field of on.split(',')) {
+    switch (field) {
+      case 'label':
+        phrases.push(`the query ${quote(query)} in the label`)
+        break
+      case 'working_on': {
+        let phrase = `the query ${quote(query)} in working on`
+        if (record.working_on) phrase += `: ${quote(record.working_on)}`
+        phrases.push(phrase)
+        break
+      }
+      case 'repo':
+        phrases.push(`the repo ${quote(repo)}`)
+        break
+      case 'harness':
+        phrases.push(`the harness ${quote(harness)}`)
+        break
+    }
+  }
+  return `matched ${phrases.join(' and ')}`
 }
 
 /**
@@ -920,7 +1139,7 @@ export function peersDetails(result: PeersRouterResult): Record<string, unknown>
     return {
       peers: result.peers.map(peer => {
         const record: Record<string, unknown> = { run_id: peer.run_id }
-        for (const name of ['label', 'kind', 'status', 'backend', 'model', 'dir'] as const) {
+        for (const name of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'working_on', 'working_on_updated_at'] as const) {
           const value = peer[name]
           if (value) record[name] = value
         }
@@ -936,6 +1155,21 @@ export function peersDetails(result: PeersRouterResult): Record<string, unknown>
         run_id: renamed.run_id,
         label: renamed.label,
         previous_label: renamed.previous_label,
+      },
+    }
+  }
+  if (result.action === 'update') {
+    const updated = result.updated ?? { run_id: '', working_on: '' }
+    return { updated: { run_id: updated.run_id, working_on: updated.working_on } }
+  }
+  if (result.action === 'search') {
+    const search = result.search ?? { query: '', repo: '', harness: '', matches: [] }
+    return {
+      search: {
+        query: search.query,
+        repo: search.repo,
+        harness: search.harness,
+        matches: search.matches,
       },
     }
   }

@@ -138,6 +138,7 @@ type StableHandler interface {
 	MessageTransport() (messaging.Transport, error)
 	Resume(caller messaging.Caller, req messaging.ResumeRequest) (messaging.ResumeResult, error)
 	SessionRename(caller messaging.Caller, sessionID, name string) (messaging.RenameResult, error)
+	SessionWorkingOn(caller messaging.Caller, sessionID, workingOn string) (messaging.WorkingOnResult, error)
 	SessionLast(runtimeID string) (broker.LastAgentMessage, bool, error)
 	SessionLastSet(caller messaging.Caller, runtimeID, finalOutput, stopReason string, truncated bool) error
 
@@ -1973,6 +1974,22 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 			return failure(req.ID, -32000, err.Error(), authorityErrorData(err))
 		}
 		return success(req.ID, newSessionRenameResult(res))
+	case "session_working_on":
+		if s.stableHandler == nil {
+			return failure(req.ID, -32601, "method not found", nil)
+		}
+		if !s.ensureOwner(c) {
+			return failure(req.ID, -32010, "permission_denied", nil)
+		}
+		var p SessionWorkingOnParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return failure(req.ID, -32602, "invalid params", nil)
+		}
+		res, err := s.stableHandler.SessionWorkingOn(messaging.Caller{Kind: messaging.CallerOwner, RunID: messaging.SupervisorRunID}, p.SessionID, p.WorkingOn)
+		if err != nil {
+			return failure(req.ID, -32000, err.Error(), authorityErrorData(err))
+		}
+		return success(req.ID, newSessionWorkingOnResult(res))
 	case "session_last", "session_last_turn":
 		if s.stableHandler == nil {
 			return failure(req.ID, -32601, "method not found", nil)

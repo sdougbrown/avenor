@@ -115,7 +115,7 @@ describe('Pi message tool parity', () => {
     const harness = await startHarness({})
     const { fields, actions } = registered(harness.registeredTools.avenor_peers.parameters)
     expect(fields).toEqual(fieldSet(fixture.peers_applicability))
-    expect(actions).toEqual(['last', 'list', 'rename'])
+    expect(actions).toEqual(['last', 'list', 'rename', 'search', 'update'])
     await harness.eventHandlers.session_shutdown({}, {})
   })
 
@@ -136,7 +136,7 @@ describe('Pi message tool parity', () => {
       .toEqual(fieldSet(fixture.applicability))
     const peers = registered(harness.registeredTools.avenor_peers.parameters)
     expect(peers.fields).toEqual(fieldSet(fixture.peers_applicability))
-    expect(peers.actions).toEqual(['last', 'list', 'rename'])
+    expect(peers.actions).toEqual(['last', 'list', 'rename', 'search', 'update'])
     await harness.eventHandlers.session_shutdown({}, {})
   })
 })

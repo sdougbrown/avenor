@@ -3,7 +3,9 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/tooladmission"
@@ -11,10 +13,10 @@ import (
 
 // peersActionVocabulary is the peers action union in declaration order. It is
 // the peers twin of the message action enum: the schema's action enum, the
-// peers applicability table's keys and this list must hold the same three names
+// peers applicability table's keys and this list must hold the same five names
 // in the same order (TestPeersActionVocabulary), and no message action ever
 // appears in any of them.
-var peersActionVocabulary = []string{"list", "rename", "last"}
+var peersActionVocabulary = []string{"list", "rename", "last", "update", "search"}
 
 // peersDefaultAction is what an omitted action means. The schema publishes it
 // as the list variant's default, and the executor applies it before admission,
@@ -29,6 +31,10 @@ type peersInput struct {
 	Name      string `json:"name"`
 	SessionID string `json:"session_id"`
 	Target    string `json:"target"`
+	WorkingOn string `json:"working_on"`
+	Query     string `json:"query"`
+	Repo      string `json:"repo"`
+	Harness   string `json:"harness"`
 }
 
 // ExecutePeers routes one avenor_peers call. An omitted action is list; a
@@ -69,6 +75,10 @@ func ExecutePeers(ctx context.Context, p Provider, input json.RawMessage) (Resul
 		return peersRename(ctx, p, action, typed)
 	case "last":
 		return peersLast(ctx, p, action, typed)
+	case "update":
+		return peersUpdate(ctx, p, action, typed)
+	case "search":
+		return peersSearch(ctx, p, action, typed)
 	}
 	return Result{}, peersInvalidAction()
 }
@@ -87,23 +97,7 @@ func peersInvalidAction() *ToolError {
 // peer set: those peers are kept and the result reports the incomplete listing
 // through the contract's text, so a partial read never renders as a clean list.
 func peersList(ctx context.Context, p Provider, action string) (Result, error) {
-	peers, err := p.Peers(ctx, messaging.PeersRequest{
-		Sender:     messaging.Identity{RunID: p.Caller().RunID},
-		Generation: p.Generation(),
-	})
-	if err != nil && len(peers.Peers) == 0 {
-		return Result{}, refused(err)
-	}
-	records, listingErr := messaging.PeerListing(peers.Peers, err)
-	if listingErr != nil && len(records) == 0 {
-		return Result{}, refused(listingErr)
-	}
-	callerRunID := p.Caller().RunID
-	for index := range records {
-		// Assigned, never merged: the router is the sole authority for the flag,
-		// so a session record carrying `self` cannot spoof the marker.
-		records[index].Self = records[index].RunID == callerRunID
-	}
+	records, listingErr := peerListing(ctx, p)
 	result := Result{Action: action, Peers: records}
 	if listingErr != nil {
 		// Classify through refused once so the detail carries the same
@@ -115,6 +109,32 @@ func peersList(ctx context.Context, p Provider, action string) (Result, error) {
 		})
 	}
 	return result, nil
+}
+
+// peerListing reads and decodes the provider's peer listing with the self
+// marker assigned. It is the one read the list and search actions share, so a
+// partial listing keeps the peers it read and refuses to answer for the rest
+// the same way everywhere. The router is the sole authority for the marker, so
+// a session record carrying `self` cannot spoof it.
+func peerListing(ctx context.Context, p Provider) ([]messaging.PeerRecord, error) {
+	peers, err := p.Peers(ctx, messaging.PeersRequest{
+		Sender:     messaging.Identity{RunID: p.Caller().RunID},
+		Generation: p.Generation(),
+	})
+	if err != nil && len(peers.Peers) == 0 {
+		return nil, refused(err)
+	}
+	records, listingErr := messaging.PeerListing(peers.Peers, err)
+	if listingErr != nil && len(records) == 0 {
+		return nil, refused(listingErr)
+	}
+	callerRunID := p.Caller().RunID
+	for index := range records {
+		// Assigned, never merged: the router is the sole authority for the
+		// flag, so a session record carrying `self` cannot spoof the marker.
+		records[index].Self = records[index].RunID == callerRunID
+	}
+	return records, listingErr
 }
 
 // peersRename forwards the rename to the provider and passes its typed error
@@ -179,6 +199,113 @@ func peersLast(ctx context.Context, p Provider, action string, input peersInput)
 	return result, nil
 }
 
+// peersUpdate publishes, replaces, or clears the caller's own working-on
+// blurb through the provider's self-service write. There is no target to
+// resolve: a blurb is the one field a peer publishes only about itself, so
+// the write path answers the caller's own run and nothing else.
+func peersUpdate(ctx context.Context, p Provider, action string, input peersInput) (Result, error) {
+	updated, err := p.UpdateWorkingOn(ctx, messaging.WorkingOnRequest{WorkingOn: input.WorkingOn})
+	if err != nil {
+		return Result{}, asToolError(err)
+	}
+	result := Result{Action: action, RunID: updated.RunID, WorkingOn: updated.WorkingOn}
+	if updated.WorkingOn == "" {
+		result.Outcome = outcomeCleared
+		result.Text = messaging.RenderOutcome("peers_update", result.Outcome, map[string]string{
+			"run_id": quote(result.RunID),
+		})
+		return result, nil
+	}
+	result.Outcome = outcomeUpdated
+	result.Text = messaging.RenderOutcome("peers_update", result.Outcome, map[string]string{
+		"run_id":     quote(result.RunID),
+		"working_on": quote(result.WorkingOn),
+	})
+	return result, nil
+}
+
+// peersSearch filters the live roster the list action reads, so a peer the
+// listing no longer shows can never be a match. The query matches a peer's
+// label or working-on blurb case-insensitively; the repo filter narrows to the
+// peer's working directory and the harness filter to its backend, which the
+// integration reports independently of the label. The result carries the match
+// reasons per record, so a surface can show why a peer matched.
+func peersSearch(ctx context.Context, p Provider, action string, input peersInput) (Result, error) {
+	if input.Query == "" && input.Repo == "" && input.Harness == "" {
+		return Result{}, invalidRequest(action, "name what to search for: a query, a repo, or a harness")
+	}
+	records, listingErr := peerListing(ctx, p)
+	matched, matchedOn := matchPeers(records, input)
+	result := Result{
+		Action:    action,
+		Peers:     matched,
+		Query:     input.Query,
+		Repo:      input.Repo,
+		Harness:   input.Harness,
+		MatchedOn: matchedOn,
+	}
+	if listingErr != nil {
+		// The same classification the list action reports, so a partial
+		// listing never reads as a complete search either.
+		result.Outcome = messaging.OutcomeLost
+		result.Text = messaging.RenderOutcome(peersListOutcomeKey, result.Outcome, map[string]string{
+			"detail": sanitize(refused(listingErr).Message),
+		})
+	}
+	return result, nil
+}
+
+// matchPeers applies the search's criteria in one pass. A record is a match
+// only when every asked criterion holds: the query when given, then the repo
+// and harness filters. The reasons name the fields that matched, in the
+// record's field order, so the two maps agree.
+func matchPeers(records []messaging.PeerRecord, input peersInput) ([]messaging.PeerRecord, map[string]string) {
+	matched := make([]messaging.PeerRecord, 0, len(records))
+	matchedOn := map[string]string{}
+	for _, record := range records {
+		var on []string
+		ok := true
+		if input.Query != "" {
+			var queryOn []string
+			if containsFold(record.Label, input.Query) {
+				queryOn = append(queryOn, "label")
+			}
+			if containsFold(record.WorkingOn, input.Query) {
+				queryOn = append(queryOn, "working_on")
+			}
+			if len(queryOn) == 0 {
+				ok = false
+			} else {
+				on = append(on, queryOn...)
+			}
+		}
+		if ok && input.Repo != "" {
+			if containsFold(record.Dir, input.Repo) {
+				on = append(on, "repo")
+			} else {
+				ok = false
+			}
+		}
+		if ok && input.Harness != "" {
+			if strings.EqualFold(record.Backend, input.Harness) {
+				on = append(on, "harness")
+			} else {
+				ok = false
+			}
+		}
+		if !ok {
+			continue
+		}
+		matched = append(matched, record)
+		matchedOn[record.RunID] = strings.Join(on, ",")
+	}
+	return matched, matchedOn
+}
+
+func containsFold(value, substr string) bool {
+	return strings.Contains(strings.ToLower(value), strings.ToLower(substr))
+}
+
 // LastFacts builds the template facts for a peers `last` result: the run id and
 // label are quoted, while the stop reason is sanitized because it is a bare wire
 // fact. The rule lives here so a surface test can render the expected text
@@ -199,6 +326,9 @@ func LastFacts(runID, label, stopReason string) map[string]string {
 // the name block and the attributes, so a caller can find its own session in
 // the roster. A surface still rendering its own list will disagree on kind, on
 // the attribute block for a record with no status, and on the self marker.
+// A record with a published blurb carries a working-on line under its own
+// line, with how long ago the peer published it: a heartbeat never makes old
+// work current.
 func RenderPeers(records []messaging.PeerRecord) string {
 	if len(records) == 0 {
 		return "No other agent sessions connected."
@@ -222,13 +352,110 @@ func RenderPeers(records []messaging.PeerRecord) string {
 			line += " [" + strings.Join(attrs, ", ") + "]"
 		}
 		lines = append(lines, line)
+		if record.WorkingOn != "" {
+			lines = append(lines, "    working on: "+record.WorkingOn+workingOnAge(record.WorkingOnAt))
+		}
 	}
 	return "**Active sessions:**\n" + strings.Join(lines, "\n")
 }
 
+// workingOnAge renders how long ago a blurb was published. A stamp the writer
+// never set renders nothing, so a record a test built by hand keeps the
+// attribute block alone.
+func workingOnAge(at int64) string {
+	if at <= 0 {
+		return ""
+	}
+	age := time.Since(time.Unix(at, 0))
+	switch {
+	case age < time.Minute:
+		return " (updated just now)"
+	case age < time.Hour:
+		return fmt.Sprintf(" (updated %dm ago)", int(age.Minutes()))
+	case age < 24*time.Hour:
+		return fmt.Sprintf(" (updated %dh ago)", int(age.Hours()))
+	default:
+		return fmt.Sprintf(" (updated %dd ago)", int(age.Hours()/24))
+	}
+}
+
+// RenderPeersMatches renders the search block a surface shows for one peers
+// `search` result: the criteria the search ran with, then each matched peer
+// with the reason it matched, so a caller can tell a blurb match from a label
+// match before it messages anyone. A roster with no match is a sentence, not
+// a block.
+func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]string, query, repo, harness string) string {
+	criteria := searchCriteria(query, repo, harness)
+	if len(records) == 0 {
+		return "No peers match " + criteria + "."
+	}
+	lines := make([]string, 0, 2*len(records))
+	for _, record := range records {
+		line := "  " + record.RunID
+		if record.Label != "" {
+			line = "  " + record.Label + " (" + record.RunID + ")"
+		}
+		if record.Self {
+			line += " (self)"
+		}
+		var attrs []string
+		for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model} {
+			if value != "" {
+				attrs = append(attrs, value)
+			}
+		}
+		if len(attrs) > 0 {
+			line += " [" + strings.Join(attrs, ", ") + "]"
+		}
+		lines = append(lines, line)
+		lines = append(lines, "    "+matchReason(record, matchedOn[record.RunID], query, repo, harness))
+	}
+	return "**Peers matching " + criteria + ":**\n" + strings.Join(lines, "\n")
+}
+
+// searchCriteria renders the criteria sentence a search ran with. The router
+// refuses a search with none, so the empty case never reaches a surface.
+func searchCriteria(query, repo, harness string) string {
+	var parts []string
+	if query != "" {
+		parts = append(parts, "query "+quote(query))
+	}
+	if repo != "" {
+		parts = append(parts, "repo "+quote(repo))
+	}
+	if harness != "" {
+		parts = append(parts, "harness "+quote(harness))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// matchReason renders why one record matched, from the reason list the router
+// built: the fields the query matched, plus each filter that held.
+func matchReason(record messaging.PeerRecord, on, query, repo, harness string) string {
+	phrases := make([]string, 0, 4)
+	for _, field := range strings.Split(on, ",") {
+		switch field {
+		case "label":
+			phrases = append(phrases, "the query "+quote(query)+" in the label")
+		case "working_on":
+			phrase := "the query " + quote(query) + " in working on"
+			if record.WorkingOn != "" {
+				phrase += ": " + quote(record.WorkingOn)
+			}
+			phrases = append(phrases, phrase)
+		case "repo":
+			phrases = append(phrases, "the repo "+quote(repo))
+		case "harness":
+			phrases = append(phrases, "the harness "+quote(harness))
+		}
+	}
+	return "matched " + strings.Join(phrases, " and ")
+}
+
 // PeersDetails is the structured peers result every Go surface returns: the
-// list records, the rename triple, or the last-message object. A peers action
-// is never merged into the message result object.
+// list records, the rename triple, the last-message object, the update pair,
+// or the search criteria with its matched records. A peers action is never
+// merged into the message result object.
 func PeersDetails(result Result) map[string]any {
 	switch result.Action {
 	case "list":
@@ -238,6 +465,18 @@ func PeersDetails(result Result) map[string]any {
 			"run_id":         result.RunID,
 			"label":          result.Label,
 			"previous_label": result.PreviousLabel,
+		}}
+	case "update":
+		return map[string]any{"updated": map[string]any{
+			"run_id":     result.RunID,
+			"working_on": result.WorkingOn,
+		}}
+	case "search":
+		return map[string]any{"search": map[string]any{
+			"query":   result.Query,
+			"repo":    result.Repo,
+			"harness": result.Harness,
+			"matches": result.Peers,
 		}}
 	default:
 		return map[string]any{"last": map[string]any{
@@ -251,15 +490,25 @@ func PeersDetails(result Result) map[string]any {
 	}
 }
 
-// PeersContent is the human text a peers call returns. `last` and `rename` are
-// exactly the router's rendered text; `list` is the shared list block, keeping
-// the router's incomplete-listing sentence above it.
+// PeersContent is the human text a peers call returns. `last`, `rename` and
+// `update` are exactly the router's rendered text; `list` is the shared list
+// block and `search` the shared matches block, each keeping the router's
+// incomplete-listing sentence above it when one is set.
 func PeersContent(result Result) string {
-	if result.Action != "list" {
-		return result.Text
+	switch result.Action {
+	case "list":
+		return composeContent(result, RenderPeers(result.Peers))
+	case "search":
+		return composeContent(result, RenderPeersMatches(result.Peers, result.MatchedOn, result.Query, result.Repo, result.Harness))
 	}
+	return result.Text
+}
+
+// composeContent joins the router's own text, when one is set, with the block
+// a surface renders for a listing-shaped result.
+func composeContent(result Result, block string) string {
 	if result.Text != "" {
-		return result.Text + "\n\n" + RenderPeers(result.Peers)
+		return result.Text + "\n\n" + block
 	}
-	return RenderPeers(result.Peers)
+	return block
 }

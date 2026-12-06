@@ -183,6 +183,20 @@ type SessionRenameResult struct {
 	PreviousLabel string `json:"previous_label"`
 }
 
+// SessionWorkingOnParams is the session_working_on request. An empty
+// WorkingOn clears the target's blurb.
+type SessionWorkingOnParams struct {
+	SessionID string `json:"session_id"`
+	WorkingOn string `json:"working_on"`
+}
+
+// SessionWorkingOnResult is the session_working_on response.
+type SessionWorkingOnResult struct {
+	RunID              string `json:"run_id"`
+	WorkingOn          string `json:"working_on"`
+	WorkingOnUpdatedAt int64  `json:"working_on_updated_at"`
+}
+
 // SessionLastParams is the session_last request.
 type SessionLastParams struct {
 	RuntimeID            string `json:"runtime_id"`
@@ -446,6 +460,10 @@ func newSessionRenameResult(res messaging.RenameResult) SessionRenameResult {
 	return SessionRenameResult{RunID: res.RunID, Label: res.Label, PreviousLabel: res.PreviousLabel}
 }
 
+func newSessionWorkingOnResult(res messaging.WorkingOnResult) SessionWorkingOnResult {
+	return SessionWorkingOnResult{RunID: res.RunID, WorkingOn: res.WorkingOn, WorkingOnUpdatedAt: res.UpdatedAt}
+}
+
 func newSessionLastResult(record broker.LastAgentMessage, ok bool) SessionLastResult {
 	return SessionLastResult{
 		RunID:       record.RunID,
@@ -584,6 +602,11 @@ func (r ResumeResult) ResumeResult() messaging.ResumeResult {
 // RenameResult decodes a session_rename response.
 func (r SessionRenameResult) RenameResult() messaging.RenameResult {
 	return messaging.RenameResult{RunID: r.RunID, Label: r.Label, PreviousLabel: r.PreviousLabel}
+}
+
+// WorkingOnResult decodes a session_working_on response.
+func (r SessionWorkingOnResult) WorkingOnResult() messaging.WorkingOnResult {
+	return messaging.WorkingOnResult{RunID: r.RunID, WorkingOn: r.WorkingOn, UpdatedAt: r.WorkingOnUpdatedAt}
 }
 
 // PeerLast decodes a session_last response.

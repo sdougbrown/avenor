@@ -324,6 +324,10 @@ func (f *fakeClient) SessionRenameContext(_ context.Context, sessionID, name str
 	return f.SessionRename(sessionID, name)
 }
 
+func (f *fakeClient) SessionWorkingOnContext(_ context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
+}
+
 func (f *fakeClient) SessionLastContext(_ context.Context, runtimeID string) (messaging.PeerLast, error) {
 	return f.SessionLast(runtimeID)
 }
@@ -376,6 +380,10 @@ func (c *spawnCountingClient) ResumeContext(_ context.Context, req messaging.Res
 
 func (c *spawnCountingClient) SessionRenameContext(_ context.Context, sessionID, name string) (messaging.RenameResult, error) {
 	return messaging.RenameResult{}, nil
+}
+
+func (c *spawnCountingClient) SessionWorkingOnContext(_ context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
 }
 
 func (c *spawnCountingClient) SessionLastContext(_ context.Context, runtimeID string) (messaging.PeerLast, error) {

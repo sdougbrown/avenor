@@ -1226,6 +1226,22 @@ func (c *Client) SessionRenameContext(ctx context.Context, sessionID, name strin
 	return result.RenameResult(), nil
 }
 
+// SessionWorkingOn publishes, replaces, or clears the supervisor session's
+// working-on blurb; an empty blurb clears it.
+func (c *Client) SessionWorkingOn(sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return c.SessionWorkingOnContext(context.Background(), sessionID, workingOn)
+}
+
+// SessionWorkingOnContext publishes one working-on blurb and stops waiting when
+// ctx is done.
+func (c *Client) SessionWorkingOnContext(ctx context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	var result control.SessionWorkingOnResult
+	if err := c.CallContext(ctx, "session_working_on", control.SessionWorkingOnParams{SessionID: sessionID, WorkingOn: workingOn}, &result); err != nil {
+		return messaging.WorkingOnResult{}, err
+	}
+	return result.WorkingOnResult(), nil
+}
+
 // SessionLast reads a run's recorded last turn.
 func (c *Client) SessionLast(runtimeID string) (messaging.PeerLast, error) {
 	return c.SessionLastContext(context.Background(), runtimeID)

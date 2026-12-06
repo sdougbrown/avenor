@@ -126,6 +126,7 @@ export {
   executePeers,
   peersDetails,
   renderPeerList,
+  renderPeerMatches,
   resultOutput,
   MAX_SESSION_NAME_RUNES,
   RESERVED_SESSION_REFERENCES,

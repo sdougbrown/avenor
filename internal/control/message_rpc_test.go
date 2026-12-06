@@ -403,6 +403,23 @@ func TestResumeAndSessionRPCDispatch(t *testing.T) {
 		t.Fatalf("forwarded rename = %q/%q", handler.renameSessionID, handler.renameName)
 	}
 
+	// session_working_on is owner-only and forwards the blurb verbatim; the
+	// result echoes what the write stored.
+	_ = writeReq(t, readonly, Request{JSONRPC: "2.0", ID: 20, Method: "session_working_on", Params: json.RawMessage(`{"session_id":"","working_on":"x"}`)})
+	if r := readResp(t, readonly); r.Error == nil || r.Error.Code != -32010 {
+		t.Fatalf("session_working_on non-owner = %+v", r)
+	}
+	handler.workingOnResult = messaging.WorkingOnResult{RunID: "supervisor", WorkingOn: "Wrangling the feed", UpdatedAt: 7}
+	_ = writeReq(t, owner, Request{JSONRPC: "2.0", ID: 21, Method: "session_working_on", Params: json.RawMessage(`{"session_id":"supervisor","working_on":"Wrangling the feed"}`)})
+	r = readResp(t, owner)
+	result, _ = r.Result.(map[string]any)
+	if r.Error != nil || result["run_id"] != "supervisor" || result["working_on"] != "Wrangling the feed" || result["working_on_updated_at"] != float64(7) {
+		t.Fatalf("session_working_on result = %+v", r)
+	}
+	if handler.workingOnSessionID != "supervisor" || handler.workingOn != "Wrangling the feed" {
+		t.Fatalf("forwarded working-on = %q/%q", handler.workingOnSessionID, handler.workingOn)
+	}
+
 	// session_last is read-only.
 	_ = writeReq(t, readonly, Request{JSONRPC: "2.0", ID: 5, Method: "session_last", Params: json.RawMessage(`{"runtime_id":"rt_2"}`)})
 	r = readResp(t, readonly)

@@ -25,6 +25,7 @@ import {
   peersDetails,
   peersTool,
   renderPeerList,
+  renderPeerMatches,
   resultOutput,
   ToolError,
   runWorkflowTool,
@@ -256,7 +257,9 @@ async function messageCall(args: unknown): Promise<ToolReply> {
 function peersText(result: PeersRouterResult): string {
   return result.action === 'list'
     ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
-    : result.text
+    : result.action === 'search'
+      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+      : result.text
 }
 
 async function peersCall(args: unknown): Promise<ToolReply> {

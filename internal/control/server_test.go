@@ -2235,19 +2235,23 @@ type mockStableHandler struct {
 	sendToParentCalled   int
 	sendToParentMessages []string
 
-	messageTransport messaging.Transport
-	resumeResult     messaging.ResumeResult
-	resumeErr        error
-	renameResult     messaging.RenameResult
-	renameErr        error
-	renameSessionID  string
-	renameName       string
-	lastRecord       broker.LastAgentMessage
-	lastOK           bool
-	lastErr          error
-	lastRuntimeID    string
-	lastSetErr       error
-	lastSetCalls     int
+	messageTransport   messaging.Transport
+	resumeResult       messaging.ResumeResult
+	resumeErr          error
+	renameResult       messaging.RenameResult
+	renameErr          error
+	renameSessionID    string
+	renameName         string
+	workingOnResult    messaging.WorkingOnResult
+	workingOnErr       error
+	workingOnSessionID string
+	workingOn          string
+	lastRecord         broker.LastAgentMessage
+	lastOK             bool
+	lastErr            error
+	lastRuntimeID      string
+	lastSetErr         error
+	lastSetCalls       int
 
 	bindCaller messaging.Caller
 	bindReq    messaging.MessageBindRequest
@@ -2357,6 +2361,12 @@ func (m *mockStableHandler) SessionRename(caller messaging.Caller, sessionID, na
 	m.renameSessionID = sessionID
 	m.renameName = name
 	return m.renameResult, m.renameErr
+}
+
+func (m *mockStableHandler) SessionWorkingOn(caller messaging.Caller, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	m.workingOnSessionID = sessionID
+	m.workingOn = workingOn
+	return m.workingOnResult, m.workingOnErr
 }
 
 func (m *mockStableHandler) SessionLast(runtimeID string) (broker.LastAgentMessage, bool, error) {

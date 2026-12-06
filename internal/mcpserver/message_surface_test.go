@@ -129,6 +129,10 @@ func (c *recordingControlClient) SessionRenameContext(_ context.Context, session
 	return c.SessionRename(sessionID, name)
 }
 
+func (c *recordingControlClient) SessionWorkingOnContext(_ context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
+}
+
 func (c *recordingControlClient) SessionLastContext(_ context.Context, runtimeID string) (messaging.PeerLast, error) {
 	return c.SessionLast(runtimeID)
 }

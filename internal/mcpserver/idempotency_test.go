@@ -227,6 +227,9 @@ func (f *fakeIdempotentSupervisor) ResumeContext(_ context.Context, req messagin
 func (f *fakeIdempotentSupervisor) SessionRenameContext(_ context.Context, sessionID, name string) (messaging.RenameResult, error) {
 	return messaging.RenameResult{}, nil
 }
+func (f *fakeIdempotentSupervisor) SessionWorkingOnContext(_ context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
+}
 func (f *fakeIdempotentSupervisor) SessionLastContext(_ context.Context, runtimeID string) (messaging.PeerLast, error) {
 	return messaging.PeerLast{}, nil
 }

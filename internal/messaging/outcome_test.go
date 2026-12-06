@@ -147,10 +147,12 @@ func TestOutcomeSpecMatchesVocabulary(t *testing.T) {
 			t.Fatalf("outcome %d in the artifact = %+v, vocabulary = %+v", index, got, expected)
 		}
 	}
-	if len(toolOutcomes) != 2 || toolOutcomes[0] != "resumed" || toolOutcomes[1] != "renamed" {
-		t.Fatalf("tool-level rows = %v, want [resumed renamed]", toolOutcomes)
+	if len(toolOutcomes) != 4 || toolOutcomes[0] != "resumed" || toolOutcomes[1] != "renamed" ||
+		toolOutcomes[2] != "updated" || toolOutcomes[3] != "cleared" {
+		t.Fatalf("tool-level rows = %v, want [resumed renamed updated cleared]", toolOutcomes)
 	}
-	if len(spec.Tool) != 2 || spec.Tool[0].Outcome != "resumed" || spec.Tool[1].Outcome != "renamed" {
+	if len(spec.Tool) != 4 || spec.Tool[0].Outcome != "resumed" || spec.Tool[1].Outcome != "renamed" ||
+		spec.Tool[2].Outcome != "updated" || spec.Tool[3].Outcome != "cleared" {
 		t.Fatalf("generated tool rows = %+v", spec.Tool)
 	}
 }

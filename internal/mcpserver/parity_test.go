@@ -540,7 +540,7 @@ func TestMergedSchemaPublished(t *testing.T) {
 	}
 	for name, want := range map[string][]string{
 		"message": {"action", "idempotency_key", "label", "message", "message_id", "payload", "reply_to", "target", "timeout_ms"},
-		"peers":   {"action", "name", "session_id", "target"},
+		"peers":   {"action", "harness", "name", "query", "repo", "session_id", "target", "working_on"},
 		"spawn": {"agent", "auto_approve", "backend", "idempotency_key", "label", "launch_wrapper",
 			"messaging", "delegation", "model", "park", "persist_sessions", "prompt", "prompt_file", "dir",
 			"roster_entry", "roster_file", "server_url", "supervisor_id", "thinking", "timeout"},

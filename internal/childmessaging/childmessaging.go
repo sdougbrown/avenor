@@ -203,6 +203,18 @@ func (p *MessageProvider) Rename(ctx context.Context, req messaging.RenameReques
 	return result, nil
 }
 
+// UpdateWorkingOn publishes this run's own working-on blurb through the
+// transport's authenticated /working_on path, so it takes the same protocol
+// gate as the ask verbs. A blurb is the one field a peer publishes only about
+// itself, so the request carries no target.
+func (p *MessageProvider) UpdateWorkingOn(ctx context.Context, req messaging.WorkingOnRequest) (messaging.WorkingOnResult, error) {
+	result, err := p.transport.WorkingOnSelf(ctx, req.WorkingOn)
+	if err != nil {
+		return messaging.WorkingOnResult{}, toolErrorFromBroker(err)
+	}
+	return result, nil
+}
+
 // Last reads one target's recorded last turn through the transport's
 // authenticated /last_message path.
 func (p *MessageProvider) Last(ctx context.Context, runID string) (messaging.PeerLast, error) {

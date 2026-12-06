@@ -116,6 +116,10 @@ func (f *fakeMessageControlClient) SessionRenameContext(ctx context.Context, ses
 	return messaging.RenameResult{}, nil
 }
 
+func (f *fakeMessageControlClient) SessionWorkingOnContext(_ context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
+}
+
 func (f *fakeMessageControlClient) SessionLastContext(context.Context, string) (messaging.PeerLast, error) {
 	return messaging.PeerLast{}, nil
 }

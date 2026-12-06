@@ -45,6 +45,11 @@ type Provider interface {
 	RunState(ctx context.Context, runID string) (messaging.RunFacts, error)
 	Resume(ctx context.Context, req messaging.ResumeRequest) (messaging.ResumeResult, error)
 	Rename(ctx context.Context, req messaging.RenameRequest) (messaging.RenameResult, error)
+	// UpdateWorkingOn publishes, replaces, or clears the caller's own
+	// working-on blurb. It is the peers `update` action's only provider call
+	// and resolves no target: a blurb is the one field a peer publishes only
+	// about itself.
+	UpdateWorkingOn(ctx context.Context, req messaging.WorkingOnRequest) (messaging.WorkingOnResult, error)
 	// Last reads the target's recorded last agent message. It is the peers
 	// `last` action's only provider call and performs no write.
 	Last(ctx context.Context, runID string) (messaging.PeerLast, error)
@@ -96,6 +101,16 @@ type Result struct {
 	// PreviousLabel is the label before a peers `rename`, which the
 	// peers_rename:renamed template and the surface's result object report.
 	PreviousLabel string
+	// peers `update` only: the blurb as the write stored it, empty when the
+	// call cleared it.
+	WorkingOn string
+	// peers `search` only: the query, repo and harness the search ran with,
+	// and per matched record the fields that matched, so a surface can show
+	// why each peer matched.
+	Query     string
+	Repo      string
+	Harness   string
+	MatchedOn map[string]string
 	// resume only: the paths a ResumeResult minted for the new run.
 	SentinelFile string
 	OnEvent      string
@@ -652,6 +667,8 @@ const (
 
 	outcomeResumed = messaging.Outcome("resumed")
 	outcomeRenamed = messaging.Outcome("renamed")
+	outcomeUpdated = messaging.Outcome("updated")
+	outcomeCleared = messaging.Outcome("cleared")
 )
 
 // messageInput is the decoded avenor_message call. Admission has already been
