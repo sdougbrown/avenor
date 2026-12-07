@@ -148,6 +148,9 @@ export function combinePeerProviders(localSource: MessageProvider | (() => Messa
       if (!host) throw new ToolError('not_permitted', 'no local supervisor owns that session')
       return host.rename(req)
     },
+    // A blurb is the one field a peer publishes only about itself, so there is
+    // no target to route: the writing surface is always the caller.
+    updateWorkingOn: workingOn => central.updateWorkingOn(workingOn),
     withdraw: id => {
       const owner = outgoing.get(id)
       if (!owner) throw new ToolError('not_permitted', 'this session does not own that outbound message')

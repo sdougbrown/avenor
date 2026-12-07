@@ -598,3 +598,32 @@ describe('child broker generation pin', () => {
     expect(calls.some(call => call.url.endsWith('/cancel_message'))).toBe(false)
   })
 })
+
+describe('child broker working-on blurb', () => {
+  it('publishes the blurb with no target on the wire', async () => {
+    const { calls, fetchImpl } = stubFetch({
+      '/working_on': () => Response.json({ run_id: 'rt_child', working_on: 'Wiring the dsh parity', working_on_updated_at: 7 }),
+    })
+    const broker = createBrokerChildBroker({ brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' }, fetchImpl as unknown as typeof fetch)
+    const result = await broker.updateWorkingOn('Wiring the dsh parity')
+    expect(result).toMatchObject({ outcome: 'updated', runId: 'rt_child', workingOn: 'Wiring the dsh parity' })
+    const call = calls.find(entry => entry.url.endsWith('/working_on'))
+    expect(call?.body).toEqual({ run_id: 'rt_child', token: 'tok', working_on: 'Wiring the dsh parity' })
+  })
+
+  it('an empty stored blurb reports cleared', async () => {
+    const { fetchImpl } = stubFetch({
+      '/working_on': () => Response.json({ run_id: 'rt_child', working_on: '', working_on_updated_at: 0 }),
+    })
+    const broker = createBrokerChildBroker({ brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' }, fetchImpl as unknown as typeof fetch)
+    expect(await broker.updateWorkingOn('')).toMatchObject({ outcome: 'cleared', workingOn: '' })
+  })
+
+  it('a refused blurb keeps its typed code', async () => {
+    const { fetchImpl } = stubFetch({
+      '/working_on': () => Response.json({ error: 'bad blurb', code: 'invalid-working-on' }, { status: 400 }),
+    })
+    const broker = createBrokerChildBroker({ brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' }, fetchImpl as unknown as typeof fetch)
+    await expect(broker.updateWorkingOn('bad\u202Etext')).rejects.toMatchObject({ code: 'invalid_working_on' })
+  })
+})

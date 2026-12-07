@@ -142,6 +142,7 @@ export function makeMessageProvider(overrides: Partial<MessageProvider> = {}): M
       onEvent: '/runs/run-2/events.log',
     }),
     rename: async () => ({ outcome: 'renamed', runId: 'rt-1', label: 'renamed', previousLabel: 'demo' }),
+    updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
     last: async () => ({ outcome: 'sent', hasRecord: false }),
     peers: async () => ({ peers: [] }),
     ...overrides,

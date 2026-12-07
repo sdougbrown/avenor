@@ -280,7 +280,7 @@ server.registerTool('message', {
 }, async args => messageCall(args))
 
 server.registerTool('peers', {
-  description: "List the visible agent sessions, rename a run, read a run's last agent message, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet. This tool is bound to the default supervisor and takes no `supervisor_id`.",
+  description: "List the visible agent sessions, rename a run, read a run's last agent message, publish this session's working-on blurb, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet. This tool is bound to the default supervisor and takes no `supervisor_id`.",
   inputSchema: peersInputSchema,
 }, async args => peersCall(args))
 

@@ -38,7 +38,7 @@ function makeProvider(overrides: Partial<MessageProvider> = {}): MessageProvider
     withdraw: async () => ({ outcome: 'withdrawn' }),
     resume: async () => ({ outcome: 'resumed', runId: 'run-2', label: 'again' }),
     rename: async () => ({ outcome: 'renamed' }),
-    last: async () => ({ outcome: 'sent', hasRecord: false }),
+    updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },    last: async () => ({ outcome: 'sent', hasRecord: false }),
     peers: async () => ({ peers: [] }),
     ...overrides,
   }

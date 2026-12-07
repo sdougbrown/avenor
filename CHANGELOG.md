@@ -24,11 +24,17 @@
   on delivery. The write path is
   self-only — the owner publishes the supervisor session's blurb, a
   broker-authenticated run its own — through the new `POST /working_on`
-  broker route and the owner-only `session_working_on` control method. The Go
-  MCP and Go child surfaces can publish and search today; the TypeScript
-  harness plugins publish the new schema but their providers still answer
-  `update` with `unsupported_action` (execution parity is a follow-up).
-  Documented in [skills/verify-avenor/features/messaging.md](skills/verify-avenor/features/messaging.md).
+  broker route and the owner-only `session_working_on` control method. The
+  Go MCP and Go child surfaces publish and search today. Documented in
+  [skills/verify-avenor/features/messaging.md](skills/verify-avenor/features/messaging.md).
+- Every TypeScript harness surface — the Pi extension (host and sub-agent
+  modes), the OpenCode plugin, the DSH plugin, and the TypeScript MCP server —
+  now executes the peers `update` and `search` actions through the shared core
+  router: the host providers publish the supervisor session's blurb through
+  the `session_working_on` control method, the child providers publish their
+  own through the broker's `/working_on` route, and Pi's combined provider
+  routes a blurb to the surface that writes it. The providers also carry the
+  new `working_on` fields off the wire into every listing.
 - `avenor feed status`: stream the conversation's bound run set as poo
   view-feed data (`{"data": {...}}`) for a footer or status widget. It attaches
   to the supervisor the bind coordinates name, prints one line at start and one

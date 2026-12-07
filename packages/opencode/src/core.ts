@@ -2254,7 +2254,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
       avenor_peers: tool({
         description:
-          "List the visible agent sessions, rename a run, read a run's last agent message, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet.",
+          "List the visible agent sessions, rename a run, read a run's last agent message, publish this session's working-on blurb, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet.",
         args: {
           action: tool.schema.enum(['list', 'rename', 'last', 'update', 'search']).optional().describe('list (the default) | rename | last | update | search'),
           name: tool.schema.string().optional().describe('New display name (rename)'),
