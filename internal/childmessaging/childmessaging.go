@@ -264,6 +264,8 @@ func wireCode(code string) (string, bool) {
 		return "not_permitted", true
 	case "invalid-name":
 		return "invalid_name", true
+	case "invalid-working-on":
+		return "invalid_working_on", true
 	case "unknown-target":
 		return "unknown_target", true
 	case "ambiguous-name":

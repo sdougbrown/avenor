@@ -257,8 +257,9 @@ func peersSearch(ctx context.Context, p Provider, action string, input peersInpu
 
 // matchPeers applies the search's criteria in one pass. A record is a match
 // only when every asked criterion holds: the query when given, then the repo
-// and harness filters. The reasons name the fields that matched, in the
-// record's field order, so the two maps agree.
+// and harness filters. The reasons name the fields that matched, in the one
+// order the checks run — the query's label then working_on, then repo, then
+// harness — so a reason string is comparable across surfaces.
 func matchPeers(records []messaging.PeerRecord, input peersInput) ([]messaging.PeerRecord, map[string]string) {
 	matched := make([]messaging.PeerRecord, 0, len(records))
 	matchedOn := map[string]string{}

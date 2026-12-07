@@ -515,6 +515,10 @@ function peerRecords(body: unknown): PeerRecord[] {
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }
+    if (typeof session.working_on === 'string' && session.working_on) record.working_on = session.working_on
+    if (typeof session.working_on_updated_at === 'number' && session.working_on_updated_at > 0) {
+      record.working_on_updated_at = session.working_on_updated_at
+    }
     return record
   }).filter(record => record.run_id !== '')
 }

@@ -293,6 +293,10 @@ function peerListing(peers: MessagePeersResult): PeersProviderResult {
       const value = decoded?.[key]
       if (typeof value === 'string' && value) record[key] = value
     }
+    if (typeof decoded?.working_on === 'string' && decoded.working_on) record.working_on = decoded.working_on
+    if (typeof decoded?.working_on_updated_at === 'number' && decoded.working_on_updated_at > 0) {
+      record.working_on_updated_at = decoded.working_on_updated_at
+    }
     if (peer.parent_key) parentKeys[record.run_id] = peer.parent_key
     rows.push(record)
   }

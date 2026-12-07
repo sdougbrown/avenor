@@ -48,10 +48,14 @@ func TestWorkingOnEndpointPublishesAndClears(t *testing.T) {
 		t.Fatalf("blurb after replace = %q", got)
 	}
 
-	// An omitted blurb clears, and the cleared record keeps no stamp.
+	// An omitted blurb clears, and the cleared record and response carry no
+	// stamp.
 	status, body = postAuthBroker(t, b.Addr(), "/working_on", "rt_1", token, map[string]any{})
 	if status != http.StatusOK || body["working_on"] != "" {
 		t.Fatalf("clear = %d %v", status, body)
+	}
+	if stamped, ok := body["working_on_updated_at"].(float64); !ok || stamped != 0 {
+		t.Fatalf("clear response stamp = %v, want 0", body["working_on_updated_at"])
 	}
 	info := b.sessions()[0]
 	if info.WorkingOn != "" || info.WorkingOnAt != 0 {

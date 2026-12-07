@@ -530,6 +530,7 @@ var routerToolCodes = map[string]bool{
 	"invalid_action":         true,
 	"invalid_name":           true,
 	"invalid_request":        true,
+	"invalid_working_on":     true,
 	"not_permitted":          true,
 	"not_resumable":          true,
 	"refused":                true,

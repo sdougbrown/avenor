@@ -1036,8 +1036,9 @@ export function renderPeerMatches(
  * Apply the search's criteria in one pass, mirroring the Go filter: a record
  * matches only when every asked criterion holds — the query against the label
  * or the working-on blurb, then the repo and harness filters. The reasons name
- * the fields that matched, in the record's field order, so the two languages
- * cannot disagree on why a peer matched.
+ * the fields that matched, in the one order the checks run — the query's label
+ * then working_on, then repo, then harness — so a reason string is comparable
+ * across surfaces.
  */
 function matchPeers(
   records: PeerRecord[],

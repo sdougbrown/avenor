@@ -2085,7 +2085,14 @@ func (b *Broker) handleWorkingOn(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := b.SetWorkingOn(body.RunID, body.WorkingOn)
 	if err != nil {
-		writeCodedError(w, http.StatusBadRequest, err.Error(), "invalid-working-on")
+		switch {
+		case errors.Is(err, ErrRunUnknown):
+			writeCodedError(w, http.StatusNotFound, err.Error(), "target-unavailable")
+		case errors.Is(err, ErrRunForeignBranch):
+			writeCodedError(w, http.StatusForbidden, err.Error(), "not-permitted")
+		default:
+			writeCodedError(w, http.StatusBadRequest, err.Error(), "invalid-working-on")
+		}
 		return
 	}
 	writeJSONBody(w, http.StatusOK, map[string]any{
@@ -2900,15 +2907,24 @@ func (b *Broker) uniqueDefault(label, runID string) (string, bool) {
 	return "", false
 }
 
+// ErrRunUnknown reports a run id this broker holds no record for.
+var ErrRunUnknown = errors.New("run not found")
+
+// ErrRunForeignBranch reports a record this broker only adopted for a child
+// broker's claim; the branch that owns it answers writes to it.
+var ErrRunForeignBranch = errors.New("run is owned by a child broker")
+
 // SetWorkingOn publishes, replaces, or clears runID's working-on blurb. An
 // empty text clears it. The blurb is the one field a run publishes about
 // itself, so every caller that reaches this writer has already proved the run
 // it names is its own; the endpoint and the supervisor's authority both own
-// that rule.
+// that rule. A run the broker holds no record for wraps ErrRunUnknown, and a
+// record another branch owns wraps ErrRunForeignBranch, so the endpoint can
+// classify the refusal instead of lumping it in with a refused blurb.
 func (b *Broker) SetWorkingOn(runID, text string) (messaging.WorkingOnResult, error) {
 	st := b.GetRun(runID)
 	if st == nil {
-		return messaging.WorkingOnResult{}, fmt.Errorf("run not found: %s", runID)
+		return messaging.WorkingOnResult{}, fmt.Errorf("%w: %s", ErrRunUnknown, runID)
 	}
 	b.mu.RLock()
 	descendant := st.descendant
@@ -2916,7 +2932,7 @@ func (b *Broker) SetWorkingOn(runID, text string) (messaging.WorkingOnResult, er
 	if descendant {
 		// The run's blurb belongs to the branch that owns it; a write to this
 		// broker's copy would be reverted by the next claim.
-		return messaging.WorkingOnResult{}, fmt.Errorf("run %s is owned by a child broker", runID)
+		return messaging.WorkingOnResult{}, fmt.Errorf("%w: %s", ErrRunForeignBranch, runID)
 	}
 	cleaned, ok := messaging.CleanWorkingOn(text)
 	if !ok {
@@ -2929,14 +2945,18 @@ func (b *Broker) SetWorkingOn(runID, text string) (messaging.WorkingOnResult, er
 	}
 	st.Info.WorkingOn = cleaned
 	st.Info.WorkingOnAt = now
+	updatedAt := now
 	if cleaned == "" {
+		// A cleared blurb carries no stamp: the record shows none, so the
+		// result reports none either.
 		st.Info.WorkingOnAt = 0
+		updatedAt = 0
 	}
 	st.Mu.Unlock()
 	// The blurb is what a host publishes about this run, so a publish is a
 	// run-set change the same way a rename is.
 	b.runSetChanged()
-	return messaging.WorkingOnResult{RunID: runID, WorkingOn: cleaned, UpdatedAt: now}, nil
+	return messaging.WorkingOnResult{RunID: runID, WorkingOn: cleaned, UpdatedAt: updatedAt}, nil
 }
 
 // DeleteRun removes a run from the broker. Safe to call even if the run
