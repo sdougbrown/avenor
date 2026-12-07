@@ -2235,6 +2235,10 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 			continue
 		}
 		claim.Label = st.labelLocked()
+		if st.Info != nil {
+			claim.WorkingOn = st.Info.WorkingOn
+			claim.WorkingOnAt = st.Info.WorkingOnAt
+		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
 	}
@@ -2633,7 +2637,6 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 		}
 		st.descendant = true
 		b.runs[claim.Key] = st
-		return st.Token
 	}
 	if !newlyAdopted && claim.Token != "" {
 		st.Token = claim.Token
@@ -2643,6 +2646,13 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 		st.setLabelLocked(claim.Key, claim.Label)
 		st.Mu.Unlock()
 	}
+	// The owning branch's record is the only authority for the run's blurb —
+	// a direct write here is refused as foreign-branch — so every claim
+	// adopts what it publishes, a clear included.
+	st.Mu.Lock()
+	st.Info.WorkingOn = claim.WorkingOn
+	st.Info.WorkingOnAt = claim.WorkingOnAt
+	st.Mu.Unlock()
 	return st.Token
 }
 
