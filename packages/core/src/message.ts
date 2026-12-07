@@ -791,6 +791,30 @@ export function lastFacts(runId: string, label: string, stopReason: string): Rec
   return { run_id: quote(runId), label: quote(label), stop_reason: sanitize(stopReason) }
 }
 
+/**
+ * Read and decode the provider's peer listing with the self marker assigned:
+ * the one read the list and search actions share, so a partial listing keeps
+ * the peers it read and refuses to answer for the rest the same way everywhere
+ * (mirroring the Go router's `peerListing`). The router is the sole authority
+ * for the marker, so a session record carrying `self` cannot spoof it.
+ */
+async function peerListing(provider: MessageProvider): Promise<{ records: PeerRecord[]; detail?: string }> {
+  let peers
+  try {
+    peers = await provider.peers()
+  } catch (err) {
+    throw asToolError(err)
+  }
+  const callerRunId = provider.caller().runId
+  const records = peers.peers.map(peer => {
+    const record = { ...peer }
+    if (record.run_id === callerRunId) record.self = true
+    else delete record.self
+    return record
+  })
+  return { records, detail: peers.detail }
+}
+
 /** Route one avenor_peers call through one provider. */
 export async function executePeers(
   provider: MessageProvider,
@@ -801,29 +825,15 @@ export async function executePeers(
   const action = typed.action ?? 'list'
 
   if (action === 'list') {
-    let peers
-    try {
-      peers = await provider.peers()
-    } catch (err) {
-      throw asToolError(err)
-    }
-    const callerRunId = provider.caller().runId
+    const { records, detail } = await peerListing(provider)
     const result: PeersRouterResult = {
       action,
-      // Assigned, never merged: the router is the sole authority for the flag,
-      // so a session record carrying `self` cannot spoof the marker. The key
-      // is emitted only when true, matching Go's omitempty on PeerRecord.Self.
-      peers: peers.peers.map(peer => {
-        const record = { ...peer }
-        if (record.run_id === callerRunId) record.self = true
-        else delete record.self
-        return record
-      }),
+      peers: records,
       text: '',
     }
-    if (peers.detail !== undefined) {
+    if (detail !== undefined) {
       result.outcome = 'lost'
-      result.text = renderOutcome('peers_list', 'lost', { detail: sanitize(peers.detail) })
+      result.text = renderOutcome('peers_list', 'lost', { detail: sanitize(detail) })
     }
     return result
   }
@@ -894,19 +904,7 @@ export async function executePeers(
     if (query === '' && repo === '' && harness === '') {
       throw invalidRequest('search', 'name what to search for: a query, a repo, or a harness')
     }
-    let peers
-    try {
-      peers = await provider.peers()
-    } catch (err) {
-      throw asToolError(err)
-    }
-    const callerRunId = provider.caller().runId
-    const records = peers.peers.map(peer => {
-      const record = { ...peer }
-      if (record.run_id === callerRunId) record.self = true
-      else delete record.self
-      return record
-    })
+    const { records, detail } = await peerListing(provider)
     const { matches, matchedOn } = matchPeers(records, query, repo, harness)
     const result: PeersRouterResult = {
       action,
@@ -915,9 +913,9 @@ export async function executePeers(
       text: '',
       search: { query, repo, harness, matches },
     }
-    if (peers.detail !== undefined) {
+    if (detail !== undefined) {
       result.outcome = 'lost'
-      result.text = renderOutcome('peers_list', 'lost', { detail: sanitize(peers.detail) })
+      result.text = renderOutcome('peers_list', 'lost', { detail: sanitize(detail) })
     }
     return result
   }

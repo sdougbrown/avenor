@@ -404,8 +404,9 @@ function assertPeersResult(
   const peers = objects(spec.peers)
   const isSearch = (testCase.input as { action?: string }).action === 'search'
   if (isSearch) {
-    // A search's result keeps only the matches; the fixture's matched_on keys
-    // are the expected match run ids, absent when the roster answers nothing.
+    // A search's result keeps only the matches, so the fixture's matched_on
+    // keys are the expected match run ids, absent when the query matches
+    // nothing or the listing was incomplete.
     const matchedOn = (object(spec.matched_on) ?? {}) as Record<string, string>
     const wantRunIds = Object.keys(matchedOn).sort()
     const gotRunIds = result.peers.map(record => record.run_id).sort()

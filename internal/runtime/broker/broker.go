@@ -2109,6 +2109,10 @@ func writeRenameError(w http.ResponseWriter, err error) {
 	type toolCoder interface{ ToolCode() string }
 	var coded toolCoder
 	switch {
+	case errors.Is(err, ErrRunUnknown):
+		writeCodedError(w, http.StatusNotFound, err.Error(), "target-unavailable")
+	case errors.Is(err, ErrRunForeignBranch):
+		writeCodedError(w, http.StatusForbidden, err.Error(), "not-permitted")
 	case errors.As(err, &coded) && coded.ToolCode() == "not_permitted":
 		writeCodedError(w, http.StatusForbidden, err.Error(), "not-permitted")
 	case errors.As(err, &coded) && coded.ToolCode() == "invalid_name":
@@ -2845,7 +2849,7 @@ func (b *Broker) RenameRunDefault(runID, name string) (string, error) {
 func (b *Broker) renameRun(runID, name string, asDefault bool) (string, error) {
 	st := b.GetRun(runID)
 	if st == nil {
-		return "", fmt.Errorf("run not found: %s", runID)
+		return "", fmt.Errorf("%w: %s", ErrRunUnknown, runID)
 	}
 	b.mu.RLock()
 	descendant := st.descendant
@@ -2853,7 +2857,7 @@ func (b *Broker) renameRun(runID, name string, asDefault bool) (string, error) {
 	if descendant {
 		// The run's display name belongs to the branch that owns it; a rename
 		// written to this broker's copy would be reverted by the next claim.
-		return "", fmt.Errorf("run %s is owned by a child broker", runID)
+		return "", fmt.Errorf("%w: %s", ErrRunForeignBranch, runID)
 	}
 	if name == "" {
 		name = runID
@@ -2911,7 +2915,9 @@ func (b *Broker) uniqueDefault(label, runID string) (string, bool) {
 var ErrRunUnknown = errors.New("run not found")
 
 // ErrRunForeignBranch reports a record this broker only adopted for a child
-// broker's claim; the branch that owns it answers writes to it.
+// broker's claim; the branch that owns it answers writes to it. Both write
+// verbs — rename and working-on — wrap these two sentinels, so their
+// endpoints classify the same condition with the same wire code.
 var ErrRunForeignBranch = errors.New("run is owned by a child broker")
 
 // SetWorkingOn publishes, replaces, or clears runID's working-on blurb. An

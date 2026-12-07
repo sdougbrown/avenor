@@ -65,7 +65,8 @@ func assertPeersResult(t *testing.T, c messaging.ConformanceCase, provider *fake
 	if peers, ok := c.Provider["peers"].([]any); ok {
 		if inputAction(c.Input) == "search" {
 			// A search's result keeps only the matches, so the fixture's
-			// matched_on keys are the expected match run ids.
+			// matched_on keys are the expected match run ids, absent when the
+			// query matches nothing or the listing was incomplete.
 			want := make([]string, 0, len(objectOf(c.Provider["matched_on"])))
 			for runID := range objectOf(c.Provider["matched_on"]) {
 				want = append(want, runID)

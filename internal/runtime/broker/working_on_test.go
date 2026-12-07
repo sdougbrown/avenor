@@ -39,7 +39,6 @@ func TestWorkingOnEndpointPublishesAndClears(t *testing.T) {
 	}
 
 	// A replace is a second publish: the stamp moves with the text.
-	time.Sleep(1100 * time.Millisecond)
 	status, body = postAuthBroker(t, b.Addr(), "/working_on", "rt_1", token, map[string]any{"working_on": "Reviewing the schema"})
 	if status != http.StatusOK || body["working_on"] != "Reviewing the schema" {
 		t.Fatalf("replace = %d %v", status, body)
