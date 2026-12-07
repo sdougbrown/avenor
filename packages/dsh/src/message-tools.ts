@@ -88,7 +88,7 @@ export function peersToolDefinition(surface: MessagingSurface): ToolDefinitionLi
   return {
     name: PEERS_TOOL_NAME,
     description:
-      'List connected Avenor runs, rename a run label, read a peer\'s last agent message, or search peers by keyword.',
+      'List connected Avenor runs, rename a run label, read a peer\'s last agent message, publish this session\'s working-on blurb, or search peers by keyword.',
     parameters: peersSchema as unknown as ToolDefinitionLike['parameters'],
     output: { schema: toolOutputSchema, render: (_args, value) => renderPeersValue(value) },
     execute: async (args, exec) => surface.peers(args, sessionIdOf(exec)),
