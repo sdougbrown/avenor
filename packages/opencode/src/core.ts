@@ -868,7 +868,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   let bindEpoch = 0
   // Which conversations to re-enrol survives losing a supervisor, unlike the
   // bindings and credentials. Explicit shutdown and unload forget both.
-  let enrolledSessions = new Map<string, { idleSince?: number }>()
+  let enrolledSessions = new Map<string, { idleSince?: number; parkedAtEpoch?: number }>()
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   const now = options.now ?? Date.now
@@ -891,7 +891,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             }
             continue
           }
-          if (bindingsClient?.isClosed() || (!conversationFeeds.has(sessionId) && !pendingFeeds.has(sessionId))) {
+          if (bindingsClient?.isClosed() || (enrollment.parkedAtEpoch !== bindEpoch &&
+              !conversationFeeds.has(sessionId) && !pendingFeeds.has(sessionId))) {
             await bindConversation(sessionId, { reanswer: true }).catch(error => {
               if (sessions === enrolledSessions && sessions.get(sessionId) === enrollment) console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
             })
@@ -1064,6 +1065,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       if (options.peerRecoveryIntervalMs !== undefined && !enrolledSessions.has(sessionId)) {
         enrolledSessions.set(sessionId, { idleSince: now() })
       }
+      if (enrollment) delete enrollment.parkedAtEpoch
       schedulePeerRecovery()
       ensureFeed(sessionId, binding, epoch)
       void publishCurrentTitle(sessionId)
@@ -1417,8 +1419,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * One buffered feed diagnostic line. The feed's terminal diagnostic is
    * authoritative: the broker refused this consumer for good and the feed
    * parks without polling again, so leaving it running would advertise an
-   * identity no consumer serves. Stop exactly this owned feed and let the
-   * next session activity rebind. Matching is the stable prefix the feed
+   * identity no consumer serves. Park recovery until session activity or a
+   * supervisor replacement. Matching is the stable prefix the feed
    * itself writes, never parsed peer text, and a replacement's slot is never
    * touched.
    */
@@ -1427,7 +1429,9 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (!line) return
     if (line.startsWith('feed broker: terminal')) {
       if (conversationFeeds.get(sessionId) === feed) {
-        console.error(`[avenor] feed ${runId} retired: ${line}; the next idle rebinds`)
+        const enrollment = enrolledSessions.get(sessionId)
+        if (enrollment) enrollment.parkedAtEpoch = bindEpoch
+        console.error(`[avenor] feed ${runId} retired: ${line}; waiting for session activity or supervisor replacement`)
         stopFeed(sessionId, feed)
       }
       return
@@ -1852,7 +1856,9 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       else enrolledSessions.set(sessionID, {})
     }
     try {
-      await bindConversation(sessionID)
+      await bindConversation(sessionID, {
+        reanswer: executing && enrolledSessions.get(sessionID)?.parkedAtEpoch === bindEpoch,
+      })
     } catch (error) {
       console.error(`[avenor] conversation bind failed for session ${sessionID}:`, error instanceof Error ? error.message : error)
       return

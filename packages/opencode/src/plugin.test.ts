@@ -2509,7 +2509,36 @@ describe('AvenorPlugin', () => {
     expect(spawnProcessMock).toHaveBeenCalledTimes(2)
   })
 
-  it('restores both idle inboxes after supervisor loss even when the old feeds have not exited', async () => {
+  it('leaves a terminally refused feed parked until the next turn', async () => {
+    const owner = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: owner, supervisorId: '/tmp/avenor.sock', isSingleton: true, sup: null,
+    }))
+    let checks = 0
+    const core = createAvenorCore({
+      promptAsync: async () => {}, getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 5, now: () => ++checks })
+    const event = createV2EventHandler(core)
+    try {
+      await core.onSessionAppeared('session-1')
+      const feed = spawnProcessMock.mock.results[0]?.value as any
+      feed.stderr.emit('data', Buffer.from('feed broker: terminal broker refusal (HTTP 401)\n'))
+      expect(feed.kill).toHaveBeenCalled()
+      feed.emit('close', 0, null)
+
+      const before = checks
+      await waitFor(() => checks >= before + 3, 'several recovery passes')
+      expect(messageBindMock).toHaveBeenCalledTimes(1)
+      expect(spawnProcessMock).toHaveBeenCalledTimes(1)
+
+      await event({ type: 'session.execution.started', data: { sessionID: 'session-1' } })
+      await waitFor(() => spawnProcessMock.mock.calls.length === 2, 'the next turn to restart the parked feed')
+    } finally {
+      core.dispose()
+    }
+  })
+
+  it('restores an idle inbox and a parked inbox after supervisor loss', async () => {
     let closed = false
     const old = { ...defaultClient, isClosed: () => closed }
     const replacement = { ...defaultClient, isClosed: () => false }
@@ -2535,6 +2564,8 @@ describe('AvenorPlugin', () => {
       await core.onSessionAppeared('one')
       await core.onSessionAppeared('two')
       const oldFeeds = spawnProcessMock.mock.results.map(result => result.value as any)
+      oldFeeds[1].stderr.emit('data', Buffer.from('feed broker: terminal broker refusal (HTTP 401)\n'))
+      expect(oldFeeds[1].kill).toHaveBeenCalled()
       closed = true
       await waitFor(() => oldFeeds.every(feed => feed.kill.mock.calls.length > 0), 'the stale feeds to stop without a turn')
       expect(spawnProcessMock).toHaveBeenCalledTimes(2)
