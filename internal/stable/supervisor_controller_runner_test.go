@@ -1090,9 +1090,13 @@ func TestControllerRunnerRenewsLeaseWhileStartBlocked(t *testing.T) {
 	// The dispatch worker blocks inside the executor's start.
 	waitFor(t, "dispatch blocked in provider start", func() bool { return len(f.exec.started) >= 1 })
 
-	var firstRenewed, lastRenewed time.Time
-	deadline := time.Now().Add(400 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// The renewal is the durable fact: sample the lease and wait until
+	// RenewedAt has advanced by five renew intervals. A fixed sampling window
+	// instead raced the renew goroutine against the wall clock, so a loaded
+	// runner could end the window before five renewals landed and fail a
+	// healthy lease.
+	lease := func() (renewed, expires time.Time) {
+		t.Helper()
 		st, err := f.sup.WorkflowControllerStatus("c1")
 		if err != nil {
 			t.Fatalf("controller status: %v", err)
@@ -1101,26 +1105,22 @@ func TestControllerRunnerRenewsLeaseWhileStartBlocked(t *testing.T) {
 		if !ok || leader == nil {
 			t.Fatal("leader lease missing while the controller leads")
 		}
-		renewed := leader["renewed_at"].(time.Time)
-		expires := leader["expires_at"].(time.Time)
+		return leader["renewed_at"].(time.Time), leader["expires_at"].(time.Time)
+	}
+	firstRenewed, _ := lease()
+	var lastRenewed time.Time
+	const renewInterval = 15 * time.Millisecond
+	waitForDeadline(t, 12*time.Second, "five lease renewals while the start was blocked", func() bool {
+		renewed, expires := lease()
 		if !lastRenewed.IsZero() && renewed.Before(lastRenewed) {
 			t.Fatalf("RenewedAt went backwards: %s after %s", renewed, lastRenewed)
 		}
 		if !time.Now().Before(expires) {
 			t.Fatalf("lease expired while the start was blocked: expires %s", expires)
 		}
-		if firstRenewed.IsZero() {
-			firstRenewed = renewed
-		}
 		lastRenewed = renewed
-		time.Sleep(5 * time.Millisecond)
-	}
-	if lastRenewed.IsZero() {
-		t.Fatal("never observed a leader lease")
-	}
-	if advance := lastRenewed.Sub(firstRenewed); advance < 5*15*time.Millisecond {
-		t.Fatalf("RenewedAt advanced only %s across the window, want at least five renew intervals (%s): the lease was not renewed while the start was blocked", advance, 5*15*time.Millisecond)
-	}
+		return renewed.Sub(firstRenewed) >= 5*renewInterval
+	})
 
 	// Unblock the start: the attempt completes and the workflow reaches its
 	// terminal outcome under the still-live lease.
