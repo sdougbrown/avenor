@@ -97,6 +97,9 @@ type edge struct {
 	// is what a later wait on the same id reports.
 	abandoned        bool
 	abandonedOutcome messaging.Outcome
+	// waiting records that a waiter is parked on done. It is the state
+	// Waiting reports, so a test can act only once the wait has registered.
+	waiting bool
 }
 
 // fence is a terminal record retained until its deadline.
@@ -374,6 +377,14 @@ func (s *Store) Wait(ctx context.Context, key messaging.FenceKey, timeout time.D
 func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration) (messaging.WaitResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	s.mu.Lock()
+	e.waiting = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		e.waiting = false
+		s.mu.Unlock()
+	}()
 	select {
 	case <-e.done:
 		s.mu.Lock()
@@ -793,6 +804,16 @@ func (s *Store) Abandoned(sender, messageID string) bool {
 	defer s.mu.Unlock()
 	e := s.findSenderEdgeLocked(sender, messageID)
 	return e != nil && e.abandoned
+}
+
+// Waiting reports whether a waiter is parked on the edge for sender's
+// messageID, and whether that edge exists at all. It is the test seam for
+// ordering an action after a wait has registered.
+func (s *Store) Waiting(sender, messageID string) (waiting, edge bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.findSenderEdgeLocked(sender, messageID)
+	return e != nil && e.waiting, e != nil
 }
 
 // findSenderEdgeLocked returns the live edge a sender holds for one message

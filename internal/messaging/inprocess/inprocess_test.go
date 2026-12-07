@@ -102,7 +102,20 @@ func TestTransportCloseUnblocksWait(t *testing.T) {
 		})
 		waited <- waitOutcome{res: res, err: err}
 	}()
-	time.Sleep(20 * time.Millisecond)
+	// Close must find the wait parked on its edge, or it returns
+	// ErrTransportClosed instead of unblocking it. Wait for the store to
+	// report the parked waiter instead of sleeping and hoping it got there.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		waiting, _ := store.Waiting(alice.Sender, msgID)
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the wait never parked on its edge")
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	closed := make(chan error, 1)
 	go func() { closed <- tr.Close() }()
