@@ -8,19 +8,21 @@ import (
 // MaxWorkingOnRunes bounds a working-on blurb's rune length.
 const MaxWorkingOnRunes = 512
 
-// CleanWorkingOn applies the one working-on blurb rule: surrounding whitespace
-// is trimmed, an empty result is a cleared blurb, and a non-empty blurb carries
-// at most MaxWorkingOnRunes runes with no control, format, line- or
-// paragraph-separator characters. It returns the cleaned text and whether the
-// input is admissible. The broker's /working_on writer and the supervisor's
-// update authority share it, so no path can store a blurb the others reject.
+// CleanWorkingOn applies the one working-on blurb rule: the raw input's rune
+// length is bounded — the same count the published schema's maxLength applies
+// to the raw input — then surrounding whitespace is trimmed for the stored
+// value, an empty result is a cleared blurb, and a non-empty blurb carries no
+// control, format, line- or paragraph-separator characters. It returns the
+// cleaned text and whether the input is admissible. The broker's /working_on
+// writer and the supervisor's update authority share it, so no path can store
+// a blurb the others reject.
 func CleanWorkingOn(text string) (string, bool) {
+	if len([]rune(text)) > MaxWorkingOnRunes {
+		return "", false
+	}
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "", true
-	}
-	if len([]rune(trimmed)) > MaxWorkingOnRunes {
-		return "", false
 	}
 	if disallowedIdentifierRunes(trimmed) {
 		return "", false

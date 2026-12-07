@@ -1058,9 +1058,12 @@ export function renderPeerMatches(
   let blurbShown = false
   for (const record of records) {
     lines.push(peerLine(record))
-    const reason = matchReason(record, matchedOn[record.run_id] ?? '', query, repo, harness)
-    lines.push(`    ${reason}`)
-    if (reason.includes('<channel ')) blurbShown = true
+    const on = matchedOn[record.run_id] ?? ''
+    lines.push(`    ${matchReason(record, on, query, repo, harness)}`)
+    // A blurb renders only when the match named the working-on field, so
+    // the directive follows what the block shows, never what a query
+    // string happens to contain.
+    if (on.split(',').includes('working_on')) blurbShown = true
   }
   let block = `**Peers matching ${criteria}:**\n${lines.join('\n')}`
   if (blurbShown) block += `\n\n${UNTRUSTED_INSTRUCTION}`

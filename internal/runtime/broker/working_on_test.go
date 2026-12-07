@@ -2,8 +2,11 @@ package broker
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sdougbrown/avenor/internal/messaging"
 )
 
 // TestWorkingOnEndpointPublishesAndClears drives the one endpoint a run's
@@ -100,6 +103,37 @@ func TestWorkingOnEndpointIsSelfOnly(t *testing.T) {
 		if info.WorkingOn != "" {
 			t.Fatalf("refused writes left a blurb on %s: %+v", info.RunID, info)
 		}
+	}
+}
+
+// TestWorkingOnLengthCountsRawInput pins the one length rule a blurb is
+// admitted by: the raw input's rune count is what the limit bounds, matching
+// the published schema's maxLength, so a padded input whose trimmed text
+// would fit is refused all the same.
+func TestWorkingOnLengthCountsRawInput(t *testing.T) {
+	b := New("")
+	if err := b.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer b.Stop()
+	token, err := b.CreateRun("rt_1", "worker")
+	if err != nil {
+		t.Fatalf("create run: %v", err)
+	}
+
+	status, body := postAuthBroker(t, b.Addr(), "/working_on", "rt_1", token, map[string]any{"working_on": strings.Repeat("a", messaging.MaxWorkingOnRunes) + " "})
+	if status != http.StatusBadRequest || body["code"] != "invalid-working-on" {
+		t.Fatalf("input one rune past the limit = %d %v, want 400 invalid-working-on", status, body)
+	}
+	if info := b.sessions()[0]; info.WorkingOn != "" {
+		t.Fatalf("refused blurb stored: %+v", info)
+	}
+
+	// An input within the limit stores trimmed: the trim serves the stored
+	// value, never the count.
+	status, body = postAuthBroker(t, b.Addr(), "/working_on", "rt_1", token, map[string]any{"working_on": "  " + strings.Repeat("a", messaging.MaxWorkingOnRunes-4) + "  "})
+	if status != http.StatusOK || body["working_on"] != strings.Repeat("a", messaging.MaxWorkingOnRunes-4) {
+		t.Fatalf("padded in-limit blurb = %d %v, want 200 with trimmed text", status, body)
 	}
 }
 

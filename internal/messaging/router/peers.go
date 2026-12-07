@@ -425,10 +425,15 @@ func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]str
 	blurbShown := false
 	for _, record := range records {
 		lines = append(lines, peerLine(record))
-		reason := matchReason(record, matchedOn[record.RunID], query, repo, harness)
-		lines = append(lines, "    "+reason)
-		if strings.Contains(reason, "<channel ") {
-			blurbShown = true
+		on := matchedOn[record.RunID]
+		lines = append(lines, "    "+matchReason(record, on, query, repo, harness))
+		// A blurb renders only when the match named the working-on field,
+		// so the directive follows what the block shows, never what a
+		// query string happens to contain.
+		for _, field := range strings.Split(on, ",") {
+			if field == "working_on" {
+				blurbShown = true
+			}
 		}
 	}
 	block := "**Peers matching " + criteria + ":**\n" + strings.Join(lines, "\n")
