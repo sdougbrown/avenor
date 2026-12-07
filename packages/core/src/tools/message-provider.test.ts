@@ -48,6 +48,7 @@ function fakeClient(overrides: Partial<MessageClient> = {}): MessageClient & {
     })),
     resume,
     sessionRename: mock(async () => ({ run_id: 'rt_1', label: 'new', previous_label: 'old' })),
+    sessionWorkingOn: mock(async (sessionId: any, workingOn: any) => ({ run_id: 'supervisor', working_on: workingOn, working_on_updated_at: 7 })),
     sessionLast: mock(async () => ({ run_id: 'rt_1', label: 'peer', has_record: false, final_output: '' })),
     sessionLastSet: lastSet,
     status: mock(async () => ({ status: 'done', session_id: 'ses_1' })),
@@ -1130,6 +1131,16 @@ describe('child message provider', () => {
     expect(await child.state('rt_3')).toEqual({ live: false, resumable: false, status: 'done' })
   })
 
+  it('the child provider publishes through its inherited broker', async () => {
+    const broker = childBroker({
+      updateWorkingOn: mock(async (workingOn: string) => ({ outcome: 'updated', runId: 'rt_child', workingOn })),
+    })
+    const child = createChildMessageProvider({ surface: 'pi-child', runId: 'rt_child', broker })
+    const result = await child.updateWorkingOn('Wiring the dsh parity')
+    expect(result).toMatchObject({ outcome: 'updated', runId: 'rt_child', workingOn: 'Wiring the dsh parity' })
+    expect(broker.updateWorkingOn).toHaveBeenCalledWith('Wiring the dsh parity')
+  })
+
   it('claims a pending ask once and passes the asker to the broker', async () => {
     const pending = new Map([['ask-1', { from_run_id: 'supervisor', message_id: 'ask-1' }]])
     const broker = childBroker()
@@ -1182,4 +1193,34 @@ describe('child message provider', () => {
     await expect(child.state('rt_2')).rejects.toThrow('the peer listing is incomplete')
     await expect(child.state('ghost')).rejects.toThrow('the peer listing is incomplete')
   })
+})
+
+describe('working-on blurb writes', () => {
+  it('the host provider publishes the supervisor blurb through the owner connection', async () => {
+    const client = fakeClient()
+    const host = createHostMessageProvider({ surface: 'pi-host', supervisorId: '/tmp/avenor-provider.sock', generation: 'gen-1', client })
+    const result = await host.updateWorkingOn('Verifying the peers feed')
+    expect(result).toMatchObject({ outcome: 'updated', runId: 'supervisor', workingOn: 'Verifying the peers feed' })
+    expect(client.sessionWorkingOn).toHaveBeenCalledWith('', 'Verifying the peers feed')
+  })
+
+  it('an empty blurb reports cleared with no stamp', async () => {
+    const client = fakeClient({
+      sessionWorkingOn: mock(async () => ({ run_id: 'supervisor', working_on: '', working_on_updated_at: 0 })),
+    })
+    const host = createHostMessageProvider({ surface: 'pi-host', supervisorId: '/tmp/avenor-provider.sock', generation: 'gen-1', client })
+    const result = await host.updateWorkingOn('')
+    expect(result).toMatchObject({ outcome: 'cleared', runId: 'supervisor', workingOn: '' })
+  })
+
+  it('an authority refusal keeps its typed code', async () => {
+    const client = fakeClient({
+      sessionWorkingOn: mock(async () => {
+        throw new RpcError(-32000, 'the control owner may publish only the supervisor session\u2019s working-on blurb', { code: 'not_permitted' })
+      }),
+    })
+    const host = createHostMessageProvider({ surface: 'pi-host', supervisorId: '/tmp/avenor-provider.sock', generation: 'gen-1', client })
+    await expect(host.updateWorkingOn('x')).rejects.toMatchObject({ code: 'not_permitted' })
+  })
+
 })

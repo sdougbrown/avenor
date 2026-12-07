@@ -195,18 +195,16 @@ function fakeProvider(testCase: FixtureCase) {
       const detail = stringOf(spec.peers_error)
       return { peers, ...(detail ? { detail } : {}) }
     },
-  }
-
-  const updated = object(spec.update)
-  if (updated) {
-    provider.updateWorkingOn = async (workingOn: string): Promise<ProviderResult> => {
+    async updateWorkingOn(workingOn: string): Promise<ProviderResult> {
       calls.update = workingOn
+      const updated = object(spec.update)
+      if (!updated) throw new Error('unexpected updateWorkingOn call')
       return {
         outcome: workingOn === '' ? 'cleared' : 'updated',
         runId: stringOf(updated.run_id),
         workingOn: stringOf(updated.working_on),
       }
-    }
+    },
   }
 
   if (claim) {
@@ -676,6 +674,7 @@ describe('peers list text', () => {
           { run_id: 'rt_3' },
         ],
       }),
+      updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
     }
     const result = await executePeers(provider, {})
     expect(result.peers.map(peer => ({ run_id: peer.run_id, self: peer.self === true }))).toEqual([
@@ -717,6 +716,7 @@ describe('router invariants', () => {
         rename: async () => ({ outcome: 'renamed' }),
         last: async () => ({ outcome: 'sent' }),
         peers: async () => ({ peers: [] }),
+        updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
         claimAsk: id => {
           const asker = claimed.get(id)
           claimed.delete(id)
@@ -764,6 +764,7 @@ describe('router invariants', () => {
       rename: async () => { throw new Error('unexpected rename') },
       last: async () => { throw new Error('unexpected last') },
       peers: async () => ({ peers: [] }),
+      updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
     }
     const result = await executeMessage(provider, {
       action: 'resume',
@@ -799,6 +800,7 @@ describe('router invariants', () => {
         rename: async () => ({ outcome: 'renamed' }),
         last: async () => ({ outcome: 'sent' }),
         peers: async () => ({ peers: [] }),
+        updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
         claimAsk: id => {
           const asker = claimed.get(id)
           claimed.delete(id)
@@ -849,6 +851,7 @@ describe('router invariants', () => {
       rename: async () => ({ outcome: 'renamed' }),
       last: async () => ({ outcome: 'sent' }),
       peers: async () => ({ peers: [] }),
+      updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
     }
     await expect(executeMessage(provider, { action: 'resume', target: 'rt_9', message: 'again' }))
       .rejects.toThrow('a broker-authenticated run may resume only a run it spawned')
@@ -906,6 +909,7 @@ describe('router invariants', () => {
       rename: async () => ({ outcome: 'renamed' }),
       last: async () => ({ outcome: 'sent' }),
       peers: async () => ({ peers: [] }),
+      updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
       registerResumed: () => {
         throw new Error('label "mesh-b-2" already exists')
       },
@@ -939,6 +943,7 @@ describe('router invariants', () => {
         rename: async () => ({ outcome: 'renamed' }),
         last: async () => ({ outcome: 'sent' }),
         peers: async () => ({ peers: [] }),
+        updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
       }
       const output = resultOutput(await executeMessage(provider, {
         action: 'resume',
@@ -970,6 +975,7 @@ describe('router invariants', () => {
       rename: async () => ({ outcome: 'renamed' }),
       last: async () => ({ outcome: 'sent' }),
       peers: async () => ({ peers: [] }),
+      updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
     })
     const failure = (err: unknown) => err as ToolError
     const path = '/home/someone/.avenor/runs/run-77/state.json'
@@ -1038,6 +1044,7 @@ describe('the shared surface result objects', () => {
           { run_id: 'rt_3' },
         ],
       }),
+      updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
       ...overrides,
     }
   }

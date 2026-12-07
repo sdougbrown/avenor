@@ -116,6 +116,7 @@ function makeProvider(overrides: Partial<MessageProvider> = {}): MessageProvider
       onEvent: '/runs/run-2/events.log',
     }),
     rename: async () => ({ outcome: 'renamed' }),
+    updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
     last: async () => ({ outcome: 'sent', hasRecord: false }),
     peers: async () => ({ peers: [] }),
     ...overrides,

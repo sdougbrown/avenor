@@ -282,6 +282,12 @@ export interface SessionRenameResult {
   previous_label: string
 }
 
+export interface SessionWorkingOnResult {
+  run_id: string
+  working_on: string
+  working_on_updated_at: number
+}
+
 export interface SessionLastResult {
   run_id: string
   label?: string
@@ -922,6 +928,11 @@ export class Client {
 
   async sessionRename(sessionId: string, name: string): Promise<SessionRenameResult> {
     return this.call('session_rename', { session_id: sessionId, name }) as Promise<SessionRenameResult>
+  }
+
+  /** Publish, replace, or clear one session's working-on blurb; an empty blurb clears it. */
+  async sessionWorkingOn(sessionId: string, workingOn: string): Promise<SessionWorkingOnResult> {
+    return this.call('session_working_on', { session_id: sessionId, working_on: workingOn }) as Promise<SessionWorkingOnResult>
   }
 
   async sessionLast(runtimeId: string, expectedSentinelFile?: string): Promise<SessionLastResult> {

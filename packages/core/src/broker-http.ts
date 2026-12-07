@@ -529,6 +529,8 @@ function wireCode(code: string): string | undefined {
       return 'not_permitted'
     case 'invalid-name':
       return 'invalid_name'
+    case 'invalid-working-on':
+      return 'invalid_working_on'
     case 'unknown-target':
       return 'unknown_target'
     case 'ambiguous-name':
@@ -720,6 +722,22 @@ export function createBrokerChildBroker(
           runId: typeof body?.run_id === 'string' ? body.run_id : '',
           label: typeof body?.label === 'string' ? body.label : '',
           previousLabel: typeof body?.previous_label === 'string' ? body.previous_label : '',
+        }
+      } catch (error) {
+        throw brokerToolError(error)
+      }
+    },
+
+    async updateWorkingOn(workingOn) {
+      // A blurb is the one field a run publishes only about itself, so the
+      // request carries no target: the broker refuses any other run.
+      try {
+        const body = await postBroker(env, '/working_on', { working_on: workingOn }, transport) as Record<string, unknown> | null
+        const stored = typeof body?.working_on === 'string' ? body.working_on : ''
+        return {
+          outcome: stored === '' ? 'cleared' : 'updated',
+          runId: typeof body?.run_id === 'string' ? body.run_id : '',
+          workingOn: stored,
         }
       } catch (error) {
         throw brokerToolError(error)

@@ -11,6 +11,7 @@ import type {
   ResumeResult,
   SessionLastResult,
   SessionRenameResult,
+  SessionWorkingOnResult,
 } from '../client.js'
 import { RpcError } from '../client.js'
 import { ensureRunPaths } from '../paths.js'
@@ -64,6 +65,7 @@ export interface MessageClient {
     on_event?: string
   }): Promise<ResumeResult>
   sessionRename(sessionId: string, name: string): Promise<SessionRenameResult>
+  sessionWorkingOn(sessionId: string, workingOn: string): Promise<SessionWorkingOnResult>
   sessionLast(runtimeId: string, expectedSentinelFile?: string): Promise<SessionLastResult>
   sessionLastSet(
     runtimeId: string,
@@ -88,6 +90,7 @@ export interface ChildBroker {
   withdraw(messageId: string): Promise<ProviderResult>
   peers(): Promise<PeersProviderResult>
   rename(req: RenameRequest): Promise<ProviderResult>
+  updateWorkingOn(workingOn: string): Promise<ProviderResult>
   last(runId: string): Promise<ProviderResult>
 }
 
@@ -214,6 +217,7 @@ const ROUTER_CODES = new Set([
   'invalid_action',
   'invalid_name',
   'invalid_request',
+  'invalid_working_on',
   'not_permitted',
   'not_resumable',
   'refused',
@@ -715,6 +719,23 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
       }
     },
 
+    async updateWorkingOn(workingOn: string): Promise<ProviderResult> {
+      // A blurb is the one field a peer publishes only about itself, so the
+      // owner connection publishes the supervisor session's blurb and names
+      // no other target.
+      let updated: SessionWorkingOnResult
+      try {
+        updated = await client.sessionWorkingOn('', workingOn)
+      } catch (error) {
+        throw authorityError(error)
+      }
+      return {
+        outcome: updated.working_on === '' ? 'cleared' : 'updated',
+        runId: updated.run_id,
+        workingOn: updated.working_on,
+      }
+    },
+
     async last(runId: string, publicRunId?: string): Promise<ProviderResult> {
       const expected = expectedSentinel(publicRunId)
       if (expected) {
@@ -918,6 +939,7 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
       )
     },
     rename: req => broker.rename(req),
+    updateWorkingOn: workingOn => broker.updateWorkingOn(workingOn),
     last: runIdToRead => broker.last(runIdToRead),
     peers: () => broker.peers(),
   }

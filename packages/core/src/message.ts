@@ -161,8 +161,8 @@ export interface MessageProvider {
   }): Promise<ProviderResult>
   /** A broker-backed provider puts `default` on the wire; a host surface renames through its supervisor RPC with the name alone. */
   rename(req: RenameRequest): Promise<ProviderResult>
-  /** Publish, replace, or clear this session's own working-on blurb; an empty blurb clears it. Optional until every harness parity surface implements the write. */
-  updateWorkingOn?(workingOn: string): Promise<ProviderResult>
+  /** Publish, replace, or clear this session's own working-on blurb; an empty blurb clears it. */
+  updateWorkingOn(workingOn: string): Promise<ProviderResult>
   last(runId: string, publicRunId?: string): Promise<ProviderResult>
   peers(): Promise<PeersProviderResult>
   /** Host surfaces that own a turn loop publish their own finished turn. */
@@ -862,12 +862,6 @@ export async function executePeers(
   }
 
   if (action === 'update') {
-    if (!provider.updateWorkingOn) {
-      throw new ToolError(
-        'unsupported_action',
-        'publishing a working-on blurb is not available on this surface: its provider cannot set it',
-      )
-    }
     let updated
     try {
       updated = await provider.updateWorkingOn(typed.working_on ?? '')

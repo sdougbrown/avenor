@@ -10,6 +10,10 @@ function provider(id: string, rows: Array<{ run_id: string; label?: string }>, s
     reply: async () => ({ outcome: 'replied' }),
     withdraw: async messageId => { sent.push(`${id}:withdraw:${messageId}`); return { outcome: 'withdrawn' } },
     rename: async () => ({ outcome: 'renamed' }),
+    updateWorkingOn: async workingOn => {
+      sent.push(`${id}:working_on:${workingOn}`)
+      return { outcome: workingOn === '' ? ('cleared' as const) : ('updated' as const), workingOn }
+    },
     last: async () => ({ outcome: 'sent' }),
   } satisfies ChildBroker
   return createChildMessageProvider({ surface: 'pi-child', runId: id, broker })
@@ -142,12 +146,23 @@ test('a central match resolves from the listing already fetched, without a secon
     reply: async () => ({ outcome: 'replied' }),
     withdraw: async () => ({ outcome: 'withdrawn' }),
     rename: async () => ({ outcome: 'renamed' }),
+    updateWorkingOn: async workingOn => ({ outcome: workingOn === '' ? ('cleared' as const) : ('updated' as const), workingOn }),
     last: async () => ({ outcome: 'sent' }),
   } satisfies ChildBroker
   const central = createChildMessageProvider({ surface: 'pi-child', runId: 'central', broker })
   const p = combinePeerProviders(() => null, central)
   const r = await p.resolve('scout')
   expect(r.runId).toBe('remote')
+})
+
+test('a blurb publish routes to the writing surface itself, never the host', async () => {
+  const sent: string[] = []
+  const local = provider('local', [], sent)
+  const central = provider('central', [], sent)
+
+  const both = combinePeerProviders(local, central)
+  await both.updateWorkingOn('Sweeping the test matrix')
+  expect(sent).toEqual(['central:working_on:Sweeping the test matrix'])
 })
 
 test('rename routes to the authority that owns the session', async () => {
