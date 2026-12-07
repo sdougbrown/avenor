@@ -121,6 +121,7 @@ type FeedProcess = {
    * feed's lock makes a second consumer exit as a duplicate.
    */
   released: boolean
+  readonly delivering: boolean
   /**
    * Retire this consumer: no record it has read is delivered and no further
    * record is read. The lines it had queued belong to the identity it served,
@@ -139,6 +140,10 @@ type FeedProcess = {
 /** The process seams a test can replace; production uses node's own. */
 export interface AvenorCoreOptions {
   retainPanelHistory?: boolean
+  /** Enable background recovery on adapters that can dispose the core. */
+  peerRecoveryIntervalMs?: number
+  peerIdleTimeoutMs?: number
+  now?: () => number
   /** Start one long-lived child; defaults to node:child_process spawn. */
   spawnProcess?: (argv: string[], env: NodeJS.ProcessEnv) => ChildProcess
   /** Run one short-lived CLI call to completion; defaults to spawn + collect. */
@@ -486,9 +491,10 @@ export function stepEndedInfo(
  * adapter registers through its own domains.
  */
 export type AvenorCore = Hooks & {
+  dispose(): void
   panelSnapshot(sessionID: string, runId?: string): PanelSnapshot
   onSessionIdle(sessionID: string): Promise<void>
-  onSessionAppeared(sessionID: string, directory?: string): Promise<void>
+  onSessionAppeared(sessionID: string, directory?: string, executing?: boolean): Promise<void>
   onSessionRenamed(sessionID: string, title: string | undefined): Promise<void>
   onMessageUpdated(info: Record<string, unknown>): Promise<void>
   onPermissionAsk(permission: PermissionAsk): Promise<void>
@@ -855,11 +861,59 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   // The owner client the current bindings were minted under. A different
   // client means a fresh supervisor singleton, so every binding names a run
   // on a broker that no longer exists and must not be reused.
-  let bindingsClient: unknown | undefined
+  let bindingsClient: Awaited<ReturnType<typeof getSupervisorClient>>['client'] | undefined
   // Bumped whenever every binding is dropped. A bind or a handoff that started
   // under an older epoch is stale even when its client object is unchanged, so
   // a late answer can never revive a stopped feed.
   let bindEpoch = 0
+  // Which conversations to re-enrol survives losing a supervisor, unlike the
+  // bindings and credentials. Explicit shutdown and unload forget both.
+  let enrolledSessions = new Map<string, { idleSince?: number; parkedAtEpoch?: number }>()
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+  const now = options.now ?? Date.now
+
+  function schedulePeerRecovery(sessions = enrolledSessions): void {
+    const delay = options.peerRecoveryIntervalMs
+    if (delay === undefined || recoveryTimer || sessions.size === 0 || sessions !== enrolledSessions) return
+    recoveryTimer = setTimeout(async () => {
+      // Keep the timer slot occupied while recovering: a successful bind must
+      // not schedule an overlapping pass. A shutdown replaces the enrolments.
+      try {
+        const checkedAt = now()
+        for (const [sessionId, enrollment] of [...sessions]) {
+          if (sessions !== enrolledSessions) break
+          if (sessions.get(sessionId) !== enrollment) continue
+          if (options.peerIdleTimeoutMs !== undefined && enrollment.idleSince !== undefined &&
+              checkedAt - enrollment.idleSince >= options.peerIdleTimeoutMs) {
+            if (!conversationFeeds.get(sessionId)?.delivering && !handedOffFeeds.get(sessionId)?.delivering) {
+              expirePeer(sessionId)
+            }
+            continue
+          }
+          if (bindingsClient?.isClosed() || (enrollment.parkedAtEpoch !== bindEpoch &&
+              !conversationFeeds.has(sessionId) && !pendingFeeds.has(sessionId))) {
+            await bindConversation(sessionId, { reanswer: true }).catch(error => {
+              if (sessions === enrolledSessions && sessions.get(sessionId) === enrollment) console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
+            })
+          }
+        }
+      } finally {
+        if (sessions === enrolledSessions) {
+          recoveryTimer = undefined
+          schedulePeerRecovery(sessions)
+        }
+      }
+    }, delay)
+    recoveryTimer.unref()
+  }
+
+  function stopPeerRecovery(): void {
+    clearTimeout(recoveryTimer)
+    recoveryTimer = undefined
+    enrolledSessions = new Map()
+    resetConversationBindings()
+  }
 
   /**
    * Retire one consumer, and free its slot only while the slot still names it.
@@ -885,6 +939,18 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     const target = feed ?? conversationFeeds.get(sessionId)
     if (!target) return
     retireFeed(sessionId, target)
+  }
+
+  function expirePeer(sessionId: string): void {
+    enrolledSessions.delete(sessionId)
+    pendingFeeds.delete(sessionId)
+    bindInFlight.delete(sessionId)
+    conversationBindings.delete(sessionId)
+    conversationProviders.delete(sessionId)
+    conversationTurns.delete(sessionId)
+    publishedTitles.delete(sessionId)
+    refusedTitles.delete(sessionId)
+    stopFeed(sessionId)
   }
 
   /**
@@ -931,6 +997,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   async function bindConversation(sessionId: string, opts: { reanswer?: boolean } = {}): Promise<ConversationBinding> {
+    if (disposed) throw new Error('Avenor plugin unloaded')
+    const enrollment = enrolledSessions.get(sessionId)
+    function checkEnrollment() {
+      if (enrollment && enrolledSessions.get(sessionId) !== enrollment) {
+        throw new Error('conversation bind superseded by peer expiry')
+      }
+    }
     // The identity this call was made under. A reset that lands while the owner
     // client lookup is in flight drops every binding that call could mint, and
     // the answer may name the same client object, so only this epoch proves it
@@ -946,6 +1019,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (lookupEpoch !== bindEpoch) {
       throw new Error('conversation bind superseded by a supervisor restart')
     }
+    checkEnrollment()
     // A lookup that itself discovered a fresh singleton dropped the stale
     // bindings above, so the bind it is about to mint belongs to the new epoch.
     if (bindingsClient !== undefined && bindingsClient !== client) resetConversationBindings()
@@ -969,6 +1043,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       if (bindingsClient !== client || epoch !== bindEpoch) {
         throw new Error('conversation bind superseded by a supervisor restart')
       }
+      checkEnrollment()
       const binding: ConversationBinding = {
         sessionId,
         supervisorId,
@@ -987,6 +1062,11 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       }
       conversationBindings.set(sessionId, binding)
       conversationProviders.set(sessionId, buildConversationProvider(binding))
+      if (options.peerRecoveryIntervalMs !== undefined && !enrolledSessions.has(sessionId)) {
+        enrolledSessions.set(sessionId, { idleSince: now() })
+      }
+      if (enrollment) delete enrollment.parkedAtEpoch
+      schedulePeerRecovery()
       ensureFeed(sessionId, binding, epoch)
       void publishCurrentTitle(sessionId)
       return binding
@@ -1239,6 +1319,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       runId: binding.runId,
       brokerUrl: binding.brokerUrl,
       released: false,
+      get delivering() { return draining },
       retire() {
         retired = true
         pending.length = 0
@@ -1338,8 +1419,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * One buffered feed diagnostic line. The feed's terminal diagnostic is
    * authoritative: the broker refused this consumer for good and the feed
    * parks without polling again, so leaving it running would advertise an
-   * identity no consumer serves. Stop exactly this owned feed and let the
-   * next session activity rebind. Matching is the stable prefix the feed
+   * identity no consumer serves. Park recovery until session activity or a
+   * supervisor replacement. Matching is the stable prefix the feed
    * itself writes, never parsed peer text, and a replacement's slot is never
    * touched.
    */
@@ -1348,7 +1429,9 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (!line) return
     if (line.startsWith('feed broker: terminal')) {
       if (conversationFeeds.get(sessionId) === feed) {
-        console.error(`[avenor] feed ${runId} retired: ${line}; the next idle rebinds`)
+        const enrollment = enrolledSessions.get(sessionId)
+        if (enrollment) enrollment.parkedAtEpoch = bindEpoch
+        console.error(`[avenor] feed ${runId} retired: ${line}; waiting for session activity or supervisor replacement`)
         stopFeed(sessionId, feed)
       }
       return
@@ -1574,6 +1657,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   const onSessionIdle = async (sessionID: string): Promise<void> => {
+    const enrollment = enrolledSessions.get(sessionID)
+    if (enrollment && enrollment.idleSince === undefined) enrollment.idleSince = now()
     await restartConversationFeed(sessionID)
 
     for (const run of trackedRuns.values()) {
@@ -1764,9 +1849,16 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * keeps the event pump moving while the bind and the git reads behind the
    * label proceed here.
    */
-  const onSessionAppeared = async (sessionID: string, directory?: string): Promise<void> => {
+  const onSessionAppeared = async (sessionID: string, directory?: string, executing = false): Promise<void> => {
+    if (!disposed && executing && options.peerRecoveryIntervalMs !== undefined) {
+      const enrollment = enrolledSessions.get(sessionID)
+      if (enrollment) enrollment.idleSince = undefined
+      else enrolledSessions.set(sessionID, {})
+    }
     try {
-      await bindConversation(sessionID)
+      await bindConversation(sessionID, {
+        reanswer: executing && enrolledSessions.get(sessionID)?.parkedAtEpoch === bindEpoch,
+      })
     } catch (error) {
       console.error(`[avenor] conversation bind failed for session ${sessionID}:`, error instanceof Error ? error.message : error)
       return
@@ -2239,7 +2331,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           // dead run — but only the supervisor these bindings were minted on
           // can revoke them. A shutdown aimed at another supervisor leaves this
           // one's conversations, feeds and credentials untouched.
-          if (shutdownDropsConversations(args.supervisor_id)) resetConversationBindings()
+          if (shutdownDropsConversations(args.supervisor_id)) stopPeerRecovery()
           const result = await shutdownTool({
             supervisorId: args.supervisor_id,
             force: args.force,
@@ -2293,6 +2385,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   return {
     ...hooks,
+    dispose() {
+      disposed = true
+      stopPeerRecovery()
+    },
     panelSnapshot,
     // Handlers the V2 adapter registers through its own domains. The hooks
     // above carry the same behavior for the V1 generation, except where the

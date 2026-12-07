@@ -2509,6 +2509,160 @@ describe('AvenorPlugin', () => {
     expect(spawnProcessMock).toHaveBeenCalledTimes(2)
   })
 
+  it('leaves a terminally refused feed parked until the next turn', async () => {
+    const owner = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: owner, supervisorId: '/tmp/avenor.sock', isSingleton: true, sup: null,
+    }))
+    let checks = 0
+    const core = createAvenorCore({
+      promptAsync: async () => {}, getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 5, now: () => ++checks })
+    const event = createV2EventHandler(core)
+    try {
+      await core.onSessionAppeared('session-1')
+      const feed = spawnProcessMock.mock.results[0]?.value as any
+      feed.stderr.emit('data', Buffer.from('feed broker: terminal broker refusal (HTTP 401)\n'))
+      expect(feed.kill).toHaveBeenCalled()
+      feed.emit('close', 0, null)
+
+      const before = checks
+      await waitFor(() => checks >= before + 3, 'several recovery passes')
+      expect(messageBindMock).toHaveBeenCalledTimes(1)
+      expect(spawnProcessMock).toHaveBeenCalledTimes(1)
+
+      await event({ type: 'session.execution.started', data: { sessionID: 'session-1' } })
+      await waitFor(() => spawnProcessMock.mock.calls.length === 2, 'the next turn to restart the parked feed')
+    } finally {
+      core.dispose()
+    }
+  })
+
+  it('restores an idle inbox and a parked inbox after supervisor loss', async () => {
+    let closed = false
+    const old = { ...defaultClient, isClosed: () => closed }
+    const replacement = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: closed ? replacement : old,
+      supervisorId: '/tmp/avenor.sock',
+      isSingleton: true,
+      sup: null,
+    }))
+    messageBindMock.mockImplementation(async ({ session_id }) => ({
+      broker_url: closed ? 'http://new-broker.test' : 'http://broker.test',
+      run_id: `${session_id}-${closed ? 'new' : 'old'}`,
+      run_token: 'test-token',
+      generation: 'test-generation',
+      created: true,
+    }))
+    const received: string[] = []
+    const core = createAvenorCore({
+      promptAsync: async (sessionId, text) => { received.push(`${sessionId}:${text}`) },
+      getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 10 })
+    try {
+      await core.onSessionAppeared('one')
+      await core.onSessionAppeared('two')
+      const oldFeeds = spawnProcessMock.mock.results.map(result => result.value as any)
+      oldFeeds[1].stderr.emit('data', Buffer.from('feed broker: terminal broker refusal (HTTP 401)\n'))
+      expect(oldFeeds[1].kill).toHaveBeenCalled()
+      closed = true
+      await waitFor(() => oldFeeds.every(feed => feed.kill.mock.calls.length > 0), 'the stale feeds to stop without a turn')
+      expect(spawnProcessMock).toHaveBeenCalledTimes(2)
+      for (const feed of oldFeeds) feed.emit('close', 0, null)
+
+      await waitFor(() => spawnProcessMock.mock.calls.length === 4, 'both new feeds to start')
+      for (const [index, session] of ['one', 'two'].entries()) {
+        const [, env] = spawnProcessMock.mock.calls[index + 2]!
+        expect(env.AVENOR_RUN_ID).toBe(`${session}-new`)
+        const feed = spawnProcessMock.mock.results[index + 2]?.value as any
+        feed.stdout.push(`${JSON.stringify({ id: `msg-${session}`, from: 'test-peer', text: `hello ${session}` })}\n`)
+      }
+      await waitFor(() => received.length === 2, 'both idle sessions to receive a peer message')
+      expect(received.find(text => text.startsWith('one:'))).toContain('hello one')
+      expect(received.find(text => text.startsWith('two:'))).toContain('hello two')
+    } finally {
+      core.dispose()
+    }
+  })
+
+  it('stops renewing an idle peer and re-enrols it on the next turn', async () => {
+    const owner = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: owner, supervisorId: '/tmp/avenor.sock', isSingleton: true, sup: null,
+    }))
+    let now = 0
+    let reads = 0
+    const delivery = Promise.withResolvers<void>()
+    const promptAsync = mock(() => delivery.promise)
+    const core = createAvenorCore({
+      promptAsync, getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 5, peerIdleTimeoutMs: 100, now: () => { reads++; return now } })
+    const event = createV2EventHandler(core)
+    const data = { sessionID: 'session-1' }
+    try {
+      await event({ type: 'session.execution.started', data })
+      await waitFor(() => spawnProcessMock.mock.calls.length === 1, 'the first turn to enrol the peer')
+      const feed = spawnProcessMock.mock.results[0]?.value as any
+      now = 200
+      let observed = reads
+      await waitFor(() => reads > observed, 'the recovery pass during a running turn')
+      expect(feed.kill).not.toHaveBeenCalled()
+
+      await event({ type: 'session.execution.interrupted', data })
+      now = 299
+      observed = reads
+      await waitFor(() => reads > observed, 'the recovery pass before expiry')
+      expect(feed.kill).not.toHaveBeenCalled()
+
+      feed.stdout.push(`${JSON.stringify({ id: 'test-msg', from: 'test-peer', text: 'hello' })}\n`)
+      await waitFor(() => promptAsync.mock.calls.length === 1, 'the idle peer to start delivering a message')
+      now = 300
+      observed = reads
+      await waitFor(() => reads > observed, 'the expiry check while delivery is in flight')
+      expect(feed.kill).not.toHaveBeenCalled()
+      delivery.resolve()
+      await waitFor(() => feed.kill.mock.calls.length > 0, 'the idle feed to stop renewing')
+      feed.emit('close', 0, null)
+      await event({ type: 'session.idle', data })
+      expect(spawnProcessMock).toHaveBeenCalledTimes(1)
+
+      await event({ type: 'session.execution.started', data })
+      await waitFor(() => spawnProcessMock.mock.calls.length === 2, 'the next turn to re-enrol the peer')
+    } finally {
+      delivery.resolve()
+      core.dispose()
+    }
+  })
+
+  it('does not start a replacement feed if the plugin unloads during recovery', async () => {
+    const owner = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: owner, supervisorId: '/tmp/avenor.sock', isSingleton: true, sup: null,
+    }))
+    const core = createAvenorCore({
+      promptAsync: async () => {}, getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 10 })
+    const bind = Promise.withResolvers<Awaited<ReturnType<typeof messageBindMock>>>()
+    try {
+      await core.onSessionAppeared('session-1')
+      messageBindMock.mockImplementationOnce(() => bind.promise)
+      const feed = spawnProcessMock.mock.results[0]?.value as any
+      feed.emit('exit', 1, null)
+      feed.emit('close', 1, null)
+      await waitFor(() => messageBindMock.mock.calls.length === 2, 'background recovery to reach the owner bind')
+      core.dispose()
+      bind.resolve({
+        broker_url: 'http://broker.test', run_id: 'replacement', run_token: 'test-token',
+        generation: 'test-generation', created: true,
+      })
+      await flush()
+      expect(spawnProcessMock).toHaveBeenCalledTimes(1)
+    } finally {
+      core.dispose()
+    }
+  })
+
   it('drops every conversation binding when the supervisor restarts', async () => {
     const first = {
       messagePreflight: async () => ({ generation: 'gen-1' }),
