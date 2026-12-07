@@ -2555,6 +2555,55 @@ describe('AvenorPlugin', () => {
     }
   })
 
+  it('stops renewing an idle peer and re-enrols it on the next turn', async () => {
+    const owner = { ...defaultClient, isClosed: () => false }
+    getSupervisorClientMock.mockImplementation(async () => ({
+      client: owner, supervisorId: '/tmp/avenor.sock', isSingleton: true, sup: null,
+    }))
+    let now = 0
+    let reads = 0
+    const delivery = Promise.withResolvers<void>()
+    const promptAsync = mock(() => delivery.promise)
+    const core = createAvenorCore({
+      promptAsync, getMessage: async () => undefined,
+    }, { ...coreOptions, peerRecoveryIntervalMs: 5, peerIdleTimeoutMs: 100, now: () => { reads++; return now } })
+    const event = createV2EventHandler(core)
+    const data = { sessionID: 'session-1' }
+    try {
+      await event({ type: 'session.execution.started', data })
+      await waitFor(() => spawnProcessMock.mock.calls.length === 1, 'the first turn to enrol the peer')
+      const feed = spawnProcessMock.mock.results[0]?.value as any
+      now = 200
+      let observed = reads
+      await waitFor(() => reads > observed, 'the recovery pass during a running turn')
+      expect(feed.kill).not.toHaveBeenCalled()
+
+      await event({ type: 'session.execution.interrupted', data })
+      now = 299
+      observed = reads
+      await waitFor(() => reads > observed, 'the recovery pass before expiry')
+      expect(feed.kill).not.toHaveBeenCalled()
+
+      feed.stdout.push(`${JSON.stringify({ id: 'test-msg', from: 'test-peer', text: 'hello' })}\n`)
+      await waitFor(() => promptAsync.mock.calls.length === 1, 'the idle peer to start delivering a message')
+      now = 300
+      observed = reads
+      await waitFor(() => reads > observed, 'the expiry check while delivery is in flight')
+      expect(feed.kill).not.toHaveBeenCalled()
+      delivery.resolve()
+      await waitFor(() => feed.kill.mock.calls.length > 0, 'the idle feed to stop renewing')
+      feed.emit('close', 0, null)
+      await event({ type: 'session.idle', data })
+      expect(spawnProcessMock).toHaveBeenCalledTimes(1)
+
+      await event({ type: 'session.execution.started', data })
+      await waitFor(() => spawnProcessMock.mock.calls.length === 2, 'the next turn to re-enrol the peer')
+    } finally {
+      delivery.resolve()
+      core.dispose()
+    }
+  })
+
   it('does not start a replacement feed if the plugin unloads during recovery', async () => {
     const owner = { ...defaultClient, isClosed: () => false }
     getSupervisorClientMock.mockImplementation(async () => ({

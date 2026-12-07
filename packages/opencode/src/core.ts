@@ -121,6 +121,7 @@ type FeedProcess = {
    * feed's lock makes a second consumer exit as a duplicate.
    */
   released: boolean
+  readonly delivering: boolean
   /**
    * Retire this consumer: no record it has read is delivered and no further
    * record is read. The lines it had queued belong to the identity it served,
@@ -141,6 +142,8 @@ export interface AvenorCoreOptions {
   retainPanelHistory?: boolean
   /** Enable background recovery on adapters that can dispose the core. */
   peerRecoveryIntervalMs?: number
+  peerIdleTimeoutMs?: number
+  now?: () => number
   /** Start one long-lived child; defaults to node:child_process spawn. */
   spawnProcess?: (argv: string[], env: NodeJS.ProcessEnv) => ChildProcess
   /** Run one short-lived CLI call to completion; defaults to spawn + collect. */
@@ -491,7 +494,7 @@ export type AvenorCore = Hooks & {
   dispose(): void
   panelSnapshot(sessionID: string, runId?: string): PanelSnapshot
   onSessionIdle(sessionID: string): Promise<void>
-  onSessionAppeared(sessionID: string, directory?: string): Promise<void>
+  onSessionAppeared(sessionID: string, directory?: string, executing?: boolean): Promise<void>
   onSessionRenamed(sessionID: string, title: string | undefined): Promise<void>
   onMessageUpdated(info: Record<string, unknown>): Promise<void>
   onPermissionAsk(permission: PermissionAsk): Promise<void>
@@ -865,9 +868,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   let bindEpoch = 0
   // Which conversations to re-enrol survives losing a supervisor, unlike the
   // bindings and credentials. Explicit shutdown and unload forget both.
-  let enrolledSessions = new Set<string>()
+  let enrolledSessions = new Map<string, { idleSince?: number }>()
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
+  const now = options.now ?? Date.now
 
   function schedulePeerRecovery(sessions = enrolledSessions): void {
     const delay = options.peerRecoveryIntervalMs
@@ -876,11 +880,20 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       // Keep the timer slot occupied while recovering: a successful bind must
       // not schedule an overlapping pass. A shutdown replaces the enrolments.
       try {
-        for (const sessionId of [...sessions]) {
+        const checkedAt = now()
+        for (const [sessionId, enrollment] of [...sessions]) {
           if (sessions !== enrolledSessions) break
+          if (sessions.get(sessionId) !== enrollment) continue
+          if (options.peerIdleTimeoutMs !== undefined && enrollment.idleSince !== undefined &&
+              checkedAt - enrollment.idleSince >= options.peerIdleTimeoutMs) {
+            if (!conversationFeeds.get(sessionId)?.delivering && !handedOffFeeds.get(sessionId)?.delivering) {
+              expirePeer(sessionId)
+            }
+            continue
+          }
           if (bindingsClient?.isClosed() || (!conversationFeeds.has(sessionId) && !pendingFeeds.has(sessionId))) {
             await bindConversation(sessionId, { reanswer: true }).catch(error => {
-              if (sessions === enrolledSessions) console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
+              if (sessions === enrolledSessions && sessions.get(sessionId) === enrollment) console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
             })
           }
         }
@@ -897,7 +910,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   function stopPeerRecovery(): void {
     clearTimeout(recoveryTimer)
     recoveryTimer = undefined
-    enrolledSessions = new Set()
+    enrolledSessions = new Map()
     resetConversationBindings()
   }
 
@@ -925,6 +938,18 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     const target = feed ?? conversationFeeds.get(sessionId)
     if (!target) return
     retireFeed(sessionId, target)
+  }
+
+  function expirePeer(sessionId: string): void {
+    enrolledSessions.delete(sessionId)
+    pendingFeeds.delete(sessionId)
+    bindInFlight.delete(sessionId)
+    conversationBindings.delete(sessionId)
+    conversationProviders.delete(sessionId)
+    conversationTurns.delete(sessionId)
+    publishedTitles.delete(sessionId)
+    refusedTitles.delete(sessionId)
+    stopFeed(sessionId)
   }
 
   /**
@@ -972,6 +997,12 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   async function bindConversation(sessionId: string, opts: { reanswer?: boolean } = {}): Promise<ConversationBinding> {
     if (disposed) throw new Error('Avenor plugin unloaded')
+    const enrollment = enrolledSessions.get(sessionId)
+    function checkEnrollment() {
+      if (enrollment && enrolledSessions.get(sessionId) !== enrollment) {
+        throw new Error('conversation bind superseded by peer expiry')
+      }
+    }
     // The identity this call was made under. A reset that lands while the owner
     // client lookup is in flight drops every binding that call could mint, and
     // the answer may name the same client object, so only this epoch proves it
@@ -987,6 +1018,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (lookupEpoch !== bindEpoch) {
       throw new Error('conversation bind superseded by a supervisor restart')
     }
+    checkEnrollment()
     // A lookup that itself discovered a fresh singleton dropped the stale
     // bindings above, so the bind it is about to mint belongs to the new epoch.
     if (bindingsClient !== undefined && bindingsClient !== client) resetConversationBindings()
@@ -1010,6 +1042,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       if (bindingsClient !== client || epoch !== bindEpoch) {
         throw new Error('conversation bind superseded by a supervisor restart')
       }
+      checkEnrollment()
       const binding: ConversationBinding = {
         sessionId,
         supervisorId,
@@ -1028,7 +1061,9 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       }
       conversationBindings.set(sessionId, binding)
       conversationProviders.set(sessionId, buildConversationProvider(binding))
-      enrolledSessions.add(sessionId)
+      if (options.peerRecoveryIntervalMs !== undefined && !enrolledSessions.has(sessionId)) {
+        enrolledSessions.set(sessionId, { idleSince: now() })
+      }
       schedulePeerRecovery()
       ensureFeed(sessionId, binding, epoch)
       void publishCurrentTitle(sessionId)
@@ -1282,6 +1317,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       runId: binding.runId,
       brokerUrl: binding.brokerUrl,
       released: false,
+      get delivering() { return draining },
       retire() {
         retired = true
         pending.length = 0
@@ -1617,6 +1653,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   const onSessionIdle = async (sessionID: string): Promise<void> => {
+    const enrollment = enrolledSessions.get(sessionID)
+    if (enrollment && enrollment.idleSince === undefined) enrollment.idleSince = now()
     await restartConversationFeed(sessionID)
 
     for (const run of trackedRuns.values()) {
@@ -1807,7 +1845,12 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * keeps the event pump moving while the bind and the git reads behind the
    * label proceed here.
    */
-  const onSessionAppeared = async (sessionID: string, directory?: string): Promise<void> => {
+  const onSessionAppeared = async (sessionID: string, directory?: string, executing = false): Promise<void> => {
+    if (!disposed && executing && options.peerRecoveryIntervalMs !== undefined) {
+      const enrollment = enrolledSessions.get(sessionID)
+      if (enrollment) enrollment.idleSince = undefined
+      else enrolledSessions.set(sessionID, {})
+    }
     try {
       await bindConversation(sessionID)
     } catch (error) {

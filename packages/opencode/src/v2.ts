@@ -190,7 +190,7 @@ export function createV2EventHandler(
         const data = event.data as { sessionID?: unknown; location?: { directory?: unknown } } | undefined
         if (typeof data?.sessionID === 'string') {
           const directory = typeof data.location?.directory === 'string' ? data.location.directory : undefined
-          void core.onSessionAppeared(data.sessionID, directory).catch(error => {
+          void core.onSessionAppeared(data.sessionID, directory, event.type === 'session.execution.started').catch(error => {
             console.error('[avenor] session appearance handling failed:', error instanceof Error ? error.message : error)
           })
         }
@@ -231,7 +231,7 @@ export function createV2EventHandler(
       }
       // Turn end on the hosts that report the execution lifecycle; the idle
       // mapping above stays for the generations that still emit it.
-      if (event.type === 'session.execution.succeeded') {
+      if (event.type === 'session.execution.succeeded' || event.type === 'session.execution.failed' || event.type === 'session.execution.interrupted') {
         const sessionID = (event.data as { sessionID?: string } | undefined)?.sessionID
         if (sessionID) await core.onSessionIdle(sessionID)
       }
@@ -249,7 +249,11 @@ export function createV2EventHandler(
  * equivalent, so generated channel blocks are only reformatted on admission.
  */
 export async function setupAvenor(ctx: V2Context): Promise<() => void> {
-  const core = createAvenorCore(v2Host(ctx), { retainPanelHistory: true, peerRecoveryIntervalMs: 5_000 })
+  const core = createAvenorCore(v2Host(ctx), {
+    retainPanelHistory: true,
+    peerRecoveryIntervalMs: 5_000,
+    peerIdleTimeoutMs: 48 * 60 * 60 * 1_000,
+  })
   const registrations: Array<{ dispose(): Promise<void> | void }> = []
 
   try {
