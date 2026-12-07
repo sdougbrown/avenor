@@ -17,7 +17,11 @@
   `working_on` blurb (≤512 code points, stamped with the time it was
   published); `search` finds peers on the live roster by keyword across labels
   and blurbs, with optional `repo` and `harness` filters, and reports why each
-  peer matched. `list` shows each peer's blurb with its age. The write path is
+  peer matched. `list` shows each peer's blurb with its age. Blurbs are
+  peer-published text, so every render wraps them as untrusted channel
+  content (`<channel>` XML, escaped) with the canonical untrusted-content
+  directive appended once per block — the same treatment a peer message gets
+  on delivery. The write path is
   self-only — the owner publishes the supervisor session's blurb, a
   broker-authenticated run its own — through the new `POST /working_on`
   broker route and the owner-only `session_working_on` control method. The Go

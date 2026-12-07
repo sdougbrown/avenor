@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sdougbrown/avenor/internal/channelwrap"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/tooladmission"
 )
@@ -320,6 +321,14 @@ func LastFacts(runID, label, stopReason string) map[string]string {
 	}
 }
 
+// blurbChannel renders one peer's blurb as untrusted channel content — the
+// same treatment a peer message gets on delivery — so a blurb that reads like
+// instructions stays delimited, escaped metadata to the agent reading the
+// roster. The source and metadata follow the broker's own agent-message wrap.
+func blurbChannel(record messaging.PeerRecord) string {
+	return channelwrap.ChannelBlock(record.WorkingOn, channelwrap.AgentName("agent"), map[string]string{"from_run_id": record.RunID})
+}
+
 // RenderPeers renders the peers list block a surface shows. It is the one list
 // text for the records a surface routes through this package, so the surfaces
 // using it cannot disagree on how a peer's display name, kind and status are
@@ -329,12 +338,15 @@ func LastFacts(runID, label, stopReason string) map[string]string {
 // the attribute block for a record with no status, and on the self marker.
 // A record with a published blurb carries a working-on line under its own
 // line, with how long ago the peer published it: a heartbeat never makes old
-// work current.
+// work current. Every blurb renders as untrusted channel content, and a block
+// that shows at least one appends the canonical untrusted-content directive
+// once, after the list.
 func RenderPeers(records []messaging.PeerRecord) string {
 	if len(records) == 0 {
 		return "No other agent sessions connected."
 	}
 	lines := make([]string, 0, len(records))
+	blurbShown := false
 	for _, record := range records {
 		line := "  " + record.RunID
 		if record.Label != "" {
@@ -354,10 +366,18 @@ func RenderPeers(records []messaging.PeerRecord) string {
 		}
 		lines = append(lines, line)
 		if record.WorkingOn != "" {
-			lines = append(lines, "    working on: "+record.WorkingOn+workingOnAge(record.WorkingOnAt))
+			lines = append(lines, "    working on: "+blurbChannel(record)+workingOnAge(record.WorkingOnAt))
+			blurbShown = true
 		}
 	}
-	return "**Active sessions:**\n" + strings.Join(lines, "\n")
+	block := "**Active sessions:**\n" + strings.Join(lines, "\n")
+	if blurbShown {
+		// The canonical directive opens with its own blank line for use after
+		// message content; a block already ends in a newline, so trim to one
+		// separating blank line.
+		block += "\n\n" + strings.TrimLeft(channelwrap.UntrustedInstruction(), "\n")
+	}
+	return block
 }
 
 // workingOnAge renders how long ago a blurb was published. A stamp the writer
@@ -384,13 +404,16 @@ func workingOnAge(at int64) string {
 // `search` result: the criteria the search ran with, then each matched peer
 // with the reason it matched, so a caller can tell a blurb match from a label
 // match before it messages anyone. A roster with no match is a sentence, not
-// a block.
+// a block. A reason that quotes a blurb renders it as untrusted channel
+// content, and a block that shows at least one appends the canonical
+// untrusted-content directive once, after the matches.
 func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]string, query, repo, harness string) string {
 	criteria := searchCriteria(query, repo, harness)
 	if len(records) == 0 {
 		return "No peers match " + criteria + "."
 	}
 	lines := make([]string, 0, 2*len(records))
+	blurbShown := false
 	for _, record := range records {
 		line := "  " + record.RunID
 		if record.Label != "" {
@@ -409,9 +432,17 @@ func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]str
 			line += " [" + strings.Join(attrs, ", ") + "]"
 		}
 		lines = append(lines, line)
-		lines = append(lines, "    "+matchReason(record, matchedOn[record.RunID], query, repo, harness))
+		reason := matchReason(record, matchedOn[record.RunID], query, repo, harness)
+		lines = append(lines, "    "+reason)
+		if strings.Contains(reason, "<channel ") {
+			blurbShown = true
+		}
 	}
-	return "**Peers matching " + criteria + ":**\n" + strings.Join(lines, "\n")
+	block := "**Peers matching " + criteria + ":**\n" + strings.Join(lines, "\n")
+	if blurbShown {
+		block += "\n\n" + strings.TrimLeft(channelwrap.UntrustedInstruction(), "\n")
+	}
+	return block
 }
 
 // searchCriteria renders the criteria sentence a search ran with. The router
@@ -431,7 +462,9 @@ func searchCriteria(query, repo, harness string) string {
 }
 
 // matchReason renders why one record matched, from the reason list the router
-// built: the fields the query matched, plus each filter that held.
+// built: the fields the query matched, plus each filter that held. The
+// working-on phrase renders the blurb as untrusted channel content — the
+// blurb is peer-published text, so it never reads as instructions.
 func matchReason(record messaging.PeerRecord, on, query, repo, harness string) string {
 	phrases := make([]string, 0, 4)
 	for _, field := range strings.Split(on, ",") {
@@ -439,11 +472,7 @@ func matchReason(record messaging.PeerRecord, on, query, repo, harness string) s
 		case "label":
 			phrases = append(phrases, "the query "+quote(query)+" in the label")
 		case "working_on":
-			phrase := "the query " + quote(query) + " in working on"
-			if record.WorkingOn != "" {
-				phrase += ": " + quote(record.WorkingOn)
-			}
-			phrases = append(phrases, phrase)
+			phrases = append(phrases, "the query "+quote(query)+" in working on: "+blurbChannel(record))
 		case "repo":
 			phrases = append(phrases, "the repo "+quote(repo))
 		case "harness":
