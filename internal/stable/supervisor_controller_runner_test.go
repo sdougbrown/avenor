@@ -709,9 +709,12 @@ func TestControllerRunnerCollidingRuntimeIDsIndependentProgress(t *testing.T) {
 
 	// Each attempt records its own workflow identity with the colliding
 	// runtime id, and neither supervisor's runner touches the other's
-	// workflow across several reconcile passes.
-	deadline := time.Now().Add(300 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	// workflow across reconcile passes. Assert the fact now, then keep
+	// checking it while both runners actually reconcile: a sleep window
+	// proves nothing on a loaded runner, where the passes it was meant to
+	// cover may not have run before it ended.
+	assertOwnAttempt := func() {
+		t.Helper()
 		for _, tc := range []struct {
 			f  *runnerFixture
 			wf string
@@ -721,8 +724,22 @@ func TestControllerRunnerCollidingRuntimeIDsIndependentProgress(t *testing.T) {
 				t.Fatalf("workflow %s has %d live attempts, want exactly its own 1", tc.wf, len(att))
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
+	assertOwnAttempt()
+	lastReconcile := func(f *runnerFixture) time.Time {
+		t.Helper()
+		st, err := f.sup.WorkflowControllerStatus(f.controllerID)
+		if err != nil {
+			t.Fatalf("controller status: %v", err)
+		}
+		at, _ := st.(map[string]any)["last_reconcile"].(time.Time)
+		return at
+	}
+	f1Before, f2Before := lastReconcile(f1), lastReconcile(f2)
+	waitForDeadline(t, 12*time.Second, "both runners reconciled again", func() bool {
+		return lastReconcile(f1).After(f1Before) && lastReconcile(f2).After(f2Before)
+	})
+	assertOwnAttempt()
 	for _, tc := range []struct {
 		f  *runnerFixture
 		wf string
