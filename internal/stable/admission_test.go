@@ -706,18 +706,26 @@ func TestParkedRuntimeReacquiresOnResume(t *testing.T) {
 		t.Fatalf("RuntimePrompt: %v", err)
 	}
 
-	// R1 should be waiting for capacity, not running its second turn. Poll the
-	// tree budget to confirm R1 has not acquired a slot (only R2 holds one).
-	// R1's second turn cannot start until R2 releases, so the active count
-	// must remain at 1 for a stable window.
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		active, _, _ := sup.treeBudgetStatusValues()
-		if active != 1 {
-			t.Fatalf("tree active = %d, want 1 (R1 should be blocked on re-acquisition)", active)
+	// R1 should be waiting for capacity, not running its second turn. The
+	// claim is durable state: the queued prompt was taken (promptClaimed)
+	// and nothing runs until the slot frees. A sleep window instead proved
+	// nothing on a loaded runner, where the check loop could miss the whole
+	// blocked period.
+	childClaimed := func() bool {
+		sup.controlMu.Lock()
+		child := sup.runtimes[r1.RuntimeID]
+		sup.controlMu.Unlock()
+		if child == nil {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
+		child.mu.Lock()
+		defer child.mu.Unlock()
+		return child.promptClaimed
 	}
+	waitFor(t, "the resumed turn waits for the tree slot", func() bool {
+		active, _, _ := sup.treeBudgetStatusValues()
+		return childClaimed() && active == 1
+	})
 	waitTreeActive(t, sup, 1) // Still just R2.
 
 	// Cancel R2 to free the tree slot. R1 should wake and re-acquire.
