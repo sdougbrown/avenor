@@ -107,16 +107,18 @@ func (s *Supervisor) applySessionName(runID, name string, asDefault bool) (strin
 	return renamed, nil
 }
 
-// resolveRenameTarget resolves a rename target through the one resolution
-// plane: an empty session_id means the caller itself (the supervisor session
-// for the owner), "supervisor" names that session, then an exact broker run id,
-// then the one display name. A public run id never resolves here.
-func (s *Supervisor) resolveRenameTarget(caller messaging.Caller, sessionID string) (string, error) {
+// resolveSessionTarget is the one session-id resolution ladder both write
+// verbs read: an empty session_id means the caller itself (the supervisor
+// session for the owner), "supervisor" names that session, then an exact
+// broker run id, then the one display name. A public run id never resolves
+// here. A broker caller with no run id is refused with selfDenied, the verb's
+// own fixed denial sentence.
+func (s *Supervisor) resolveSessionTarget(caller messaging.Caller, sessionID, selfDenied string) (string, error) {
 	switch {
 	case sessionID == "":
 		if caller.Kind == messaging.CallerBroker {
 			if caller.RunID == "" {
-				return "", &router.ToolError{Code: "not_permitted", Message: renameBrokerDenied}
+				return "", &router.ToolError{Code: "not_permitted", Message: selfDenied}
 			}
 			return caller.RunID, nil
 		}
@@ -125,6 +127,11 @@ func (s *Supervisor) resolveRenameTarget(caller messaging.Caller, sessionID stri
 		return messaging.SupervisorRunID, nil
 	}
 	return s.resolveRunReference(sessionID)
+}
+
+// resolveRenameTarget resolves a rename target through the shared ladder.
+func (s *Supervisor) resolveRenameTarget(caller messaging.Caller, sessionID string) (string, error) {
+	return s.resolveSessionTarget(caller, sessionID, renameBrokerDenied)
 }
 
 // publishSessionRenamed publishes the rename to the control stream. runtime_id

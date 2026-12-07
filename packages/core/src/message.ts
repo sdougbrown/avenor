@@ -968,14 +968,7 @@ export function renderPeerList(records: PeerRecord[]): string {
   const lines: string[] = []
   let blurbShown = false
   for (const record of records) {
-    let line = `  ${record.run_id}`
-    if (record.label) line = `  ${record.label} (${record.run_id})`
-    if (record.self) line += ' (self)'
-    const attrs = [record.kind, record.status, record.backend, record.model].filter(
-      (value): value is string => typeof value === 'string' && value !== '',
-    )
-    if (attrs.length > 0) line += ` [${attrs.join(', ')}]`
-    lines.push(line)
+    lines.push(peerLine(record))
     if (record.working_on) {
       lines.push(`    working on: ${blurbChannel(record)}${workingOnAge(record.working_on_updated_at)}`)
       blurbShown = true
@@ -984,6 +977,24 @@ export function renderPeerList(records: PeerRecord[]): string {
   let block = `**Active sessions:**\n${lines.join('\n')}`
   if (blurbShown) block += `\n\n${UNTRUSTED_INSTRUCTION}`
   return block
+}
+
+/**
+ * Render one record's roster line: the label-or-run-id name block, the
+ * `(self)` marker between name and attributes, and the attribute list. The
+ * one line text for the records a surface routes through the router, so the
+ * list and search blocks cannot disagree on a peer's display name, kind and
+ * status.
+ */
+function peerLine(record: PeerRecord): string {
+  let line = `  ${record.run_id}`
+  if (record.label) line = `  ${record.label} (${record.run_id})`
+  if (record.self) line += ' (self)'
+  const attrs = [record.kind, record.status, record.backend, record.model].filter(
+    (value): value is string => typeof value === 'string' && value !== '',
+  )
+  if (attrs.length > 0) line += ` [${attrs.join(', ')}]`
+  return line
 }
 
 // The untrusted-content treatment a peer blurb gets, mirroring
@@ -1048,14 +1059,7 @@ export function renderPeerMatches(
   const lines: string[] = []
   let blurbShown = false
   for (const record of records) {
-    let line = `  ${record.run_id}`
-    if (record.label) line = `  ${record.label} (${record.run_id})`
-    if (record.self) line += ' (self)'
-    const attrs = [record.kind, record.status, record.backend, record.model].filter(
-      (value): value is string => typeof value === 'string' && value !== '',
-    )
-    if (attrs.length > 0) line += ` [${attrs.join(', ')}]`
-    lines.push(line)
+    lines.push(peerLine(record))
     const reason = matchReason(record, matchedOn[record.run_id] ?? '', query, repo, harness)
     lines.push(`    ${reason}`)
     if (reason.includes('<channel ')) blurbShown = true

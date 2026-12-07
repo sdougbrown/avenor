@@ -44,23 +44,7 @@ func (s *Supervisor) SessionWorkingOn(caller messaging.Caller, sessionID, workin
 	return s.broker.SetWorkingOn(runID, cleaned)
 }
 
-// resolveWorkingOnTarget resolves an update target through the same ladder the
-// rename reads: an empty session_id means the caller itself (the supervisor
-// session for the owner), "supervisor" names that session, then an exact
-// broker run id, then the one display name. A public run id never resolves
-// here.
+// resolveWorkingOnTarget resolves an update target through the shared ladder.
 func (s *Supervisor) resolveWorkingOnTarget(caller messaging.Caller, sessionID string) (string, error) {
-	switch {
-	case sessionID == "":
-		if caller.Kind == messaging.CallerBroker {
-			if caller.RunID == "" {
-				return "", &router.ToolError{Code: "not_permitted", Message: workingOnBrokerDenied}
-			}
-			return caller.RunID, nil
-		}
-		return messaging.SupervisorRunID, nil
-	case sessionID == messaging.SupervisorRunID:
-		return messaging.SupervisorRunID, nil
-	}
-	return s.resolveRunReference(sessionID)
+	return s.resolveSessionTarget(caller, sessionID, workingOnBrokerDenied)
 }

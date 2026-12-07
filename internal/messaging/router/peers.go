@@ -329,6 +329,31 @@ func blurbChannel(record messaging.PeerRecord) string {
 	return channelwrap.ChannelBlock(record.WorkingOn, channelwrap.AgentName("agent"), map[string]string{"from_run_id": record.RunID})
 }
 
+// peerLine renders one record's roster line: the label-or-run-id name block,
+// the `(self)` marker between name and attributes, and the attribute list. It
+// is the one line text for the records a surface routes through this package,
+// so the list and search blocks cannot disagree on a peer's display name,
+// kind and status.
+func peerLine(record messaging.PeerRecord) string {
+	line := "  " + record.RunID
+	if record.Label != "" {
+		line = "  " + record.Label + " (" + record.RunID + ")"
+	}
+	if record.Self {
+		line += " (self)"
+	}
+	var attrs []string
+	for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model} {
+		if value != "" {
+			attrs = append(attrs, value)
+		}
+	}
+	if len(attrs) > 0 {
+		line += " [" + strings.Join(attrs, ", ") + "]"
+	}
+	return line
+}
+
 // RenderPeers renders the peers list block a surface shows. It is the one list
 // text for the records a surface routes through this package, so the surfaces
 // using it cannot disagree on how a peer's display name, kind and status are
@@ -348,23 +373,7 @@ func RenderPeers(records []messaging.PeerRecord) string {
 	lines := make([]string, 0, len(records))
 	blurbShown := false
 	for _, record := range records {
-		line := "  " + record.RunID
-		if record.Label != "" {
-			line = "  " + record.Label + " (" + record.RunID + ")"
-		}
-		if record.Self {
-			line += " (self)"
-		}
-		var attrs []string
-		for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model} {
-			if value != "" {
-				attrs = append(attrs, value)
-			}
-		}
-		if len(attrs) > 0 {
-			line += " [" + strings.Join(attrs, ", ") + "]"
-		}
-		lines = append(lines, line)
+		lines = append(lines, peerLine(record))
 		if record.WorkingOn != "" {
 			lines = append(lines, "    working on: "+blurbChannel(record)+workingOnAge(record.WorkingOnAt))
 			blurbShown = true
@@ -415,23 +424,7 @@ func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]str
 	lines := make([]string, 0, 2*len(records))
 	blurbShown := false
 	for _, record := range records {
-		line := "  " + record.RunID
-		if record.Label != "" {
-			line = "  " + record.Label + " (" + record.RunID + ")"
-		}
-		if record.Self {
-			line += " (self)"
-		}
-		var attrs []string
-		for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model} {
-			if value != "" {
-				attrs = append(attrs, value)
-			}
-		}
-		if len(attrs) > 0 {
-			line += " [" + strings.Join(attrs, ", ") + "]"
-		}
-		lines = append(lines, line)
+		lines = append(lines, peerLine(record))
 		reason := matchReason(record, matchedOn[record.RunID], query, repo, harness)
 		lines = append(lines, "    "+reason)
 		if strings.Contains(reason, "<channel ") {
