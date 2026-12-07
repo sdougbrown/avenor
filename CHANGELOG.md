@@ -12,6 +12,23 @@
 
 ### Added
 
+- Peer discovery by work, not just by name: `avenor_peers` gains `update` and
+  `search`. `update` publishes, replaces, or clears the caller's own
+  `working_on` blurb (≤512 code points, stamped with the time it was
+  published); `search` finds peers on the live roster by keyword across labels
+  and blurbs, with optional `repo` and `harness` filters, and reports why each
+  peer matched. `list` shows each peer's blurb with its age. Blurbs are
+  peer-published text, so every render wraps them as untrusted channel
+  content (`<channel>` XML, escaped) with the canonical untrusted-content
+  directive appended once per block — the same treatment a peer message gets
+  on delivery. The write path is
+  self-only — the owner publishes the supervisor session's blurb, a
+  broker-authenticated run its own — through the new `POST /working_on`
+  broker route and the owner-only `session_working_on` control method. The Go
+  MCP and Go child surfaces can publish and search today; the TypeScript
+  harness plugins publish the new schema but their providers still answer
+  `update` with `unsupported_action` (execution parity is a follow-up).
+  Documented in [skills/verify-avenor/features/messaging.md](skills/verify-avenor/features/messaging.md).
 - `avenor feed status`: stream the conversation's bound run set as poo
   view-feed data (`{"data": {...}}`) for a footer or status widget. It attaches
   to the supervisor the bind coordinates name, prints one line at start and one

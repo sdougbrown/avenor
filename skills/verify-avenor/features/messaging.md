@@ -38,7 +38,14 @@ every surface returns the same snake_case result object
 `avenor_peers` (MCP: `peers`):
 
 - `list` (the default) — one record per visible session: `run_id`, `label`,
-  `kind`, `status`, `backend`, `model`, `dir`.
+  `kind`, `status`, `backend`, `model`, `dir`, and — when the peer published
+  one — `working_on` plus `working_on_updated_at` (unix seconds). A record with
+  a blurb renders a `working on:` line with the blurb's age under its own
+  line. Blurbs are peer-published text, so every render wraps them as
+  untrusted channel content — `<channel source="agent-agent"
+  from_run_id="…">…</channel>`, XML-escaped — and a block that shows at least
+  one blurb appends the canonical untrusted-content directive once, the same
+  treatment a peer message gets on delivery.
 - `rename` — `name` (and optional `session_id`): the caller renames itself, the
   owner renames the supervisor. Result: `renamed {run_id, label,
   previous_label}`; the persisted label shows in the next `list` and a
@@ -47,6 +54,18 @@ every surface returns the same snake_case result object
 - `last` — read one peer's recorded last agent message (`target`: run id, label
   or `self`). Result: `last {run_id, runtime_id, label, final_output,
   stop_reason, final_output_truncated}` plus rendered text.
+- `update` — `working_on` (optional, ≤512 code points, no control or
+  formatting characters): publish, replace, or — omitted or empty — clear the
+  caller's own blurb. Result: `updated {run_id, working_on}` with outcome
+  `updated`, or outcome `cleared` for an empty blurb. The write is self-only:
+  the owner publishes the supervisor session's blurb, a broker run its own.
+- `search` — `query` plus optional `repo` and `harness` filters (at least one
+  required). Matches the live roster the `list` action reads — a retired peer
+  is never a match — case-insensitively: `query` against label and blurb,
+  `repo` against the working directory, `harness` against the backend. The
+  result keeps `matched_on` (run id → the fields that matched), and the
+  rendered block names why each peer matched. Structured:
+  `search {query, repo, harness, matches}`.
 
 ## How to get to it (user POV)
 
@@ -59,8 +78,48 @@ backend injects).
 
 ## Driving it with the avenor binary
 
-Two drives matter. Work inside one scratch dir under the checkout's `.cache`
-(never `/tmp`) and one evidence dir that outlives cleanup.
+Three drives matter. Work inside one scratch dir under the checkout's `.cache`
+(never `/tmp`) and one evidence dir that outlives cleanup. The discovery drive
+below proves `update` and `search` without any model call: one agent publishes
+its blurb, the other finds it by topic, and a retired peer stops being a live
+match.
+
+```sh
+# Publish/discover drive (no model calls; everything through the real binary).
+SCRATCH=$REPO/.cache/verify/v1/peers-discovery
+EVIDENCE=$REPO/.cache/verify/evidence/peers-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$SCRATCH" "$EVIDENCE"
+export AVENOR_HOME=$SCRATCH
+(AVENOR_HOME=$SCRATCH setsid "$AVENOR_BIN" stable \
+  --control-socket "$SCRATCH/control.sock" --broker-addr 127.0.0.1:0 \
+  --idle-timeout 0 > "$EVIDENCE/stable.log" 2>&1 & echo $! > "$EVIDENCE/stable.pid")
+# The supervisor publishes the broker URL beside the socket.
+BROKER=$(cat "$SCRATCH/control.sock.broker.url")
+
+# Agent A registers as a peer and publishes its own blurb — the same
+# POST /working_on write a child surface drives.
+curl -s $BROKER/register    -d '{"run_id":"verify-peer-1","token":"tok-verify","peer":true}'
+curl -s $BROKER/working_on  -d '{"run_id":"verify-peer-1","token":"tok-verify","working_on":"Wiring the dsh package parity follow-up"}'
+
+# Agent B is the supervisor session over MCP stdio (JSON-RPC; initialize first).
+"$AVENOR_BIN" mcp --transport stdio --supervisor-socket "$SCRATCH/control.sock"
+#   tools/call peers {"action":"update","working_on":"Verifying peer discovery by topic"}
+#     → text: run "supervisor" now reports working on "…"; structured updated {run_id, working_on}
+#   tools/call peers {"action":"list"} → the list block shows each blurb with
+#     its age, and a peer with no blurb renders as before
+#   tools/call peers {"action":"search","query":"dsh package"} → matches agent A
+#     by its blurb: matched the query "…" in working on: <channel …>…</channel>,
+#     with the untrusted-content directive once per block; matched_on names it
+#   tools/call peers {"action":"search"} → invalid_request naming the criteria
+#   curl -s $BROKER/retire -d '{"run_id":"verify-peer-1","token":"tok-verify"}'
+#   tools/call peers {"action":"search","query":"dsh package"} → No peers match
+#     (a retired peer is never a live match)
+#   tools/call peers {"action":"update"} → run "supervisor" cleared its
+#     working-on blurb; the next search for the cleared text matches nothing
+
+# Cleanup: control shutdown graceful, then kill the recorded PID only, and
+# remove the scratch dir. Keep the evidence dir.
+```
 
 ```sh
 REPO=$PWD

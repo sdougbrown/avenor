@@ -3295,7 +3295,7 @@ describe('OpenCode message tool parity', () => {
 
     const peers = toolArgs(hooks, 'avenor_peers')
     expect(Object.keys(peers).sort()).toEqual(fieldSet(contractFixture.peers_applicability))
-    expect(enumValues(peers.action)).toEqual(['last', 'list', 'rename'])
+    expect(enumValues(peers.action)).toEqual(['last', 'list', 'rename', 'search', 'update'])
     expect(peers).not.toHaveProperty('supervisor_id')
   })
 

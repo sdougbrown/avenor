@@ -98,6 +98,12 @@ type SessionInfo struct {
 	Dir      string `json:"dir,omitempty"`
 	Status   string `json:"status,omitempty"`
 	LastSeen int64  `json:"last_seen"`
+	// WorkingOn is the run's self-published blurb: what it is working on, in
+	// its own words. Empty when the run published none.
+	WorkingOn string `json:"working_on,omitempty"`
+	// WorkingOnAt is unix seconds the run last published the blurb; zero when
+	// unset or cleared.
+	WorkingOnAt int64 `json:"working_on_updated_at,omitempty"`
 }
 
 // LastAgentMessage is one run's most recent completed turn. Text is bounded and
@@ -681,6 +687,7 @@ func (b *Broker) StartOn(addr string) error {
 	router.HandleFunc("/cancel_message", b.withMethod("POST", b.withAuth(b.handleCancelMessage)))
 	router.HandleFunc("/sessions", b.withMethod("GET", b.withAuth(b.handleSessions)))
 	router.HandleFunc("/rename", b.withMethod("POST", b.withAuth(b.handleRename)))
+	router.HandleFunc("/working_on", b.withMethod("POST", b.withAuth(b.handleWorkingOn)))
 	router.HandleFunc("/session_name", b.withMethod("POST", b.withAuth(b.handleSessionName)))
 	router.HandleFunc("/last_message", b.routeLastMessage)
 	router.HandleFunc("/permission_request", b.withMethod("POST", b.withAuth(b.handlePermissionRequest)))
@@ -2050,6 +2057,51 @@ func (b *Broker) handleRename(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleWorkingOn publishes, replaces, or clears the authenticated caller's
+// working-on blurb. A blurb is the one field a run publishes only about
+// itself, so there is no session id and no authority: the run the body names
+// must be the run that authenticated, and the broker's own record is the whole
+// write path.
+func (b *Broker) handleWorkingOn(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RunID     string `json:"run_id"`
+		Token     string `json:"token"`
+		WorkingOn string `json:"working_on"`
+	}
+	bodyBytes, err := io.ReadAll(r.Body)
+	if err != nil || json.Unmarshal(bodyBytes, &body) != nil {
+		writeCodedError(w, http.StatusBadRequest, "request body has invalid fields", "invalid-request")
+		return
+	}
+	if body.RunID == "" {
+		writeCodedError(w, http.StatusBadRequest, "run_id is required", "invalid-request")
+		return
+	}
+	// Replacing this check would let a caller write another run's blurb: the
+	// body only repeats who authenticated, and it must agree.
+	if body.RunID != authenticatedCaller(r) {
+		writeCodedError(w, http.StatusForbidden, "run_id does not match this run", "not-permitted")
+		return
+	}
+	result, err := b.SetWorkingOn(body.RunID, body.WorkingOn)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrRunUnknown):
+			writeCodedError(w, http.StatusNotFound, err.Error(), "target-unavailable")
+		case errors.Is(err, ErrRunForeignBranch):
+			writeCodedError(w, http.StatusForbidden, err.Error(), "not-permitted")
+		default:
+			writeCodedError(w, http.StatusBadRequest, err.Error(), "invalid-working-on")
+		}
+		return
+	}
+	writeJSONBody(w, http.StatusOK, map[string]any{
+		"run_id":                result.RunID,
+		"working_on":            result.WorkingOn,
+		"working_on_updated_at": result.UpdatedAt,
+	})
+}
+
 // writeRenameError answers a refused rename with the wire code its tool code
 // names, so the broker-only fallback and the supervisor's authority classify
 // the same refusal one way. An error with no tool code is a generic refusal.
@@ -2057,6 +2109,10 @@ func writeRenameError(w http.ResponseWriter, err error) {
 	type toolCoder interface{ ToolCode() string }
 	var coded toolCoder
 	switch {
+	case errors.Is(err, ErrRunUnknown):
+		writeCodedError(w, http.StatusNotFound, err.Error(), "target-unavailable")
+	case errors.Is(err, ErrRunForeignBranch):
+		writeCodedError(w, http.StatusForbidden, err.Error(), "not-permitted")
 	case errors.As(err, &coded) && coded.ToolCode() == "not_permitted":
 		writeCodedError(w, http.StatusForbidden, err.Error(), "not-permitted")
 	case errors.As(err, &coded) && coded.ToolCode() == "invalid_name":
@@ -2125,6 +2181,8 @@ func (b *Broker) sessions() []SessionInfo {
 			info.Model = st.Info.Model
 			info.Dir = st.Info.Dir
 			info.Status = st.Info.Status
+			info.WorkingOn = st.Info.WorkingOn
+			info.WorkingOnAt = st.Info.WorkingOnAt
 		}
 		info.LastSeen = st.LastSeen.Unix()
 		st.Mu.Unlock()
@@ -2177,6 +2235,10 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 			continue
 		}
 		claim.Label = st.labelLocked()
+		if st.Info != nil {
+			claim.WorkingOn = st.Info.WorkingOn
+			claim.WorkingOnAt = st.Info.WorkingOnAt
+		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
 	}
@@ -2575,7 +2637,6 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 		}
 		st.descendant = true
 		b.runs[claim.Key] = st
-		return st.Token
 	}
 	if !newlyAdopted && claim.Token != "" {
 		st.Token = claim.Token
@@ -2585,6 +2646,13 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 		st.setLabelLocked(claim.Key, claim.Label)
 		st.Mu.Unlock()
 	}
+	// The owning branch's record is the only authority for the run's blurb —
+	// a direct write here is refused as foreign-branch — so every claim
+	// adopts what it publishes, a clear included.
+	st.Mu.Lock()
+	st.Info.WorkingOn = claim.WorkingOn
+	st.Info.WorkingOnAt = claim.WorkingOnAt
+	st.Mu.Unlock()
 	return st.Token
 }
 
@@ -2791,7 +2859,7 @@ func (b *Broker) RenameRunDefault(runID, name string) (string, error) {
 func (b *Broker) renameRun(runID, name string, asDefault bool) (string, error) {
 	st := b.GetRun(runID)
 	if st == nil {
-		return "", fmt.Errorf("run not found: %s", runID)
+		return "", fmt.Errorf("%w: %s", ErrRunUnknown, runID)
 	}
 	b.mu.RLock()
 	descendant := st.descendant
@@ -2799,7 +2867,7 @@ func (b *Broker) renameRun(runID, name string, asDefault bool) (string, error) {
 	if descendant {
 		// The run's display name belongs to the branch that owns it; a rename
 		// written to this broker's copy would be reverted by the next claim.
-		return "", fmt.Errorf("run %s is owned by a child broker", runID)
+		return "", fmt.Errorf("%w: %s", ErrRunForeignBranch, runID)
 	}
 	if name == "" {
 		name = runID
@@ -2851,6 +2919,60 @@ func (b *Broker) uniqueDefault(label, runID string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ErrRunUnknown reports a run id this broker holds no record for.
+var ErrRunUnknown = errors.New("run not found")
+
+// ErrRunForeignBranch reports a record this broker only adopted for a child
+// broker's claim; the branch that owns it answers writes to it. Both write
+// verbs — rename and working-on — wrap these two sentinels, so their
+// endpoints classify the same condition with the same wire code.
+var ErrRunForeignBranch = errors.New("run is owned by a child broker")
+
+// SetWorkingOn publishes, replaces, or clears runID's working-on blurb. An
+// empty text clears it. The blurb is the one field a run publishes about
+// itself, so every caller that reaches this writer has already proved the run
+// it names is its own; the endpoint and the supervisor's authority both own
+// that rule. A run the broker holds no record for wraps ErrRunUnknown, and a
+// record another branch owns wraps ErrRunForeignBranch, so the endpoint can
+// classify the refusal instead of lumping it in with a refused blurb.
+func (b *Broker) SetWorkingOn(runID, text string) (messaging.WorkingOnResult, error) {
+	st := b.GetRun(runID)
+	if st == nil {
+		return messaging.WorkingOnResult{}, fmt.Errorf("%w: %s", ErrRunUnknown, runID)
+	}
+	b.mu.RLock()
+	descendant := st.descendant
+	b.mu.RUnlock()
+	if descendant {
+		// The run's blurb belongs to the branch that owns it; a write to this
+		// broker's copy would be reverted by the next claim.
+		return messaging.WorkingOnResult{}, fmt.Errorf("%w: %s", ErrRunForeignBranch, runID)
+	}
+	cleaned, ok := messaging.CleanWorkingOn(text)
+	if !ok {
+		return messaging.WorkingOnResult{}, fmt.Errorf("%s", messaging.WorkingOnRuleMessage(text))
+	}
+	now := time.Now().Unix()
+	st.Mu.Lock()
+	if st.Info == nil {
+		st.Info = &SessionInfo{RunID: runID}
+	}
+	st.Info.WorkingOn = cleaned
+	st.Info.WorkingOnAt = now
+	updatedAt := now
+	if cleaned == "" {
+		// A cleared blurb carries no stamp: the record shows none, so the
+		// result reports none either.
+		st.Info.WorkingOnAt = 0
+		updatedAt = 0
+	}
+	st.Mu.Unlock()
+	// The blurb is what a host publishes about this run, so a publish is a
+	// run-set change the same way a rename is.
+	b.runSetChanged()
+	return messaging.WorkingOnResult{RunID: runID, WorkingOn: cleaned, UpdatedAt: updatedAt}, nil
 }
 
 // DeleteRun removes a run from the broker. Safe to call even if the run

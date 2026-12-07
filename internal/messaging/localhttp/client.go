@@ -24,13 +24,14 @@ import (
 
 // Local router paths the adapter drives.
 const (
-	pathSessions = "/sessions"
-	pathSend     = "/send"
-	pathWait     = "/wait_reply"
-	pathWithdraw = "/cancel_message"
-	pathPoll     = "/poll-control"
-	pathRename   = "/rename"
-	pathLast     = "/last_message"
+	pathSessions  = "/sessions"
+	pathSend      = "/send"
+	pathWait      = "/wait_reply"
+	pathWithdraw  = "/cancel_message"
+	pathPoll      = "/poll-control"
+	pathRename    = "/rename"
+	pathWorkingOn = "/working_on"
+	pathLast      = "/last_message"
 )
 
 // ErrUnsupportedLocalProtocol reports a local broker that does not answer the
@@ -622,6 +623,34 @@ func (t *Transport) RenameSelf(ctx context.Context, sessionID, name string) (mes
 		RunID:         result.RunID,
 		Label:         result.Label,
 		PreviousLabel: result.PreviousLabel,
+	}, nil
+}
+
+// WorkingOnSelf publishes, replaces, or clears this run's own working-on
+// blurb through the broker's authenticated /working_on route. A blurb is the
+// one field a run publishes only about itself, so there is no session id and
+// the broker refuses any other target. It takes the same protocol gate as the
+// ask verbs.
+func (t *Transport) WorkingOnSelf(ctx context.Context, workingOn string) (messaging.WorkingOnResult, error) {
+	if t.IsClosed() {
+		return messaging.WorkingOnResult{}, messaging.ErrTransportClosed
+	}
+	if _, err := t.ensureProtocol(ctx); err != nil {
+		return messaging.WorkingOnResult{}, err
+	}
+	payload := map[string]any{"working_on": workingOn}
+	var result struct {
+		RunID     string `json:"run_id"`
+		WorkingOn string `json:"working_on"`
+		UpdatedAt int64  `json:"working_on_updated_at"`
+	}
+	if err := t.getBrokerJSON(ctx, http.MethodPost, pathWorkingOn, "", payload, &result); err != nil {
+		return messaging.WorkingOnResult{}, err
+	}
+	return messaging.WorkingOnResult{
+		RunID:     result.RunID,
+		WorkingOn: result.WorkingOn,
+		UpdatedAt: result.UpdatedAt,
 	}, nil
 }
 

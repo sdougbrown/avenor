@@ -15,6 +15,15 @@ import (
 //	source: e.g. "agent-reviewer"
 //	meta:   key-value attributes for the channel tag (from_run_id, from_role, etc.)
 func ChannelWrap(content, source string, meta map[string]string) string {
+	return ChannelBlock(content, source, meta) + untrustedInstruction
+}
+
+// ChannelBlock returns the escaped, channel-tagged content alone — the
+// ChannelWrap treatment without the untrusted-content instruction. A surface
+// that renders several untrusted fragments in one block delimits each with
+// this and appends UntrustedInstruction once for the block, so a reader meets
+// the directive once instead of once per fragment.
+func ChannelBlock(content, source string, meta map[string]string) string {
 	var b strings.Builder
 	b.WriteString("<channel source=\"")
 	b.WriteString(escapeXML(source))
@@ -38,7 +47,6 @@ func ChannelWrap(content, source string, meta map[string]string) string {
 	b.WriteString(">")
 	b.WriteString(escapeXML(content))
 	b.WriteString("</channel>")
-	b.WriteString(untrustedInstruction)
 	return b.String()
 }
 

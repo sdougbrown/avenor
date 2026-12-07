@@ -74,6 +74,10 @@ func (h *MessageHandler) SessionRename(messaging.Caller, string, string) (messag
 	return messaging.RenameResult{}, nil
 }
 
+func (h *MessageHandler) SessionWorkingOn(messaging.Caller, string, string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
+}
+
 func (h *MessageHandler) SessionLast(string) (broker.LastAgentMessage, bool, error) {
 	return broker.LastAgentMessage{}, false, nil
 }

@@ -450,6 +450,17 @@ func (p *mcpMessageProvider) Rename(ctx context.Context, req messaging.RenameReq
 	return result, nil
 }
 
+// UpdateWorkingOn publishes, replaces, or clears the supervisor session's
+// working-on blurb through the owner connection: the session_id it resolves
+// is the supervisor session, so the owner level admits the write.
+func (p *mcpMessageProvider) UpdateWorkingOn(ctx context.Context, req messaging.WorkingOnRequest) (messaging.WorkingOnResult, error) {
+	result, err := p.client.SessionWorkingOnContext(ctx, "", req.WorkingOn)
+	if err != nil {
+		return messaging.WorkingOnResult{}, authorityToolError(err)
+	}
+	return result, nil
+}
+
 func (p *mcpMessageProvider) Last(ctx context.Context, runID string) (messaging.PeerLast, error) {
 	sentinel, err := p.turnIdentity(runID)
 	if err != nil {
@@ -519,6 +530,7 @@ var routerToolCodes = map[string]bool{
 	"invalid_action":         true,
 	"invalid_name":           true,
 	"invalid_request":        true,
+	"invalid_working_on":     true,
 	"not_permitted":          true,
 	"not_resumable":          true,
 	"refused":                true,

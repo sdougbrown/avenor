@@ -25,6 +25,7 @@ import {
   peersDetails,
   peersTool,
   renderPeerList,
+  renderPeerMatches,
   resultOutput,
   ToolError,
   runWorkflowTool,
@@ -256,7 +257,9 @@ async function messageCall(args: unknown): Promise<ToolReply> {
 function peersText(result: PeersRouterResult): string {
   return result.action === 'list'
     ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
-    : result.text
+    : result.action === 'search'
+      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+      : result.text
 }
 
 async function peersCall(args: unknown): Promise<ToolReply> {
@@ -277,7 +280,7 @@ server.registerTool('message', {
 }, async args => messageCall(args))
 
 server.registerTool('peers', {
-  description: "List the visible agent sessions, rename a run, or read a run's last agent message. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet. This tool is bound to the default supervisor and takes no `supervisor_id`.",
+  description: "List the visible agent sessions, rename a run, read a run's last agent message, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet. This tool is bound to the default supervisor and takes no `supervisor_id`.",
   inputSchema: peersInputSchema,
 }, async args => peersCall(args))
 

@@ -48,6 +48,26 @@
         "stop_reason": "end_turn",
         "final_output_truncated": false
       }
+    },
+    "update": {
+      "updated": {
+        "run_id": "rt_2",
+        "working_on": "Updating the peer feed"
+      }
+    },
+    "search": {
+      "search": {
+        "query": "feed",
+        "repo": "avenor",
+        "harness": "",
+        "matches": [
+          {
+            "run_id": "rt_2",
+            "label": "mesh-a",
+            "working_on": "Updating the peer feed"
+          }
+        ]
+      }
     }
   },
   "error": {

@@ -49,6 +49,7 @@ import {
   peersDetails,
   peersTool,
   renderPeerList,
+  renderPeerMatches,
   resultOutput,
   resultTool,
   shutdownTool,
@@ -3211,23 +3212,31 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       name: 'avenor_peers',
       label: 'Avenor Peers',
       description:
-        "List the visible agent sessions, rename a run, or read a run's last agent message. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet.",
+        "List the visible agent sessions, rename a run, read a run's last agent message, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet.",
       parameters: Type.Object({
         action: Type.Optional(Type.Union([
           Type.Literal('list'),
           Type.Literal('rename'),
           Type.Literal('last'),
-        ], { description: 'list (the default) | rename | last' })),
+          Type.Literal('update'),
+          Type.Literal('search'),
+        ], { description: 'list (the default) | rename | last | update | search' })),
         name: Type.Optional(Type.String({ description: 'New display name (rename)' })),
         session_id: Type.Optional(Type.String({ description: 'Run to rename; omitted renames the caller (rename)' })),
         target: Type.Optional(Type.String({ description: 'Peer to read: a run id, a label, or "self" (last)' })),
+        working_on: Type.Optional(Type.String({ description: 'What this session is working on, up to 512 characters; omitted or empty clears the blurb (update)' })),
+        query: Type.Optional(Type.String({ description: 'Keyword matched against each peer\'s label and working-on blurb (search)' })),
+        repo: Type.Optional(Type.String({ description: 'Repo filter matched against each peer\'s working directory (search)' })),
+        harness: Type.Optional(Type.String({ description: 'Harness filter matched against each peer\'s backend (search)' })),
       }),
       async execute(_toolCallId, params) {
         const provider = await messageProvider(undefined)
         const result = await peersTool(params, provider)
         const text = result.action === 'list'
           ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
-          : result.text
+          : result.action === 'search'
+            ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+            : result.text
         return {
           content: [{ type: 'text', text }],
           details: peersDetails(result),

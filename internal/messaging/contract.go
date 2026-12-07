@@ -116,6 +116,22 @@ type RenameResult struct {
 	PreviousLabel string // the resolved display name before the rename
 }
 
+// WorkingOnRequest publishes, replaces, or clears the caller's own working-on
+// blurb. There is no session id: a blurb is the one thing a peer can publish
+// only about itself, so the write path resolves nothing.
+type WorkingOnRequest struct {
+	WorkingOn string // the blurb; empty clears it
+}
+
+// WorkingOnResult reports the blurb after the write. UpdatedAt is unix seconds
+// the write stamped, so a caller can tell a fresh blurb from an old one; zero
+// on a cleared blurb.
+type WorkingOnResult struct {
+	RunID     string
+	WorkingOn string
+	UpdatedAt int64 `json:"working_on_updated_at"`
+}
+
 // MessageBindRequest binds one native host conversation to a broker-owned run.
 // The trusted host adapter supplies the host and the native session id; the
 // supervisor maps that pair to exactly one run it owns and returns the run's
@@ -205,6 +221,13 @@ type PeerRecord struct {
 	Backend string `json:"backend,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Dir     string `json:"dir,omitempty"`
+	// WorkingOn is the peer's self-published blurb: what it is working on, in
+	// its own words. Empty when the peer published none, which is the normal
+	// state; discovery reads it as a search hint, never as presence.
+	WorkingOn string `json:"working_on,omitempty"`
+	// WorkingOnAt is unix seconds the peer last published the blurb, so a
+	// reader can tell fresh work from stale; zero when unset.
+	WorkingOnAt int64 `json:"working_on_updated_at,omitempty"`
 	// Self is set by the router, never by the transport: the record is the
 	// caller's own session, the same run the reserved `self` alias resolves to.
 	Self bool `json:"self,omitempty"`

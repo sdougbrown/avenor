@@ -224,6 +224,9 @@ func (s *stubControlClient) ResumeContext(_ context.Context, req messaging.Resum
 func (s *stubControlClient) SessionRenameContext(_ context.Context, sessionID, name string) (messaging.RenameResult, error) {
 	return messaging.RenameResult{}, nil
 }
+func (s *stubControlClient) SessionWorkingOnContext(_ context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error) {
+	return messaging.WorkingOnResult{}, nil
+}
 func (s *stubControlClient) SessionLastContext(_ context.Context, runtimeID string) (messaging.PeerLast, error) {
 	return messaging.PeerLast{}, nil
 }

@@ -2254,12 +2254,16 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
       avenor_peers: tool({
         description:
-          "List the visible agent sessions, rename a run, or read a run's last agent message. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet.",
+          "List the visible agent sessions, rename a run, read a run's last agent message, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet.",
         args: {
-          action: tool.schema.enum(['list', 'rename', 'last']).optional().describe('list (the default) | rename | last'),
+          action: tool.schema.enum(['list', 'rename', 'last', 'update', 'search']).optional().describe('list (the default) | rename | last | update | search'),
           name: tool.schema.string().optional().describe('New display name (rename)'),
           session_id: tool.schema.string().optional().describe('Run to rename; omitted renames the caller (rename)'),
           target: tool.schema.string().optional().describe('Peer to read: a run id, a label, or "self" (last)'),
+          working_on: tool.schema.string().optional().describe('What this session is working on, up to 512 characters; omitted or empty clears the blurb (update)'),
+          query: tool.schema.string().optional().describe("Keyword matched against each peer's label and working-on blurb (search)"),
+          repo: tool.schema.string().optional().describe("Repo filter matched against each peer's working directory (search)"),
+          harness: tool.schema.string().optional().describe("Harness filter matched against each peer's backend (search)"),
         },
         async execute(args, context) {
           // Discovery rides the conversation's own identity, never the shared

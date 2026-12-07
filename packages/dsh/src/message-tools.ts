@@ -5,7 +5,7 @@ import peersSchema from './schemas/peers.input.flat.json'
 import type { ToolDefinitionLike, ToolExecContext } from './answer-tool.js'
 import { renderTextOrDump, toolOutputSchema } from './answer-tool.js'
 import type { MessagingSurface } from './messaging.js'
-import { renderPeerList } from '@dougbots/avenor-core'
+import { renderPeerList, renderPeerMatches } from '@dougbots/avenor-core'
 
 export const MESSAGE_TOOL_NAME = 'avenor_message'
 export const PEERS_TOOL_NAME = 'avenor_peers'
@@ -37,12 +37,31 @@ function renderPeersValue(value: unknown) {
     outcome?: unknown
     action?: unknown
     peers?: unknown
+    matched_on?: unknown
+    search?: unknown
   }
   if (record.action === 'list' && Array.isArray(record.peers)) {
     const listText = [record.text, renderPeerList(record.peers)]
       .filter(part => typeof part === 'string' && part !== '')
       .join('\n\n')
     return [{ type: 'text' as const, text: listText }]
+  }
+  if (record.action === 'search' && Array.isArray(record.peers)) {
+    const search = (record.search ?? {}) as { query?: unknown; repo?: unknown; harness?: unknown }
+    const matchedOn = (record.matched_on ?? {}) as Record<string, string>
+    const searchText = [
+      record.text,
+      renderPeerMatches(
+        record.peers,
+        matchedOn,
+        typeof search.query === 'string' ? search.query : '',
+        typeof search.repo === 'string' ? search.repo : '',
+        typeof search.harness === 'string' ? search.harness : '',
+      ),
+    ]
+      .filter(part => typeof part === 'string' && part !== '')
+      .join('\n\n')
+    return [{ type: 'text' as const, text: searchText }]
   }
   return renderValue(value)
 }
@@ -69,7 +88,7 @@ export function peersToolDefinition(surface: MessagingSurface): ToolDefinitionLi
   return {
     name: PEERS_TOOL_NAME,
     description:
-      'List connected Avenor runs, rename a run label, or read a peer\'s last agent message.',
+      'List connected Avenor runs, rename a run label, read a peer\'s last agent message, or search peers by keyword.',
     parameters: peersSchema as unknown as ToolDefinitionLike['parameters'],
     output: { schema: toolOutputSchema, render: (_args, value) => renderPeersValue(value) },
     execute: async (args, exec) => surface.peers(args, sessionIdOf(exec)),

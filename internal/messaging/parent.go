@@ -33,15 +33,19 @@ type ParentLink interface {
 	RecordRelay(route RelayRoute) error
 }
 
-// RunClaim is one run a branch owns: the display name that branch knows it by
-// and the credential that branch authenticates it with. A branch hands its
-// parent the credentials its own runs already use, so a forwarded ask arrives as
-// the run that asked and a reply can complete the edge at the hop that admitted
-// it.
+// RunClaim is one run a branch owns: the display name that branch knows it by,
+// the credential that branch authenticates it with, and the working-on blurb
+// the run last published. A branch hands its parent the credentials its own
+// runs already use, so a forwarded ask arrives as the run that asked and a
+// reply can complete the edge at the hop that admitted it. The blurb rides
+// every claim so a parent-level roster and search read a child-branch peer's
+// published work; an empty blurb with a zero stamp clears the adopted record's.
 type RunClaim struct {
-	RunID string `json:"run_id"`
-	Label string `json:"label,omitempty"`
-	Token string `json:"token,omitempty"`
+	RunID       string `json:"run_id"`
+	Label       string `json:"label,omitempty"`
+	Token       string `json:"token,omitempty"`
+	WorkingOn   string `json:"working_on,omitempty"`
+	WorkingOnAt int64  `json:"working_on_at,omitempty"`
 }
 
 // DescendantRegistration is one child broker's claim on the runs it owns: where

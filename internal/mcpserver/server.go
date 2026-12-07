@@ -62,6 +62,7 @@ type ControlClient interface {
 	MessagePreflightContext(ctx context.Context) (messaging.PreflightResult, error)
 	ResumeContext(ctx context.Context, req messaging.ResumeRequest) (messaging.ResumeResult, error)
 	SessionRenameContext(ctx context.Context, sessionID, name string) (messaging.RenameResult, error)
+	SessionWorkingOnContext(ctx context.Context, sessionID, workingOn string) (messaging.WorkingOnResult, error)
 	SessionLastContext(ctx context.Context, runtimeID string) (messaging.PeerLast, error)
 	SessionLastTurnContext(ctx context.Context, runtimeID, expectedSentinel string) (messaging.PeerLast, error)
 }

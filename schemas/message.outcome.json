@@ -12,7 +12,9 @@
     {"outcome": "possibly-pending", "source": "messaging", "mayHaveBeenTransmitted": true, "terminal": true, "reuseMessageId": false, "fields": ["message_id"], "render": {"tell": "message {message_id} to {target} may still be pending; if no reply arrives, withdraw it with avenor_message action=\"withdraw\" message_id={message_id}", "ask": "ask {message_id} to {target} may still be pending; if no reply arrives, withdraw it with avenor_message action=\"withdraw\" message_id={message_id}", "reply": "reply to {message_id} may still be pending", "withdraw": "ask {message_id} may still be pending; retry avenor_message action=\"withdraw\" message_id={message_id}"}},
     {"outcome": "lost", "source": "messaging", "mayHaveBeenTransmitted": true, "terminal": true, "reuseMessageId": false, "fields": ["message_id"], "render": {"ask": "ask {message_id} to {target} is lost and cannot be withdrawn; nothing is pending", "reply": "no receipt for reply {message_id} survived; the reply may or may not have landed", "withdraw": "ask {message_id} is lost; nothing was withdrawn", "peers_list": "the peer listing is incomplete: {detail}; some peers may be missing"}},
     {"outcome": "resumed", "source": "tool", "mayHaveBeenTransmitted": false, "terminal": true, "reuseMessageId": false, "fields": ["run_id", "label"], "render": {"resume": "resumed {label} as run {run_id}"}},
-    {"outcome": "renamed", "source": "tool", "mayHaveBeenTransmitted": false, "terminal": true, "reuseMessageId": false, "fields": ["run_id", "label"], "render": {"peers_rename": "renamed run {run_id} from {previous_label} to {label}"}}
+    {"outcome": "renamed", "source": "tool", "mayHaveBeenTransmitted": false, "terminal": true, "reuseMessageId": false, "fields": ["run_id", "label"], "render": {"peers_rename": "renamed run {run_id} from {previous_label} to {label}"}},
+    {"outcome": "updated", "source": "tool", "mayHaveBeenTransmitted": false, "terminal": true, "reuseMessageId": false, "fields": ["run_id", "working_on"], "render": {"peers_update": "run {run_id} now reports working on {working_on}"}},
+    {"outcome": "cleared", "source": "tool", "mayHaveBeenTransmitted": false, "terminal": true, "reuseMessageId": false, "fields": ["run_id"], "render": {"peers_update": "run {run_id} cleared its working-on blurb"}}
   ],
   "matrix": {
     "tell": ["sent", "not-sent", "auth-rejected", "possibly-pending", "withdrawn"],
@@ -22,7 +24,8 @@
     "resume": ["resumed"],
     "control_reply": ["sent"],
     "peers_rename": ["renamed"],
-    "peers_list": ["lost"]
+    "peers_list": ["lost"],
+    "peers_update": ["updated", "cleared"]
   },
   "peers_last": {
     "header": "**Last message from {label}** (run {run_id}, stop reason: {stop_reason})",

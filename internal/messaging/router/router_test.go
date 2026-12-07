@@ -38,6 +38,8 @@ type fakeProvider struct {
 	resumeErr       error
 	renamed         messaging.RenameResult
 	renameErr       error
+	updated         messaging.WorkingOnResult
+	updateErr       error
 	control         json.RawMessage
 	controlErr      error
 	withdrawErr     error
@@ -56,6 +58,7 @@ type fakeProvider struct {
 	peered     messaging.PeersRequest
 	resumeReq  messaging.ResumeRequest
 	renameReq  messaging.RenameRequest
+	updateReq  messaging.WorkingOnRequest
 	lastRunID  string
 	controlTo  string
 }
@@ -161,6 +164,11 @@ func (p *fakeProvider) Rename(_ context.Context, req messaging.RenameRequest) (m
 	return p.renamed, p.renameErr
 }
 
+func (p *fakeProvider) UpdateWorkingOn(_ context.Context, req messaging.WorkingOnRequest) (messaging.WorkingOnResult, error) {
+	p.updateReq = req
+	return p.updated, p.updateErr
+}
+
 func (p *fakeProvider) Last(_ context.Context, runID string) (messaging.PeerLast, error) {
 	p.lastRunID = runID
 	return p.last, p.lastErr
@@ -209,6 +217,11 @@ func stringOf(value any) string {
 func boolOf(value any) bool {
 	flag, _ := value.(bool)
 	return flag
+}
+
+func int64Of(value any) int64 {
+	number, _ := value.(float64)
+	return int64(number)
 }
 
 func stringsOf(value any) []string {
@@ -278,6 +291,13 @@ func newFake(t *testing.T, c messaging.ConformanceCase) *fakeProvider {
 			RunID:         stringOf(renamed["run_id"]),
 			Label:         stringOf(renamed["label"]),
 			PreviousLabel: stringOf(renamed["previous_label"]),
+		}
+	}
+	if updated := objectOf(c.Provider["update"]); updated != nil {
+		provider.updated = messaging.WorkingOnResult{
+			RunID:     stringOf(updated["run_id"]),
+			WorkingOn: stringOf(updated["working_on"]),
+			UpdatedAt: int64Of(updated["working_on_updated_at"]),
 		}
 	}
 	if renameErr := objectOf(c.Provider["rename_error"]); renameErr != nil {

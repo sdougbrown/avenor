@@ -6,12 +6,18 @@
   "properties": {
     "action": {
       "default": "list",
-      "description": "Action to perform: list — List the sessions visible to the caller (the default); rename — Rename a run's display name; last — Read a peer's last agent message, the final text of its latest turn.",
+      "description": "Action to perform: list — List the sessions visible to the caller (the default); rename — Rename a run's display name; last — Read a peer's last agent message, the final text of its latest turn; update — Publish, replace, or clear this session's working-on blurb: one line saying what this session is working on, so peers can find it by topic; search — Find peers by keyword, searching their labels and working-on blurbs, with optional repo and harness filters. Search spans repos and harnesses unless a filter narrows it.",
       "enum": [
         "list",
         "rename",
-        "last"
+        "last",
+        "update",
+        "search"
       ],
+      "type": "string"
+    },
+    "harness": {
+      "description": "Harness filter matched case-insensitively against each peer's backend, which the integration reports independently of the label.",
       "type": "string"
     },
     "name": {
@@ -20,12 +26,25 @@
       "minLength": 1,
       "type": "string"
     },
+    "query": {
+      "description": "Keyword matched case-insensitively against each peer's label and working-on blurb.",
+      "type": "string"
+    },
+    "repo": {
+      "description": "Repo filter matched case-insensitively against each peer's working directory.",
+      "type": "string"
+    },
     "session_id": {
       "description": "Run to rename. Omitted renames the caller's own run for a broker caller and the supervisor session for the owner.",
       "type": "string"
     },
     "target": {
       "description": "Peer: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label.",
+      "type": "string"
+    },
+    "working_on": {
+      "description": "What this session is working on, up to 512 characters with no control or formatting characters. Omitted or empty clears the blurb. Length is counted in Unicode code points, as JSON Schema maxLength counts it; the write path applies the same rune rule as a second check.",
+      "maxLength": 512,
       "type": "string"
     }
   },

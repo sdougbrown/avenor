@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://avenor.dev/schemas/peers.input.json",
   "title": "avenor_peers input",
-  "description": "Discriminated-union input for the avenor_peers tool: list (the default action), rename and last. Each action is one complete object with additionalProperties false, so a field belonging to another action is a schema error. The same admission rules are published as PeersApplicabilityTable in internal/messaging (Go) and assertPeersInput (TypeScript); TestSchemaMatchesRouteTable proves the schema and the table agree, and TestPeersActionVocabulary pins the action union.",
+  "description": "Discriminated-union input for the avenor_peers tool: list (the default action), rename, last, update and search. Each action is one complete object with additionalProperties false, so a field belonging to another action is a schema error. The same admission rules are published as PeersApplicabilityTable in internal/messaging (Go) and assertPeersInput (TypeScript); TestSchemaMatchesRouteTable proves the schema and the table agree, and TestPeersActionVocabulary pins the action union.",
   "type": "object",
   "oneOf": [
     {
@@ -51,6 +51,46 @@
         }
       },
       "required": ["action", "target"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "update",
+          "description": "Publish, replace, or clear this session's working-on blurb: one line saying what this session is working on, so peers can find it by topic."
+        },
+        "working_on": {
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*$",
+          "description": "What this session is working on, up to 512 characters with no control or formatting characters. Omitted or empty clears the blurb. Length is counted in Unicode code points, as JSON Schema maxLength counts it; the write path applies the same rune rule as a second check."
+        }
+      },
+      "required": ["action"],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "search",
+          "description": "Find peers by keyword, searching their labels and working-on blurbs, with optional repo and harness filters. Search spans repos and harnesses unless a filter narrows it."
+        },
+        "query": {
+          "type": "string",
+          "description": "Keyword matched case-insensitively against each peer's label and working-on blurb."
+        },
+        "repo": {
+          "type": "string",
+          "description": "Repo filter matched case-insensitively against each peer's working directory."
+        },
+        "harness": {
+          "type": "string",
+          "description": "Harness filter matched case-insensitively against each peer's backend, which the integration reports independently of the label."
+        }
+      },
+      "required": ["action"],
       "additionalProperties": false
     }
   ]
