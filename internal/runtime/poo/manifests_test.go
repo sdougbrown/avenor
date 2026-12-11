@@ -410,12 +410,9 @@ func TestFeedInstructionMatchesManifest(t *testing.T) {
 // ptr returns a pointer to its argument, for stdin expectations.
 func ptr(s string) *string { return &s }
 
-// TestDelegationManifests pins which entries a leaf child and a delegating
-// child each receive: both get messaging and peer discovery; a delegating child also gets the
-// spawn, status, await, result and answer entries. The four that address the
-// supervisor bake its socket and the child's own run into argv, so the model
-// cannot name a different parent or supervisor: those values are in no input
-// schema and the tool call refuses extra keys.
+// Both child types receive messaging and peer discovery. Delegation adds
+// commands whose supervisor and parent come from the manifest, outside the
+// model's input.
 func TestDelegationManifests(t *testing.T) {
 	root := t.TempDir()
 	leaf, err := renderManifests(root, "http://example.com:80", "rt_leaf", "/tmp/supervisor.sock", false)
