@@ -30,6 +30,7 @@ func app() *clicontract.App {
 			runCmd,
 			feedCommand(),
 			messageCommand(),
+			peersCommand(),
 			manifestCommand(),
 			spawnCommand(),
 			statusCommand(),

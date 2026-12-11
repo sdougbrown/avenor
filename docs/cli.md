@@ -448,7 +448,7 @@ environment value or tool argument carries it.
 the supervisor if nothing serves it, binds the conversation once, and serves the
 inbox. Every other command derives the same path and only attaches: if the
 session's feed has not started its supervisor yet, `spawn`, `status`, `result`,
-`await` and `message` exit 1 with the derived path named and start nothing. A
+`await`, `message` and `peers` exit 1 with the derived path named and start nothing. A
 supervisor started that way belongs to the feed:
 the feed stops it when it stops serving, and the supervisor shuts down before its
 own children outlive the session. A feed that is killed outright cannot run that
@@ -614,17 +614,37 @@ broker, not the spawn, status, await, result and answer verbs — so
 
 `manifest feed` accepts `--parent-broker-env`, which adds
 `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
-session joining an outer broker, and `--lock-dir`/`--asks-dir` to replace the
+session joining an outer broker. Export both before starting the host session
+to publish its inbox to the parent; without them the feed stays local.
+The session and peers registered directly on the parent can discover one
+another. The parent broker keeps sibling branches private from each other.
+`manifest feed` also accepts `--lock-dir`/`--asks-dir` to replace the
 feed's defaults. It is accepted with a `--broker-env` attachment, but the
 parent-broker references are inert there — nothing in that feed reads them. It
 is meant for a `--bind-host` attachment, where the feed's supervisor inherits
 them. `manifest cli-registry`
-emits `avenor_message` alone unless `--delegation` is set, which adds
+emits `avenor_message` and `avenor_peers`. The `--delegation` flag adds
 `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
 `avenor_answer_permission`. The spawn entry
 carries the `model` and `thinking` overrides, and the answer entry reaches the
 supervisor through its bind coordinates, reading the child's `answer_token` on
 stdin.
+
+## avenor peers
+
+Use `avenor peers` to list the peers visible to the same inbox identity used
+by `avenor message`. For example:
+
+```sh
+avenor peers --bind-host poo --bind-session "$session_id"
+avenor peers --action search --query "release"
+```
+
+Supply bind coordinates for an existing conversation, or use the run's
+`AVENOR_BROKER_URL`, `AVENOR_RUN_ID` and `AVENOR_BROKER_TOKEN`. The command
+does not start a supervisor or register a new inbox. The other actions are
+`rename --name`, `update --working-on` (omit the blurb to clear it), and
+`last --target` for a peer's latest recorded turn, when available.
 
 ## avenor control
 

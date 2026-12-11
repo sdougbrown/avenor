@@ -107,7 +107,24 @@
       ],
       "output": {"mode": "raw"}
     },
-{{end}}    "avenor_message": {
+{{end}}    "avenor_peers": {
+      "description": "List or search for peers, read a peer's last recorded message, or publish your own display name or working-on blurb. Use the run IDs returned by list or search with avenor_message.",
+      "command": {{json .PeersCommand}},
+      "env": {{json .MessageEnv}},
+      "inputSchema": {{json .PeersSchema}},
+      "bindings": [
+        {"property": "action", "style": "equals", "flag": "--action"},
+        {"property": "name", "style": "equals", "flag": "--name"},
+        {"property": "session_id", "style": "equals", "flag": "--session-id"},
+        {"property": "target", "style": "equals", "flag": "--target"},
+        {"property": "working_on", "style": "equals", "flag": "--working-on"},
+        {"property": "query", "style": "equals", "flag": "--query"},
+        {"property": "repo", "style": "equals", "flag": "--repo"},
+        {"property": "harness", "style": "equals", "flag": "--harness"}
+      ],
+      "output": {"mode": "raw"}
+    },
+    "avenor_message": {
       "description": "Tell, ask, reply to or withdraw an Avenor message",
       "command": {{json .MessageCommand}},
       "env": {{json .MessageEnv}},

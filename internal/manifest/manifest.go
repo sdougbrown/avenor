@@ -22,6 +22,7 @@ type Spec struct {
 	FeedEnv        map[string]string
 	MessageCommand []string
 	MessageEnv     map[string]string
+	PeersCommand   []string
 
 	// Delegation includes the spawn, status, await, result and answer
 	// entries. DelegationEnv is their shared environment; a run-scoped child
@@ -63,6 +64,9 @@ func RenderRegistry(spec Spec) ([]byte, error) {
 	if len(spec.MessageCommand) == 0 {
 		return nil, fmt.Errorf("message command is required")
 	}
+	if len(spec.PeersCommand) == 0 {
+		return nil, fmt.Errorf("peers command is required")
+	}
 	if spec.Delegation {
 		for name, command := range map[string][]string{
 			"spawn":  spec.SpawnCommand,
@@ -83,8 +87,17 @@ func RenderRegistry(spec Spec) ([]byte, error) {
 func execute(spec Spec, name string) ([]byte, error) {
 	data := struct {
 		Spec
-		Timeout string
+		Timeout     string
+		PeersSchema map[string]any
 	}{Spec: spec, Timeout: MessageTimeout().String()}
+	if name == "registry.json.tmpl" {
+		// The CLI registry accepts the validation vocabulary, but not these
+		// annotations. The router supplies the omitted action's default.
+		data.PeersSchema = messaging.PeersInputFlatSchema()
+		delete(data.PeersSchema, "$id")
+		properties := data.PeersSchema["properties"].(map[string]any)
+		delete(properties["action"].(map[string]any), "default")
+	}
 	jsonValue := func(value any) string { b, _ := json.Marshal(value); return string(b) }
 	t, err := template.New("manifests").Funcs(template.FuncMap{"json": jsonValue}).ParseFS(templates, "templates/*.tmpl")
 	if err != nil {

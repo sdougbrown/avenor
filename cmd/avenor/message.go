@@ -22,10 +22,7 @@ import (
 func messageCommand() *clicontract.Command {
 	return &clicontract.Command{
 		Name: "message", Short: "send messages as the current child run",
-		Flags: append(bindCoordinateFlags(),
-			clicontract.Flag{Name: "broker-url", Kind: clicontract.String, Usage: "broker URL (default: $AVENOR_BROKER_URL)"},
-			clicontract.Flag{Name: "run-id", Kind: clicontract.String, Usage: "caller run id (default: $AVENOR_RUN_ID)"},
-			clicontract.Flag{Name: "token", Kind: clicontract.String, Usage: "broker token (default: $AVENOR_BROKER_TOKEN; prefer the environment)"},
+		Flags: append(messageAttachmentFlags(),
 			clicontract.Flag{Name: "action", Kind: clicontract.String, Usage: "tell, ask, reply or withdraw", Required: true},
 			clicontract.Flag{Name: "target", Kind: clicontract.String, Usage: "recipient run id or label"},
 			clicontract.Flag{Name: "message", Kind: clicontract.String, Usage: "message text"},
@@ -47,27 +44,9 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	if inv.Flags["action"] == "" {
 		return nil, usageErrorf("avenor message: --action is required")
 	}
-	url := orDefault(inv.Flags["broker-url"], os.Getenv(runtime.EnvBrokerURL))
-	token := orDefault(inv.Flags["token"], os.Getenv(runtime.EnvBrokerToken))
-	runID := orDefault(inv.Flags["run-id"], os.Getenv(runtime.EnvBrokerRunID))
-	// A command configured with the attachment's coordinates reaches the
-	// conversation through its live binding instead of a credential handed to
-	// it. Absent credentials alone never select that path: only the configured
-	// coordinates do, so an unconfigured call keeps failing as it always has.
-	coords, requested, err := boundOptionalCoordinates(inv, "avenor message", "broker-url", "token", "run-id")
+	attachment, err := messageAttachment(ctx, inv, "avenor message")
 	if err != nil {
 		return nil, err
-	}
-	if requested {
-		c, bound, err := attachBoundRead(ctx, coords)
-		if err != nil {
-			return nil, fmt.Errorf("avenor message: %w", err)
-		}
-		defer c.Close()
-		url, token, runID = bound.BrokerURL, bound.RunToken, bound.RunID
-	}
-	if url == "" || token == "" || runID == "" {
-		return nil, usageErrorf("avenor message: --broker-url, --token and --run-id (or their environment variables) are required")
 	}
 	input := map[string]any{"action": inv.Flags["action"]}
 	for _, field := range []struct{ flag, key string }{{"target", "target"}, {"reply-to", "reply_to"}, {"message-id", "message_id"}} {
@@ -102,7 +81,7 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	}
 	// The command is the reply path of the broker feed, so it routes as the feed
 	// surface.
-	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, childmessaging.Options{RunID: runID, Token: token, BrokerURL: url})
+	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, attachment)
 	if err != nil {
 		return nil, fmt.Errorf("avenor message: %w", err)
 	}
@@ -111,7 +90,7 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	if inv.Flags["action"] == "reply" {
 		dir := inv.Flags["asks-dir"]
 		if dir == "" {
-			dir, err = askclaim.DefaultDir(appdir.StateHome(), url, runID)
+			dir, err = askclaim.DefaultDir(appdir.StateHome(), attachment.BrokerURL, attachment.RunID)
 			if err != nil {
 				return nil, fmt.Errorf("avenor message: %w", err)
 			}
@@ -130,6 +109,38 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 		return nil, fmt.Errorf("avenor message: %w", err)
 	}
 	return result.Output(), nil
+}
+
+func messageAttachmentFlags() []clicontract.Flag {
+	return append(bindCoordinateFlags(),
+		clicontract.Flag{Name: "broker-url", Kind: clicontract.String, Usage: "broker URL (default: $AVENOR_BROKER_URL)"},
+		clicontract.Flag{Name: "run-id", Kind: clicontract.String, Usage: "caller run id (default: $AVENOR_RUN_ID)"},
+		clicontract.Flag{Name: "token", Kind: clicontract.String, Usage: "broker token (default: $AVENOR_BROKER_TOKEN; prefer the environment)"},
+	)
+}
+
+func messageAttachment(ctx context.Context, inv clicontract.Invocation, command string) (childmessaging.Options, error) {
+	coords, requested, err := boundOptionalCoordinates(inv, command, "broker-url", "token", "run-id")
+	if err != nil {
+		return childmessaging.Options{}, err
+	}
+	if requested {
+		c, bound, err := attachBoundRead(ctx, coords)
+		if err != nil {
+			return childmessaging.Options{}, fmt.Errorf("%s: %w", command, err)
+		}
+		defer c.Close()
+		return childmessaging.Options{BrokerURL: bound.BrokerURL, Token: bound.RunToken, RunID: bound.RunID}, nil
+	}
+	attachment := childmessaging.Options{
+		BrokerURL: orDefault(inv.Flags["broker-url"], os.Getenv(runtime.EnvBrokerURL)),
+		Token:     orDefault(inv.Flags["token"], os.Getenv(runtime.EnvBrokerToken)),
+		RunID:     orDefault(inv.Flags["run-id"], os.Getenv(runtime.EnvBrokerRunID)),
+	}
+	if attachment.BrokerURL == "" || attachment.Token == "" || attachment.RunID == "" {
+		return childmessaging.Options{}, usageErrorf("%s: --broker-url, --token and --run-id (or their environment variables) are required", command)
+	}
+	return attachment, nil
 }
 
 // messageStdinLimit bounds a --message-stdin read at 1 MiB of raw input for
