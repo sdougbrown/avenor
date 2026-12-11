@@ -353,7 +353,7 @@ Emitted after each phase's session ends (before any retry).
 
 The end event carries `run_kind` but not the section `kind`. One start/end pair covers every retry of that member.
 
-`session_id` is the member's final session; it matches `session_id` on that session's `session.end`, whose `final_output` is the member's final message. Omitted when no session started.
+`session_id` is the member's final session; it matches `session_id` on that session's `session.end`, whose `final_output` is the member's final message. Omitted when no session started. `result` is the member's validated finish result — the object the backend's finish tool validated — present only when the attempt settled through a finish call.
 
 Abort marker fields appear when a member emitted an abort:
 
@@ -390,6 +390,8 @@ Emitted once after the team run finishes, regardless of how it ended.
 | `timeout` | `--timeout` was reached |
 
 `exit_label` carries the label from the first abort marker when `exit_reason` is `"abort"`; absent otherwise.
+
+`results` appears when at least one member settled through the backend's finish tool: it lists each finishing member's validated result in member order, as `{"phase", "session_id", "result"}` rows where `result` is the object the finish tool validated. The field is absent, not empty, when no member finished with a result. Team semantics read the typed outcome here — the presence of `results` is the signal — never out of member prose.
 
 `members_completed` and `members_aborted` count how many team members finished (completed) and how many were counted as aborted. Pre and post phase counts are not reflected here.
 

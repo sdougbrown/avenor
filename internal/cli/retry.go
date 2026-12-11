@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -28,6 +29,7 @@ type attemptResult struct {
 	finalOutput   string
 	finalReply    string
 	usage         map[string]any
+	result        json.RawMessage
 	err           error
 }
 
@@ -211,7 +213,7 @@ func runSingleAttempt(
 		// An authoritative ID conflict invalidates this attempt. Do not service
 		// queued control prompts by resuming its provisional session ID.
 		if result.StopReason == runtime.SessionIDConflictStopReason {
-			return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: result.StopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage}
+			return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: result.StopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage, result: result.Result}
 		}
 
 		if deps.controlServer != nil {
@@ -239,7 +241,7 @@ func runSingleAttempt(
 			}
 		}
 
-		return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: stopReason, retryAfter: result.RetryAfter, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage}
+		return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: stopReason, retryAfter: result.RetryAfter, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage, result: result.Result}
 	}
 }
 

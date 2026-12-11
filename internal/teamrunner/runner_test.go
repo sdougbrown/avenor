@@ -2,6 +2,7 @@ package teamrunner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1380,6 +1381,131 @@ func TestRunTeamPreservesCompletedMembersOnDegenerateStream(t *testing.T) {
 	}
 	if phaseEndByName["reviewer"] != "end_turn" {
 		t.Errorf("reviewer phase.end stop_reason = %q, want end_turn", phaseEndByName["reviewer"])
+	}
+}
+
+// TestRunCarriesMemberFinishResultsToTeamEnd proves each team member's
+// validated finish result — the object poo's finish tool validated — reaches
+// avenor.team.end as the members' results in member order. Team semantics read
+// the typed completion off the event; no layer parses prose to recover it.
+func TestRunCarriesMemberFinishResultsToTeamEnd(t *testing.T) {
+	cfg := makeConfig(nil, []phaseconfig.Phase{
+		simplePhase("reviewer-a", "review a"),
+		simplePhase("reviewer-b", "review b"),
+	}, nil)
+
+	sink := &recordingEventWriter{}
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   t.TempDir(),
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			if phase.Name == "reviewer-a" {
+				return PhaseAttemptResult{ExitCode: 0, SessionID: "sa", Result: []byte(`{"verdict":"foul"}`)}, nil
+			}
+			return PhaseAttemptResult{ExitCode: 0, SessionID: "sb"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	var teamEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.team.end" {
+			teamEnd = &sink.events[i]
+		}
+	}
+	if teamEnd == nil {
+		t.Fatal("expected avenor.team.end event")
+	}
+	if teamEnd.Fields["exit_reason"] != "end_turn" {
+		t.Fatalf("exit_reason = %v, want end_turn: a validated finish is a clean completion", teamEnd.Fields["exit_reason"])
+	}
+	results, ok := teamEnd.Fields["results"].([]MemberFinishResult)
+	if !ok {
+		t.Fatalf("results = %#v, want the members' finish results", teamEnd.Fields["results"])
+	}
+	if len(results) != 1 {
+		t.Fatalf("results = %#v, want only the member that finished", results)
+	}
+	if string(results[0].Result) != `{"verdict":"foul"}` {
+		t.Fatalf("results[0].Result = %s, want reviewer-a's finish object", results[0].Result)
+	}
+	if results[0].Phase != "reviewer-a" {
+		t.Fatalf("results[0].Phase = %q, want reviewer-a", results[0].Phase)
+	}
+	if results[0].SessionID != "sa" {
+		t.Fatalf("results[0].SessionID = %q, want the finishing member's session", results[0].SessionID)
+	}
+}
+
+// TestRunPhaseEndCarriesFinishResult proves a phase's avenor.phase.end carries
+// the attempt's validated finish result, so a consumer can join a member's
+// typed outcome to its phase record without reading the session's transcript.
+func TestRunPhaseEndCarriesFinishResult(t *testing.T) {
+	cfg := makeConfig(nil, []phaseconfig.Phase{simplePhase("reviewer", "review")}, nil)
+
+	sink := &recordingEventWriter{}
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   t.TempDir(),
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			return PhaseAttemptResult{ExitCode: 0, SessionID: "s1", Result: []byte(`{"verdict":"fair"}`)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	var phaseEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.phase.end" && sink.events[i].Fields["phase"] == "reviewer" {
+			phaseEnd = &sink.events[i]
+		}
+	}
+	if phaseEnd == nil {
+		t.Fatal("expected avenor.phase.end event")
+	}
+	result, ok := phaseEnd.Fields["result"].(json.RawMessage)
+	if !ok {
+		t.Fatalf("result = %#v, want the finish object on the phase end record", phaseEnd.Fields["result"])
+	}
+	if string(result) != `{"verdict":"fair"}` {
+		t.Fatalf("result = %s, want the finish object", result)
+	}
+}
+
+// TestRunTeamEndWithoutFinishResultsOmitsTheField proves the results field is
+// absent, not an empty array, when no member finished with a result: the
+// field's presence is the signal a consumer gates on.
+func TestRunTeamEndWithoutFinishResultsOmitsTheField(t *testing.T) {
+	cfg := makeConfig(nil, []phaseconfig.Phase{simplePhase("worker", "work")}, nil)
+
+	sink := &recordingEventWriter{}
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   t.TempDir(),
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			return PhaseAttemptResult{ExitCode: 0, SessionID: "s1"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	for i := range sink.events {
+		if sink.events[i].Event != "avenor.team.end" {
+			continue
+		}
+		if _, ok := sink.events[i].Fields["results"]; ok {
+			t.Fatalf("results = %#v, want the field absent when no member finished with a result", sink.events[i].Fields["results"])
+		}
 	}
 }
 

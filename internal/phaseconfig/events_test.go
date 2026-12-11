@@ -39,7 +39,7 @@ func TestPhaseEventsCarryRunKind(t *testing.T) {
 				t.Fatalf("EmitPhaseStart: %v", err)
 			}
 			marker := &LoopMarker{Directive: "abort", Label: "stop-here"}
-			if err := EmitPhaseEnd(recorder, tt.runID, "code_review", 1, tt.runKind, "end_turn", tt.sessionID, marker); err != nil {
+			if err := EmitPhaseEnd(recorder, tt.runID, "code_review", 1, tt.runKind, "end_turn", tt.sessionID, marker, nil); err != nil {
 				t.Fatalf("EmitPhaseEnd: %v", err)
 			}
 			if len(recorder.events) != 2 {

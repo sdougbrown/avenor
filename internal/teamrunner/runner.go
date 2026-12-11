@@ -2,6 +2,7 @@ package teamrunner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -62,6 +63,13 @@ type PhaseAttemptResult struct {
 	Output        string
 	FinalReply    string
 	BrokerRunID   string
+	// Phase is the phase name the attempt ran, so a result carried out of
+	// the run names its member without the caller tracking positions.
+	Phase string
+	// Result is the attempt's validated finish result: the object the
+	// backend's finish tool validated, carried as raw JSON. It is empty
+	// when the turn did not settle through a finish call.
+	Result json.RawMessage
 }
 
 func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
@@ -98,7 +106,7 @@ func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
 		if early != nil {
 			return *early, nil
 		}
-		_ = emitTeamEnd(opts.EventSink, opts.RunID, "end_turn", "", 0, 0)
+		_ = emitTeamEnd(opts.EventSink, opts.RunID, "end_turn", "", 0, 0, nil)
 		final := RunResult{ExitCode: 0, StopReason: "end_turn"}
 		if marker != nil {
 			final.MarkerDirective, final.MarkerLabel = marker.Directive, marker.Label
@@ -106,7 +114,7 @@ func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
 		return final, nil
 	}
 
-	membersCompleted, membersAborted, result, teamOutput, teamFinalOutput := runTeamMembers(ctx, opts, members, &prevPhaseCommit)
+	membersCompleted, membersAborted, result, teamOutput, teamFinalOutput, memberResults := runTeamMembers(ctx, opts, members, &prevPhaseCommit)
 	if result != nil {
 		return *result, nil
 	}
@@ -118,7 +126,7 @@ func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
 	if early != nil {
 		return *early, nil
 	}
-	_ = emitTeamEnd(opts.EventSink, opts.RunID, "end_turn", "", membersCompleted, membersAborted)
+	_ = emitTeamEnd(opts.EventSink, opts.RunID, "end_turn", "", membersCompleted, membersAborted, memberResults)
 	final := RunResult{ExitCode: 0, StopReason: "end_turn"}
 	if marker != nil {
 		final.MarkerDirective, final.MarkerLabel = marker.Directive, marker.Label
@@ -194,7 +202,7 @@ func runPrePhases(ctx context.Context, opts RunOptions, prevCommit *string) (str
 
 		result, err := executePhase(ctx, opts, phase, "pre", sessionID, *prevCommit, "", "")
 		if err != nil {
-			_ = emitTeamEnd(opts.EventSink, opts.RunID, "phase_failure", "", 0, 0)
+			_ = emitTeamEnd(opts.EventSink, opts.RunID, "phase_failure", "", 0, 0, nil)
 			return output.String(), nil, err
 		}
 
@@ -210,7 +218,7 @@ func runPrePhases(ctx context.Context, opts RunOptions, prevCommit *string) (str
 		}
 
 		if result.LoopDirective == "abort" {
-			_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", result.LoopLabel, 0, 0)
+			_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", result.LoopLabel, 0, 0, nil)
 			r := RunResult{ExitCode: 5, StopReason: "blocked", SessionID: result.SessionID, Reason: result.LoopLabel}
 			return output.String(), &r, nil
 		}
@@ -222,9 +230,9 @@ func runPrePhases(ctx context.Context, opts RunOptions, prevCommit *string) (str
 				stopReason = sr
 			}
 			if stopReason == "timeout" {
-				_ = emitTeamEnd(opts.EventSink, opts.RunID, "timeout", "", 0, 0)
+				_ = emitTeamEnd(opts.EventSink, opts.RunID, "timeout", "", 0, 0, nil)
 			} else {
-				_ = emitTeamEnd(opts.EventSink, opts.RunID, "pre_failure", "", 0, 0)
+				_ = emitTeamEnd(opts.EventSink, opts.RunID, "pre_failure", "", 0, 0, nil)
 			}
 			r := RunResult{ExitCode: result.ExitCode, StopReason: stopReason, SessionID: result.SessionID, RetryAfter: result.RetryAfter}
 			return output.String(), &r, nil
@@ -233,14 +241,9 @@ func runPrePhases(ctx context.Context, opts RunOptions, prevCommit *string) (str
 	return output.String(), nil, nil
 }
 
-func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.Phase, prevCommit *string) (int, int, *RunResult, string, string) {
+func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.Phase, prevCommit *string) (int, int, *RunResult, string, string, []MemberFinishResult) {
 	teamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	type memberResult struct {
-		index  int
-		result PhaseAttemptResult
-	}
 
 	results := make([]memberResult, len(members))
 	var wg sync.WaitGroup
@@ -333,13 +336,13 @@ func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.
 	}
 
 	if abortSeen {
-		_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", firstAbortLabel, membersCompleted, membersAborted)
+		_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", firstAbortLabel, membersCompleted, membersAborted, nil)
 		return membersCompleted, membersAborted, &RunResult{
 			ExitCode:   5,
 			StopReason: "blocked",
 			SessionID:  firstAbortSessionID,
 			Reason:     firstAbortLabel,
-		}, "", ""
+		}, "", "", nil
 	}
 
 	if failureResult != nil {
@@ -347,11 +350,11 @@ func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.
 		if failureResult.StopReason == "timeout" {
 			exitReason = "timeout"
 		}
-		_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", membersCompleted, membersAborted)
-		return membersCompleted, membersAborted, failureResult, "", ""
+		_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", membersCompleted, membersAborted, nil)
+		return membersCompleted, membersAborted, failureResult, "", "", nil
 	}
 
-	return membersCompleted, membersAborted, nil, memberOutput.String(), memberFinalOutput.String()
+	return membersCompleted, membersAborted, nil, memberOutput.String(), memberFinalOutput.String(), memberFinishResults(attemptResults(results))
 }
 
 func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phaseconfig.Phase, kind string, prevCommit *string, teamOutput, teamFinalOutput string) (*phaseconfig.LoopMarker, *RunResult, error) {
@@ -370,7 +373,7 @@ func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phasecon
 
 		result, err := executePhase(ctx, opts, phase, kind, sessionID, *prevCommit, teamOutput, teamFinalOutput)
 		if err != nil {
-			_ = emitTeamEnd(opts.EventSink, opts.RunID, kind+"_failure", "", 0, 0)
+			_ = emitTeamEnd(opts.EventSink, opts.RunID, kind+"_failure", "", 0, 0, nil)
 			return nil, nil, err
 		}
 
@@ -385,7 +388,7 @@ func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phasecon
 		}
 
 		if result.LoopDirective == "abort" {
-			_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", result.LoopLabel, 0, 0)
+			_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", result.LoopLabel, 0, 0, nil)
 			r := RunResult{ExitCode: 5, StopReason: "blocked", SessionID: result.SessionID, Reason: result.LoopLabel}
 			return nil, &r, nil
 		}
@@ -400,9 +403,9 @@ func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phasecon
 				stopReason = sr
 			}
 			if stopReason == "timeout" {
-				_ = emitTeamEnd(opts.EventSink, opts.RunID, "timeout", "", 0, 0)
+				_ = emitTeamEnd(opts.EventSink, opts.RunID, "timeout", "", 0, 0, nil)
 			} else {
-				_ = emitTeamEnd(opts.EventSink, opts.RunID, "post_failure", "", 0, 0)
+				_ = emitTeamEnd(opts.EventSink, opts.RunID, "post_failure", "", 0, 0, nil)
 			}
 			r := RunResult{ExitCode: result.ExitCode, StopReason: stopReason, SessionID: result.SessionID, RetryAfter: result.RetryAfter}
 			return nil, &r, nil
@@ -469,7 +472,7 @@ func executePhase(ctx context.Context, opts RunOptions, phase phaseconfig.Phase,
 	}
 
 	defer func() {
-		_ = phaseconfig.EmitPhaseEnd(opts.EventSink, opts.RunID, phase.Name, 0, runtime.LaunchKindTeam, phaseStopReason(result), result.SessionID, markerFromResult(result))
+		_ = phaseconfig.EmitPhaseEnd(opts.EventSink, opts.RunID, phase.Name, 0, runtime.LaunchKindTeam, phaseStopReason(result), result.SessionID, markerFromResult(result), result.Result)
 	}()
 
 	var retryCount int
@@ -505,6 +508,7 @@ func executePhase(ctx context.Context, opts RunOptions, phase phaseconfig.Phase,
 	if rerr != nil {
 		return
 	}
+	result.Phase = phase.Name
 	result, rerr = completePhaseRequirements(ctx, opts, renderedPhase, result, &launchCount)
 	return
 }
@@ -618,7 +622,7 @@ func cancelledRunResult(ctx context.Context, opts RunOptions) (RunResult, error)
 		exitReason = "timeout"
 		code = 124
 	}
-	_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", 0, 0)
+	_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", 0, 0, nil)
 	return RunResult{ExitCode: code, StopReason: exitReason}, nil
 }
 
@@ -673,7 +677,23 @@ func emitTeamStart(w phaseconfig.EventWriter, runID string, preCount, memberCoun
 	})
 }
 
-func emitTeamEnd(w phaseconfig.EventWriter, runID string, exitReason, exitLabel string, membersCompleted, membersAborted int) error {
+// memberResult is one team member's bookkeeping row: its position in the
+// member list and the attempt's result.
+type memberResult struct {
+	index  int
+	result PhaseAttemptResult
+}
+
+// attemptResults lifts the member results out of the bookkeeping rows.
+func attemptResults(results []memberResult) []PhaseAttemptResult {
+	out := make([]PhaseAttemptResult, 0, len(results))
+	for _, mr := range results {
+		out = append(out, mr.result)
+	}
+	return out
+}
+
+func emitTeamEnd(w phaseconfig.EventWriter, runID string, exitReason, exitLabel string, membersCompleted, membersAborted int, results []MemberFinishResult) error {
 	fields := map[string]any{
 		"ts":                time.Now().UnixMilli(),
 		"exit_reason":       exitReason,
@@ -686,10 +706,35 @@ func emitTeamEnd(w phaseconfig.EventWriter, runID string, exitReason, exitLabel 
 	if exitLabel != "" {
 		fields["exit_label"] = exitLabel
 	}
+	if len(results) > 0 {
+		fields["results"] = results
+	}
 	return w.Write(events.Event{
 		Event:  "avenor.team.end",
 		Fields: fields,
 	})
+}
+
+// MemberFinishResult is one team member's validated finish result as the
+// avenor.team.end record carries it: the member named, so the field is
+// self-describing without the consumer joining member order.
+type MemberFinishResult struct {
+	Phase     string          `json:"phase"`
+	SessionID string          `json:"session_id,omitempty"`
+	Result    json.RawMessage `json:"result"`
+}
+
+// memberFinishResults collects the members' validated finish results in member
+// order. A member that settled without a finish result contributes nothing, so
+// the list stays empty — and the field absent — when none finished.
+func memberFinishResults(results []PhaseAttemptResult) []MemberFinishResult {
+	var out []MemberFinishResult
+	for _, result := range results {
+		if len(result.Result) > 0 {
+			out = append(out, MemberFinishResult{Phase: result.Phase, SessionID: result.SessionID, Result: result.Result})
+		}
+	}
+	return out
 }
 
 func nestedLoopDirective(result NestedResult) string {

@@ -149,6 +149,9 @@ func settledEvent(ev sessionEvent) events.Event {
 	if outcome.ErrorMessage != "" {
 		fields["error_message"] = outcome.ErrorMessage
 	}
+	if outcome.StopSource != "" {
+		fields["stop_source"] = outcome.StopSource
+	}
 	if outcome.ClassifiedFrom != "" {
 		fields["classified_from"] = outcome.ClassifiedFrom
 	}
@@ -226,11 +229,19 @@ type settleOutcome struct {
 	ClassifiedFrom string
 	// RetryAfter is the provider's hint, in whole seconds.
 	RetryAfter int64
+	// StopSource names what settled the run when poo's detail says so:
+	// "finish" when the model called the finish tool with a validated
+	// result. It is additive — the stop reason stays in the closed set.
+	StopSource string
 }
 
 // genericFailure is the stop reason avenor uses for a failed run that has no
 // dedicated reason. Its exit code is 1.
 const genericFailure = "error"
+
+// stopSourceFinish is the settle detail's source when the model ended the run
+// through poo's finish tool with a validated result.
+const stopSourceFinish = "finish"
 
 // classifySettle maps poo's settle reason onto avenor's closed set. The exit
 // code follows from the avenor reason, never from poo's own table.
@@ -240,6 +251,9 @@ func classifySettle(reason string, detail protocol.SettleDetail) settleOutcome {
 	case "end_turn", "finished", "stop_requested":
 		out.StopReason = "end_turn"
 		out.ClassifiedFrom = ""
+		if detail.Source == stopSourceFinish {
+			out.StopSource = stopSourceFinish
+		}
 	case "output_truncated":
 		out.StopReason = "max_tokens"
 	case "max_turns":

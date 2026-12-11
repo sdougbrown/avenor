@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- poo's native finish result now rides the session and team lifecycle events end to end. A poo session whose settings name a `finish.schema_file` lets the model end its run with `finish({result: <object>})`: poo validates the object against the schema and the run settles as `finished`. Avenor keeps the closed stop reason (`end_turn`) and marks the terminal record additively — `session.end` carries `stop_source: "finish"` and `result` (the validated object, raw JSON) — so a consumer can gate on the validated finish without parsing prose. The CLI attempt plumbing extracts `result` off the terminal event the same way it takes `final_output`, threads it through `attemptResult` into every team and loop phase attempt, and the team runner publishes it: each `avenor.phase.end` carries `result` when its attempt finished with one, and `avenor.team.end` carries `results` — the finishing members' `{"phase", "session_id", "result"}` rows in member order, absent when none finished — so team semantics read the typed outcome off the event and never mistake a prose stop for a validated one. Documented in [docs/backends.md](docs/backends.md), [docs/events.md](docs/events.md) and [docs/team.md](docs/team.md).
+
 ### Changed
 
 - `status` now says what a pending permission request is for when a backend publishes the request only as a tool call: the permission object gains `description` (the backend's tool title, else its command, else the tool-call kind) and `command` (lifted from `toolCall.rawInput.command`), and that command now feeds `resolved_paths` and `path_escapes_cwd`, which the nested shape had been skipping. Requests that already publish a description or question are unchanged. Consumers that decide a permission — `answer_permission`, the model decider, the DSH plugin — no longer see a request they cannot name. Documented in [docs/control-protocol.md](docs/control-protocol.md).

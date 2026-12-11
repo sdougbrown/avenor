@@ -1,6 +1,7 @@
 package poo
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -277,5 +278,137 @@ func TestSettledEventKeepsTheUndeliveredInput(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("undelivered_input = %#v, want %#v", got, want)
+	}
+}
+
+// TestClassifySettleFinishedStaysEndTurn proves poo's `finished` settle reason
+// keeps avenor's `end_turn`: the closed stop-reason set is load-bearing — team
+// phase classification and downstream review pipelines accept only `end_turn`
+// for a clean completion — so the validated finish is named by the stop source
+// beside it, never by a new reason.
+func TestClassifySettleFinishedStaysEndTurn(t *testing.T) {
+	outcome := classifySettle("finished", protocol.SettleDetail{Source: stopSourceFinish})
+	if outcome.StopReason != "end_turn" {
+		t.Fatalf("classifySettle(finished).StopReason = %q, want %q", outcome.StopReason, "end_turn")
+	}
+	if outcome.ClassifiedFrom != "" {
+		t.Fatalf("classifySettle(finished).ClassifiedFrom = %q, want empty: end_turn is the avenor name", outcome.ClassifiedFrom)
+	}
+	if outcome.StopSource != stopSourceFinish {
+		t.Fatalf("classifySettle(finished).StopSource = %q, want %q", outcome.StopSource, stopSourceFinish)
+	}
+}
+
+// TestClassifySettleProseStopHasNoStopSource proves a plain prose stop — and
+// every other settle — carries no stop source: only the finish tool's settle
+// names one, so a consumer can gate on it without false positives.
+func TestClassifySettleProseStopHasNoStopSource(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		source string
+	}{
+		{name: "prose end_turn", reason: "end_turn"},
+		{name: "stop requested", reason: "stop_requested"},
+		{name: "finished without the source", reason: "finished"},
+		{name: "another source on end_turn", reason: "end_turn", source: "hook"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome := classifySettle(tc.reason, protocol.SettleDetail{Source: tc.source})
+			if outcome.StopReason != "end_turn" {
+				t.Fatalf("classifySettle(%s).StopReason = %q, want %q", tc.reason, outcome.StopReason, "end_turn")
+			}
+			if outcome.StopSource != "" {
+				t.Fatalf("classifySettle(%s).StopSource = %q, want empty", tc.reason, outcome.StopSource)
+			}
+		})
+	}
+}
+
+// TestSettleErrorTreatsFinishedAsAnOutcome pins `finished` beside the other
+// non-failure settles: Prompt returns no error, because the terminal event
+// carries the reason and the run loop decides there.
+func TestSettleErrorTreatsFinishedAsAnOutcome(t *testing.T) {
+	if err := settleError("ses_1", classifySettle("finished", protocol.SettleDetail{})); err != nil {
+		t.Fatalf("settleError(finished) = %v, want nil: a validated finish is not a prompt failure", err)
+	}
+}
+
+// TestSettledEventCarriesTheFinishResult proves the validated finish object
+// rides the terminal record with the finish stop source: the record's stop
+// reason stays the closed-set `end_turn`, and `result` plus `stop_source` are
+// what tell a validated finish apart from a prose stop.
+func TestSettledEventCarriesTheFinishResult(t *testing.T) {
+	end := settledEvent(sessionEvent{
+		SessionID: "ses_1",
+		Type:      "run.settled",
+		Fields: map[string]any{
+			"reason": "finished",
+			"detail": map[string]any{
+				"source": "finish",
+				"result": map[string]any{"status": "ok", "findings": float64(3)},
+			},
+		},
+	})
+	if end.Fields["stop_reason"] != "end_turn" {
+		t.Fatalf("stop_reason = %#v, want %q", end.Fields["stop_reason"], "end_turn")
+	}
+	if end.Fields["stop_source"] != "finish" {
+		t.Fatalf("stop_source = %#v, want %q", end.Fields["stop_source"], "finish")
+	}
+	result, ok := end.Fields["result"].(json.RawMessage)
+	if !ok {
+		t.Fatalf("result = %#v, want the finish call's validated object", end.Fields["result"])
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(result, &decoded); err != nil {
+		t.Fatalf("decode result %s: %v", result, err)
+	}
+	if decoded["status"] != "ok" || decoded["findings"] != float64(3) {
+		t.Fatalf("result = %s, want the finish call's object", result)
+	}
+	if code, _ := end.Fields["exit_code"].(int); code != 0 {
+		t.Fatalf("exit_code = %#v, want 0: a validated finish is a clean completion", end.Fields["exit_code"])
+	}
+}
+
+// TestSettledEventFinishedWithoutAResultStaysClean proves a finish settle with
+// no result object stays clean: poo validates the call's shape, so the payload
+// is optional at the wire, and a missing one is never a failure.
+func TestSettledEventFinishedWithoutAResultStaysClean(t *testing.T) {
+	end := settledEvent(sessionEvent{
+		SessionID: "ses_1",
+		Type:      "run.settled",
+		Fields:    map[string]any{"reason": "finished", "detail": map[string]any{"source": "finish"}},
+	})
+	if end.Fields["stop_reason"] != "end_turn" {
+		t.Fatalf("stop_reason = %#v, want %q", end.Fields["stop_reason"], "end_turn")
+	}
+	if end.Fields["stop_source"] != "finish" {
+		t.Fatalf("stop_source = %#v, want %q", end.Fields["stop_source"], "finish")
+	}
+	if _, ok := end.Fields["result"]; ok {
+		t.Fatalf("result = %#v, want it absent when the finish call carried none", end.Fields["result"])
+	}
+}
+
+// TestSettledEventProseStopHasNoFinishFields proves a prose stop's terminal
+// record carries neither the stop source nor a result: a validated finish is
+// the only settle that produces them.
+func TestSettledEventProseStopHasNoFinishFields(t *testing.T) {
+	end := settledEvent(sessionEvent{
+		SessionID: "ses_1",
+		Type:      "run.settled",
+		Fields:    map[string]any{"reason": "end_turn", "detail": map[string]any{"text": "done"}},
+	})
+	if end.Fields["stop_reason"] != "end_turn" {
+		t.Fatalf("stop_reason = %#v, want %q", end.Fields["stop_reason"], "end_turn")
+	}
+	if _, ok := end.Fields["stop_source"]; ok {
+		t.Fatalf("stop_source = %#v, want it absent for a prose stop", end.Fields["stop_source"])
+	}
+	if _, ok := end.Fields["result"]; ok {
+		t.Fatalf("result = %#v, want it absent for a prose stop", end.Fields["result"])
 	}
 }

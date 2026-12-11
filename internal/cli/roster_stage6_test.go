@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/runtime"
@@ -335,5 +338,166 @@ func TestSessionBackendMapRestoresCompleteIdentityAndRejectsSameBackendConflict(
 				t.Fatal("expected complete identity conflict")
 			}
 		})
+	}
+}
+
+// finishResultProvider is a scripted backend whose session ends with a
+// session.end that carries a validated finish result, the shape poo's terminal
+// event takes when the model calls the finish tool.
+type finishResultProvider struct {
+	mu       sync.Mutex
+	sessions int
+	result   string
+}
+
+func (p *finishResultProvider) Start(_ context.Context, _ runtime.StartOptions) (runtime.Session, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sessions++
+	return runtime.Session{SessionID: fmt.Sprintf("finish-session-%d", p.sessions)}, nil
+}
+
+func (p *finishResultProvider) Prompt(_ context.Context, _ string, _ string) error {
+	// The terminal record rides the event channel; the prompt itself settles cleanly.
+	return nil
+}
+
+func (*finishResultProvider) Cancel(context.Context, string) error { return nil }
+func (*finishResultProvider) Resume(_ context.Context, sessionID string) (runtime.Session, error) {
+	return runtime.Session{}, fmt.Errorf("resume not expected")
+}
+func (*finishResultProvider) AnswerPermission(context.Context, string, string, runtime.PermissionResponse) error {
+	return nil
+}
+func (*finishResultProvider) Capabilities(context.Context) (runtime.Capabilities, error) {
+	return runtime.Capabilities{}, nil
+}
+func (*finishResultProvider) Close() error { return nil }
+func (p *finishResultProvider) Events(_ context.Context, sessionID string) (<-chan events.Event, error) {
+	ch := make(chan events.Event, 1)
+	end := events.Event{Event: "session.end", SessionID: sessionID, Fields: map[string]any{"stop_reason": "end_turn"}}
+	if p.result != "" {
+		end.Fields["result"] = json.RawMessage(p.result)
+	}
+	ch <- end
+	close(ch)
+	return ch, nil
+}
+
+// TestRunTeamFileCarriesFinishResultThroughTheRealPath drives a team run
+// end to end — run() over a team config, a scripted backend whose session.end
+// carries a validated finish result — and proves the result reaches
+// avenor.phase.end and avenor.team.end. The team runner synthesizes nothing:
+// the extraction lives in the CLI's attempt plumbing, so this test exercises
+// the production path a poo member takes.
+func TestRunTeamFileCarriesFinishResultThroughTheRealPath(t *testing.T) {
+	dir := t.TempDir()
+	teamPath := filepath.Join(dir, "team.json")
+	if err := os.WriteFile(teamPath, []byte(`{"team":[{"name":"reviewer-a","prompt":"review a"},{"name":"reviewer-b","prompt":"review b"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	provider := &finishResultProvider{result: `{"verdict":"foul","reported":2}`}
+	oldNewProvider := newProvider
+	newProvider = func(_ runtime.StartOptions, _ string) (runtime.Provider, error) {
+		return provider, nil
+	}
+	t.Cleanup(func() { newProvider = oldNewProvider })
+
+	// The on-event file records every published event, team.end included.
+	eventLogPath := filepath.Join(dir, "events.ndjson")
+
+	var stderr strings.Builder
+	if got := run([]string{
+		"--dir", dir,
+		"--team-file", teamPath,
+		"--run-id", "run_finish",
+		"--on-event", eventLogPath,
+	}, func(string) string { return "" }, &stderr); got != 0 {
+		t.Fatalf("run() = %d, want 0; stderr=%s", got, stderr.String())
+	}
+
+	log, err := os.ReadFile(eventLogPath)
+	if err != nil {
+		t.Fatalf("read event log: %v; stderr=%s", err, stderr.String())
+	}
+	var phaseEndResults, teamEndResults []map[string]any
+	for _, line := range strings.Split(string(log), "\n") {
+		if line == "" {
+			continue
+		}
+		var row struct {
+			Event   string          `json:"event"`
+			Phase   string          `json:"phase"`
+			Result  json.RawMessage `json:"result"`
+			Results []struct {
+				Phase  string          `json:"phase"`
+				Result json.RawMessage `json:"result"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			continue
+		}
+		if row.Event == "avenor.phase.end" && len(row.Result) > 0 {
+			phaseEndResults = append(phaseEndResults, map[string]any{"phase": row.Phase, "result": row.Result})
+		}
+		if row.Event == "avenor.team.end" && len(row.Results) > 0 {
+			for _, entry := range row.Results {
+				teamEndResults = append(teamEndResults, map[string]any{"phase": entry.Phase, "result": entry.Result})
+			}
+		}
+	}
+	if len(phaseEndResults) != 2 {
+		t.Fatalf("phase.end results = %v, want both members' finish results", phaseEndResults)
+	}
+	if string(phaseEndResults[0]["result"].(json.RawMessage)) != `{"verdict":"foul","reported":2}` {
+		t.Fatalf("phase.end result = %s, want the finish object", phaseEndResults[0]["result"])
+	}
+	if len(teamEndResults) != 2 {
+		t.Fatalf("team.end results = %v, want both members' finish results", teamEndResults)
+	}
+	if teamEndResults[0]["phase"] != "reviewer-a" {
+		t.Fatalf("team.end results[0].phase = %v, want reviewer-a", teamEndResults[0]["phase"])
+	}
+}
+
+// TestWaitForSessionCarriesTheFinishResult pins the CLI layer's extraction: a
+// terminal record that carries a result leaves it on the session result, and a
+// prose stop leaves none. This is the seam the team path reads through.
+func TestWaitForSessionCarriesTheFinishResult(t *testing.T) {
+	sink := &waitExitMatrixSink{}
+	eventCh := make(chan events.Event, 1)
+	for _, ev := range terminalRecord(map[string]any{
+		"stop_reason": "end_turn",
+		"result":      json.RawMessage(`{"verdict":"foul"}`),
+	}) {
+		eventCh <- ev
+	}
+	close(eventCh)
+	promptDone := make(chan error, 1)
+	promptDone <- nil
+	result := WaitForSession(context.Background(), &waitExitMatrixProvider{}, SessionWaitConfig{
+		SessionID: "ses_held", RunID: "run_held", EventCh: eventCh, PromptDone: promptDone,
+	}, SessionWaitDeps{Writer: sink, Stderr: io.Discard, permissionJoinTimeout: 20 * time.Millisecond})
+	if result.ExitCode != 0 || result.StopReason != "end_turn" {
+		t.Fatalf("result = (exit %d, %q), want (0, end_turn)", result.ExitCode, result.StopReason)
+	}
+	if string(result.Result) != `{"verdict":"foul"}` {
+		t.Fatalf("result.Result = %s, want the terminal record's finish object", result.Result)
+	}
+
+	sink = &waitExitMatrixSink{}
+	eventCh = make(chan events.Event, 1)
+	for _, ev := range terminalRecord(map[string]any{"stop_reason": "end_turn"}) {
+		eventCh <- ev
+	}
+	close(eventCh)
+	promptDone = make(chan error, 1)
+	promptDone <- nil
+	result = WaitForSession(context.Background(), &waitExitMatrixProvider{}, SessionWaitConfig{
+		SessionID: "ses_held", RunID: "run_held", EventCh: eventCh, PromptDone: promptDone,
+	}, SessionWaitDeps{Writer: sink, Stderr: io.Discard, permissionJoinTimeout: 20 * time.Millisecond})
+	if len(result.Result) != 0 {
+		t.Fatalf("result.Result = %s, want none for a prose stop", result.Result)
 	}
 }
