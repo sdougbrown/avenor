@@ -87,8 +87,8 @@ github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57Hu
 github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
 github.com/sdougbrown/cli-contract v0.10.0 h1:W6+jFVclqH6fB+D5gJWW80avdUzQTDYlL5XeTn2XqQQ=
 github.com/sdougbrown/cli-contract v0.10.0/go.mod h1:gUVC+vCw8jx+czT9PMdPsMQPq4pJMWBh0tsOoOKdEMo=
-github.com/sdougbrown/cli-registry v0.8.0 h1:AdmKj4mnp4XTYNM8YMeWCLM7Y5Gc1+856ScIlW/2Im0=
-github.com/sdougbrown/cli-registry v0.8.0/go.mod h1:940fkUMIzh1pgY3nzKfWiyM2RChY9IlU4qhTIjrAiK8=
+github.com/sdougbrown/cli-registry v0.9.0 h1:deUhPXIRsB+O5qDAvEjQT4yE0pkXcRvulqLsi6/7kxg=
+github.com/sdougbrown/cli-registry v0.9.0/go.mod h1:940fkUMIzh1pgY3nzKfWiyM2RChY9IlU4qhTIjrAiK8=
 github.com/sdougbrown/poo v0.13.0 h1:Zb2sW4WqICP9gSsAmiysMaQ8thZkeLpdsY3LZzsDqfI=
 github.com/sdougbrown/poo v0.13.0/go.mod h1:nWjhrCV8UQikgsoJFrwV3mmBhX9/O2lQjA7OTWis8U0=
 github.com/sdougbrown/readline v1.3.0-poo.8 h1:1hHsiEgpOSGddF91sZbJtMG7LwKS+5fIJKYu4eVef5w=

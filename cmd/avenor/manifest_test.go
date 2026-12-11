@@ -93,35 +93,60 @@ func TestManifestFeedBoundConversation(t *testing.T) {
 }
 
 func TestManifestFeedCarriesAttachmentAndParentBroker(t *testing.T) {
-	feed := decodeFeed(t, renderManifest(t, "feed",
+	data := renderManifest(t, "feed",
 		"--bind-host", "poo",
 		"--parent-broker-env",
 		"--socket", "/run/conversation.sock",
 		"--lock-dir", "/state/locks",
 		"--asks-dir", "/state/asks",
-	))
+	)
+	feed := decodeFeed(t, data)
 	entry := feed.Feeds["avenor-inbox"]
 	wantCommand := []string{"avenor", "feed", "broker", "--socket=/run/conversation.sock", "--lock-dir=/state/locks", "--asks-dir=/state/asks"}
 	if !reflect.DeepEqual(entry.Command, wantCommand) {
 		t.Fatalf("feed command = %v, want %v", entry.Command, wantCommand)
 	}
-	for name, value := range map[string]string{
-		"AVENOR_BIND_HOST":           "poo",
-		"AVENOR_BIND_SESSION":        sessionIDReference,
-		"AVENOR_PARENT_BROKER_URL":   "env?:AVENOR_PARENT_BROKER_URL",
-		"AVENOR_PARENT_BROKER_TOKEN": "env?:AVENOR_PARENT_BROKER_TOKEN",
-	} {
-		if entry.Env[name] != value {
-			t.Errorf("feed env[%q] = %q, want %q", name, entry.Env[name], value)
-		}
-	}
-	// The parsed manifest is what a host feeds to poo.
 	path := filepath.Join(t.TempDir(), "avenor.json")
-	if err := os.WriteFile(path, renderManifest(t, "feed", "--bind-host", "poo"), 0600); err != nil {
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := poofeed.Load(path); err != nil {
+	set, err := poofeed.Load(path)
+	if err != nil {
 		t.Fatalf("poo rejects the feed manifest: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		host map[string]string
+	}{
+		{name: "standalone"},
+		{name: "parent broker", host: map[string]string{
+			"AVENOR_PARENT_BROKER_URL":   "http://127.0.0.1:8787",
+			"AVENOR_PARENT_BROKER_TOKEN": "test-parent-token",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, err := set.Specs()[0].ResolveEnvScoped(func(name string) (string, bool) {
+				value, present := tc.host[name]
+				return value, present
+			}, func(scope, name string) (string, error) {
+				if scope != "session" || name != "id" {
+					t.Fatalf("unexpected scoped reference %s:%s", scope, name)
+				}
+				return "poo-session", nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"AVENOR_BIND_HOST=poo", "AVENOR_BIND_SESSION=poo-session"}
+			for name, value := range tc.host {
+				want = append(want, name+"="+value)
+			}
+			slices.Sort(env)
+			slices.Sort(want)
+			if !slices.Equal(env, want) {
+				t.Fatalf("resolved env = %v, want %v", env, want)
+			}
+		})
 	}
 }
 

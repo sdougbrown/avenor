@@ -14,7 +14,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/reeflective/readline v1.3.0
 	github.com/sdougbrown/cli-contract v0.10.0
-	github.com/sdougbrown/cli-registry v0.8.0
+	github.com/sdougbrown/cli-registry v0.9.0
 	github.com/sdougbrown/poo v0.13.0
 	github.com/umpire-tools/umpire-go v0.1.0
 	golang.org/x/sys v0.45.0
