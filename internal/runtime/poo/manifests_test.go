@@ -56,9 +56,6 @@ func TestMessagingManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if catalog.Len() != 1 {
-		t.Fatalf("catalog: %v", catalog.Names())
-	}
 	// The message binding rides stdin: a present message — even an explicitly
 	// empty one — emits --message-stdin and carries the text off argv, while an
 	// absent message (withdraw, a message-less ask) emits no flag at all.
@@ -413,12 +410,9 @@ func TestFeedInstructionMatchesManifest(t *testing.T) {
 // ptr returns a pointer to its argument, for stdin expectations.
 func ptr(s string) *string { return &s }
 
-// TestDelegationManifests pins which entries a leaf child and a delegating
-// child each receive: a child that did not opt in gets avenor_message alone, and a delegating child also gets the
-// spawn, status, await, result and answer entries. The four that address the
-// supervisor bake its socket and the child's own run into argv, so the model
-// cannot name a different parent or supervisor: those values are in no input
-// schema and the tool call refuses extra keys.
+// Both child types receive messaging and peer discovery. Delegation adds
+// commands whose supervisor and parent come from the manifest, outside the
+// model's input.
 func TestDelegationManifests(t *testing.T) {
 	root := t.TempDir()
 	leaf, err := renderManifests(root, "http://example.com:80", "rt_leaf", "/tmp/supervisor.sock", false)
@@ -433,8 +427,8 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := leafCatalog.Names(); len(names) != 1 || names[0] != "avenor_message" {
-		t.Fatalf("leaf tools = %v, want avenor_message alone", names)
+	if names := leafCatalog.Names(); !slices.Equal(names, []string{"avenor_message", "avenor_peers"}) {
+		t.Fatalf("leaf tools = %v, want avenor_message and avenor_peers", names)
 	}
 	if _, err := renderManifests(root, "http://example.com:80", "rt_leaf", "", true); err == nil {
 		t.Fatal("a delegating manifest rendered without the supervisor socket its tools address")
@@ -455,7 +449,7 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"avenor_message", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_answer_permission"} {
+	for _, name := range []string{"avenor_message", "avenor_peers", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_answer_permission"} {
 		if !slices.Contains(catalog.Names(), name) {
 			t.Fatalf("delegating tools = %v, missing %s", catalog.Names(), name)
 		}

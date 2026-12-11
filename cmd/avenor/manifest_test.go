@@ -93,35 +93,60 @@ func TestManifestFeedBoundConversation(t *testing.T) {
 }
 
 func TestManifestFeedCarriesAttachmentAndParentBroker(t *testing.T) {
-	feed := decodeFeed(t, renderManifest(t, "feed",
+	data := renderManifest(t, "feed",
 		"--bind-host", "poo",
 		"--parent-broker-env",
 		"--socket", "/run/conversation.sock",
 		"--lock-dir", "/state/locks",
 		"--asks-dir", "/state/asks",
-	))
+	)
+	feed := decodeFeed(t, data)
 	entry := feed.Feeds["avenor-inbox"]
 	wantCommand := []string{"avenor", "feed", "broker", "--socket=/run/conversation.sock", "--lock-dir=/state/locks", "--asks-dir=/state/asks"}
 	if !reflect.DeepEqual(entry.Command, wantCommand) {
 		t.Fatalf("feed command = %v, want %v", entry.Command, wantCommand)
 	}
-	for name, value := range map[string]string{
-		"AVENOR_BIND_HOST":           "poo",
-		"AVENOR_BIND_SESSION":        sessionIDReference,
-		"AVENOR_PARENT_BROKER_URL":   "env:AVENOR_PARENT_BROKER_URL",
-		"AVENOR_PARENT_BROKER_TOKEN": "env:AVENOR_PARENT_BROKER_TOKEN",
-	} {
-		if entry.Env[name] != value {
-			t.Errorf("feed env[%q] = %q, want %q", name, entry.Env[name], value)
-		}
-	}
-	// The parsed manifest is what a host feeds to poo.
 	path := filepath.Join(t.TempDir(), "avenor.json")
-	if err := os.WriteFile(path, renderManifest(t, "feed", "--bind-host", "poo"), 0600); err != nil {
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := poofeed.Load(path); err != nil {
+	set, err := poofeed.Load(path)
+	if err != nil {
 		t.Fatalf("poo rejects the feed manifest: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		host map[string]string
+	}{
+		{name: "standalone"},
+		{name: "parent broker", host: map[string]string{
+			"AVENOR_PARENT_BROKER_URL":   "http://127.0.0.1:8787",
+			"AVENOR_PARENT_BROKER_TOKEN": "test-parent-token",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, err := set.Specs()[0].ResolveEnvScoped(func(name string) (string, bool) {
+				value, present := tc.host[name]
+				return value, present
+			}, func(scope, name string) (string, error) {
+				if scope != "session" || name != "id" {
+					t.Fatalf("unexpected scoped reference %s:%s", scope, name)
+				}
+				return "poo-session", nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"AVENOR_BIND_HOST=poo", "AVENOR_BIND_SESSION=poo-session"}
+			for name, value := range tc.host {
+				want = append(want, name+"="+value)
+			}
+			slices.Sort(env)
+			slices.Sort(want)
+			if !slices.Equal(env, want) {
+				t.Fatalf("resolved env = %v, want %v", env, want)
+			}
+		})
 	}
 }
 
@@ -170,10 +195,10 @@ func TestManifestAttachmentRefusals(t *testing.T) {
 	}
 }
 
-func TestManifestCLIRegistryMessageOnlyByDefault(t *testing.T) {
+func TestManifestCLIRegistryMessagingByDefault(t *testing.T) {
 	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo"))
-	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message"}) {
-		t.Fatalf("tools = %v, want avenor_message alone", names)
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message", "avenor_peers"}) {
+		t.Fatalf("tools = %v, want avenor_message and avenor_peers", names)
 	}
 	message := registry.Tools["avenor_message"]
 	if want := []string{"avenor", "message"}; !reflect.DeepEqual(message.Command, want) {
@@ -186,12 +211,16 @@ func TestManifestCLIRegistryMessageOnlyByDefault(t *testing.T) {
 	if message.Timeout != manifest.MessageTimeout().String() {
 		t.Fatalf("message timeout = %q", message.Timeout)
 	}
+	peers := registry.Tools["avenor_peers"]
+	if !reflect.DeepEqual(peers.Command, []string{"avenor", "peers"}) || !reflect.DeepEqual(peers.Env, wantEnv) {
+		t.Fatalf("peers must address the same conversation as message: argv=%v env=%v", peers.Command, peers.Env)
+	}
 }
 
 func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	data := renderManifest(t, "cli-registry", "--bind-host", "poo", "--delegation")
 	registry := decodeRegistry(t, data)
-	want := []string{"avenor_answer_permission", "avenor_await", "avenor_message", "avenor_result", "avenor_spawn", "avenor_status"}
+	want := []string{"avenor_answer_permission", "avenor_await", "avenor_message", "avenor_peers", "avenor_result", "avenor_spawn", "avenor_status"}
 	if names := sortedToolNames(registry); !reflect.DeepEqual(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
@@ -279,12 +308,28 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	if len(await.Argv) != len(wantAwait) || !reflect.DeepEqual(await.Argv[1:], wantAwait[1:]) {
 		t.Fatalf("await argv = %v, want %v", await.Argv, wantAwait)
 	}
+	list, err := catalog.Plan("avenor_peers", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(list.Argv[1:], []string{"peers"}) {
+		t.Fatalf("default peers argv = %v, want no action or filters", list.Argv)
+	}
+	peers, err := catalog.Plan("avenor_peers", map[string]any{"action": "search", "query": "-release work", "harness": "poo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--action=search", "--query=-release work", "--harness=poo"} {
+		if !slices.Contains(peers.Argv, flag) {
+			t.Errorf("peers argv = %v, missing %s", peers.Argv, flag)
+		}
+	}
 }
 
 func TestManifestCLIRegistryBrokerEnvironment(t *testing.T) {
 	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--broker-env"))
-	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message"}) {
-		t.Fatalf("tools = %v, want avenor_message alone", names)
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message", "avenor_peers"}) {
+		t.Fatalf("tools = %v, want avenor_message and avenor_peers", names)
 	}
 	wantEnv := map[string]string{
 		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",

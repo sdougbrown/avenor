@@ -25,10 +25,8 @@ type manifestPaths struct{ feeds, registry string }
 type manifestContent struct{ feed, registry []byte }
 
 // renderManifests renders the feed and CLI registry one poo launch is given.
-// RunID is the child's own broker run, which a delegating child's baked
-// avenor_spawn/status/result argv names as the parent of its nested runs;
-// controlSocket is the supervisor those tools address. A run without
-// delegation renders only avenor_message, so a leaf child cannot spawn.
+// Delegation commands address controlSocket and use runID as the parent of
+// nested runs. A leaf child receives only messaging and peer discovery.
 func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegation bool) (manifestContent, error) {
 	executable, err := avenorExecutable()
 	if err != nil {
@@ -56,6 +54,7 @@ func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegati
 		FeedEnv:        brokerEnv,
 		MessageCommand: []string{executable, "message", "--asks-dir=" + asks},
 		MessageEnv:     brokerEnv,
+		PeersCommand:   []string{executable, "peers"},
 		Delegation:     delegation,
 	}
 	if delegation {

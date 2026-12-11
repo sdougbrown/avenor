@@ -37,7 +37,7 @@ func manifestCommand() *clicontract.Command {
 				Name:  "cli-registry",
 				Short: "print the CLI-registry manifest",
 				Flags: append(manifestAttachmentFlags(),
-					clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "include the spawn, status, await, result and answer permission entries alongside avenor_message"},
+					clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "include the spawn, status, await, result and answer permission entries alongside avenor_message and avenor_peers"},
 					clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory for avenor_message; omitted uses its default"},
 				),
 				Handle: handleManifestCLIRegistry,
@@ -64,8 +64,8 @@ func handleManifestFeed(ctx context.Context, inv clicontract.Invocation, stderr 
 		return nil, err
 	}
 	if inv.Bools["parent-broker-env"] {
-		env[token.EnvBrokerParentURL] = "env:" + token.EnvBrokerParentURL
-		env[token.EnvBrokerParentToken] = "env:" + token.EnvBrokerParentToken
+		env[token.EnvBrokerParentURL] = "env?:" + token.EnvBrokerParentURL
+		env[token.EnvBrokerParentToken] = "env?:" + token.EnvBrokerParentToken
 	}
 	command := []string{manifestExecutable(inv), "feed", "broker"}
 	command = appendManifestFlag(command, socketFlag)
@@ -91,6 +91,7 @@ func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, 
 	spec := manifest.Spec{
 		MessageCommand: message,
 		MessageEnv:     env,
+		PeersCommand:   appendManifestFlag([]string{executable, "peers"}, socketFlag),
 		Delegation:     inv.Bools["delegation"],
 		DelegationEnv:  env,
 	}
