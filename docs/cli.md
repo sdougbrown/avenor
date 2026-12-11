@@ -614,8 +614,9 @@ broker, not the spawn, status, await, result and answer verbs — so
 
 `manifest feed` accepts `--parent-broker-env`, which adds
 `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
-session joining an outer broker. Export both before starting the host session
-to publish its inbox to the parent; without them the feed stays local.
+session joining an outer broker. These optional environment references require
+poo v0.17.0 or later. Export both before starting the host session to publish
+its inbox to the parent; without them the feed stays local.
 The session and peers registered directly on the parent can discover one
 another. The parent broker keeps sibling branches private from each other.
 `manifest feed` also accepts `--lock-dir`/`--asks-dir` to replace the
