@@ -231,6 +231,21 @@ prose:
   plane (`avenor control --socket <sock> shutdown graceful`) and close the
   host's stdin.
 
+### Failed poo children
+
+Spawn a poo parent with `avenor control --socket "$SOCK" spawn --backend poo
+--delegation` in a scratch directory. Have it spawn a child on a provider
+that has exhausted its quota. After `avenor_status` reports `ended`, have
+that parent call `avenor_await` with `background: true` first by label and
+then by runtime ID. Check the generated tool results, not just the CLI:
+each wait returns one JSON object with `phase: failed` and a `reason` that
+matches the child's `session.end` stop reason (`quota_exhausted`).
+
+Spawn a replacement on a working provider in the same directory. Search
+with `avenor_peers` using `action: search` and the directory name as `repo`.
+The failed child must not appear as running. The live replacement must be
+visible, and awaiting it must return its final output.
+
 ### What `last` proves, and its three shapes
 
 `last` is a **record read, not a transcript read and not a live poll**. The

@@ -2640,7 +2640,7 @@ func (s *Supervisor) ensureChildBrokerRun(child *childRuntime) string {
 	backend, model, dir := child.effectiveBackend, child.effectiveModel, child.dir
 	child.mu.Unlock()
 	// Metadata only: EnsureRun already recorded the launch label.
-	s.broker.UpdateSessionInfo(child.id, &broker.SessionInfo{
+	s.broker.UpdateSessionInfoIfToken(child.id, token, &broker.SessionInfo{
 		Kind:    "agent",
 		Backend: backend,
 		Model:   model,
@@ -4826,9 +4826,6 @@ func (s *Supervisor) emitSessionEnd(child *childRuntime, stopReason string) {
 	if len(outputFiles) > 0 {
 		fields["output_files"] = outputFiles
 	}
-	if s.broker != nil {
-		s.broker.UpdateSessionInfo(child.id, &broker.SessionInfo{Status: "ended"})
-	}
 	if err := s.fanoutWriterLocked(child).writeRunEnd(events.Event{
 		Event:     "session.end",
 		SessionID: child.sessionID(),
@@ -5132,6 +5129,12 @@ func (child *childRuntime) removeTurnWaiterLocked(wait chan struct{}) {
 func (child *childRuntime) complete(s *Supervisor, boundary completionBoundary) {
 	child.doneOnce.Do(func() {
 		child.releaseTreeToken()
+		child.mu.Lock()
+		token := child.brokerToken
+		child.mu.Unlock()
+		if s.broker != nil && token != "" {
+			s.broker.UpdateSessionInfoIfToken(child.id, token, &broker.SessionInfo{Status: "ended"})
+		}
 		child.mu.Lock()
 		// The runtime cannot answer a request once it ends: a leftover pending
 		// flag or request would classify the terminal state as waiting for
@@ -6275,6 +6278,7 @@ func (s *Supervisor) RuntimeStatus(rtID string) (any, error) {
 		"status":             string(status),
 		"started_at":         rt.startedAt,
 		"exit_code":          rt.exitCode,
+		"stop_reason":        rt.lastStopReason,
 		"on_event":           rt.onEvent,
 		"event_path":         rt.onEvent,
 		"sentinel_file":      rt.sentinelFile,

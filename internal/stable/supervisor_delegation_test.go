@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
 
 // TestSpawnDelegationRequiresMessagingAndSocket pins the two spawn-time
@@ -225,6 +226,59 @@ func TestRunChildDoesNotReRegisterASpawnedChild(t *testing.T) {
 	}
 }
 
+func TestFailedChildPeerStatus(t *testing.T) {
+	for _, replacement := range []bool{false, true} {
+		name, wantPeerStatus := "original", "ended"
+		if replacement {
+			name, wantPeerStatus = "replacement", "running"
+		}
+		t.Run(name, func(t *testing.T) {
+			sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "failed-peer"), MaxRuntimes: 1})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			child := &childRuntime{
+				id: "rt_failed", label: "failed", provider: scriptedStage5Provider("ses_failed", runtime.QuotaExhaustedStopReason),
+				eventWriter: stableTestSink{}, done: make(chan struct{}), promptCh: make(chan struct{}, 1), cancelFn: cancel,
+			}
+			registerSyntheticChild(t, sup, child, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
+			token := sup.ensureChildBrokerRun(child)
+			if token == "" {
+				t.Fatal("no broker token")
+			}
+			if replacement {
+				if !sup.broker.DeleteRunIfToken(child.id, token) {
+					t.Fatal("could not remove original record")
+				}
+				if _, _, err := sup.broker.EnsureRun(child.id, child.label); err != nil {
+					t.Fatal(err)
+				}
+				sup.broker.UpdateSessionInfo(child.id, &broker.SessionInfo{Status: "running"})
+			}
+			go sup.runChild(ctx, child, "work", 0, 0)
+			waitStage5Done(t, child)
+			if peer := readSessionBlurb(t, sup, child.id); peer.Status != wantPeerStatus {
+				t.Errorf("peer status = %q, want %q", peer.Status, wantPeerStatus)
+			}
+			status, err := sup.RuntimeStatus(child.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := status.(map[string]any)
+			if fields["status"] != "ended" || fields["exit_code"] != 6 || fields["stop_reason"] != runtime.QuotaExhaustedStopReason {
+				t.Errorf("terminal runtime status = %#v", fields)
+			}
+			if !replacement {
+				if _, _, err := sup.SessionLast(child.id); err != nil {
+					t.Errorf("ended child no longer known to last lookup: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// TestRequireBoundParentRefusesAnUnknownRuntime pins the closed default: an id
+// that is neither a binding nor a runtime this supervisor runs names no inbox,
+// so it is refused rather than adopted.
 // TestRequireBoundParentRefusesAnUnknownRuntime pins the closed default: an id
 // that is neither a binding nor a runtime this supervisor runs names no inbox,
 // so it is refused rather than adopted.

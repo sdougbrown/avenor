@@ -302,7 +302,7 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAwait := []string{"avenor", "await", "--until=done", "--print-output", "--format=json", "--timeout=35m", "rt_child"}
+	wantAwait := []string{"avenor", "await", "--until=done", "--print-output", "--format=result", "--timeout=35m", "rt_child"}
 	// The loader resolves the manifest's bare executable against PATH, so only
 	// the arguments are compared literally.
 	if len(await.Argv) != len(wantAwait) || !reflect.DeepEqual(await.Argv[1:], wantAwait[1:]) {

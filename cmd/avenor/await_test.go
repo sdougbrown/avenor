@@ -402,6 +402,30 @@ func TestAwaitJSONOutput(t *testing.T) {
 	}
 }
 
+func TestGeneratedAwaitReturnsOneResult(t *testing.T) {
+	for _, target := range []string{"label_1", "rt_1"} {
+		t.Run(target, func(t *testing.T) {
+			status := awaitStatus("ended", "", false)
+			status["exit_code"], status["pid"], status["stop_reason"] = 6, 0, "quota_exhausted"
+			server := newAwaitSocketServer(t, []map[string]any{status}, nil)
+			registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo", "--socket", server.socket(), "--delegation"))
+			command := registry.Tools["avenor_await"].Command
+			var stdout, stderr bytes.Buffer
+			if got := awaitRunDeclared(append(command[2:], target), &stdout, &stderr); got != awaitExitFailed {
+				t.Fatalf("exit code = %d, want %d (stderr %q)", got, awaitExitFailed, stderr.String())
+			}
+			var result map[string]any
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+				t.Fatalf("decode generated await output %q: %v", stdout.String(), err)
+			}
+			want := map[string]any{"event": "end", "phase": "failed", "runtime_id": "rt_1", "reason": "quota_exhausted", "final_output": ""}
+			if !reflect.DeepEqual(result, want) {
+				t.Fatalf("result = %#v, want %#v", result, want)
+			}
+		})
+	}
+}
+
 func TestAwaitJSONAttention(t *testing.T) {
 	gate := awaitStatus("running", "waiting", true)
 	gate["permission"] = map[string]any{"summary": "run command"}
