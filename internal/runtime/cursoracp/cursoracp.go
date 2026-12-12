@@ -20,7 +20,6 @@ func NewWithOptions(opts runtime.StartOptions) runtime.Provider {
 		Bin:                 "agent",
 		Args:                []string{"acp"},
 		SubprocessDiscovery: false,
-		AppendCWDArg:        false,
 		Authenticate:        "cursor_login",
 		ConfigureSession:    noopConfigureSession,
 	})

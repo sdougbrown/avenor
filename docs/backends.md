@@ -272,7 +272,7 @@ Reports are untrusted: they never approve anything, and report text is display-o
 
 ## opencode-acp
 
-Avenor spawns `opencode acp --pure --log-level WARN` and owns its lifecycle for the duration of the run.
+Avenor spawns `opencode acp` and owns its lifecycle for the duration of the run.
 
 **When to use this:** You want to avoid running a long-lived OpenCode server. Avenor starts one, uses it for one orchestration job, then tears it down. Simple and isolated.
 
@@ -545,7 +545,7 @@ avenor probe --out /tmp/probe-transcript.ndjson --dir /repo --timeout 2m
 
 The transcript is NDJSON in the same format as `--on-event`. Read it with `avenor watch` or inspect it directly to see what events the backend emitted before failing.
 
-`avenor probe` only works with `opencode-acp` — it spawns `opencode acp --pure` directly and is not intended for production use.
+`avenor probe` only works with `opencode-acp` — it spawns `opencode acp` directly and is not intended for production use.
 
 | Flag | Default | Description |
 |---|---|---|

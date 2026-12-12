@@ -163,9 +163,9 @@ func newE2EClient(t *testing.T, ctx context.Context) *acp.Client {
 
 	client, err := acp.NewClient(ctx, acp.ClientConfig{
 		Bin:                  "opencode",
-		Args:                 []string{"acp", "--pure", "--log-level", "WARN"},
+		Args:                 []string{"acp"},
 		Dir:                  ".",
-		AppendCWDArg:         true,
+		SetCmdDir:            true,
 		AutoAnswerPermission: true, // auto-answer all permissions (preferring reject) so session doesn't hang
 	})
 	if err != nil {

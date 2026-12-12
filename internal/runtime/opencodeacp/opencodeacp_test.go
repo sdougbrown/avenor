@@ -17,7 +17,8 @@ import (
 func writeArgvRecorder(t *testing.T, path string) string {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "recorder.sh")
-	body := "printf '%s\\n' \"$0\" \"$@\" >> " + shellQuotePath(path) + "\n"
+	body := "printf '%s\\n' \"$0\" \"$@\" >> " + shellQuotePath(path) + "\n" +
+		"printf 'cwd=%s\\n' \"$PWD\" >> " + shellQuotePath(path) + "\n"
 	if err := os.WriteFile(script, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatalf("write recorder script: %v", err)
 	}
@@ -64,11 +65,11 @@ func TestProviderResumeLaunchesWithWrapperFromOpts(t *testing.T) {
 	_, _ = p.Resume(ctx, "ses_resume_wrapper")
 
 	// The full sequence proves the ordering: the wrapper runs first, and the
-	// backend argv follows behind it. AppendCWDArg appends the working
-	// directory (abs of the default ".") as --cwd.
+	// backend argv follows behind it. No --cwd flag is passed; the backend
+	// runs in the working directory (abs of the default ".") instead.
 	cwd, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatalf("abs cwd: %v", err)
 	}
-	waitForArgv(t, argvPath, []string{wrapper, "--flag", "opencode", "acp", "--pure", "--log-level", "WARN", "--cwd", cwd})
+	waitForArgv(t, argvPath, []string{wrapper, "--flag", "opencode", "acp", "cwd=" + cwd})
 }

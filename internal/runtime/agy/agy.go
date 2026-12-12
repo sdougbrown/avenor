@@ -57,7 +57,6 @@ func newWithDeps(opts runtime.StartOptions, d deps) runtime.Provider {
 		SetCmdDir:           true,
 		EmitSessionStart:    true,
 		SubprocessDiscovery: false,
-		AppendCWDArg:        false,
 		ValidateStart: func(runtime.StartOptions) error {
 			return validateTransportEnv(d.getenv)
 		},

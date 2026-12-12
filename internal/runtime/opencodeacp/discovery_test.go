@@ -18,10 +18,10 @@ func newIntegrationClient(t *testing.T) (*acp.Client, context.Context, context.C
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	client, err := acp.NewClient(ctx, acp.ClientConfig{
-		Bin:          "opencode",
-		Args:         []string{"acp", "--pure", "--log-level", "WARN"},
-		Dir:          ".",
-		AppendCWDArg: true,
+		Bin:       "opencode",
+		Args:      []string{"acp"},
+		Dir:       ".",
+		SetCmdDir: true,
 	})
 	if err != nil {
 		cancel()
@@ -57,10 +57,10 @@ func TestDiscoveryCancelLatency(t *testing.T) {
 	defer cancel()
 
 	client, err := acp.NewClient(ctx, acp.ClientConfig{
-		Bin:          "opencode",
-		Args:         []string{"acp", "--pure", "--log-level", "WARN"},
-		Dir:          ".",
-		AppendCWDArg: true,
+		Bin:       "opencode",
+		Args:      []string{"acp"},
+		Dir:       ".",
+		SetCmdDir: true,
 	})
 	if err != nil {
 		t.Skipf("opencode acp unavailable: %v", err)
@@ -124,10 +124,10 @@ func TestDiscoverySessionResumeAfterRestart(t *testing.T) {
 
 	// Server #1: capture session ID.
 	first, err := acp.NewClient(ctx, acp.ClientConfig{
-		Bin:          "opencode",
-		Args:         []string{"acp", "--pure", "--log-level", "WARN"},
-		Dir:          ".",
-		AppendCWDArg: true,
+		Bin:       "opencode",
+		Args:      []string{"acp"},
+		Dir:       ".",
+		SetCmdDir: true,
 	})
 	if err != nil {
 		t.Skipf("opencode acp unavailable: %v", err)
@@ -155,10 +155,10 @@ func TestDiscoverySessionResumeAfterRestart(t *testing.T) {
 
 	// Server #2: fresh process, attempt resume.
 	second, err := acp.NewClient(ctx, acp.ClientConfig{
-		Bin:          "opencode",
-		Args:         []string{"acp", "--pure", "--log-level", "WARN"},
-		Dir:          ".",
-		AppendCWDArg: true,
+		Bin:       "opencode",
+		Args:      []string{"acp"},
+		Dir:       ".",
+		SetCmdDir: true,
 	})
 	if err != nil {
 		t.Fatalf("restart opencode acp: %v", err)
