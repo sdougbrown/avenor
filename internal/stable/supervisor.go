@@ -199,9 +199,9 @@ type SpawnParams struct {
 	// absent means the backend is launched unwrapped. Probes and helper
 	// processes are never wrapped.
 	LaunchWrapper []string `json:"launch_wrapper,omitempty"`
-	// LaunchWrapperID is consumed by spawn_mcp before identity resolution.
+	// Placement is consumed by spawn_mcp before identity resolution.
 	// Keeping the raw value distinguishes omission from an explicit null.
-	LaunchWrapperID   json.RawMessage `json:"launch_wrapper_id,omitempty"`
+	Placement         json.RawMessage `json:"placement,omitempty"`
 	OnEvent           string          `json:"on_event,omitempty"`
 	SentinelFile      string          `json:"sentinel_file,omitempty"`
 	PermissionHandler string          `json:"permission_handler,omitempty"`
@@ -2338,7 +2338,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		Provenance:      runtime.DirectLaunchProvenance(rtID, params.Label, 1),
 	}
 	if child.delegation && child.messagingOn && backend == "poo" {
-		startOpts.LaunchWrapperChoices = s.config.MCPLaunchWrapperPolicy.launchWrapperChoices()
+		startOpts.Placements = s.config.MCPLaunchWrapperPolicy.placements()
 	}
 	discovery := cli.DiscoverServer(params.ServerURL, os.Getenv)
 	startOpts.ServerURL = discovery.URL
@@ -6113,21 +6113,21 @@ func (d mcpLaunchDecision) carried(params SpawnParams) SpawnParams {
 // returns carry the identity it approved.
 func (s *Supervisor) authorizeMCPLaunchWrapper(params SpawnParams) (SpawnParams, error) {
 	policy := s.config.MCPLaunchWrapperPolicy
-	named := params.LaunchWrapperID != nil
-	if named {
+	hasPlacement := params.Placement != nil
+	if hasPlacement {
 		if params.LaunchWrapper != nil {
-			return params, errors.New("launch_wrapper_id and launch_wrapper are mutually exclusive")
+			return params, errors.New("placement and launch_wrapper are mutually exclusive")
 		}
 		var id string
-		if err := json.Unmarshal(params.LaunchWrapperID, &id); err != nil || id == "" {
-			return params, errors.New("launch_wrapper_id: must be a non-empty string")
+		if err := json.Unmarshal(params.Placement, &id); err != nil || id == "" {
+			return params, errors.New("placement: must be a non-empty string")
 		}
-		argv, err := policy.namedArgv(id)
+		argv, err := policy.placementArgv(id)
 		if err != nil {
 			return params, err
 		}
 		params.LaunchWrapper = argv
-		params.LaunchWrapperID = nil
+		params.Placement = nil
 	}
 	if len(params.LaunchWrapper) > 0 {
 		if err := runtime.ValidateLaunchWrapper(params.LaunchWrapper); err != nil {
@@ -6141,9 +6141,9 @@ func (s *Supervisor) authorizeMCPLaunchWrapper(params SpawnParams) (SpawnParams,
 	if err != nil {
 		return params, err
 	}
-	// Explicit named argv went through the same identity resolution as raw
+	// Placement argv went through the same identity resolution as raw
 	// argv, including resume conflicts; it is authorized by ID only.
-	if named || len(decision.params.LaunchWrapper) == 0 {
+	if hasPlacement || len(decision.params.LaunchWrapper) == 0 {
 		return decision.carried(params), nil
 	}
 	if policy == nil || len(policy.AllowedArgv) == 0 {
@@ -6256,8 +6256,8 @@ func (s *Supervisor) Spawn(raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.LaunchWrapperID != nil {
-		return nil, errors.New("launch_wrapper_id: requires spawn_mcp")
+	if p.Placement != nil {
+		return nil, errors.New("placement: requires spawn_mcp")
 	}
 	s.applySpawnCallerParent(raw, &p)
 	return s.finishSpawn(p)

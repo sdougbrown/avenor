@@ -347,7 +347,7 @@ Requires ownership.
 
 #### `spawn_mcp`
 
-This verb adds `launch_wrapper_id` (a nonempty string) to `spawn`. It selects a [named wrapper](backends.md#named-wrappers) instead of supplying `launch_wrapper` argv. The two fields are mutually exclusive. Unknown IDs fail before launch. Before sending an ID, check that `identity` on the same connection reports `spawn_mcp_launch_wrapper_id: true`: an older supervisor may ignore an unknown field and launch directly. This capability indicates protocol support, not the presence of configured names.
+This verb adds `placement` (a nonempty string) to `spawn`. It selects a [named wrapper](backends.md#named-wrappers) from the supervisor's `launch_wrappers` entries. `placement` and raw `launch_wrapper` are mutually exclusive. Unknown placements fail before launch. Before sending `placement`, check that `identity` on the same connection reports `spawn_mcp_placement: true`: an older supervisor may ignore an unknown field and launch directly. The capability reports protocol support even if the supervisor has no configured placements.
 
 Workflow spawns are refused on this verb with `spawn_mcp: loop_file and team_file are not accepted; workflow spawns use the spawn verb`, because the template names the roster its phases select and both paths are caller-supplied here. Workflow spawns stay on `spawn`, where the operator writes them.
 

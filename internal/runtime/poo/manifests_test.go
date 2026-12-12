@@ -548,7 +548,7 @@ func TestDelegationManifests(t *testing.T) {
 		{"prompt": "work", "dir": "/tmp/work", "parent_run_id": "rt_other"},
 		{"prompt": "work", "dir": "/tmp/work", "socket": "/tmp/other.sock"},
 		{"prompt": "work", "dir": "/tmp/work", "backend": "pi"},
-		{"prompt": "work", "dir": "/tmp/work", "launch_wrapper_id": "review-ro"},
+		{"prompt": "work", "dir": "/tmp/work", "placement": "review-ro"},
 	} {
 		if _, err := catalog.Plan("avenor_spawn", args); err == nil {
 			t.Fatalf("avenor_spawn accepted a forged coordinate: %v", args)
@@ -556,9 +556,9 @@ func TestDelegationManifests(t *testing.T) {
 	}
 }
 
-func TestDelegationManifestAdvertisesNamedLaunchWrappers(t *testing.T) {
+func TestDelegationManifestAdvertisesPlacements(t *testing.T) {
 	root := t.TempDir()
-	choices := []runtime.LaunchWrapperChoice{
+	choices := []runtime.Placement{
 		{ID: "review-ro", Description: `Read the "review" checkout`},
 		{ID: "edit-rw", Description: "Edit the selected worktree"},
 	}
@@ -598,9 +598,9 @@ func TestDelegationManifestAdvertisesNamedLaunchWrappers(t *testing.T) {
 			break
 		}
 	}
-	field := schema.Properties["launch_wrapper_id"]
+	field := schema.Properties["placement"]
 	if field.Type != "string" || !slices.Equal(field.Enum, []string{"review-ro", "edit-rw"}) ||
-		slices.Contains(schema.Required, "launch_wrapper_id") {
+		slices.Contains(schema.Required, "placement") {
 		t.Fatalf("spawn schema does not offer an optional string enum: %+v", schema)
 	}
 	for _, choice := range choices {
@@ -613,18 +613,18 @@ func TestDelegationManifestAdvertisesNamedLaunchWrappers(t *testing.T) {
 		id   string
 		flag string
 	}{
-		{"review-ro", "--launch-wrapper-id=review-ro"},
+		{"review-ro", "--placement=review-ro"},
 		{"", ""},
 		{"unknown", ""},
 	} {
 		args := map[string]any{"prompt": "work", "dir": "/tmp/work"}
 		if tc.id != "" {
-			args["launch_wrapper_id"] = tc.id
+			args["placement"] = tc.id
 		}
 		plan, err := catalog.Plan("avenor_spawn", args)
 		if tc.id == "unknown" {
 			if err == nil {
-				t.Fatal("unknown launch wrapper passed Poo tool validation")
+				t.Fatal("unknown placement passed Poo tool validation")
 			}
 			continue
 		}
@@ -633,12 +633,12 @@ func TestDelegationManifestAdvertisesNamedLaunchWrappers(t *testing.T) {
 		}
 		var flag string
 		for _, arg := range plan.Argv {
-			if strings.HasPrefix(arg, "--launch-wrapper-id") {
+			if strings.HasPrefix(arg, "--placement") {
 				flag = arg
 			}
 		}
 		if flag != tc.flag || !slices.Contains(plan.Argv, "--dir=/tmp/work") {
-			t.Fatalf("spawn plan = %v, want wrapper flag %q and original directory", plan.Argv, tc.flag)
+			t.Fatalf("spawn plan = %v, want placement flag %q and original directory", plan.Argv, tc.flag)
 		}
 	}
 }

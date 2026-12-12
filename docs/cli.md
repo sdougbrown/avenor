@@ -535,8 +535,8 @@ resolves. `--model` and `--thinking` override the backend model and reasoning
 level that profile or the conversation would otherwise use. `--prompt` and
 `--prompt-stdin` are mutually exclusive.
 
-Select a named wrapper with `--launch-wrapper-id paddock-review`. The supervisor
-looks up the ID in its [launch wrapper policy](backends.md#named-wrappers).
+Select a placement with `--placement paddock-review`. The supervisor looks up
+the ID in its [launch wrapper policy](backends.md#named-wrappers).
 Omit the flag to launch directly, even from a wrapped parent. In either case
 `--dir` selects an existing checkout on the supervisor host.
 

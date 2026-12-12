@@ -1372,7 +1372,7 @@ func (c *connState) runMessageAsync(req Request, messageID string, transport mes
 func (s *ControlServer) dispatch(c *connState, req Request) Response {
 	switch req.Method {
 	case "identity":
-		return success(req.ID, map[string]any{"token": s.identityToken, "spawn_mcp_launch_wrapper_id": s.stableHandler != nil})
+		return success(req.ID, map[string]any{"token": s.identityToken, "spawn_mcp_placement": s.stableHandler != nil})
 	case "authenticate_owner":
 		return s.authenticateOwner(c, req)
 	case "result":

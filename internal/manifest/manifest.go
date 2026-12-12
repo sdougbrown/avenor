@@ -29,14 +29,14 @@ type Spec struct {
 	// Delegation includes the spawn, status, await, result and answer
 	// entries. DelegationEnv is their shared environment; a run-scoped child
 	// leaves it empty because its supervisor coordinates ride in argv.
-	Delegation           bool
-	DelegationEnv        map[string]string
-	SpawnCommand         []string
-	LaunchWrapperChoices []runtime.LaunchWrapperChoice
-	StatusCommand        []string
-	AwaitCommand         []string
-	ResultCommand        []string
-	AnswerCommand        []string
+	Delegation    bool
+	DelegationEnv map[string]string
+	SpawnCommand  []string
+	Placements    []runtime.Placement
+	StatusCommand []string
+	AwaitCommand  []string
+	ResultCommand []string
+	AnswerCommand []string
 }
 
 // MessageTimeout is the budget the message entry declares, a margin over the
@@ -90,9 +90,9 @@ func RenderRegistry(spec Spec) ([]byte, error) {
 func execute(spec Spec, name string) ([]byte, error) {
 	data := struct {
 		Spec
-		Timeout             string
-		PeersSchema         map[string]any
-		LaunchWrapperSchema map[string]any
+		Timeout         string
+		PeersSchema     map[string]any
+		PlacementSchema map[string]any
 	}{Spec: spec, Timeout: MessageTimeout().String()}
 	if name == "registry.json.tmpl" {
 		// The CLI registry accepts the validation vocabulary, but not these
@@ -101,15 +101,15 @@ func execute(spec Spec, name string) ([]byte, error) {
 		delete(data.PeersSchema, "$id")
 		properties := data.PeersSchema["properties"].(map[string]any)
 		delete(properties["action"].(map[string]any), "default")
-		if spec.Delegation && len(spec.LaunchWrapperChoices) > 0 {
-			ids := make([]string, 0, len(spec.LaunchWrapperChoices))
+		if spec.Delegation && len(spec.Placements) > 0 {
+			ids := make([]string, 0, len(spec.Placements))
 			var description strings.Builder
-			description.WriteString("Optional launch wrapper for the child. Omit for a direct launch.")
-			for _, choice := range spec.LaunchWrapperChoices {
-				ids = append(ids, choice.ID)
-				fmt.Fprintf(&description, "\n- %s: %s", choice.ID, choice.Description)
+			description.WriteString("Optional placement for the child. Omit for a direct launch.")
+			for _, placement := range spec.Placements {
+				ids = append(ids, placement.ID)
+				fmt.Fprintf(&description, "\n- %s: %s", placement.ID, placement.Description)
 			}
-			data.LaunchWrapperSchema = map[string]any{
+			data.PlacementSchema = map[string]any{
 				"type": "string", "enum": ids, "description": description.String(),
 			}
 		}

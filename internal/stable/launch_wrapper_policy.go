@@ -100,7 +100,7 @@ func validatePolicyArgv(field string, argv []string) error {
 	return nil
 }
 
-func (p *MCPLaunchWrapperPolicy) namedArgv(id string) ([]string, error) {
+func (p *MCPLaunchWrapperPolicy) placementArgv(id string) ([]string, error) {
 	if p != nil {
 		for _, entry := range p.LaunchWrappers {
 			if entry.ID == id {
@@ -111,18 +111,18 @@ func (p *MCPLaunchWrapperPolicy) namedArgv(id string) ([]string, error) {
 			}
 		}
 	}
-	return nil, fmt.Errorf("launch_wrapper_id: unknown id %q on this supervisor", id)
+	return nil, fmt.Errorf("placement: unknown ID %q on this supervisor", id)
 }
 
-func (p *MCPLaunchWrapperPolicy) launchWrapperChoices() []runtime.LaunchWrapperChoice {
+func (p *MCPLaunchWrapperPolicy) placements() []runtime.Placement {
 	if p == nil || len(p.LaunchWrappers) == 0 {
 		return nil
 	}
-	choices := make([]runtime.LaunchWrapperChoice, 0, len(p.LaunchWrappers))
+	placements := make([]runtime.Placement, 0, len(p.LaunchWrappers))
 	for _, entry := range p.LaunchWrappers {
-		choices = append(choices, runtime.LaunchWrapperChoice{ID: entry.ID, Description: entry.Description})
+		placements = append(placements, runtime.Placement{ID: entry.ID, Description: entry.Description})
 	}
-	return choices
+	return placements
 }
 
 // mcpLaunchWrapperAllowed reports whether wrapper exactly matches one

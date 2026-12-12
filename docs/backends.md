@@ -80,12 +80,11 @@ letters, digits, hyphens and underscores. Give each a single-line description.
 ```
 
 With messaging and delegation enabled, Poo's `avenor_spawn` tool lists the
-available IDs and descriptions on `launch_wrapper_id`. Only the supervisor
-needs the command. Configure the selected profile to provide the backend,
-its environment and any messaging paths. The supervisor starts the wrapper
-in the requested `dir`; a wrapper is not inherited. Omitting the ID launches
-directly, so named wrappers offer a choice rather than enforcing isolation.
-An unknown ID fails the launch.
+available IDs and descriptions under `placement`. The supervisor keeps
+the commands and runs the wrapper for the selected placement in the requested
+`dir`. Configure the selected profile to provide the backend, its environment,
+and any messaging paths. Omit `placement` to launch directly, even from a
+wrapped parent. An unknown placement fails before launch.
 
 ### Spawn policy checks
 

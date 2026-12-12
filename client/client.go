@@ -620,8 +620,8 @@ func (c *Client) Identity() (string, error) {
 }
 
 type controlIdentity struct {
-	Token                   string `json:"token"`
-	SpawnMCPLaunchWrapperID bool   `json:"spawn_mcp_launch_wrapper_id"`
+	Token             string `json:"token"`
+	SpawnMCPPlacement bool   `json:"spawn_mcp_placement"`
 }
 
 func (c *Client) identity() (controlIdentity, error) {
@@ -824,15 +824,15 @@ func (c *Client) Spawn(params map[string]any) (map[string]any, error) {
 // SpawnMCP creates a new runtime through the MCP-gated spawn verb: the
 // supervisor enforces its launch wrapper policy on this verb only.
 func (c *Client) SpawnMCP(params map[string]any) (map[string]any, error) {
-	if _, named := params["launch_wrapper_id"]; named {
+	if _, hasPlacement := params["placement"]; hasPlacement {
 		// Older supervisors ignore unknown spawn fields. Require explicit
 		// support before submitting a spawn whose placement depends on one.
 		identity, err := c.identity()
 		if err != nil {
 			return nil, err
 		}
-		if !identity.SpawnMCPLaunchWrapperID {
-			return nil, errors.New("launch_wrapper_id: not supported by this supervisor")
+		if !identity.SpawnMCPPlacement {
+			return nil, errors.New("placement: not supported by this supervisor")
 		}
 	}
 	var result map[string]any
