@@ -342,6 +342,8 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 	}
 	customNudge := phase.OnIncomplete.Nudge
 
+	// Exhausted nudges cannot introduce a loop marker of their own.
+	directive, label := result.LoopDirective, result.LoopLabel
 	sessionID := result.SessionID
 	for i := 0; i < maxNudges; i++ {
 		if err := ctx.Err(); err != nil {
@@ -382,8 +384,8 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		ExitCode:      runtime.ExitCodeForStopReason("incomplete_output"),
 		SessionID:     sessionID,
 		StopReason:    "incomplete_output",
-		LoopDirective: result.LoopDirective,
-		LoopLabel:     result.LoopLabel,
+		LoopDirective: directive,
+		LoopLabel:     label,
 		BrokerRunID:   result.BrokerRunID,
 		Result:        result.Result,
 	}, nil

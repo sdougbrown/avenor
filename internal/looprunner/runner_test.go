@@ -577,7 +577,7 @@ func TestLoopIncompleteOutputNamesTheLastAttemptsResult(t *testing.T) {
 				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "first"}, nil
 			}
 			return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "nudge",
-				Result: []byte(`{"reported":1}`)}, nil
+				LoopDirective: "exit", LoopLabel: "nudge done", Result: []byte(`{"reported":1}`)}, nil
 		},
 	})
 	if err != nil {
