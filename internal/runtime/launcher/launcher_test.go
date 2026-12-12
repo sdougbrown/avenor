@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"syscall"
@@ -56,27 +57,60 @@ func TestCommandPrependsWrapper(t *testing.T) {
 
 func TestCancelWrapper(t *testing.T) {
 	t.Run("cleanup", func(t *testing.T) {
-		err := cancelWrapper(t, `trap 'exit 0' TERM`)
+		err := cancelCommand(t, "cleanup", true, 0)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("wrapper did not exit cleanly on TERM: %v", err)
 		}
 	})
 	t.Run("escalation", func(t *testing.T) {
-		err := cancelWrapper(t, `trap '' TERM`)
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-			t.Fatalf("wrapper ignoring TERM was not killed: %v", err)
-		}
+		requireKilled(t, cancelCommand(t, "ignore", true, 5*time.Second))
+	})
+	t.Run("unwrapped", func(t *testing.T) {
+		requireKilled(t, cancelCommand(t, "cleanup", false, 0))
 	})
 }
 
-func cancelWrapper(t *testing.T, trap string) error {
+func requireKilled(t *testing.T, err error) {
+	t.Helper()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("process was not killed with SIGKILL: %v", err)
+	}
+}
+
+func TestCancellationHelper(t *testing.T) {
+	mode := os.Getenv("AVENOR_LAUNCHER_TEST_CANCEL")
+	if mode == "" {
+		return
+	}
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	if err := os.WriteFile("ready", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	<-term
+	if mode == "ignore" {
+		for range term {
+		}
+	}
+	os.Exit(0)
+}
+
+func cancelCommand(t *testing.T, mode string, wrapped bool, minimumGrace time.Duration) error {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	dir := t.TempDir()
-	cmd := Command(ctx, []string{"sh", "-c", trap + `; touch ready; while :; do sleep 0.1; done`}, "backend")
+	var wrapper []string
+	bin := os.Args[0]
+	args := []string{"-test.run=^TestCancellationHelper$"}
+	if wrapped {
+		wrapper = append([]string{bin}, args...)
+		bin, args = "backend", nil
+	}
+	cmd := Command(ctx, wrapper, bin, args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "AVENOR_LAUNCHER_TEST_CANCEL="+mode)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -92,20 +126,24 @@ func cancelWrapper(t *testing.T, trap string) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("wrapper did not start")
+			t.Fatal("process did not become ready")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	canceledAt := time.Now()
 	cancel()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
 	case err := <-done:
+		if elapsed := time.Since(canceledAt); elapsed < minimumGrace {
+			t.Fatalf("process exited after %s; want at least %s for cleanup", elapsed, minimumGrace)
+		}
 		return err
 	case <-time.After(15 * time.Second):
 		cmd.Process.Kill()
 		<-done
-		t.Fatal("wrapper survived cancellation")
+		t.Fatal("process survived cancellation")
 		return nil
 	}
 }

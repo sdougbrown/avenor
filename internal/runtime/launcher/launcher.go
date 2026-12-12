@@ -25,11 +25,10 @@ func Argv(bin string, args []string, wrapper []string) []string {
 	return append(argv, args...)
 }
 
-// Command builds the exec.Cmd for a backend process. With a wrapper, the
-// wrapper's first element is the executable and Args carries the full prefixed
-// argv; without one this is exactly exec.CommandContext(ctx, bin, args...).
-// On cancellation give the wrapper time to stop its backend and clean up
-// before os/exec escalates to a kill.
+// Command builds the exec.Cmd for a backend process. Without a wrapper it
+// behaves like exec.CommandContext(ctx, bin, args...). With a wrapper,
+// cancellation sends SIGTERM first so the wrapper can clean up before os/exec
+// escalates to SIGKILL.
 func Command(ctx context.Context, wrapper []string, bin string, args ...string) *exec.Cmd {
 	argv := Argv(bin, args, wrapper)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
