@@ -102,6 +102,12 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 	if cancelWrapper == nil {
 		stdout, err = cmd.StdoutPipe()
 	} else {
+		signalWrapper := cmd.Cancel
+		cmd.Cancel = func() error {
+			signalErr := signalWrapper()
+			_ = stdin.Close()
+			return signalErr
+		}
 		// Keep the read end available for a shutdown deadline if a
 		// descendant keeps stdout open after the wrapper exits.
 		wrapperStdout, wrapperWriter, err = os.Pipe()
@@ -143,7 +149,6 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 		stopShutdown := context.AfterFunc(ctx, func() {
 			_ = wrapperStdout.SetReadDeadline(time.Now().Add(cmd.WaitDelay))
 			client.closeStopEvents()
-			_ = stdin.Close()
 		})
 		go client.readLoop(func() {
 			stopShutdown()

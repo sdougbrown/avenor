@@ -370,6 +370,40 @@ func TestWrappedShutdownUnblocksFullResponseChannel(t *testing.T) {
 	}
 }
 
+func TestWrappedClientCancelSignalsAndClosesStdin(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	client, err := NewClient(t.Context(), ClientConfig{
+		Bin:       "backend",
+		Wrapper:   []string{executable, "-test.run=^TestWrapperCleanupHelper$"},
+		Dir:       dir,
+		SetCmdDir: true,
+		Env:       map[string]string{"AVENOR_ACP_TEST_WRAPPER_CLEANUP": "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = client.cmd.Process.Kill()
+		awaitSignal(t, client.done, "wrapper reaping")
+	})
+	waitForPath(t, filepath.Join(dir, "ready"))
+
+	// Invoke the command's cancel hook without scheduling context callbacks.
+	if err := client.cmd.Cancel(); err != nil {
+		t.Fatal(err)
+	}
+	waitForPath(t, filepath.Join(dir, "cleaning"))
+	waitForPath(t, filepath.Join(dir, "stdin-closed"))
+	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	awaitSignal(t, client.done, "wrapper cleanup")
+}
+
 // waitForArgv polls until the recorder file lists exactly want. The wrapper
 // and backend run concurrently with this test, so the file fills asynchronously.
 func waitForArgv(t *testing.T, argvPath string, want []string) {
