@@ -177,15 +177,17 @@ The tool's structured metadata is the shared contract object in snake_case (`act
 
 ### `avenor_peers`
 
-List the visible agent sessions, rename a run, or read a run's last agent message.
+List the visible agent sessions, rename a run, read a run's last agent message, publish this session's working-on blurb, or search peers by keyword.
 
 | `action` | Fields | What it does |
 |---|---|---|
 | `list` (default) | — | List the visible peers |
 | `rename` | `name`, optional `session_id` | Change a display name, self by default |
 | `last` | `target` | Read the target's last agent message with its stop reason |
+| `update` | optional `working_on` | Publish, replace or clear this session's working-on blurb; omitted or empty clears it |
+| `search` | at least one of `query`, `repo`, `harness` | List peers whose label or working-on blurb contains `query`, whose working directory contains `repo`, and whose backend is `harness`, all case-insensitive |
 
-`last` is read-only and returns the shared empty result when the target has no completed turn yet. `target` accepts a run id, a label, or `"self"`. The structured metadata is `{peers}`, `{renamed}` or `{last}` in snake_case, the same object the MCP hosts return.
+`last` is read-only and returns the shared empty result when the target has no completed turn yet. `target` accepts a run id, a label, or `"self"`. The structured metadata is `{peers}`, `{renamed}`, `{last}`, `{updated}` or `{search}` in snake_case, the same object the MCP hosts return.
 
 ### `avenor_events`
 

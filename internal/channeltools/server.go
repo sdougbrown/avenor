@@ -172,7 +172,7 @@ func toolSchemas() []map[string]any {
 		},
 		{
 			"name":        "avenor_peers",
-			"description": "List connected agent sessions, rename a run's display name, or read a peer's last agent message",
+			"description": "List connected agent sessions, rename a run's display name, read a peer's last agent message, publish this session's working-on blurb, or search peers by keyword",
 			"inputSchema": messaging.PeersInputFlatSchema(),
 		},
 	}
