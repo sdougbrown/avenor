@@ -48,7 +48,7 @@
       "output": {"mode": "raw"}
     },
     "avenor_await": {
-      "description": "Wait until one child reaches a terminal state, then return its final output. Include background: true in every call. A foreground wait blocks your turn, so you cannot answer the child while it runs. A background wait returns at once, and its result arrives as a message when the child settles. One call is one window: the session's job timeout bounds it, so a child that outlives the window takes another await. Exit 0 means the child finished. 10 means it failed, 11 means it hit its phase timeout, and 12 means it was killed. 124 means your wait timed out before the child finished. 20 means the child is waiting on a permission: answer it with avenor_answer_permission, then await again. Give the wall-clock timeout a margin over the work you expect.",
+      "description": "Wait until one child reaches a terminal state, then return its final output. Include background: true in every call. A foreground wait blocks your turn, so you cannot answer the child while it runs. A background wait returns at once, and its result arrives as a message when the child settles. One call is one window: the session's job timeout bounds it, so a child that outlives the window takes another await. Read the result, not the background job status. A turn_done event includes final_output. An end event reports phase (failed, timeout, or killed) and reason when known. Exit 124 means your wait timed out before the child finished. Give the wall-clock timeout a margin over the work you expect.",
       "command": {{json .AwaitCommand}},
 {{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
 {{end}}      "timeout": "36m",
