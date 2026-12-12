@@ -517,7 +517,7 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAwait := []string{exe, "await", "--socket=/tmp/supervisor.sock", "--until=done", "--print-output", "--format=json", "--timeout=35m", "rt_child"}
+	wantAwait := []string{exe, "await", "--socket=/tmp/supervisor.sock", "--until=done", "--print-output", "--format=result", "--timeout=35m", "rt_child"}
 	if !reflect.DeepEqual(awaitPlan.Argv, wantAwait) {
 		t.Fatalf("avenor_await argv = %v, want %v", awaitPlan.Argv, wantAwait)
 	}

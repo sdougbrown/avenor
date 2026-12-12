@@ -98,7 +98,7 @@ func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, 
 	spec.SpawnCommand = appendManifestFlag([]string{executable, "spawn"}, socketFlag)
 	spec.StatusCommand = appendManifestFlag([]string{executable, "status"}, socketFlag)
 	spec.AwaitCommand = appendManifestFlag([]string{executable, "await"}, socketFlag)
-	spec.AwaitCommand = append(spec.AwaitCommand, "--until=done", "--print-output", "--format=json", "--timeout=35m")
+	spec.AwaitCommand = append(spec.AwaitCommand, "--until=done", "--print-output", "--format=result", "--timeout=35m")
 	spec.ResultCommand = appendManifestFlag([]string{executable, "result"}, socketFlag)
 	spec.AnswerCommand = appendManifestFlag([]string{executable, "control"}, socketFlag)
 	spec.AnswerCommand = append(spec.AnswerCommand, "answer-child-permission")

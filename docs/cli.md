@@ -806,8 +806,8 @@ avenor await [flags] <run-id|runtime-id|label>
 | `--bind-session` | `AVENOR_BIND_SESSION` | Native session ID of the configured conversation; with `--bind-host`, derives the conversation's supervisor socket |
 | `--until` | `attention` | Wait target: `attention` (stop at `pending_permission`) or `done` (continue to terminal state) |
 | `--timeout` | `0` (disabled) | Wall-clock backstop duration; exits `124` when reached |
-| `--print-output` | `false` | Print the result payload after `---` |
-| `--format` | `plain` | Output format: `plain` or `json` |
+| `--print-output` | `false` | Include the final output when the wait reaches a completed state |
+| `--format` | `plain` | `plain`, `json` (NDJSON), or `result` (one JSON object) |
 
 A conversation that names both bind coordinates — flags or their environment
 defaults — dials the supervisor the conversation's feed serves, so a registered
@@ -839,8 +839,15 @@ Plain format emits line-buffered transition records:
 - `TURN-DONE <runtime_id>`
 - `END <failed|timeout|killed> <runtime_id> [reason]` (completion emits `TURN-DONE`)
 
-With `--print-output`, the final payload is printed after `---`.
-With `--format json`, the same transitions are emitted as structured records.
+In plain format, `--print-output` prints the final payload after `---`.
+With `--format json`, transitions are emitted as NDJSON, and `--print-output`
+adds a separate `final_output` record.
+
+With `--format result`, only the transition that ends the wait is emitted.
+The JSON object includes `runtime_id`, the event, and, for a failed, timed-out,
+or killed child, its phase and stop reason when known. `--print-output` adds
+`final_output` to that same object. Generated `avenor_await` tools use this
+format. The format does not change the exit codes.
 
 ### Example
 

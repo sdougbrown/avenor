@@ -92,7 +92,7 @@ func awaitOptionsFromInvocation(inv clicontract.Invocation) (awaitOptions, error
 	if opts.timeout < 0 {
 		return awaitOptions{}, usageErrorf("avenor await: --timeout must not be negative")
 	}
-	if opts.format != "plain" && opts.format != "json" {
+	if opts.format != "plain" && opts.format != "json" && opts.format != "result" {
 		return awaitOptions{}, usageErrorf("avenor await: unsupported --format %q", opts.format)
 	}
 	return opts, nil
@@ -620,6 +620,7 @@ type awaitOutput struct {
 	writer    *bufio.Writer
 	format    string
 	runtimeID string
+	result    map[string]any
 }
 
 func newAwaitOutput(writer io.Writer, format, runtimeID string) *awaitOutput {
@@ -656,7 +657,7 @@ func permissionSummary(permission map[string]any) string {
 }
 
 func (out *awaitOutput) attention(summary string) {
-	if out.format == "json" {
+	if out.format != "plain" {
 		out.json(map[string]any{"event": "attention", "kind": "permission", "runtime_id": out.runtimeID, "summary": summary})
 		return
 	}
@@ -665,7 +666,7 @@ func (out *awaitOutput) attention(summary string) {
 }
 
 func (out *awaitOutput) turnDone() {
-	if out.format == "json" {
+	if out.format != "plain" {
 		out.json(map[string]any{"event": "turn_done", "runtime_id": out.runtimeID})
 		return
 	}
@@ -674,7 +675,7 @@ func (out *awaitOutput) turnDone() {
 }
 
 func (out *awaitOutput) end(phase, reason string) {
-	if out.format == "json" {
+	if out.format != "plain" {
 		record := map[string]any{"event": "end", "phase": phase, "runtime_id": out.runtimeID}
 		if reason != "" {
 			record["reason"] = reason
@@ -691,11 +692,21 @@ func (out *awaitOutput) end(phase, reason string) {
 }
 
 func (out *awaitOutput) json(record map[string]any) {
+	if out.format == "result" {
+		out.result = record
+		return
+	}
 	_ = json.NewEncoder(out.writer).Encode(record)
 	_ = out.writer.Flush()
 }
 
 func finishAwait(ctx context.Context, c *client.Client, out *awaitOutput, stderr io.Writer, runtimeID string, printOutput bool, state runstate.State) int {
+	if out.format == "result" {
+		defer func() {
+			_ = json.NewEncoder(out.writer).Encode(out.result)
+			_ = out.writer.Flush()
+		}()
+	}
 	// A pending-permission exit is not a completed run: there is no final
 	// output yet, so do not fetch or print a result payload.
 	if printOutput && state != runstate.StatePendingPermission {
@@ -706,9 +717,12 @@ func finishAwait(ctx context.Context, c *client.Client, out *awaitOutput, stderr
 			return awaitCallError(stderr, err)
 		}
 		finalOutput := runtimeString(result, "final_output")
-		if out.format == "json" {
+		switch out.format {
+		case "result":
+			out.result["final_output"] = finalOutput
+		case "json":
 			out.json(map[string]any{"final_output": finalOutput})
-		} else {
+		default:
 			fmt.Fprintln(out.writer, "---")
 			_, _ = io.WriteString(out.writer, finalOutput)
 			_ = out.writer.Flush()

@@ -141,7 +141,7 @@ func app() *clicontract.App {
 					clicontract.Flag{Name: "until", Kind: clicontract.String, Usage: "wait until: attention or done", Default: "attention"},
 					clicontract.Flag{Name: "timeout", Kind: clicontract.Duration, Usage: "wall-clock timeout"},
 					clicontract.Flag{Name: "print-output", Kind: clicontract.Bool, Usage: "print complete result output before exiting"},
-					clicontract.Flag{Name: "format", Kind: clicontract.String, Usage: "output format: plain or json", Default: "plain"},
+					clicontract.Flag{Name: "format", Kind: clicontract.String, Usage: "output format: plain, json (NDJSON), or result (one JSON object)", Default: "plain"},
 				),
 				Handle: handleAwait,
 			},

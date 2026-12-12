@@ -2386,10 +2386,23 @@ func (b *Broker) UpdateSessionInfo(runID string, info *SessionInfo) {
 	if st == nil {
 		return
 	}
+	st.updateSessionInfo(info)
+}
+
+// UpdateSessionInfoIfToken patches only the generation the caller owns.
+func (b *Broker) UpdateSessionInfoIfToken(runID, token string, info *SessionInfo) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if st := b.runs[runID]; token != "" && st != nil && subtle.ConstantTimeCompare([]byte(token), []byte(st.Token)) == 1 {
+		st.updateSessionInfo(info)
+	}
+}
+
+func (st *RunState) updateSessionInfo(info *SessionInfo) {
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
 	if st.Info == nil {
-		st.Info = &SessionInfo{RunID: runID}
+		st.Info = &SessionInfo{}
 	}
 	if info != nil {
 		if info.Kind != "" {
@@ -2408,7 +2421,7 @@ func (b *Broker) UpdateSessionInfo(runID string, info *SessionInfo) {
 			st.Info.Status = info.Status
 		}
 	}
-	st.Info.RunID = runID
+	st.Info.RunID = st.RunID
 }
 
 // handleSessionName records a run's harness-supplied session name. The caller
