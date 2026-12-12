@@ -99,7 +99,7 @@ func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
 	}
 
 	if len(members) == 0 {
-		marker, early, err := runSequentialPhases(ctx, opts, opts.Config.Post, "post", &prevPhaseCommit, "", "")
+		marker, early, err := runSequentialPhases(ctx, opts, opts.Config.Post, "post", &prevPhaseCommit, "", "", memberSummary{})
 		if err != nil {
 			return RunResult{}, err
 		}
@@ -119,7 +119,10 @@ func Run(ctx context.Context, opts RunOptions) (RunResult, error) {
 		return *result, nil
 	}
 
-	marker, early, err := runSequentialPhases(ctx, opts, opts.Config.Post, "post", &prevPhaseCommit, teamOutput, teamFinalOutput)
+	// The members' summary rides every team.end from here on: a failing post
+	// phase or a cancellation must not erase what the members already produced.
+	summary := memberSummary{completed: membersCompleted, aborted: membersAborted, results: memberResults}
+	marker, early, err := runSequentialPhases(ctx, opts, opts.Config.Post, "post", &prevPhaseCommit, teamOutput, teamFinalOutput, summary)
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -191,7 +194,7 @@ func runPrePhases(ctx context.Context, opts RunOptions, prevCommit *string) (str
 	var prevSessionID string
 	for _, phase := range opts.Config.Pre {
 		if err := ctx.Err(); err != nil {
-			r, err := cancelledRunResult(ctx, opts)
+			r, err := cancelledRunResult(ctx, opts, memberSummary{})
 			return output.String(), &r, err
 		}
 
@@ -213,7 +216,7 @@ func runPrePhases(ctx context.Context, opts RunOptions, prevCommit *string) (str
 		output.WriteString(result.Output)
 
 		if err := ctx.Err(); err != nil {
-			r, err := cancelledRunResult(ctx, opts)
+			r, err := cancelledRunResult(ctx, opts, memberSummary{})
 			return output.String(), &r, err
 		}
 
@@ -362,12 +365,12 @@ func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.
 	return membersCompleted, membersAborted, nil, memberOutput.String(), memberFinalOutput.String(), finished
 }
 
-func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phaseconfig.Phase, kind string, prevCommit *string, teamOutput, teamFinalOutput string) (*phaseconfig.LoopMarker, *RunResult, error) {
+func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phaseconfig.Phase, kind string, prevCommit *string, teamOutput, teamFinalOutput string, members memberSummary) (*phaseconfig.LoopMarker, *RunResult, error) {
 	var prevSessionID string
 	var exitMarker *phaseconfig.LoopMarker
 	for _, phase := range phases {
 		if err := ctx.Err(); err != nil {
-			r, err := cancelledRunResult(ctx, opts)
+			r, err := cancelledRunResult(ctx, opts, members)
 			return nil, &r, err
 		}
 
@@ -388,12 +391,12 @@ func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phasecon
 		*prevCommit = phaseconfig.CaptureHeadCommit(opts.WorkDir)
 
 		if err := ctx.Err(); err != nil {
-			r, err := cancelledRunResult(ctx, opts)
+			r, err := cancelledRunResult(ctx, opts, members)
 			return nil, &r, err
 		}
 
 		if result.LoopDirective == "abort" {
-			_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", result.LoopLabel, 0, 0, nil)
+			_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", result.LoopLabel, members.completed, members.aborted, members.results)
 			r := RunResult{ExitCode: 5, StopReason: "blocked", SessionID: result.SessionID, Reason: result.LoopLabel}
 			return nil, &r, nil
 		}
@@ -408,9 +411,9 @@ func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phasecon
 				stopReason = sr
 			}
 			if stopReason == "timeout" {
-				_ = emitTeamEnd(opts.EventSink, opts.RunID, "timeout", "", 0, 0, nil)
+				_ = emitTeamEnd(opts.EventSink, opts.RunID, "timeout", "", members.completed, members.aborted, members.results)
 			} else {
-				_ = emitTeamEnd(opts.EventSink, opts.RunID, "post_failure", "", 0, 0, nil)
+				_ = emitTeamEnd(opts.EventSink, opts.RunID, "post_failure", "", members.completed, members.aborted, members.results)
 			}
 			r := RunResult{ExitCode: result.ExitCode, StopReason: stopReason, SessionID: result.SessionID, RetryAfter: result.RetryAfter}
 			return nil, &r, nil
@@ -554,7 +557,11 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		nudgePhase.Prompt = phaseconfig.IncompleteNudgePrompt(customNudge, missing)
 		launch := *launchCount
 		*launchCount = launch + 1
-		result, err := opts.PhaseAttempt(ctx, nudgePhase, launch, sessionID)
+		// The nudge's result replaces the settled attempt's: the phase's final
+		// record must describe the attempt it ended on, session and finish
+		// result together, not the first attempt's result under a new session.
+		var err error
+		result, err = opts.PhaseAttempt(ctx, nudgePhase, launch, sessionID)
 		if err != nil {
 			return result, err
 		}
@@ -624,14 +631,14 @@ func runPhaseWithRetry(ctx context.Context, attemptFn func(ctx context.Context) 
 
 var phaseRetryAfter = time.After
 
-func cancelledRunResult(ctx context.Context, opts RunOptions) (RunResult, error) {
+func cancelledRunResult(ctx context.Context, opts RunOptions, members memberSummary) (RunResult, error) {
 	exitReason := "cancelled"
 	code := 130
 	if ctx.Err() == context.DeadlineExceeded {
 		exitReason = "timeout"
 		code = 124
 	}
-	_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", 0, 0, nil)
+	_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", members.completed, members.aborted, members.results)
 	return RunResult{ExitCode: code, StopReason: exitReason}, nil
 }
 
@@ -691,6 +698,16 @@ func emitTeamStart(w phaseconfig.EventWriter, runID string, preCount, memberCoun
 type memberResult struct {
 	index  int
 	result PhaseAttemptResult
+}
+
+// memberSummary is what the team members produced, kept so every team.end
+// after them reports it: a post phase can fail or a run can be cancelled
+// after members finished, and the docs scope `results` by finish-settlement,
+// not by exit reason.
+type memberSummary struct {
+	completed int
+	aborted   int
+	results   []MemberFinishResult
 }
 
 // attemptResults lifts the member results out of the bookkeeping rows.

@@ -336,7 +336,7 @@ Emitted immediately before each phase's session begins. For team members, this f
 
 ### avenor.phase.end
 
-Emitted after each phase's session ends (before any retry).
+Emitted once per phase, after its final attempt settles: retries and incomplete-output nudges run first, and the record describes the attempt the phase ended on.
 
 ```json
 {

@@ -1703,3 +1703,112 @@ func TestRunIncompleteOutputKeepsTheFinishResult(t *testing.T) {
 		t.Fatalf("results = %#v, want the member's validated result beside the incomplete failure", teamEnd.Fields["results"])
 	}
 }
+
+// TestRunTeamEndKeepsMemberResultsWhenAPostPhaseFails covers the post-phase
+// exits: a member settles through finish, then the post phase fails. The team
+// ends on the post failure, and the finishing member's result still rides the
+// team.end record, as docs/team.md scopes `results` by finish-settlement and
+// not by exit reason.
+func TestRunTeamEndKeepsMemberResultsWhenAPostPhaseFails(t *testing.T) {
+	cfg := makeConfig(nil,
+		[]phaseconfig.Phase{simplePhase("reviewer", "review")},
+		[]phaseconfig.Phase{simplePhase("synthesize", "synthesize")},
+	)
+
+	sink := &recordingEventWriter{}
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   t.TempDir(),
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			if phase.Name == "reviewer" {
+				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "sa",
+					Result: []byte(`{"reported":2}`)}, nil
+			}
+			return PhaseAttemptResult{ExitCode: 1, StopReason: "error", SessionID: "sp"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	var teamEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.team.end" {
+			teamEnd = &sink.events[i]
+		}
+	}
+	if teamEnd == nil {
+		t.Fatal("expected avenor.team.end event")
+	}
+	if teamEnd.Fields["exit_reason"] == "end_turn" {
+		t.Fatalf("exit_reason = %v, want the post failure", teamEnd.Fields["exit_reason"])
+	}
+	results, ok := teamEnd.Fields["results"].([]MemberFinishResult)
+	if !ok || len(results) != 1 {
+		t.Fatalf("results = %#v, want the finished member's result beside the post failure", teamEnd.Fields["results"])
+	}
+	if results[0].Phase != "reviewer" || string(results[0].Result) != `{"reported":2}` {
+		t.Fatalf("results[0] = %#v, want reviewer's finish object", results[0])
+	}
+	if completed, _ := teamEnd.Fields["members_completed"].(int); completed != 1 {
+		t.Fatalf("members_completed = %#v, want 1: the member did complete", teamEnd.Fields["members_completed"])
+	}
+}
+
+// TestRunIncompleteOutputNamesTheLastAttemptsResult covers the nudge exhaustion:
+// the first attempt settles with no finish result, the nudge settles with one,
+// and the required file stays missing. The phase ends incomplete_output on the
+// nudge's session, so the published result must be the nudge's, not the first
+// attempt's empty one.
+func TestRunIncompleteOutputNamesTheLastAttemptsResult(t *testing.T) {
+	dir := t.TempDir()
+	cfg := makeConfig(nil, []phaseconfig.Phase{{
+		Name:   "reviewer",
+		Prompt: "review",
+		Requires: phaseconfig.PhaseRequirements{
+			Files: []string{"REVIEW_CODE.md"},
+		},
+		OnIncomplete: phaseconfig.PhaseOnIncomplete{MaxNudges: 1},
+	}}, nil)
+
+	sink := &recordingEventWriter{}
+	attempts := 0
+	result, err := Run(context.Background(), RunOptions{
+		WorkDir:   dir,
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			attempts++
+			if attempts == 1 {
+				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "first"}, nil
+			}
+			return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "nudge",
+				Result: []byte(`{"reported":1}`)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.StopReason != "incomplete_output" {
+		t.Fatalf("StopReason = %q, want incomplete_output", result.StopReason)
+	}
+	if result.SessionID != "nudge" {
+		t.Fatalf("SessionID = %q, want the last attempt's session", result.SessionID)
+	}
+
+	var phaseEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.phase.end" {
+			phaseEnd = &sink.events[i]
+		}
+	}
+	if phaseEnd == nil {
+		t.Fatal("expected an avenor.phase.end event")
+	}
+	if got, _ := phaseEnd.Fields["result"].(json.RawMessage); string(got) != `{"reported":1}` {
+		t.Errorf("phase.end result = %s, want the last attempt's finish result", got)
+	}
+}

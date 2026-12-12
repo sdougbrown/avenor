@@ -27,7 +27,9 @@ func TestPhaseAttemptResultsCarryTheFinishResult(t *testing.T) {
 		t.Fatalf("found %d PhaseAttemptResult constructions copying a session result, want 2 (one loop, one team)", len(matches))
 	}
 	for _, build := range matches {
-		if !strings.Contains(build, "Result:") {
+		// The field must carry the session result, not merely exist: a `Result:`
+		// naming anything else (nil included) still drops it from the event.
+		if !regexp.MustCompile(`Result:\s+result\.Result`).MatchString(build) {
 			t.Errorf("a PhaseAttemptResult construction drops the session result's finish result:\n%s", build)
 		}
 	}

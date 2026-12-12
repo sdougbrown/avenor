@@ -363,7 +363,11 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		nudgePhase.Prompt = phaseconfig.IncompleteNudgePrompt(customNudge, missing)
 		launch := *launchCount
 		*launchCount = launch + 1
-		result, err := opts.PhaseAttempt(ctx, nudgePhase, launch, iteration, sessionID)
+		// The nudge's result replaces the settled attempt's: the phase's final
+		// record must describe the attempt it ended on, session and finish
+		// result together, not the first attempt's result under a new session.
+		var err error
+		result, err = opts.PhaseAttempt(ctx, nudgePhase, launch, iteration, sessionID)
 		if err != nil {
 			return result, err
 		}
