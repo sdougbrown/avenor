@@ -32,11 +32,10 @@ const sessionCloseTimeout = 2 * time.Second
 // table is the whole of what a backend varies:
 //
 //	                     agy                   opencode-acp          gemini-acp  cursor-acp  fx
-//	Args                 built per run         acp --pure --log-…    --acp …     acp         acp
-//	SetCmdDir            true                  false                 false       false       false
+//	Args                 built per run         acp                   --acp …     acp         acp
+//	SetCmdDir            true                  true                  false       false       false
 //	EmitSessionStart     true                  false                 false       false       false
 //	SubprocessDiscovery  false                 true                  false       false       false
-//	AppendCWDArg         false                 true                  false       false       false
 //	Authenticate         unset                 unset                 unset       cursor_login unset
 //	ValidateStart        AVENOR_AGY_TRANSPORT  unset                 unset       unset       unset
 //	BuildClientArgs      --add-dir, --agent    unset                 unset       unset       unset
@@ -64,7 +63,6 @@ type ProviderConfig struct {
 	SetCmdDir               bool
 	EmitSessionStart        bool
 	SubprocessDiscovery     bool
-	AppendCWDArg            bool
 	Authenticate            string               // optional: if non-empty, call Client.Authenticate with this methodId after Initialize
 	Opts                    runtime.StartOptions // authoritative launch options; retained so Resume launches with the same wrapper and settings
 	ValidateStart           func(opts runtime.StartOptions) error
@@ -140,7 +138,6 @@ type Provider struct {
 	setCmdDir               bool
 	emitSessionStart        bool
 	subprocessDiscovery     bool
-	appendCWDArg            bool
 	authenticateID          string
 	validateStart           func(opts runtime.StartOptions) error
 	buildClientArgs         func(opts runtime.StartOptions, absDir string) ([]string, error)
@@ -181,7 +178,6 @@ func NewProvider(cfg ProviderConfig) runtime.Provider {
 		setCmdDir:               cfg.SetCmdDir,
 		emitSessionStart:        cfg.EmitSessionStart,
 		subprocessDiscovery:     cfg.SubprocessDiscovery,
-		appendCWDArg:            cfg.AppendCWDArg,
 		authenticateID:          cfg.Authenticate,
 		validateStart:           cfg.ValidateStart,
 		buildClientArgs:         cfg.BuildClientArgs,
@@ -959,7 +955,6 @@ func (p *Provider) ensureClient(ctx context.Context, opts runtime.StartOptions, 
 		SetCmdDir:            p.setCmdDir,
 		Env:                  env,
 		AutoAnswerPermission: false,
-		AppendCWDArg:         p.appendCWDArg,
 		Provenance:           opts.Provenance,
 	})
 	if err != nil {

@@ -31,7 +31,6 @@ func NewWithOptions(opts runtime.StartOptions) runtime.Provider {
 		Bin:                 "dsh",
 		Args:                []string{"--profile", "acp"},
 		SubprocessDiscovery: false,
-		AppendCWDArg:        false,
 		Authenticate:        "",
 		ConfigureSession:    configureSession,
 		ModelSelection:      true,

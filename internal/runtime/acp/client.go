@@ -34,7 +34,6 @@ type ClientConfig struct {
 	SetCmdDir            bool
 	Env                  map[string]string
 	AutoAnswerPermission bool
-	AppendCWDArg         bool
 	// Provenance is the informational launch identity exported to the child.
 	// Inherited identity is scrubbed from the combined environment before it
 	// is added.
@@ -78,9 +77,6 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 
 	args := make([]string, len(cfg.Args))
 	copy(args, cfg.Args)
-	if cfg.AppendCWDArg {
-		args = append(args, "--cwd", absDir)
-	}
 	cmd := launcher.Command(ctx, cfg.Wrapper, cfg.Bin, args...)
 	if cfg.SetCmdDir {
 		cmd.Dir = absDir
@@ -260,7 +256,7 @@ func (c *Client) readLoop() {
 	for {
 		data, err := readFrame(reader)
 		if err != nil {
-			waitErr := c.cmd.Wait()
+			waitErr := c.killAndWait()
 			if !errors.Is(err, io.EOF) {
 				c.readErr = fmt.Errorf("read acp client: %w%s", err, c.stderrSuffix())
 			} else if waitErr != nil {
@@ -271,9 +267,8 @@ func (c *Client) readLoop() {
 
 		var msg rpcEnvelope
 		if err := json.Unmarshal(data, &msg); err != nil {
-			c.readErr = fmt.Errorf("decode acp frame: %w", err)
-			_ = c.cmd.Process.Kill()
-			_ = c.cmd.Wait()
+			_ = c.killAndWait()
+			c.readErr = fmt.Errorf("decode acp frame: %w (stdout %q%s)", err, framePreview(data), c.stderrSuffix())
 			return
 		}
 		c.dispatch(msg)
@@ -382,6 +377,29 @@ func (c *Client) stderrSuffix() string {
 		return ""
 	}
 	return ": " + c.stderr.String()
+}
+
+// killAndWait terminates the backend if it is still running, then reaps it. A
+// protocol error must not block the read loop on a process that never exits.
+func (c *Client) killAndWait() error {
+	if c.cmd != nil && c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+	return c.cmd.Wait()
+}
+
+// framePreview bounds a non-JSON frame for an error message: its first line,
+// at most 200 bytes, so a runaway backend cannot flood the error.
+func framePreview(data []byte) string {
+	line := data
+	if idx := bytes.IndexByte(line, '\n'); idx >= 0 {
+		line = line[:idx]
+	}
+	const max = 200
+	if len(line) > max {
+		line = line[:max]
+	}
+	return string(line)
 }
 
 func readFrame(reader *bufio.Reader) ([]byte, error) {

@@ -26,9 +26,9 @@ func NewWithOptions(opts runtime.StartOptions) runtime.Provider {
 		BackendID:           backendID,
 		Opts:                opts,
 		Bin:                 "opencode",
-		Args:                []string{"acp", "--pure", "--log-level", "WARN"},
+		Args:                []string{"acp"},
+		SetCmdDir:           true,
 		SubprocessDiscovery: true,
-		AppendCWDArg:        true,
 		BuildClientEnv:      buildClientEnv,
 		ModelSelection:      true,
 		ConfigureSession: func(ctx context.Context, session *acp.Session, opts runtime.StartOptions) error {
@@ -269,10 +269,10 @@ func RunProbe(ctx context.Context, dir string) ([]events.Event, error) {
 func RunProbeWithPrompt(ctx context.Context, dir, prompt string) ([]events.Event, error) {
 	client, err := acp.NewClient(ctx, acp.ClientConfig{
 		Bin:                  "opencode",
-		Args:                 []string{"acp", "--pure", "--log-level", "WARN"},
+		Args:                 []string{"acp"},
 		Dir:                  dir,
+		SetCmdDir:            true,
 		AutoAnswerPermission: true,
-		AppendCWDArg:         true,
 	})
 	if err != nil {
 		return nil, err

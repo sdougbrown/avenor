@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestMergeEnvironReplacesExistingKeys(t *testing.T) {
@@ -127,5 +129,107 @@ exit 0
 		for range client.Events() {
 		}
 		_ = client.Close()
+	}
+}
+
+// TestClientDecodeFailureBoundsFramePreview verifies that the stdout preview in
+// a decode error keeps only the first line, capped at 200 bytes.
+func TestClientDecodeFailureBoundsFramePreview(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "long-frame.sh")
+	body := "#!/bin/sh\n" +
+		"printf '%s\\n' " + strings.Repeat("x", 300) + "\n" +
+		"exec sleep 30\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	client, err := NewClient(context.Background(), ClientConfig{Bin: script})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = client.Initialize(ctx)
+	if err == nil {
+		t.Fatal("Initialize succeeded, want decode error")
+	}
+	if !strings.Contains(err.Error(), strings.Repeat("x", 200)) {
+		t.Fatalf("error %q does not carry the 200-byte preview", err)
+	}
+	if strings.Contains(err.Error(), strings.Repeat("x", 201)) {
+		t.Fatalf("error preview is not bounded: %q", err)
+	}
+}
+
+// TestClientMalformedContentLengthFailsFast verifies that a malformed
+// Content-Length header from a backend that keeps running fails the request
+// promptly instead of blocking the read loop on the process.
+func TestClientMalformedContentLengthFailsFast(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "bad-header.sh")
+	body := `#!/bin/sh
+printf 'Content-Length: nope\n\n'
+exec sleep 30
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	client, err := NewClient(context.Background(), ClientConfig{Bin: script})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err = client.Initialize(ctx)
+	if err == nil {
+		t.Fatal("Initialize succeeded, want a framing error")
+	}
+	if !strings.Contains(err.Error(), "invalid Content-Length") {
+		t.Fatalf("error %q does not name the malformed header", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Initialize took %s, want a prompt failure", elapsed)
+	}
+}
+
+// TestClientDecodeFailureReportsStdoutAndStderr verifies that a backend which
+// prints non-JSON text on stdout fails with an error that quotes the offending
+// line and the child's stderr, instead of a bare JSON decode error.
+func TestClientDecodeFailureReportsStdoutAndStderr(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "usage.sh")
+	body := `#!/bin/sh
+printf 'Unrecognized flag: --pure in command opencode acp\n' >&2
+printf 'DESCRIPTION\n  Start an Agent Client Protocol server\n'
+exec sleep 30
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+
+	client, err := NewClient(context.Background(), ClientConfig{Bin: script})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := client.Initialize(ctx); err == nil {
+		t.Fatal("Initialize succeeded, want decode error")
+	} else {
+		for _, want := range []string{
+			"decode acp frame",
+			"DESCRIPTION",
+			"Unrecognized flag: --pure",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("error %q does not contain %q", err, want)
+			}
+		}
 	}
 }
