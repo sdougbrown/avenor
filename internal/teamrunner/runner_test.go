@@ -1531,3 +1531,116 @@ func TestRunNoMembersCarriesTerminalMarker(t *testing.T) {
 		t.Fatalf("marker = %q/%q, want exit/passed", result.MarkerDirective, result.MarkerLabel)
 	}
 }
+
+// TestRunNudgedMemberFinishResultNamesItsPhase covers a member whose finish
+// result arrives on the nudge attempt: the nudge returns a fresh attempt
+// result, so the phase name is stamped after the requirements settle and the
+// team.end row still names its member.
+func TestRunNudgedMemberFinishResultNamesItsPhase(t *testing.T) {
+	dir := t.TempDir()
+	cfg := makeConfig(nil, []phaseconfig.Phase{{
+		Name:   "reviewer",
+		Prompt: "review",
+		Requires: phaseconfig.PhaseRequirements{
+			Files: []string{"REVIEW_CODE.md"},
+		},
+		OnIncomplete: phaseconfig.PhaseOnIncomplete{MaxNudges: 1},
+	}}, nil)
+
+	sink := &recordingEventWriter{}
+	attempts := 0
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   dir,
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			attempts++
+			if attempts == 1 {
+				// The first attempt leaves the required file missing.
+				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "s1"}, nil
+			}
+			// The nudge attempt writes the file and finishes with its result.
+			if err := os.WriteFile(filepath.Join(dir, "REVIEW_CODE.md"), []byte("ok\n"), 0o600); err != nil {
+				t.Fatalf("write required file: %v", err)
+			}
+			return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "s2",
+				Result: []byte(`{"reported":0}`)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want the nudge attempt too", attempts)
+	}
+
+	var teamEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.team.end" {
+			teamEnd = &sink.events[i]
+		}
+	}
+	if teamEnd == nil {
+		t.Fatal("expected avenor.team.end event")
+	}
+	results, ok := teamEnd.Fields["results"].([]MemberFinishResult)
+	if !ok || len(results) != 1 {
+		t.Fatalf("results = %#v, want the nudged member's finish result", teamEnd.Fields["results"])
+	}
+	if results[0].Phase != "reviewer" {
+		t.Fatalf("results[0].Phase = %q, want reviewer: a nudge attempt must still name its member", results[0].Phase)
+	}
+	if results[0].SessionID != "s2" {
+		t.Fatalf("results[0].SessionID = %q, want the nudge attempt's session", results[0].SessionID)
+	}
+}
+
+// TestRunTeamEndKeepsFinishedResultsWhenAnotherMemberFails covers a mixed team:
+// one member settles through finish while another fails the run. The team ends
+// on the failure, and the finishing member's validated result still rides the
+// team.end record.
+func TestRunTeamEndKeepsFinishedResultsWhenAnotherMemberFails(t *testing.T) {
+	cfg := makeConfig(nil, []phaseconfig.Phase{
+		simplePhase("reviewer-a", "review a"),
+		simplePhase("reviewer-b", "review b"),
+	}, nil)
+
+	sink := &recordingEventWriter{}
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   t.TempDir(),
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			if phase.Name == "reviewer-a" {
+				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "sa",
+					Result: []byte(`{"reported":1}`)}, nil
+			}
+			return PhaseAttemptResult{ExitCode: 1, StopReason: "error", SessionID: "sb"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	var teamEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.team.end" {
+			teamEnd = &sink.events[i]
+		}
+	}
+	if teamEnd == nil {
+		t.Fatal("expected avenor.team.end event")
+	}
+	if teamEnd.Fields["exit_reason"] == "end_turn" {
+		t.Fatalf("exit_reason = %v, want the failure: a failed member fails the team", teamEnd.Fields["exit_reason"])
+	}
+	results, ok := teamEnd.Fields["results"].([]MemberFinishResult)
+	if !ok || len(results) != 1 {
+		t.Fatalf("results = %#v, want the finished member's result beside the failure", teamEnd.Fields["results"])
+	}
+	if results[0].Phase != "reviewer-a" {
+		t.Fatalf("results[0].Phase = %q, want reviewer-a", results[0].Phase)
+	}
+}

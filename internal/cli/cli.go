@@ -614,6 +614,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 				LoopDirective: r.loopDirective,
 				LoopLabel:     r.loopLabel,
 				BrokerRunID:   "",
+				Result:        r.result,
 			}, nil
 		}
 	}

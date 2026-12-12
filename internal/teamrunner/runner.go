@@ -335,8 +335,13 @@ func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.
 		}
 	}
 
+	// A member that settled through finish carries its validated result even
+	// when another member aborted or failed the team, so every team.end
+	// reports what did finish.
+	finished := memberFinishResults(attemptResults(results))
+
 	if abortSeen {
-		_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", firstAbortLabel, membersCompleted, membersAborted, nil)
+		_ = emitTeamEnd(opts.EventSink, opts.RunID, "abort", firstAbortLabel, membersCompleted, membersAborted, finished)
 		return membersCompleted, membersAborted, &RunResult{
 			ExitCode:   5,
 			StopReason: "blocked",
@@ -350,11 +355,11 @@ func runTeamMembers(ctx context.Context, opts RunOptions, members []phaseconfig.
 		if failureResult.StopReason == "timeout" {
 			exitReason = "timeout"
 		}
-		_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", membersCompleted, membersAborted, nil)
+		_ = emitTeamEnd(opts.EventSink, opts.RunID, exitReason, "", membersCompleted, membersAborted, finished)
 		return membersCompleted, membersAborted, failureResult, "", "", nil
 	}
 
-	return membersCompleted, membersAborted, nil, memberOutput.String(), memberFinalOutput.String(), memberFinishResults(attemptResults(results))
+	return membersCompleted, membersAborted, nil, memberOutput.String(), memberFinalOutput.String(), finished
 }
 
 func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phaseconfig.Phase, kind string, prevCommit *string, teamOutput, teamFinalOutput string) (*phaseconfig.LoopMarker, *RunResult, error) {
@@ -508,8 +513,11 @@ func executePhase(ctx context.Context, opts RunOptions, phase phaseconfig.Phase,
 	if rerr != nil {
 		return
 	}
-	result.Phase = phase.Name
 	result, rerr = completePhaseRequirements(ctx, opts, renderedPhase, result, &launchCount)
+	// A nudge attempt returns its own fresh result, which carries no phase
+	// name, so the name is stamped after the requirements settle. Every
+	// return path then names the member a carried finish result belongs to.
+	result.Phase = phase.Name
 	return
 }
 

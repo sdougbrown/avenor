@@ -2,6 +2,7 @@ package looprunner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -44,6 +45,10 @@ type PhaseAttemptResult struct {
 	LoopDirective string
 	LoopLabel     string
 	BrokerRunID   string
+	// Result is the attempt's validated finish result: the object the
+	// backend's finish tool validated, carried as raw JSON. It is empty when
+	// the turn did not settle through a finish call.
+	Result json.RawMessage
 }
 
 type RunResult struct {
@@ -280,7 +285,7 @@ func executePhase(ctx context.Context, opts RunOptions, phase phaseconfig.Phase,
 	}
 
 	defer func() {
-		_ = phaseconfig.EmitPhaseEnd(opts.EventSink, opts.RunID, phase.Name, iteration, runtime.LaunchKindLoop, phaseStopReason(result), result.SessionID, markerFromResult(result), nil)
+		_ = phaseconfig.EmitPhaseEnd(opts.EventSink, opts.RunID, phase.Name, iteration, runtime.LaunchKindLoop, phaseStopReason(result), result.SessionID, markerFromResult(result), result.Result)
 	}()
 
 	var retryCount int
@@ -376,6 +381,7 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		LoopDirective: result.LoopDirective,
 		LoopLabel:     result.LoopLabel,
 		BrokerRunID:   result.BrokerRunID,
+		Result:        result.Result,
 	}, nil
 }
 

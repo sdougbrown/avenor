@@ -114,7 +114,7 @@ Example:
 {"event":"avenor.phase.start","run_id":"run_1","phase":"code_review","iteration":1,"kind":"loop","run_kind":"loop","ts":1234567890}
 ```
 
-**`avenor.phase.end`** — Phase completed (or failed). Emitted after the Claude invocation returns. Fields: `phase`, `iteration`, `run_kind`, `stop_reason` (why the phase ended: `"end_turn"` for normal completion, `"max_tokens"`, `"tool_use"`, etc.), `result` (the phase's validated finish result — the object the backend's finish tool validated — present only when that attempt settled through a finish call), `ts`.
+**`avenor.phase.end`** — Phase completed (or failed). Emitted after the Claude invocation returns. Fields: `phase`, `iteration`, `run_kind`, `stop_reason` (why the phase ended: `"end_turn"` for normal completion, `"max_tokens"`, `"tool_use"`, etc.), `result` (the phase's validated finish result — the object the backend's finish tool validated — present only when that attempt settled through a finish call, on a team or a loop phase), `ts`.
 
 `avenor.phase.end` does not carry the section `kind`, and neither phase event carries a launch attempt.
 
