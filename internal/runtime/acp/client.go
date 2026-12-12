@@ -97,7 +97,16 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, afterStart, err := clientStdout(cmd, cancelWrapper != nil)
+	var stdout io.ReadCloser
+	var wrapperStdout, wrapperWriter *os.File
+	if cancelWrapper == nil {
+		stdout, err = cmd.StdoutPipe()
+	} else {
+		// Keep the read end available for a shutdown deadline if a
+		// descendant keeps stdout open after the wrapper exits.
+		wrapperStdout, wrapperWriter, err = os.Pipe()
+		stdout, cmd.Stdout = wrapperStdout, wrapperWriter
+	}
 	if err != nil {
 		_ = stdin.Close()
 		return nil, err
@@ -119,17 +128,18 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 	cmd.Stderr = &client.stderr
 
 	err = cmd.Start()
-	afterStart()
+	if wrapperWriter != nil {
+		_ = wrapperWriter.Close()
+	}
 	if err != nil {
 		_ = stdout.Close()
 		return nil, err
 	}
 	started = true
 	client.pid = cmd.Process.Pid
-	if cancelWrapper == nil {
+	if wrapperStdout == nil {
 		go client.readLoop(nil)
 	} else {
-		wrapperStdout := stdout.(*os.File)
 		stopShutdown := context.AfterFunc(ctx, func() {
 			_ = wrapperStdout.SetReadDeadline(time.Now().Add(cmd.WaitDelay))
 			client.closeStopEvents()
@@ -142,21 +152,6 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 	}
 
 	return client, nil
-}
-
-func clientStdout(cmd *exec.Cmd, wrapped bool) (io.ReadCloser, func(), error) {
-	if !wrapped {
-		stdout, err := cmd.StdoutPipe()
-		return stdout, func() {}, err
-	}
-	// Own the read end so cancellation can bound the drain even if a
-	// descendant keeps stdout open after the wrapper exits.
-	stdout, writer, err := os.Pipe()
-	if err != nil {
-		return nil, nil, err
-	}
-	cmd.Stdout = writer
-	return stdout, func() { _ = writer.Close() }, nil
 }
 
 func (c *Client) PID() int {
