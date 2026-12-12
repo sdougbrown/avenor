@@ -183,15 +183,17 @@ Every successful result is the shared contract object in snake_case (`action`, `
 
 ### `peers`
 
-List the visible agent sessions, rename a run, or read a run's last agent message.
+List the visible agent sessions, rename a run, read a run's last agent message, publish this session's working-on blurb, or search peers by keyword.
 
 | `action` | Fields | What it does |
 |---|---|---|
 | `list` (default) | — | List the visible peers |
 | `rename` | `name`, optional `session_id` | Change a display name, self by default |
 | `last` | `target` | Read the target's last agent message with its stop reason |
+| `update` | optional `working_on` | Publish, replace or clear this session's working-on blurb; omitted or empty clears it |
+| `search` | at least one of `query`, `repo`, `harness` | List peers whose label or working-on blurb contains `query`, whose working directory contains `repo`, and whose backend is `harness`, all case-insensitive |
 
-`last` is read-only. This surface never publishes a turn of its own, so `last` of the server's own session returns the shared empty result. This tool does not take `supervisor_id`; it is bound to the default supervisor. The structured result is `{peers}`, `{renamed}` or `{last}` in snake_case, the same object the Go MCP host returns.
+`last` is read-only. This surface never publishes a turn of its own, so `last` of the server's own session returns the shared empty result. This tool does not take `supervisor_id`; it is bound to the default supervisor. The structured result is `{peers}`, `{renamed}`, `{last}`, `{updated}` or `{search}` in snake_case, the same object the Go MCP host returns.
 
 ### `events`
 

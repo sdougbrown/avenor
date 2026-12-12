@@ -399,7 +399,7 @@ func NewServer(opts Options) (*Server, error) {
 
 	mcpServer.AddTool(&mcp.Tool{
 		Name:        "peers",
-		Description: "List connected agent sessions, rename a run's display name, or read a peer's last agent message. A peer on a non-default supervisor is addressable only once this server has registered a run there (call status with that supervisor_id).",
+		Description: "List connected agent sessions, rename a run's display name, read a peer's last agent message, publish this session's working-on blurb, or search peers by keyword. A peer on a non-default supervisor is addressable only once this server has registered a run there (call status with that supervisor_id).",
 		InputSchema: messaging.PeersInputFlatSchema(),
 	}, s.handleAvenorPeers)
 
