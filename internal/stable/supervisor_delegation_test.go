@@ -144,8 +144,8 @@ func (n *nestedSupervisor) children() int {
 
 // spawnMCP drives the gated spawn verb with the parent run the MCP surface
 // declares, or no parent for a top-level child.
-func (n *nestedSupervisor) spawnMCP(parentRunID string) (SpawnResult, error) {
-	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: "/tmp", ParentRunID: parentRunID})
+func (n *nestedSupervisor) spawnMCP(parentRunID, backend string) (SpawnResult, error) {
+	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: "/tmp", Backend: backend, ParentRunID: parentRunID})
 	if err != nil {
 		return SpawnResult{}, err
 	}
@@ -163,7 +163,7 @@ func (n *nestedSupervisor) spawnMCP(parentRunID string) (SpawnResult, error) {
 func TestRequireBoundParentAcceptsALiveChildRuntime(t *testing.T) {
 	t.Parallel()
 	n := newNestedSupervisor(t)
-	parent, err := n.spawnMCP("")
+	parent, err := n.spawnMCP("", "")
 	if err != nil {
 		t.Fatalf("spawn parent runtime: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestRequireBoundParentAcceptsALiveChildRuntime(t *testing.T) {
 func TestRequireBoundParentRefusesARetiredChildRuntime(t *testing.T) {
 	t.Parallel()
 	n := newNestedSupervisor(t)
-	parent, err := n.spawnMCP("")
+	parent, err := n.spawnMCP("", "")
 	if err != nil {
 		t.Fatalf("spawn parent runtime: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestSpawnMCPNestedDelegationTracksParent(t *testing.T) {
 		t.Fatalf("spawn parent runtime: %v", err)
 	}
 	awaitNthPrompt(t, n.provider, 1)
-	child, err := n.spawnMCP(parent.RuntimeID)
+	child, err := n.spawnMCP(parent.RuntimeID, "poo")
 	if err != nil {
 		t.Fatalf("spawn nested child with parent %s: %v", parent.RuntimeID, err)
 	}

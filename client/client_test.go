@@ -146,7 +146,7 @@ func TestClientPlacementRejectsOlderSupervisor(t *testing.T) {
 			response := Response{JSONRPC: "2.0", ID: request.ID}
 			switch request.Method {
 			case "identity":
-				response.Result = json.RawMessage(`{"token":"old-supervisor"}`)
+				response.Result = json.RawMessage(`{"token":"old-supervisor","spawn_mcp_launch_wrapper_id":true}`)
 			case "spawn", "spawn_mcp":
 				count++
 				response.Result = json.RawMessage(`{"runtime_id":"rt_unwrapped"}`)
