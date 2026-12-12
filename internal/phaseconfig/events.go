@@ -1,6 +1,7 @@
 package phaseconfig
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/events"
@@ -42,7 +43,7 @@ func EmitPhaseStart(w EventWriter, runID, phase string, iteration int, kind, run
 	})
 }
 
-func EmitPhaseEnd(w EventWriter, runID, phase string, iteration int, runKind, stopReason, sessionID string, marker *LoopMarker) error {
+func EmitPhaseEnd(w EventWriter, runID, phase string, iteration int, runKind, stopReason, sessionID string, marker *LoopMarker, result json.RawMessage) error {
 	fields := map[string]any{
 		"ts":          time.Now().UnixMilli(),
 		"phase":       phase,
@@ -68,6 +69,9 @@ func EmitPhaseEnd(w EventWriter, runID, phase string, iteration int, runKind, st
 				fields["exit_marker_label"] = marker.Label
 			}
 		}
+	}
+	if len(result) > 0 {
+		fields["result"] = result
 	}
 	return w.Write(events.Event{
 		Event:  "avenor.phase.end",

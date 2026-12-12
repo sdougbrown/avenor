@@ -544,3 +544,62 @@ func TestEnrichFromBroker(t *testing.T) {
 		}
 	})
 }
+
+// TestLoopIncompleteOutputNamesTheLastAttemptsResult covers the nudge
+// exhaustion mirror: the first attempt settles with no finish result, the
+// nudge settles with one, and the required file stays missing. The phase ends
+// incomplete_output on the nudge's session, so the published result must be
+// the nudge's, not the first attempt's empty one.
+func TestLoopIncompleteOutputNamesTheLastAttemptsResult(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &LoopConfig{
+		MaxIterations: 1,
+		Loop: []phaseconfig.Phase{{
+			Name:   "review",
+			Prompt: "review",
+			Requires: phaseconfig.PhaseRequirements{
+				Files: []string{"REVIEW_CODE.md"},
+			},
+			OnIncomplete: phaseconfig.PhaseOnIncomplete{MaxNudges: 1},
+		}},
+	}
+
+	sink := &recordingEventWriter{}
+	attempts := 0
+	result, err := Run(context.Background(), RunOptions{
+		WorkDir:   dir,
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, iteration int, prevSessionID string) (PhaseAttemptResult, error) {
+			attempts++
+			if attempts == 1 {
+				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "first"}, nil
+			}
+			return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "nudge",
+				LoopDirective: "exit", LoopLabel: "nudge done", Result: []byte(`{"reported":1}`)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.StopReason != "incomplete_output" {
+		t.Fatalf("StopReason = %q, want incomplete_output", result.StopReason)
+	}
+	if result.SessionID != "nudge" {
+		t.Fatalf("SessionID = %q, want the last attempt's session", result.SessionID)
+	}
+
+	var phaseEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.phase.end" {
+			phaseEnd = &sink.events[i]
+		}
+	}
+	if phaseEnd == nil {
+		t.Fatal("expected an avenor.phase.end event")
+	}
+	if got, _ := phaseEnd.Fields["result"].(json.RawMessage); string(got) != `{"reported":1}` {
+		t.Errorf("phase.end result = %s, want the last attempt's finish result", got)
+	}
+}

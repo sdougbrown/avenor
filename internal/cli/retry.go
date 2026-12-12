@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -28,6 +29,7 @@ type attemptResult struct {
 	finalOutput   string
 	finalReply    string
 	usage         map[string]any
+	result        json.RawMessage
 	err           error
 }
 
@@ -211,7 +213,7 @@ func runSingleAttempt(
 		// An authoritative ID conflict invalidates this attempt. Do not service
 		// queued control prompts by resuming its provisional session ID.
 		if result.StopReason == runtime.SessionIDConflictStopReason {
-			return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: result.StopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage}
+			return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: result.StopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage, result: result.Result}
 		}
 
 		if deps.controlServer != nil {
@@ -221,8 +223,8 @@ func runSingleAttempt(
 				if _, err := ResumeSession(ctx, provider, cfg.backend, cfg.startOptions, session.SessionID); err != nil {
 					fmt.Fprintf(deps.stderr, "avenor: resume after cancel: %v\n", err)
 					// A failed resume leaves the interrupted reply a prefix, not a
-					// final message.
-					return attemptResult{exitCode: 1, sessionID: session.SessionID, stopReason: stopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalReply: result.FinalReply, usage: result.Usage}
+					// final message; the settled turn's finish result still stands.
+					return attemptResult{exitCode: 1, sessionID: session.SessionID, stopReason: stopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalReply: result.FinalReply, usage: result.Usage, result: result.Result}
 				}
 				prompt = interruptText
 				continue
@@ -231,7 +233,7 @@ func runSingleAttempt(
 				if nextPrompt := deps.controlServer.DequeuePrompt(); nextPrompt != "" {
 					if _, err := ResumeSession(ctx, provider, cfg.backend, cfg.startOptions, session.SessionID); err != nil {
 						fmt.Fprintf(deps.stderr, "avenor: resume after end_turn: %v\n", err)
-						return attemptResult{exitCode: 1, sessionID: session.SessionID, stopReason: stopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalReply: result.FinalReply, usage: result.Usage}
+						return attemptResult{exitCode: 1, sessionID: session.SessionID, stopReason: stopReason, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalReply: result.FinalReply, usage: result.Usage, result: result.Result}
 					}
 					prompt = nextPrompt
 					continue
@@ -239,7 +241,7 @@ func runSingleAttempt(
 			}
 		}
 
-		return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: stopReason, retryAfter: result.RetryAfter, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage}
+		return attemptResult{exitCode: exitCode, sessionID: session.SessionID, stopReason: stopReason, retryAfter: result.RetryAfter, loopDirective: accDirective, loopLabel: accLabel, output: result.Output, finalOutput: result.FinalOutput, finalReply: result.FinalReply, usage: result.Usage, result: result.Result}
 	}
 }
 

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -186,6 +188,26 @@ func TestRunSingleAttemptResumesForQueuedPromptAfterEndTurn(t *testing.T) {
 	}
 	if provider.resumeCalls != 1 {
 		t.Fatalf("resume calls = %d, want 1 (the queued prompt resumes the session)", provider.resumeCalls)
+	}
+}
+
+// TestRunSingleAttemptKeepsTheFinishResultWhenTheResumeFails covers the
+// failed-resume return after a queued control prompt: the turn settled through
+// finish, so its validated result is the member's only completion signal even
+// though the resumed prompt could not be delivered. The interrupt return is the
+// same carry, reached only in a race the test cannot pin.
+func TestRunSingleAttemptKeepsTheFinishResultWhenTheResumeFails(t *testing.T) {
+	finishResult := json.RawMessage(`{"verdict":"foul"}`)
+	_, result := runSingleAttemptWithControl(t, func(p *scriptedProvider, cs *control.ControlServer) {
+		p.turns[0].result = finishResult
+		p.resumeErr = fmt.Errorf("resume refused")
+		cs.QueuePrompt("next")
+	})
+	if result.exitCode != 1 {
+		t.Fatalf("exit code = %d, want 1 (the resume failed)", result.exitCode)
+	}
+	if string(result.result) != string(finishResult) {
+		t.Fatalf("attempt result = %s, want the finished turn's result %s", result.result, finishResult)
 	}
 }
 

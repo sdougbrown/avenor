@@ -614,6 +614,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 				LoopDirective: r.loopDirective,
 				LoopLabel:     r.loopLabel,
 				BrokerRunID:   "",
+				Result:        r.result,
 			}, nil
 		}
 	}
@@ -676,6 +677,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 				Output:        r.output,
 				FinalReply:    r.finalReply,
 				BrokerRunID:   "",
+				Result:        r.result,
 			}, nil
 		}
 	}
@@ -1201,6 +1203,10 @@ type sessionResult struct {
 	FinalOutput string
 	FinalReply  string
 	Usage       map[string]any
+	// Result is the validated finish result the backend carried on its
+	// terminal event, when the turn settled through a finish call. It is
+	// nil for every other settle.
+	Result json.RawMessage
 }
 
 type SessionWaitConfig struct {
@@ -1276,6 +1282,10 @@ func WaitForSession(ctx context.Context, provider runtime.Provider, cfg SessionW
 	var fullReply strings.Builder
 	var sessionEndFinalOutput string
 	var sessionEndFinalOutputSet bool
+	// sessionEndResult is the validated finish result the terminal record
+	// carried, under the same last-session.end-wins rule as the output: a
+	// retried attempt's finish replaces a failed attempt's.
+	var sessionEndResult json.RawMessage
 	eventChClosed := false
 	// interruptedToolFailure records a tool call the backend aborted
 	// (tool.call_update status=failed with rawOutput.metadata.interrupted).
@@ -1409,7 +1419,7 @@ func WaitForSession(ctx context.Context, provider runtime.Provider, cfg SessionW
 		if sessionEndFinalOutputSet {
 			finalOutput = sessionEndFinalOutput
 		}
-		return sessionResult{ExitCode: runtime.ExitCodeForStopReason(finalStopReason), StopReason: finalStopReason, RetryAfter: finalRetryAfter, LoopDirective: loopDirective, LoopLabel: loopLabel, Output: output.String(), FinalOutput: finalOutput, FinalReply: finalReply.String(), Usage: bufferedUsage}
+		return sessionResult{ExitCode: runtime.ExitCodeForStopReason(finalStopReason), StopReason: finalStopReason, RetryAfter: finalRetryAfter, LoopDirective: loopDirective, LoopLabel: loopLabel, Output: output.String(), FinalOutput: finalOutput, FinalReply: finalReply.String(), Usage: bufferedUsage, Result: sessionEndResult}
 	}
 	// flushTerminal settles the turn and writes its authoritative session.end.
 	// The held terminal record's provider text and the prompt error describe the
@@ -1460,6 +1470,9 @@ func WaitForSession(ctx context.Context, provider runtime.Provider, cfg SessionW
 		// is the message --result-file may publish.
 		if text, ok := event.Fields["final_output"].(string); ok {
 			sessionEndFinalOutput, sessionEndFinalOutputSet = text, true
+		}
+		if raw, ok := event.Fields["result"].(json.RawMessage); ok && len(raw) > 0 {
+			sessionEndResult = raw
 		}
 		runtime.SetSessionEndExitCode(event.Fields, finalStopReason)
 		if err := deps.Writer.Write(event); err != nil {

@@ -2,6 +2,7 @@ package looprunner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -44,6 +45,10 @@ type PhaseAttemptResult struct {
 	LoopDirective string
 	LoopLabel     string
 	BrokerRunID   string
+	// Result is the attempt's validated finish result: the object the
+	// backend's finish tool validated, carried as raw JSON. It is empty when
+	// the turn did not settle through a finish call.
+	Result json.RawMessage
 }
 
 type RunResult struct {
@@ -280,7 +285,7 @@ func executePhase(ctx context.Context, opts RunOptions, phase phaseconfig.Phase,
 	}
 
 	defer func() {
-		_ = phaseconfig.EmitPhaseEnd(opts.EventSink, opts.RunID, phase.Name, iteration, runtime.LaunchKindLoop, phaseStopReason(result), result.SessionID, markerFromResult(result))
+		_ = phaseconfig.EmitPhaseEnd(opts.EventSink, opts.RunID, phase.Name, iteration, runtime.LaunchKindLoop, phaseStopReason(result), result.SessionID, markerFromResult(result), result.Result)
 	}()
 
 	var retryCount int
@@ -337,9 +342,12 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 	}
 	customNudge := phase.OnIncomplete.Nudge
 
+	// Exhausted or interrupted recovery keeps the original attempt's marker.
+	directive, label := result.LoopDirective, result.LoopLabel
 	sessionID := result.SessionID
 	for i := 0; i < maxNudges; i++ {
 		if err := ctx.Err(); err != nil {
+			result.LoopDirective, result.LoopLabel = directive, label
 			if errors.Is(err, context.DeadlineExceeded) {
 				// The run deadline expired before recovery could start:
 				// report the timeout instead of an incomplete-output failure.
@@ -358,7 +366,11 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		nudgePhase.Prompt = phaseconfig.IncompleteNudgePrompt(customNudge, missing)
 		launch := *launchCount
 		*launchCount = launch + 1
-		result, err := opts.PhaseAttempt(ctx, nudgePhase, launch, iteration, sessionID)
+		// The nudge's result replaces the settled attempt's: the phase's final
+		// record must describe the attempt it ended on, session and finish
+		// result together, not the first attempt's result under a new session.
+		var err error
+		result, err = opts.PhaseAttempt(ctx, nudgePhase, launch, iteration, sessionID)
 		if err != nil {
 			return result, err
 		}
@@ -373,9 +385,10 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		ExitCode:      runtime.ExitCodeForStopReason("incomplete_output"),
 		SessionID:     sessionID,
 		StopReason:    "incomplete_output",
-		LoopDirective: result.LoopDirective,
-		LoopLabel:     result.LoopLabel,
+		LoopDirective: directive,
+		LoopLabel:     label,
 		BrokerRunID:   result.BrokerRunID,
+		Result:        result.Result,
 	}, nil
 }
 

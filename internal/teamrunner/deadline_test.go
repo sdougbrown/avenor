@@ -169,6 +169,41 @@ func TestRunNudgeCancelledParentReportsCancelled(t *testing.T) {
 	}
 }
 
+func TestRunNudgeAbortMarkerDoesNotOverrideCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sink := &eventsRecorder{}
+	result, err := Run(ctx, RunOptions{
+		WorkDir: t.TempDir(), RunID: "test-run", EventSink: sink,
+		Config: makeConfig(nil, []phaseconfig.Phase{{
+			Name: "review", Prompt: "review",
+			Requires:     phaseconfig.PhaseRequirements{Files: []string{"review.md"}},
+			OnIncomplete: phaseconfig.PhaseOnIncomplete{MaxNudges: 2},
+		}}, nil),
+		PhaseAttempt: func(_ context.Context, _ phaseconfig.Phase, attempt int, _ string) (PhaseAttemptResult, error) {
+			if attempt == 0 {
+				return PhaseAttemptResult{StopReason: "end_turn", SessionID: "initial"}, nil
+			}
+			cancel()
+			return PhaseAttemptResult{StopReason: "end_turn", SessionID: "nudge",
+				LoopDirective: "abort", LoopLabel: "nudge abort", Result: []byte(`{"reported":1}`)}, nil
+		},
+	})
+	if err != nil || result.StopReason != "cancelled" {
+		t.Fatalf("Run() = %+v, %v; want cancelled", result, err)
+	}
+	for _, event := range sink.snapshot() {
+		if event.Event == "avenor.team.end" {
+			results, _ := event.Fields["results"].([]MemberFinishResult)
+			if len(results) != 1 || results[0].SessionID != "nudge" || string(results[0].Result) != `{"reported":1}` {
+				t.Fatalf("team.end results = %#v; want the nudge's finish result", results)
+			}
+			return
+		}
+	}
+	t.Fatal("missing avenor.team.end")
+}
+
 type eventsRecorder struct {
 	mu     sync.Mutex
 	events []events.Event
