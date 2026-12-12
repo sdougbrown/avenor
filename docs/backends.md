@@ -80,11 +80,12 @@ letters, digits, hyphens and underscores. Give each a single-line description.
 ```
 
 With messaging and delegation enabled, Poo's `avenor_spawn` tool lists the
-available IDs and descriptions under `placement`. The supervisor keeps
-the commands and runs the wrapper for the selected placement in the requested
-`dir`. Configure the selected profile to provide the backend, its environment,
-and any messaging paths. Omit `placement` to launch directly, even from a
-wrapped parent. An unknown placement fails before launch.
+available IDs and descriptions under `placement`. Placements belong to the
+supervisor handling the spawn. That supervisor keeps the commands and runs
+the wrapper for the selected placement in the requested `dir`. Configure the
+selected profile to provide the backend, its environment, and any messaging
+paths. Omit `placement` to use the handling supervisor's normal launch behavior.
+An unknown placement fails before launch.
 
 ### Spawn policy checks
 

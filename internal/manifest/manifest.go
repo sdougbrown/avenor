@@ -104,7 +104,7 @@ func execute(spec Spec, name string) ([]byte, error) {
 		if spec.Delegation && len(spec.Placements) > 0 {
 			ids := make([]string, 0, len(spec.Placements))
 			var description strings.Builder
-			description.WriteString("Optional placement for the child. Omit for a direct launch.")
+			description.WriteString("Placement configured on the supervisor handling this spawn. Omit to use that supervisor's normal launch behavior.")
 			for _, placement := range spec.Placements {
 				ids = append(ids, placement.ID)
 				fmt.Fprintf(&description, "\n- %s: %s", placement.ID, placement.Description)

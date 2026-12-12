@@ -213,7 +213,7 @@ func spawnCommand() *clicontract.Command {
 			clicontract.Flag{Name: "label", Kind: clicontract.String, Usage: "free-form label for log correlation"},
 			clicontract.Flag{Name: "backend", Kind: clicontract.String, Usage: "runtime backend for the child; defaults to the harness the bound conversation runs"},
 			clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "give the child its own spawn, status, await and result tools on this supervisor"},
-			clicontract.Flag{Name: "placement", Kind: clicontract.String, Usage: "operator-configured placement for the child; omit for a direct launch"},
+			clicontract.Flag{Name: "placement", Kind: clicontract.String, Usage: "placement configured on the supervisor handling this spawn; omit to use that supervisor's normal launch behavior"},
 		),
 		InputRules: []*clicontract.Rule{
 			clicontract.EnabledOn("prompt", clicontract.Not(clicontract.Truthy("prompt-stdin")), "--prompt and --prompt-stdin are mutually exclusive"),

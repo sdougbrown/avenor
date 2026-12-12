@@ -244,8 +244,9 @@ request.
    descriptions, without either wrapper's executable path or arguments.
 - Select the marker wrapper through `placement`. Check the child starts in the
    requested directory, the marker exists there and the parent receives a
-   successful spawn result. Omit `placement` in a fresh directory and confirm the
-   child runs there without a marker.
+   successful spawn result. Omit `placement` for a fresh directory. Confirm the
+   handling supervisor uses its normal launch behavior: the child runs there
+   without a marker.
 - Pass an unknown ID through `avenor spawn --placement` with the
    live parent coordinates. Expect an error and no new child. Restart without
    a policy and verify a new delegated parent has no `placement` field.
