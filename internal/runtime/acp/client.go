@@ -336,7 +336,14 @@ func (c *Client) dispatch(msg rpcEnvelope) {
 		ch := c.pending[id]
 		c.pendingMu.Unlock()
 		if ch != nil {
-			ch <- msg
+			var stop <-chan struct{}
+			if c.cancelWrapper != nil {
+				stop = c.stopEvents
+			}
+			select {
+			case ch <- msg:
+			case <-stop:
+			}
 		}
 		return
 	}

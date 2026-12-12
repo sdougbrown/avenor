@@ -345,6 +345,31 @@ func TestProviderCloseWaitsForWrapperCleanup(t *testing.T) {
 	}
 }
 
+func TestWrappedShutdownUnblocksFullResponseChannel(t *testing.T) {
+	_, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	responses := make(chan rpcEnvelope, 1)
+	responses <- rpcEnvelope{ID: []byte("1")}
+	client := &Client{
+		cancelWrapper: cancel,
+		stopEvents:    make(chan struct{}),
+		pending:       map[string]chan rpcEnvelope{"1": responses},
+	}
+	client.closeStopEvents()
+	done := make(chan struct{})
+	go func() {
+		client.dispatch(rpcEnvelope{ID: []byte("1")})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		<-responses
+		<-done
+		t.Fatal("wrapped shutdown left response dispatch blocked")
+	}
+}
+
 // waitForArgv polls until the recorder file lists exactly want. The wrapper
 // and backend run concurrently with this test, so the file fills asynchronously.
 func waitForArgv(t *testing.T, argvPath string, want []string) {
