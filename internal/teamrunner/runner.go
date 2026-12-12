@@ -536,9 +536,12 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 	}
 	customNudge := phase.OnIncomplete.Nudge
 
+	directive, label := result.LoopDirective, result.LoopLabel
 	sessionID := result.SessionID
 	for i := 0; i < maxNudges; i++ {
 		if err := ctx.Err(); err != nil {
+			// An interrupted recovery does not promote a nudge's marker.
+			result.LoopDirective, result.LoopLabel = directive, label
 			if errors.Is(err, context.DeadlineExceeded) {
 				// The run deadline expired before recovery could start:
 				// report the timeout instead of an incomplete-output failure.
