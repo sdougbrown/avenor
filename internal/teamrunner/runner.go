@@ -381,7 +381,7 @@ func runSequentialPhases(ctx context.Context, opts RunOptions, phases []phasecon
 
 		result, err := executePhase(ctx, opts, phase, kind, sessionID, *prevCommit, teamOutput, teamFinalOutput)
 		if err != nil {
-			_ = emitTeamEnd(opts.EventSink, opts.RunID, kind+"_failure", "", 0, 0, nil)
+			_ = emitTeamEnd(opts.EventSink, opts.RunID, kind+"_failure", "", members.completed, members.aborted, members.results)
 			return nil, nil, err
 		}
 

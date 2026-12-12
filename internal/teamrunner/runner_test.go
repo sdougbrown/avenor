@@ -3,6 +3,7 @@ package teamrunner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1754,6 +1755,58 @@ func TestRunTeamEndKeepsMemberResultsWhenAPostPhaseFails(t *testing.T) {
 	}
 	if completed, _ := teamEnd.Fields["members_completed"].(int); completed != 1 {
 		t.Fatalf("members_completed = %#v, want 1: the member did complete", teamEnd.Fields["members_completed"])
+	}
+}
+
+func TestRunTeamEndKeepsMemberResultsWhenPostAttemptReturnsError(t *testing.T) {
+	cfg := makeConfig(nil,
+		[]phaseconfig.Phase{simplePhase("reviewer", "review")},
+		[]phaseconfig.Phase{simplePhase("synthesize", "synthesize")},
+	)
+
+	wantErr := errors.New("cannot start post phase")
+	sink := &recordingEventWriter{}
+	_, err := Run(context.Background(), RunOptions{
+		WorkDir:   t.TempDir(),
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			if phase.Name == "reviewer" {
+				return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "sa",
+					Result: []byte(`{"reported":2}`)}, nil
+			}
+			return PhaseAttemptResult{}, wantErr
+		},
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Run() error = %v, want %v", err, wantErr)
+	}
+
+	var teamEnd *events.Event
+	for i := range sink.events {
+		if sink.events[i].Event == "avenor.team.end" {
+			teamEnd = &sink.events[i]
+		}
+	}
+	if teamEnd == nil {
+		t.Fatal("expected avenor.team.end event")
+	}
+	if got := teamEnd.Fields["exit_reason"]; got != "post_failure" {
+		t.Fatalf("exit_reason = %v, want post_failure", got)
+	}
+	if teamEnd.Fields["members_completed"] != 1 {
+		t.Fatalf("members_completed = %#v, want 1: the member did complete", teamEnd.Fields["members_completed"])
+	}
+	if teamEnd.Fields["members_aborted"] != 0 {
+		t.Fatalf("members_aborted = %#v, want 0", teamEnd.Fields["members_aborted"])
+	}
+	results, ok := teamEnd.Fields["results"].([]MemberFinishResult)
+	if !ok || len(results) != 1 {
+		t.Fatalf("results = %#v, want the finished member's result beside the post failure", teamEnd.Fields["results"])
+	}
+	if results[0].Phase != "reviewer" || results[0].SessionID != "sa" || string(results[0].Result) != `{"reported":2}` {
+		t.Fatalf("results[0] = %#v, want reviewer's finish object in its session", results[0])
 	}
 }
 
