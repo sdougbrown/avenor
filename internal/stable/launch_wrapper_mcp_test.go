@@ -1,6 +1,8 @@
 package stable
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +57,13 @@ func TestSpawnMCPDeniesWrapperWithoutPolicy(t *testing.T) {
 // denial of every non-exact variant.
 func TestSpawnMCPAllowlistEnforcement(t *testing.T) {
 	t.Parallel()
-	policy := &MCPLaunchWrapperPolicy{AllowedArgv: [][]string{{"/usr/bin/nice", "-n", "5"}}}
+	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, `{
+		"allowed_argv":[["/usr/bin/nice","-n","5"]],
+		"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name    string
 		wrapper []string
@@ -68,6 +76,7 @@ func TestSpawnMCPAllowlistEnforcement(t *testing.T) {
 		{"extra arg", []string{"/usr/bin/nice", "-n", "5", "x"}, "launch_wrapper: argv is not allowed by this supervisor"},
 		{"missing arg", []string{"/usr/bin/nice", "-n"}, "launch_wrapper: argv is not allowed by this supervisor"},
 		{"different executable", []string{"/bin/sh", "-n", "5"}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"named wrapper's argv", []string{"/bin/wrap", "--ro"}, "launch_wrapper: argv is not allowed by this supervisor"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,5 +154,46 @@ func TestSpawnMCPUnwrappedAlwaysAllowed(t *testing.T) {
 	}
 	if len(*got) != 0 {
 		t.Fatal("unwrapped spawn must not carry a wrapper")
+	}
+}
+
+func TestSpawnMCPNamedLaunchWrapper(t *testing.T) {
+	const policyJSON = `{"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]}`
+	for _, tc := range []struct {
+		name, fields, wantError string
+		wantWrapper             []string
+	}{
+		{"selected", `,"launch_wrapper_id":"review-ro"`, "", []string{"/bin/wrap", "--ro"}},
+		{"omitted", "", "", nil},
+		{"unknown", `,"launch_wrapper_id":"stale"`, `unknown id "stale"`, nil},
+		{"empty", `,"launch_wrapper_id":""`, "must be a non-empty string", nil},
+		{"null", `,"launch_wrapper_id":null`, "must be a non-empty string", nil},
+		{"raw plus named", `,"launch_wrapper":["/bin/wrap","--ro"],"launch_wrapper_id":"review-ro"`, "mutually exclusive", nil},
+		{"empty raw plus named", `,"launch_wrapper":[],"launch_wrapper_id":"review-ro"`, "mutually exclusive", nil},
+		{"raw named argv", `,"launch_wrapper":["/bin/wrap","--ro"]`, "disabled for MCP", nil},
+		{"workflow", `,"loop_file":"loop.json","launch_wrapper_id":"review-ro"`, "loop_file and team_file are not accepted", nil},
+		{"missing parent", `,"parent_run_id":"rt_gone","launch_wrapper_id":"review-ro"`, "reconnect", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, policyJSON))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sup, got := mcpTestSupervisor(t, policy)
+			raw := fmt.Appendf(nil, `{"dir":%q,"prompt":"hi"%s}`, t.TempDir(), tc.fields)
+			_, err = sup.SpawnMCP(raw)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("SpawnMCP = %v, want %q", err, tc.wantError)
+				}
+				if runtimeCount(sup) != 0 || len(*got) != 0 {
+					t.Fatal("denied request launched a runtime")
+				}
+				return
+			}
+			if err != nil || !slices.Equal(*got, tc.wantWrapper) {
+				t.Fatalf("SpawnMCP = %v, provider wrapper = %q, want %q", err, *got, tc.wantWrapper)
+			}
+		})
 	}
 }

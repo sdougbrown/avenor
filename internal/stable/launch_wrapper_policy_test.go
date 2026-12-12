@@ -47,6 +47,16 @@ func TestLoadMCPLaunchWrapperPolicyRejects(t *testing.T) {
 		{"NUL byte", "{\"allowed_argv\": [[\"/usr/bin/n\\u0000\"]]}", "NUL byte"},
 		{"NUL byte in non-executable element", "{\"allowed_argv\": [[\"/usr/bin/nice\", \"a\\u0000b\"]]}", "NUL byte"},
 		{"relative executable", `{"allowed_argv": [["nice", "-n", "5"]]}`, "absolute path"},
+		{"invalid ID", `{"launch_wrappers":[{"id":"sandbox / review","description":"Review","argv":["/bin/wrap"]}]}`, "id"},
+		{"missing description", `{"launch_wrappers":[{"id":"review","argv":["/bin/wrap"]}]}`, "description"},
+		{"blank description", `{"launch_wrappers":[{"id":"review","description":"  ","argv":["/bin/wrap"]}]}`, "description"},
+		{"control in description", `{"launch_wrappers":[{"id":"review","description":"Review\u0000","argv":["/bin/wrap"]}]}`, "description"},
+		{"duplicate ID", `{"launch_wrappers":[{"id":"review","description":"Review","argv":["/bin/wrap"]},{"id":"review","description":"Write","argv":["/bin/other"]}]}`, "duplicate id"},
+		{"missing named argv", `{"launch_wrappers":[{"id":"review","description":"Review"}]}`, "argv is empty"},
+		{"relative named executable", `{"launch_wrappers":[{"id":"review","description":"Review","argv":["wrap"]}]}`, "absolute path"},
+		{"empty named arg", `{"launch_wrappers":[{"id":"review","description":"Review","argv":["/bin/wrap",""]}]}`, "element 1 is empty"},
+		{"NUL in named arg", `{"launch_wrappers":[{"id":"review","description":"Review","argv":["/bin/wrap","a\u0000b"]}]}`, "NUL byte"},
+		{"unknown named field", `{"launch_wrappers":[{"id":"review","description":"Review","argv":["/bin/wrap"],"extra":true}]}`, "unknown field"},
 		{"not JSON", `nope`, "invalid character"},
 	}
 	for _, tt := range tests {

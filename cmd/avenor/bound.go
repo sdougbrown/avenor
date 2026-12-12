@@ -213,6 +213,7 @@ func spawnCommand() *clicontract.Command {
 			clicontract.Flag{Name: "label", Kind: clicontract.String, Usage: "free-form label for log correlation"},
 			clicontract.Flag{Name: "backend", Kind: clicontract.String, Usage: "runtime backend for the child; defaults to the harness the bound conversation runs"},
 			clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "give the child its own spawn, status, await and result tools on this supervisor"},
+			clicontract.Flag{Name: "launch-wrapper-id", Kind: clicontract.String, Usage: "operator-approved launch wrapper ID on this supervisor; omit for a direct launch"},
 		),
 		InputRules: []*clicontract.Rule{
 			clicontract.EnabledOn("prompt", clicontract.Not(clicontract.Truthy("prompt-stdin")), "--prompt and --prompt-stdin are mutually exclusive"),
@@ -288,6 +289,9 @@ func handleBoundSpawn(ctx context.Context, inv clicontract.Invocation, _ io.Writ
 	}
 	if inv.Supplied["delegation"] {
 		params["delegation"] = inv.Bools["delegation"]
+	}
+	if inv.Supplied["launch-wrapper-id"] {
+		params["launch_wrapper_id"] = inv.Flags["launch-wrapper-id"]
 	}
 	result, err := c.SpawnMCP(params)
 	if err != nil {

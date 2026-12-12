@@ -50,6 +50,8 @@ func startTestServer(t *testing.T) (string, func()) {
 				case "identity":
 					resp = Response{JSONRPC: "2.0", ID: req.ID}
 					resp.Result, _ = json.Marshal(map[string]any{"token": "test-identity"})
+				case "spawn_mcp":
+					resp = Response{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"runtime_id":"rt_unwrapped"}`)}
 				case "subscribe":
 					resp = Response{JSONRPC: "2.0", ID: req.ID}
 					resp.Result, _ = json.Marshal(map[string]any{"subscribed": true})
@@ -126,6 +128,29 @@ func TestClientIdentity(t *testing.T) {
 	}
 	if identity != "test-identity" {
 		t.Fatalf("identity = %q, want test-identity", identity)
+	}
+}
+
+func TestClientNamedLaunchWrapperRejectsOlderSupervisor(t *testing.T) {
+	path, cleanup := startTestServer(t)
+	defer cleanup()
+	c, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	if _, err := c.SpawnMCP(map[string]any{"launch_wrapper_id": "review-ro"}); err == nil ||
+		!strings.Contains(err.Error(), "launch_wrapper_id: not supported") {
+		t.Fatalf("named spawn = %v, want unsupported error before spawn_mcp", err)
+	}
+	direct, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer direct.Close()
+	if result, err := direct.SpawnMCP(map[string]any{"dir": "/tmp/work"}); err != nil || result["runtime_id"] != "rt_unwrapped" {
+		t.Fatalf("ordinary spawn = %v, %v, want existing direct path", result, err)
 	}
 }
 

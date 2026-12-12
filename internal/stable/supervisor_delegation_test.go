@@ -3,6 +3,7 @@ package stable
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,7 +49,14 @@ func TestSpawnDelegationRequiresMessagingAndSocket(t *testing.T) {
 func TestSpawnDelegationReachesProvider(t *testing.T) {
 	t.Parallel()
 	socket := newStableSocketPath(t, "delegation-launch")
-	sup := newTestSupervisor(t, Config{ControlSocket: socket, MaxRuntimes: 1})
+	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, `{
+		"allowed_argv":[["/usr/bin/nice"]],
+		"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := newTestSupervisor(t, Config{ControlSocket: socket, MaxRuntimes: 1, MCPLaunchWrapperPolicy: policy})
 	observed := make(chan runtime.StartOptions, 1)
 	sup.newProviderFunc = func(opts runtime.StartOptions, _ string) (runtime.Provider, error) {
 		observed <- opts
@@ -64,6 +72,10 @@ func TestSpawnDelegationReachesProvider(t *testing.T) {
 		if !opts.Delegation || opts.ControlSocket != socket || !opts.MessagingOn {
 			t.Fatalf("launch options = delegation %v socket %q messaging %v, want delegation on the supervisor socket with messaging",
 				opts.Delegation, opts.ControlSocket, opts.MessagingOn)
+		}
+		want := []runtime.LaunchWrapperChoice{{ID: "review-ro", Description: "Review read-only"}}
+		if !slices.Equal(opts.LaunchWrapperChoices, want) || len(opts.LaunchWrapper) != 0 {
+			t.Fatalf("launch got wrapper choices %v and argv %q, want choices %v and direct launch", opts.LaunchWrapperChoices, opts.LaunchWrapper, want)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("provider not constructed")

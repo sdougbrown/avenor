@@ -616,3 +616,25 @@ func TestBoundSpawnForwardsDelegationTriState(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundSpawnForwardsLaunchWrapperID(t *testing.T) {
+	handler := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, handler)
+	dir := t.TempDir()
+	var out, stderr bytes.Buffer
+	if code := runDeclared([]string{"spawn", "--socket", socket, "--parent-run-id", "rt_parent",
+		"--prompt", "work", "--dir", dir, "--backend=poo", "--launch-wrapper-id=review-ro"}, &out, &stderr); code != 0 {
+		t.Fatalf("spawn exit = %d, stderr = %s", code, &stderr)
+	}
+	_, _, calls := handler.calls()
+	if calls != 1 {
+		t.Fatalf("spawn calls = %d, want 1", calls)
+	}
+	params := handler.spawned[0]
+	if params["launch_wrapper_id"] != "review-ro" || params["dir"] != dir || params["parent_run_id"] != "rt_parent" {
+		t.Fatalf("spawn params = %v, want the wrapper ID, directory and parent", params)
+	}
+	if _, ok := params["launch_wrapper"]; ok {
+		t.Fatalf("CLI sent raw argv: %v", params)
+	}
+}

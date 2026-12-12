@@ -612,13 +612,22 @@ func idToInt(v any) (int, bool) {
 // It is used internally to distinguish a newly spawned supervisor from a
 // replacement that reused its socket path.
 func (c *Client) Identity() (string, error) {
-	var result struct {
-		Token string `json:"token"`
-	}
-	if err := c.Call("identity", nil, &result); err != nil {
+	result, err := c.identity()
+	if err != nil {
 		return "", err
 	}
 	return result.Token, nil
+}
+
+type controlIdentity struct {
+	Token                   string `json:"token"`
+	SpawnMCPLaunchWrapperID bool   `json:"spawn_mcp_launch_wrapper_id"`
+}
+
+func (c *Client) identity() (controlIdentity, error) {
+	var result controlIdentity
+	err := c.Call("identity", nil, &result)
+	return result, err
 }
 
 // ErrWaitTurnTimeout reports that a wait_turn request timed out before the
@@ -815,6 +824,17 @@ func (c *Client) Spawn(params map[string]any) (map[string]any, error) {
 // SpawnMCP creates a new runtime through the MCP-gated spawn verb: the
 // supervisor enforces its launch wrapper policy on this verb only.
 func (c *Client) SpawnMCP(params map[string]any) (map[string]any, error) {
+	if _, named := params["launch_wrapper_id"]; named {
+		// Older supervisors ignore unknown spawn fields. Require explicit
+		// support before submitting a spawn whose placement depends on one.
+		identity, err := c.identity()
+		if err != nil {
+			return nil, err
+		}
+		if !identity.SpawnMCPLaunchWrapperID {
+			return nil, errors.New("launch_wrapper_id: not supported by this supervisor")
+		}
+	}
 	var result map[string]any
 	err := c.Call("spawn_mcp", params, &result)
 	return result, err
