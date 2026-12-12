@@ -42,6 +42,7 @@ type ClientConfig struct {
 
 type Client struct {
 	cmd                  *exec.Cmd
+	cancelWrapper        context.CancelFunc
 	stdin                io.WriteCloser
 	stdout               io.ReadCloser
 	stderr               bytes.Buffer
@@ -77,6 +78,16 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 
 	args := make([]string, len(cfg.Args))
 	copy(args, cfg.Args)
+	var cancelWrapper context.CancelFunc
+	started := false
+	if len(cfg.Wrapper) != 0 {
+		ctx, cancelWrapper = context.WithCancel(ctx)
+		defer func() {
+			if !started {
+				cancelWrapper()
+			}
+		}()
+	}
 	cmd := launcher.Command(ctx, cfg.Wrapper, cfg.Bin, args...)
 	if cfg.SetCmdDir {
 		cmd.Dir = absDir
@@ -86,13 +97,15 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, afterStart, err := clientStdout(cmd, cancelWrapper != nil)
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
 
 	client := &Client{
 		cmd:                  cmd,
+		cancelWrapper:        cancelWrapper,
 		stdin:                stdin,
 		stdout:               stdout,
 		dir:                  absDir,
@@ -105,13 +118,45 @@ func NewClient(ctx context.Context, cfg ClientConfig) (*Client, error) {
 	}
 	cmd.Stderr = &client.stderr
 
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	afterStart()
+	if err != nil {
+		_ = stdout.Close()
 		return nil, err
 	}
+	started = true
 	client.pid = cmd.Process.Pid
-	go client.readLoop()
+	if cancelWrapper == nil {
+		go client.readLoop(nil)
+	} else {
+		wrapperStdout := stdout.(*os.File)
+		stopShutdown := context.AfterFunc(ctx, func() {
+			_ = wrapperStdout.SetReadDeadline(time.Now().Add(cmd.WaitDelay))
+			client.closeStopEvents()
+			_ = stdin.Close()
+		})
+		go client.readLoop(func() {
+			stopShutdown()
+			_ = wrapperStdout.Close()
+		})
+	}
 
 	return client, nil
+}
+
+func clientStdout(cmd *exec.Cmd, wrapped bool) (io.ReadCloser, func(), error) {
+	if !wrapped {
+		stdout, err := cmd.StdoutPipe()
+		return stdout, func() {}, err
+	}
+	// Own the read end so cancellation can bound the drain even if a
+	// descendant keeps stdout open after the wrapper exits.
+	stdout, writer, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd.Stdout = writer
+	return stdout, func() { _ = writer.Close() }, nil
 }
 
 func (c *Client) PID() int {
@@ -142,6 +187,11 @@ func (c *Client) closeStopEvents() {
 
 func (c *Client) Close() error {
 	c.closeStopEvents()
+	if c.cancelWrapper != nil {
+		c.cancelWrapper()
+		<-c.done
+		return c.readErr
+	}
 	if c.stdin != nil {
 		_ = c.stdin.Close()
 	}
@@ -244,10 +294,13 @@ func (c *Client) write(msg rpcEnvelope) error {
 	return err
 }
 
-func (c *Client) readLoop() {
+func (c *Client) readLoop(cleanup func()) {
 	defer func() {
 		c.closeStopEvents()
 		c.reqWG.Wait()
+		if cleanup != nil {
+			cleanup()
+		}
 		close(c.events)
 		close(c.done)
 	}()
@@ -256,8 +309,9 @@ func (c *Client) readLoop() {
 	for {
 		data, err := readFrame(reader)
 		if err != nil {
-			waitErr := c.killAndWait()
-			if !errors.Is(err, io.EOF) {
+			waitErr := c.stopAndWait()
+			ended := errors.Is(err, io.EOF) || (c.cancelWrapper != nil && errors.Is(err, os.ErrDeadlineExceeded))
+			if !ended {
 				c.readErr = fmt.Errorf("read acp client: %w%s", err, c.stderrSuffix())
 			} else if waitErr != nil {
 				c.readErr = fmt.Errorf("acp client exited: %w%s", waitErr, c.stderrSuffix())
@@ -267,7 +321,7 @@ func (c *Client) readLoop() {
 
 		var msg rpcEnvelope
 		if err := json.Unmarshal(data, &msg); err != nil {
-			_ = c.killAndWait()
+			_ = c.stopAndWait()
 			c.readErr = fmt.Errorf("decode acp frame: %w (stdout %q%s)", err, framePreview(data), c.stderrSuffix())
 			return
 		}
@@ -379,9 +433,20 @@ func (c *Client) stderrSuffix() string {
 	return ": " + c.stderr.String()
 }
 
-// killAndWait terminates the backend if it is still running, then reaps it. A
-// protocol error must not block the read loop on a process that never exits.
-func (c *Client) killAndWait() error {
+// stopAndWait reaps the process after the stream ends or encounters a protocol error.
+// The launcher owns escalation for wrappers, even if their stdout closes during cleanup.
+func (c *Client) stopAndWait() error {
+	if c.cancelWrapper != nil {
+		c.cancelWrapper()
+		// A protocol error stops parsing, but a wrapper may still write output
+		// while it cleans up. The cancellation deadline bounds this drain.
+		_, _ = io.Copy(io.Discard, c.stdout)
+		err := c.cmd.Wait()
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
+	}
 	if c.cmd != nil && c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
 	}

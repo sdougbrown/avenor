@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const WrapperCleanupGrace = 5 * time.Second
+
 // Argv returns the full argv for a backend launch: the wrapper prefix when one
 // is configured, then the backend binary and its arguments. An empty wrapper
 // yields bin followed by args, unchanged.
@@ -34,7 +36,7 @@ func Command(ctx context.Context, wrapper []string, bin string, args ...string) 
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	if len(wrapper) != 0 {
 		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-		cmd.WaitDelay = 5 * time.Second
+		cmd.WaitDelay = WrapperCleanupGrace
 	}
 	return cmd
 }

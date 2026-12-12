@@ -2,10 +2,15 @@ package acp
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -104,6 +109,240 @@ func TestNewClientSetCmdDirBareAndWrapped(t *testing.T) {
 	}
 	waitForArgv(t, pwdPath, []string{workDir})
 	_ = clientWrapped.Close()
+}
+
+func TestWrappedClientLetsCleanupFinish(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name        string
+		stdoutMode  string
+		cancel      bool
+		closeClient bool
+		holdStdout  bool
+	}{
+		{name: "stdout EOF initiates cleanup", stdoutMode: "before-term"},
+		{name: "cancellation with stdout EOF", stdoutMode: "after-term", cancel: true},
+		{name: "malformed stdout still drains", stdoutMode: "malformed"},
+		{name: "close during cancellation", cancel: true, closeClient: true},
+		{name: "close without cancellation", closeClient: true},
+		{name: "close with inherited stdout still open", closeClient: true, holdStdout: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.holdStdout && goruntime.GOOS != "linux" {
+				t.Skip("holding a duplicate wrapper descriptor requires Linux procfs")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dir := t.TempDir()
+			client, err := NewClient(ctx, ClientConfig{
+				Bin:       "backend",
+				Wrapper:   []string{executable, "-test.run=^TestWrapperCleanupHelper$"},
+				Dir:       dir,
+				SetCmdDir: true,
+				Env: map[string]string{
+					"AVENOR_ACP_TEST_WRAPPER_CLEANUP": "1",
+					"AVENOR_ACP_TEST_WRAPPER_STDOUT":  tc.stdoutMode,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = client.cmd.Process.Kill()
+				awaitSignal(t, client.done, "wrapper reaping")
+			})
+			waitForArgv(t, filepath.Join(dir, "ready"), []string{"ready"})
+			if tc.holdStdout {
+				// A duplicate writer keeps the pipe open after the wrapper exits.
+				held, err := os.OpenFile(fmt.Sprintf("/proc/%d/fd/1", client.PID()), os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer held.Close()
+			}
+			if tc.cancel {
+				cancel()
+			}
+			closed := make(chan error, 1)
+			if tc.closeClient {
+				go func() { closed <- client.Close() }()
+				waitForArgv(t, filepath.Join(dir, "stdin-closed"), []string{"stdin-closed"})
+			}
+
+			waitForArgv(t, filepath.Join(dir, "cleaning"), []string{"cleaning"})
+			if (tc.closeClient && !tc.holdStdout) || tc.stdoutMode == "after-term" {
+				// Keep cleanup in progress while the client handles EOF or closes.
+				select {
+				case <-client.done:
+					t.Fatal("wrapper was reaped before completing cleanup")
+				case <-time.After(2200 * time.Millisecond):
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			awaitSignal(t, client.done, "wrapper exit")
+			if tc.closeClient {
+				select {
+				case err := <-closed:
+					if err != nil {
+						t.Fatalf("Close after successful wrapper cleanup: %v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("Close did not return after wrapper exit")
+				}
+			}
+			if tc.stdoutMode == "malformed" {
+				if client.readErr == nil || !strings.Contains(client.readErr.Error(), "decode acp frame") {
+					t.Fatalf("malformed wrapper output reported %v, want decode error", client.readErr)
+				}
+			} else if client.readErr != nil {
+				t.Fatalf("successful wrapper cleanup reported a read error: %v", client.readErr)
+			}
+			if data, err := os.ReadFile(filepath.Join(dir, "cleaned")); err != nil || string(data) != "cleaned\n" {
+				t.Fatalf("wrapper did not finish cleanup: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestWrapperCleanupHelper(t *testing.T) {
+	if os.Getenv("AVENOR_ACP_TEST_WRAPPER_CLEANUP") == "" {
+		return
+	}
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	writeMarker := func(path string) error {
+		return os.WriteFile(path, []byte(path+"\n"), 0600)
+	}
+	write := func(path string) {
+		t.Helper()
+		if err := writeMarker(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		_ = writeMarker("stdin-closed")
+	}()
+	stdoutMode := os.Getenv("AVENOR_ACP_TEST_WRAPPER_STDOUT")
+	write("ready")
+	if stdoutMode == "before-term" {
+		_ = os.Stdout.Close()
+	}
+	if stdoutMode == "malformed" {
+		_, _ = os.Stdout.WriteString("malformed frame\n")
+	}
+	<-term
+	if config := os.Getenv("AVENOR_ACP_TEST_WRAPPER_CONFIG"); config != "" {
+		if _, err := os.ReadFile(config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stdoutMode == "after-term" {
+		_ = os.Stdout.Close()
+	}
+	if stdoutMode == "malformed" {
+		if _, err := os.Stdout.WriteString(strings.Repeat("x", 1<<20)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("cleaning")
+	deadline := time.After(8 * time.Second)
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("cleanup was not released")
+		case <-poll.C:
+			if _, err := os.Stat("release"); err == nil {
+				write("cleaned")
+				os.Exit(0)
+			}
+		}
+	}
+}
+
+func TestProviderCloseWaitsForWrapperCleanup(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retained := range []bool{false, true} {
+		name := "pending"
+		if retained {
+			name = "retained"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			config := filepath.Join(dir, "launch-config")
+			if err := os.WriteFile(config, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			p := NewProvider(ProviderConfig{Bin: "backend", SetCmdDir: true}).(*Provider)
+			if retained {
+				p.startClient = NewClient
+			}
+			installed := make(chan error, 1)
+			go func() {
+				_, settle, err := p.ensureClient(t.Context(), runtime.StartOptions{
+					Dir:           dir,
+					LaunchWrapper: []string{executable, "-test.run=^TestWrapperCleanupHelper$"},
+				}, func() (map[string]string, func() error) {
+					return map[string]string{
+						"AVENOR_ACP_TEST_WRAPPER_CLEANUP": "1",
+						"AVENOR_ACP_TEST_WRAPPER_CONFIG":  config,
+					}, func() error { return os.Remove(config) }
+				})
+				if settle != nil {
+					settle()
+				}
+				installed <- err
+			}()
+			waitForArgv(t, filepath.Join(dir, "ready"), []string{"ready"})
+			if retained {
+				select {
+				case err := <-installed:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("wrapper was not installed")
+				}
+			}
+
+			closed := make(chan error, 1)
+			go func() { closed <- p.Close() }()
+			waitForArgv(t, filepath.Join(dir, "cleaning"), []string{"cleaning"})
+			if !retained {
+				select {
+				case err := <-closed:
+					t.Fatalf("provider returned before wrapper cleanup: %v", err)
+				case <-time.After(2200 * time.Millisecond):
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(7 * time.Second):
+				t.Fatal("provider Close did not return")
+			}
+			if _, err := os.Stat(config); !os.IsNotExist(err) {
+				t.Fatalf("launch config remains after Close: %v", err)
+			}
+		})
+	}
 }
 
 // waitForArgv polls until the recorder file lists exactly want. The wrapper

@@ -35,7 +35,7 @@ The wrapper applies to the backend process only. Version probes (`claude --versi
 
 The recorded PID for a wrapped backend is the wrapper's PID: the wrapper is the direct child of the launcher and owns the backend process tree.
 
-For Poo and ACP subprocesses, canceling the launch context sends the wrapper `SIGTERM`. It has five seconds to stop its backend and clean up before `SIGKILL`.
+For Poo and ACP subprocesses, canceling the launch context sends the wrapper `SIGTERM`. It has five seconds to stop its backend and clean up before `SIGKILL`. The ACP client also uses this grace period on close, at stdout EOF, or after a protocol error.
 
 When a `claude` run on the default PTY terminal ends or is reaped (a parked runtime's `--parked-timeout`, a cancel, a shutdown), the terminal hosting the wrapper sends `SIGHUP` to its whole process group once. If any member of that group is still alive 5 s later — including a helper left behind by a wrapper that already exited — the terminal sends `SIGKILL` to the group. A wrapper that owns a VM or container should stop it on `SIGHUP`.
 

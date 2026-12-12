@@ -102,7 +102,10 @@ func cancelCommand(t *testing.T, mode string, wrapped bool, minimumGrace time.Du
 	defer cancel()
 	dir := t.TempDir()
 	var wrapper []string
-	bin := os.Args[0]
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	args := []string{"-test.run=^TestCancellationHelper$"}
 	if wrapped {
 		wrapper = append([]string{bin}, args...)
