@@ -252,6 +252,8 @@ type scriptedTurn struct {
 	chunk       string
 	stopReason  string
 	finalOutput string
+	// result rides session.end as result, the backend's validated finish result.
+	result json.RawMessage
 }
 
 func scriptedChunk(sessionID, text string) events.Event {
@@ -262,7 +264,9 @@ type scriptedProvider struct {
 	mu          sync.Mutex
 	nextID      int
 	resumeCalls int
-	sessions    map[string]*scriptedSession
+	// resumeErr makes Resume fail, the shape of a resume the provider refuses.
+	resumeErr error
+	sessions  map[string]*scriptedSession
 	// turns, when set, serves one scripted turn per Prompt, in order.
 	turns []scriptedTurn
 	next  int
@@ -306,6 +310,9 @@ func (p *scriptedProvider) Resume(ctx context.Context, sessionID string) (runtim
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.resumeCalls++
+	if p.resumeErr != nil {
+		return runtime.Session{}, p.resumeErr
+	}
 	session, ok := p.sessions[sessionID]
 	if !ok {
 		return runtime.Session{}, fmt.Errorf("unknown session %q", sessionID)
@@ -347,6 +354,9 @@ func (p *scriptedProvider) Prompt(ctx context.Context, sessionID string, prompt 
 		fields := map[string]any{"stop_reason": turn.stopReason}
 		if turn.finalOutput != "" {
 			fields["final_output"] = turn.finalOutput
+		}
+		if len(turn.result) > 0 {
+			fields["result"] = turn.result
 		}
 		eventsCh <- events.Event{Event: "session.end", SessionID: sessionID, Fields: fields}
 		close(eventsCh)
