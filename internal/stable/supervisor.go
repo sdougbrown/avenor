@@ -3346,6 +3346,7 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 				LoopDirective: result.LoopDirective,
 				LoopLabel:     result.LoopLabel,
 				BrokerRunID:   brokerRunID,
+				Result:        result.Result,
 			}, nil
 		},
 	}
@@ -3641,6 +3642,7 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 				Output:        result.Output,
 				FinalReply:    result.FinalReply,
 				BrokerRunID:   brokerRunID,
+				Result:        result.Result,
 			}, nil
 		},
 	}

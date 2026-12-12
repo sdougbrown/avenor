@@ -572,6 +572,7 @@ func completePhaseRequirements(ctx context.Context, opts RunOptions, phase phase
 		Output:      result.Output,
 		FinalReply:  result.FinalReply,
 		BrokerRunID: result.BrokerRunID,
+		Result:      result.Result,
 	}, nil
 }
 

@@ -1644,3 +1644,62 @@ func TestRunTeamEndKeepsFinishedResultsWhenAnotherMemberFails(t *testing.T) {
 		t.Fatalf("results[0].Phase = %q, want reviewer-a", results[0].Phase)
 	}
 }
+
+// TestRunIncompleteOutputKeepsTheFinishResult covers a member that settles
+// through finish but still leaves its required file missing after the nudges.
+// The team fails the member as incomplete_output, and the validated result it
+// did produce still rides phase.end and the team's results, exactly as the
+// loop runner's mirrored branch does.
+func TestRunIncompleteOutputKeepsTheFinishResult(t *testing.T) {
+	dir := t.TempDir()
+	cfg := makeConfig(nil, []phaseconfig.Phase{{
+		Name:   "reviewer",
+		Prompt: "review",
+		Requires: phaseconfig.PhaseRequirements{
+			Files: []string{"REVIEW_CODE.md"},
+		},
+		OnIncomplete: phaseconfig.PhaseOnIncomplete{MaxNudges: 1},
+	}}, nil)
+
+	sink := &recordingEventWriter{}
+	result, err := Run(context.Background(), RunOptions{
+		WorkDir:   dir,
+		RunID:     "test-run",
+		EventSink: sink,
+		Config:    cfg,
+		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (PhaseAttemptResult, error) {
+			// The required file is never written.
+			return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: "s1",
+				Result: []byte(`{"reported":1}`)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.StopReason != "incomplete_output" {
+		t.Fatalf("StopReason = %q, want incomplete_output", result.StopReason)
+	}
+
+	var phaseEnd, teamEnd *events.Event
+	for i := range sink.events {
+		switch sink.events[i].Event {
+		case "avenor.phase.end":
+			phaseEnd = &sink.events[i]
+		case "avenor.team.end":
+			teamEnd = &sink.events[i]
+		}
+	}
+	if phaseEnd == nil {
+		t.Fatal("expected an avenor.phase.end event")
+	}
+	if got, _ := phaseEnd.Fields["result"].(json.RawMessage); string(got) != `{"reported":1}` {
+		t.Errorf("phase.end result = %s, want the member's validated result", got)
+	}
+	if teamEnd == nil {
+		t.Fatal("expected an avenor.team.end event")
+	}
+	results, ok := teamEnd.Fields["results"].([]MemberFinishResult)
+	if !ok || len(results) != 1 {
+		t.Fatalf("results = %#v, want the member's validated result beside the incomplete failure", teamEnd.Fields["results"])
+	}
+}
