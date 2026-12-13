@@ -93,6 +93,14 @@ test("a peers call is bound to the session's record on both tool names", async (
   assert.deepEqual(out, { forwarded: { tool: "mcp__plugin_avenor_avenor__peers", action: "last", target: "self", claude_peer_file: file(s.home) } })
 })
 
+test("a spawn call is bound to the session's record on both tool names", async () => {
+  const s = await session("bound-spawn")
+  const spawnHooks = s.peersHooks.filter((h) => h.tool.endsWith("__spawn"))
+  assert.deepEqual(spawnHooks.map((h) => h.tool).sort(), ["mcp__avenor__spawn", "mcp__plugin_avenor_avenor__spawn"])
+  const out = await spawnHooks[0].hook(s.d, { dir: "/tmp/repo", prompt: "hi", agy_peer_file: "/spoof" }, async (input) => ({ forwarded: input }))
+  assert.deepEqual(out, { forwarded: { dir: "/tmp/repo", prompt: "hi", claude_peer_file: file(s.home) } })
+})
+
 test("a record path the model supplied is replaced, and other hosts' bindings are dropped", async () => {
   const s = await session("supplied")
   const out = await s.peers({ action: "list", claude_peer_file: "/elsewhere/identity.json", codex_peer_file: "/other/identity.json" })

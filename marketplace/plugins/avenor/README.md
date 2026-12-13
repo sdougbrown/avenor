@@ -171,7 +171,7 @@ writes an owner-only record of the session's broker identity to
 `<AVENOR_HOME or ~/.avenor>/peers/claude/<run id>/identity.json` and
 removes it when the session ends (a `/clear` or a resume keeps it, because the
 run goes on). The record is keyed by the broker run, and is written only for a
-loopback or `https` broker URL, the only ones the server accepts. A `tool.call` hook adds the record's path to each `peers` call
+loopback or `https` broker URL, the only ones the server accepts. A `tool.call` hook adds the record's path to each `peers` and `spawn` call
 as `claude_peer_file`, replacing any path the model supplied. The Codex hook
 refuses a call that carries any host's peer binding argument. The MCP server
 then runs the shared router as that run, through the broker the run registered
@@ -180,7 +180,8 @@ without a `session_id` renames the session, and the list marks the session
 `(self)`. Provisioned runs write no record and keep the supervisor's answers.
 `message` is unchanged: the layer's own hook still serves `tell`, `ask` and
 `reply`, and `withdraw` and `resume` still go to the supervisor. The server
-accepts `claude_peer_file` on `peers` only.
+accepts `claude_peer_file` on `peers` and `spawn` (so spawned children push
+lifecycle transitions into this session's broker inbox).
 
 A self-registered session's name follows Claude Code's `/rename`. After the built-in
 command runs, the layer reads the title it recorded (the last `custom-title`
