@@ -1212,17 +1212,14 @@ func resolveSpawnIdentity(cl ControlClient, runtimeID string, result map[string]
 func (s *Server) handleAvenorSpawnRaw(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	raw, binding, err := splitPeerFile(toolArguments(req))
 	if err != nil {
-		return &mcp.CallToolResult{
-			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
-			IsError: true,
-		}, nil
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error(), Facts: map[string]string{}})
 	}
 	if err := validateSpawnInput(raw); err != nil {
-		return nil, err
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error(), Facts: map[string]string{}})
 	}
 	var args spawnArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, err
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error(), Facts: map[string]string{}})
 	}
 	res, out, err := s.handleAvenorSpawnWithBinding(ctx, req, args, binding)
 	if err != nil {

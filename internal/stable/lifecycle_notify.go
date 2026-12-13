@@ -2,7 +2,6 @@ package stable
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -257,14 +256,7 @@ func (s *Supervisor) notifyParentLifecycle(n *parentLifecycleNotice) {
 	if err != nil {
 		return
 	}
-	body, err := json.Marshal(map[string]any{
-		"id":          msgID,
-		"from":        n.childID,
-		"from_run_id": n.childID,
-		"to_run_id":   n.parentRunID,
-		"message":     formatParentLifecycleNotice(n),
-		"role":        "system",
-	})
+	body, err := messaging.SendBody(n.childID, n.parentRunID, formatParentLifecycleNotice(n), "system")
 	if err != nil {
 		return
 	}
