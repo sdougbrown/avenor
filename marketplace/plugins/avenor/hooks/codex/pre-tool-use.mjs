@@ -1,4 +1,4 @@
-// PreToolUse: bind the avenor message and peers tools to this Codex thread.
+// PreToolUse: bind the avenor message, peers, and spawn tools to this Codex thread.
 // The model's own arguments are passed through untouched; the added record path
 // is the only thing the MCP server reads, and it is not a credential. A peer
 // binding argument is the plugins' alone, whichever host owns it: a call that
@@ -11,7 +11,7 @@ const input = await readHookInput();
 const sessionID = typeof input.session_id === "string" ? input.session_id : "";
 const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
 
-if (!/__(message|peers)$/.test(toolName)) {
+if (!/__(message|peers|spawn)$/.test(toolName)) {
   passThrough();
 }
 

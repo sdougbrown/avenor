@@ -216,6 +216,7 @@ func (s *Supervisor) applyOwnedLifecycleEffects(child *childRuntime, eff []lifec
 		switch e.kind {
 		case effectClearPresentation:
 			child.phase, child.phaseLabel = runstate.PhaseNone, ""
+			child.notifiedTurnEnd = false
 		case effectSetAgentPresentation:
 			child.phase = e.phase
 			if e.label != "" {

@@ -144,15 +144,36 @@ test("PreToolUse binds direct MCP tool names and passes through resume and unrel
   })
   assert.deepEqual(resume.output, { decision: "allow" })
 
-  // Other Avenor tools such as spawn and status are allowed untouched.
+  // Spawn is bound so the supervisor can push child lifecycle transitions to
+  // this conversation's broker inbox; other tools such as status stay untouched.
   for (const serverName of ["avenor", "avenor_avenor", "plugin_avenor_avenor"]) {
     const spawnCall = await runPreToolUse({
       toolName: "call_mcp_tool",
-      args: { ServerName: serverName, ToolName: "spawn", Arguments: { prompt: "hi" } },
+      args: { ServerName: serverName, ToolName: "spawn", Arguments: { dir: "/tmp/repo", prompt: "hi" } },
       bound: true,
     })
-    assert.deepEqual(spawnCall.output, { decision: "allow" }, serverName)
+    assert.equal(spawnCall.output.decision, "allow", serverName)
+    assert.deepEqual(spawnCall.output.overwrite, {
+      Arguments: { dir: "/tmp/repo", prompt: "hi", agy_peer_file: recordPathFor(spawnCall.home, CONV) },
+    }, serverName)
+
+    const statusCall = await runPreToolUse({
+      toolName: "call_mcp_tool",
+      args: { ServerName: serverName, ToolName: "status", Arguments: {} },
+      bound: true,
+    })
+    assert.deepEqual(statusCall.output, { decision: "allow" }, serverName)
   }
+
+  const directSpawn = await runPreToolUse({
+    toolName: "mcp_avenor_spawn",
+    args: { dir: "/tmp/repo", prompt: "hi" },
+    bound: true,
+  })
+  assert.equal(directSpawn.output.decision, "allow")
+  assert.deepEqual(directSpawn.output.overwrite, {
+    agy_peer_file: recordPathFor(directSpawn.home, CONV),
+  })
 
   // Non-Avenor lazy MCP calls defer to Antigravity's permission prompt.
   const otherServer = await runPreToolUse({
@@ -273,7 +294,8 @@ test("server and direct tool matchers recognize avenor surfaces only", () => {
   assert.equal(parseDirectAvenorTool("mcp_avenor_message"), "message")
   assert.equal(parseDirectAvenorTool("mcp__avenor__peers"), "peers")
   assert.equal(parseDirectAvenorTool("avenor_avenor_message"), "message")
-  assert.equal(parseDirectAvenorTool("mcp_avenor_spawn"), "")
+  assert.equal(parseDirectAvenorTool("mcp_avenor_spawn"), "spawn")
+  assert.equal(parseDirectAvenorTool("mcp_avenor_status"), "")
 })
 
 test("SessionStart registers once with mode-0600 record and PreInvocation reuses quietly", async () => {

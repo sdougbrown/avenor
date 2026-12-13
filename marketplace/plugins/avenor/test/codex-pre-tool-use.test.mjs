@@ -70,3 +70,19 @@ test("the message tool is bound, refused and passed through like the peers tool"
     assert.equal(refused.output.hookSpecificOutput.permissionDecision, "deny", name)
   }
 })
+
+test("the spawn tool is bound and refuses spoofed peer bindings", async () => {
+  const tool = "mcp__avenor__spawn"
+  const bound = await run({ tool, args: { dir: "/tmp/repo", prompt: "hi" }, bound: true })
+  assert.equal(bound.output.hookSpecificOutput.permissionDecision, "allow")
+  assert.deepEqual(bound.output.hookSpecificOutput.updatedInput, {
+    dir: "/tmp/repo",
+    prompt: "hi",
+    codex_peer_file: recordPathFor(bound.home, SESSION),
+  })
+
+  for (const name of PEER_BINDINGS) {
+    const refused = await run({ tool, args: { dir: "/tmp/repo", prompt: "hi", [name]: "/x" }, bound: true })
+    assert.equal(refused.output.hookSpecificOutput.permissionDecision, "deny", name)
+  }
+})
