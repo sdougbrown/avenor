@@ -41,6 +41,11 @@ AVENOR_BROKER_URL=http://127.0.0.1:8787 AVENOR_LABEL=agy-main agy
 - **Bind outbound tools (`PreToolUse`)**: `hooks/agy/pre-tool-use.mjs` intercepts `call_mcp_tool` (for `ServerName: "avenor"`, `ToolName: "message" | "peers"`) as well as direct MCP tool names, refuses any model-supplied peer binding argument, and injects `agy_peer_file` via `overwrite` so `message` (non-`resume`) and `peers` speak as this conversation's broker run.
 - **Push inbound messages (`sidecars/peer-poller`)**: `hooks/agy/sidecar.mjs` runs as an Antigravity-managed sidecar, discovers active conversations owned by the running Language Server (`agy agentapi get-conversation-metadata`), long-polls `POST /poll-control`, records inbound asks for `message(action="reply")`, and pushes each framed message directly into the conversation with `agy agentapi send-message` — waking an idle conversation automatically and queueing into an active turn.
 
+## Known limits
+
+- **Plugin skill reads outside the `avenor` repository**: `agy plugin install` registers the plugin under `~/.gemini/config/plugins/avenor`. Antigravity's config-directory protection can reject `read_file` on paths under `~/.gemini/config/` when working in other repositories. To make `avenor-orchestrate` and `avenor-workflow` readable from any workspace, symlink them into `~/.gemini/skills/` or `~/.agents/skills/`.
+- **Supervising spawned runs**: inbound peer `message` calls (`tell` or `ask`) push into the conversation automatically through `sidecars/peer-poller`. Child lifecycle transitions (`done`, `failed`, `pending_permission`) do not push through the peer inbox yet. Supervise spawned runs with `result` using an explicit `timeout`, or run `spawn`'s `await_command` in a background shell when the sandbox allows `~/.avenor/sockets/`.
+
 ## Verification
 
 Validate the plugin manifest and layout:
