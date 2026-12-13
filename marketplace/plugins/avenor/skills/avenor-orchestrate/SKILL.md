@@ -56,22 +56,29 @@ must distinguish them because each requires a different action.
 
 Choose the first pattern your host supports:
 
-**1. Background `await_command` (preferred on stdio hosts with background shells)**
+**1. Peer-layer lifecycle push (preferred when the host peer layer is active)**
+
+- With an active peer layer (Antigravity sidecar, Claude Code peer layer, Codex poller, or MCP `avenor://inbox`), `spawn` binds your peer automatically.
+- Child transitions (`waiting (pending_permission)`, `done`, `failed`, `timeout`, `killed`) push into your inbox without polling or background shells.
+- Check the `spawn` result for `parent_warning`. If present, the target supervisor cannot reach your peer; fall back to a pattern below.
+- When a push arrives, call `answer_permission` (on `pending_permission`) or `result` (on `done`) for the full output.
+
+**2. Background `await_command` (stdio hosts without an active peer layer)**
 
 - On a stdio MCP server, `spawn` returns `await_command` (an `avenor await ... --socket ...` command) and `wait_hint`.
 - Run `await_command` in a background shell so the host wakes you when the run emits `ATTENTION`, `TURN-DONE`, or `END`. No polling loop or `sleep` is needed.
 - When woken, call `answer_permission` (on `ATTENTION`) or `result` (on `TURN-DONE` / `END`), then re-arm if the run continues.
 - If a host sandbox blocks the supervisor socket under `~/.avenor/sockets/`, fall back to `result` or polling instead of retrying.
 
-**2. Blocking `result` (synchronous wait or HTTP MCP)**
+**3. Blocking `result` (synchronous wait or HTTP MCP)**
 
 - Call `result` to wait until the run reaches a terminal state (`done`, `failed`, `timeout`, `killed`) or `pending_permission`.
 - Without an explicit `timeout`, the wait budget can return early with `wait_clamped: true` and a `wait_hint`. Pass an explicit `timeout` (for example `"10m"`) to wait through the turn. Background the tool call when your host supports it, which is the default on HTTP MCP where `await_command` is omitted.
 - After `pending_permission`, call `answer_permission` and call `result` again.
 
-**3. Polling `status` (fallback only)**
+**4. Polling `status` (fallback only)**
 
-Use polling only when you must work in parallel and cannot background `await_command` or `result`. Prefer the host's native timer or scheduler over shell `sleep`:
+Use polling only when you must work in parallel and cannot use peer pushes, background `await_command`, or background `result`. Prefer the host's native timer or scheduler over shell `sleep`:
 
 ```
 loop:
@@ -95,11 +102,10 @@ loop:
     report failure, exit loop
 ```
 
-**Peer push messages vs. lifecycle transitions:** with an active peer layer (Antigravity, Claude Code, or Codex), child `message` calls arrive as push messages. Run lifecycle transitions (`done`, `failed`, `pending_permission`) do not push through the peer inbox yet. Supervise spawned runs with one of the patterns above.
-
 ### Common monitoring pitfalls
 
-- **Falling into a shell `sleep` loop.** Prefer `spawn`'s `await_command` in a background shell, or `result` with an explicit `timeout`. When polling is unavoidable, use the host's native timer/scheduler instead of `sleep`.
+- **Falling into a shell `sleep` loop.** Prefer peer-layer pushes, `spawn`'s `await_command` in a background shell, or `result` with an explicit `timeout`. When polling is unavoidable, use the host's native timer or scheduler instead of `sleep`.
+- **Ignoring `parent_warning`.** When `spawn` returns `parent_warning`, lifecycle pushes are disabled for that run; supervise it with `await_command`, `result`, or `status`.
 - **Ignoring `wait_clamped: true`.** A `result` call without an explicit `timeout` can return early when the server's wait budget expires. Follow its `wait_hint` rather than treating the early return as a finished or failed run.
 - **Watching only for file changes.** An agent that finishes its turn without
   writing anything has still finished its turn. Do not treat an empty working

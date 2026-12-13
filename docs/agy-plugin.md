@@ -44,7 +44,7 @@ AVENOR_BROKER_URL=http://127.0.0.1:8787 AVENOR_LABEL=agy-main agy
 ## Known limits
 
 - **Plugin skill reads outside the `avenor` repository**: `agy plugin install` registers the plugin under `~/.gemini/config/plugins/avenor`. Antigravity's config-directory protection can reject `read_file` on paths under `~/.gemini/config/` when working in other repositories. To make `avenor-orchestrate` and `avenor-workflow` readable from any workspace, symlink them into `~/.gemini/skills/` or `~/.agents/skills/`.
-- **Supervising spawned runs**: inbound peer `message` calls (`tell` or `ask`) push into the conversation automatically through `sidecars/peer-poller`. Child lifecycle transitions (`done`, `failed`, `pending_permission`) do not push through the peer inbox yet. Supervise spawned runs with `result` using an explicit `timeout`, or run `spawn`'s `await_command` in a background shell when the sandbox allows `~/.avenor/sockets/`.
+- **Unlinked supervisors**: when `spawn` targets a supervisor whose broker cannot reach this conversation's peer, `spawn` returns `parent_warning` and disables lifecycle pushes for that run. Supervise those runs with `result` using an explicit `timeout`, or run `spawn`'s `await_command` in a background shell when the sandbox allows `~/.avenor/sockets/`.
 
 ## Verification
 

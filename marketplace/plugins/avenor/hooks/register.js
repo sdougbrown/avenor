@@ -104,6 +104,8 @@ export async function register(on) {
 
   await on("tool.call", { tool: "mcp__avenor__peers" }, async (d, e, next) => bindPeers(d, e, next))
   await on("tool.call", { tool: "mcp__plugin_avenor_avenor__peers" }, async (d, e, next) => bindPeers(d, e, next))
+  await on("tool.call", { tool: "mcp__avenor__spawn" }, async (d, e, next) => bindPeers(d, e, next))
+  await on("tool.call", { tool: "mcp__plugin_avenor_avenor__spawn" }, async (d, e, next) => bindPeers(d, e, next))
 
   await on("session.end", async (d, e) => removePeerRecord(d, e))
 
