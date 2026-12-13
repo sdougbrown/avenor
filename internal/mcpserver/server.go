@@ -1368,6 +1368,7 @@ func (s *Server) handleAvenorSpawnWithBinding(ctx context.Context, req *mcp.Call
 		}
 		params["parent_run_id"] = peer.record.RunID
 		params["parent_peer"] = true
+		params["parent_broker_url"] = peer.record.BrokerURL
 	}
 
 	if args.Label != "" && args.IdempotencyKey == "" {
@@ -1456,6 +1457,9 @@ func (s *Server) handleAvenorSpawnWithBinding(ctx context.Context, req *mcp.Call
 	}
 	if awaitCommand != "" {
 		response["await_command"] = awaitCommand
+	}
+	if parentWarning, _ := result["parent_warning"].(string); parentWarning != "" {
+		response["parent_warning"] = parentWarning
 	}
 	return nil, response, nil
 }

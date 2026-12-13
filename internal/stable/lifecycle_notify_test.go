@@ -148,12 +148,13 @@ func TestPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {
 	parentToken := registerPeerOnBroker(t, sup.brokerURL(), "agy-parent1", "agy-avenor")
 
 	raw, err := json.Marshal(map[string]any{
-		"dir":           t.TempDir(),
-		"label":         "worker-push",
-		"prompt":        "run checks",
-		"park":          false,
-		"parent_run_id": "agy-parent1",
-		"parent_peer":   true,
+		"dir":               t.TempDir(),
+		"label":             "worker-push",
+		"prompt":            "run checks",
+		"park":              false,
+		"parent_run_id":     "agy-parent1",
+		"parent_peer":       true,
+		"parent_broker_url": sup.brokerURL(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,11 +246,48 @@ func TestUnreachablePeerParentSpawnsWithoutMintingGhostRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bp.sup.SpawnMCP(raw); err != nil {
+	resAny, err := bp.sup.SpawnMCP(raw)
+	if err != nil {
 		t.Fatalf("SpawnMCP should succeed when peer parent is unreachable: %v", err)
+	}
+	res := resAny.(SpawnResult)
+	if !strings.Contains(res.ParentWarning, "not reachable") {
+		t.Errorf("ParentWarning = %q, want unreachable warning", res.ParentWarning)
 	}
 	if got := bp.sup.broker.GetRun("agy-unlinked"); got != nil {
 		t.Fatalf("unreachable peer parent must not mint a ghost broker run, got %#v", got)
+	}
+}
+
+func TestPeerParentBrokerMismatchDropsBindingWithWarning(t *testing.T) {
+	bp := newBoundParentSupervisor(t)
+	_ = registerPeerOnBroker(t, bp.sup.brokerURL(), "agy-other-broker", "agy-other")
+
+	raw, err := json.Marshal(map[string]any{
+		"dir":               t.TempDir(),
+		"label":             "mismatch-child",
+		"prompt":            "hello",
+		"park":              false,
+		"parent_run_id":     "agy-other-broker",
+		"parent_peer":       true,
+		"parent_broker_url": "http://127.0.0.1:1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resAny, err := bp.sup.SpawnMCP(raw)
+	if err != nil {
+		t.Fatalf("SpawnMCP should succeed with warning on broker mismatch: %v", err)
+	}
+	res := resAny.(SpawnResult)
+	if !strings.Contains(res.ParentWarning, "does not match this supervisor's broker") {
+		t.Errorf("ParentWarning = %q, want broker mismatch warning", res.ParentWarning)
+	}
+	bp.sup.controlMu.Lock()
+	child := bp.sup.runtimes[res.RuntimeID]
+	bp.sup.controlMu.Unlock()
+	if child != nil && child.parentRunID != "" {
+		t.Errorf("child.parentRunID = %q, want empty on broker mismatch", child.parentRunID)
 	}
 }
 

@@ -234,6 +234,10 @@ type SpawnParams struct {
 	// routes child lifecycle notifications to it when reachable without claiming
 	// ownership of its broker record.
 	ParentPeer bool `json:"parent_peer,omitempty"`
+	// ParentBrokerURL is the broker base URL recorded for a hook-bound peer
+	// parent. The supervisor verifies it against its own broker or configured
+	// parentlink broker before attaching parent lifecycle notifications.
+	ParentBrokerURL string `json:"parent_broker_url,omitempty"`
 	// IdempotencyKey makes a retried spawn return the stored result of the
 	// first spawn under the same key instead of starting a second runtime.
 	// Empty disables idempotency.
@@ -343,6 +347,9 @@ type SpawnResult struct {
 	// stable.Config.BrokerParentToken / AVENOR_PARENT_BROKER_TOKEN — and must
 	// never be plumbed through the spawn path in its place.
 	ParentToken string `json:"parent_token,omitempty"`
+	// ParentWarning explains why a hook-bound peer parent could not be attached
+	// for lifecycle pushes (broker mismatch or unreachable/stale peer).
+	ParentWarning string `json:"parent_warning,omitempty"`
 	// AnswerToken is the credential for answering this run's pending
 	// permission request. It is minted at spawn and returned only here, so the
 	// run that spawned it holds the proof and a sibling does not: the parent
@@ -2190,6 +2197,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	// for that route either — the bound conversation's credential stays with the
 	// host that consumes it.
 	var parentToken string
+	var parentWarning string
 	effectiveParentRunID := ""
 	if params.ParentRunID != "" && s.broker != nil {
 		if params.boundParent {
@@ -2198,10 +2206,14 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 			}
 			effectiveParentRunID = params.ParentRunID
 		} else if params.ParentPeer {
-			if s.broker.CanReach(params.ParentRunID) {
+			if !s.peerParentBrokerMatches(params.ParentBrokerURL) {
+				parentWarning = fmt.Sprintf("peer parent %s belongs to broker %s, which does not match this supervisor's broker (%s); child lifecycle pushes are disabled for this run", params.ParentRunID, params.ParentBrokerURL, s.broker.URL())
+				fmt.Fprintf(s.stderrWriter(), "avenor stable: %s\n", parentWarning)
+			} else if s.broker.CanReach(params.ParentRunID) {
 				effectiveParentRunID = params.ParentRunID
 			} else {
-				fmt.Fprintf(s.stderrWriter(), "avenor stable: peer parent %s is not reachable on this broker; spawning without parent lifecycle notifications\n", params.ParentRunID)
+				parentWarning = fmt.Sprintf("peer parent %s is not reachable on this broker; child lifecycle pushes are disabled for this run", params.ParentRunID)
+				fmt.Fprintf(s.stderrWriter(), "avenor stable: %s\n", parentWarning)
 			}
 		} else {
 			var err error
@@ -2441,6 +2453,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		SentinelFile:     sentinelFile,
 		BrokerURL:        brokerURL,
 		ParentToken:      parentToken,
+		ParentWarning:    parentWarning,
 		AnswerToken:      answerToken,
 		Agent:            params.Agent,
 		AgentProfile:     params.AgentProfile,

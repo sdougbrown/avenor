@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -223,6 +224,38 @@ func formatParentLifecycleNotice(n *parentLifecycleNotice) string {
 		fmt.Fprintf(&b, "Call result with run_id %q for the full output.", n.label)
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// sameBrokerURL reports whether two broker base URLs name the same endpoint,
+// ignoring scheme/host case and trailing slashes.
+func sameBrokerURL(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) &&
+		strings.EqualFold(ua.Hostname(), ub.Hostname()) &&
+		ua.Port() == ub.Port() &&
+		strings.TrimRight(ua.Path, "/") == strings.TrimRight(ub.Path, "/")
+}
+
+// peerParentBrokerMatches reports whether a hook-bound peer's broker URL
+// matches this supervisor's own broker or its configured parentlink broker.
+func (s *Supervisor) peerParentBrokerMatches(peerBrokerURL string) bool {
+	if peerBrokerURL == "" {
+		return true
+	}
+	if s.broker != nil && sameBrokerURL(peerBrokerURL, s.broker.URL()) {
+		return true
+	}
+	if s.config.BrokerParentURL != "" && s.config.BrokerParentToken != "" && sameBrokerURL(peerBrokerURL, s.config.BrokerParentURL) {
+		return true
+	}
+	return false
 }
 
 // notifyParentLifecycle delivers a child lifecycle notification to the parent's
