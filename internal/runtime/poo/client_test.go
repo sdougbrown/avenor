@@ -198,8 +198,13 @@ func TestPermissionAsksAreScopedBySession(t *testing.T) {
 				c.routeServerRequest(envelope{Method: protocol.MethodPermissionAsk, ID: id, Params: params})
 				ch := make(chan events.Event, 1)
 				c.subscribe(ask.session, ch)
-				if ev := <-ch; ev.Fields["request_id"] != "a1" {
-					t.Fatalf("request ID = %v, want a1", ev.Fields["request_id"])
+				select {
+				case ev := <-ch:
+					if ev.Fields["request_id"] != "a1" {
+						t.Fatalf("request ID = %v, want a1", ev.Fields["request_id"])
+					}
+				default:
+					t.Fatalf("session %s received no permission request", ask.session)
 				}
 			}
 			if answered {
