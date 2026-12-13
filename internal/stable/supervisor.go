@@ -5208,10 +5208,12 @@ func (child *childRuntime) complete(s *Supervisor, boundary completionBoundary) 
 		}
 		// The runtime no longer counts as live; re-evaluate the idle timer.
 		s.signalRuntimeActivity()
-		child.mu.Lock()
-		notice := captureTerminalFallbackNoticeLocked(child)
-		child.mu.Unlock()
-		s.notifyParentLifecycle(notice)
+		if boundary != afterSpawnRollback {
+			child.mu.Lock()
+			notice := captureTerminalFallbackNoticeLocked(child)
+			child.mu.Unlock()
+			s.notifyParentLifecycle(notice)
+		}
 	})
 }
 

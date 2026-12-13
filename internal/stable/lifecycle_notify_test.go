@@ -359,4 +359,14 @@ func TestClassifyLifecycleStatusUsesCanonicalExitCodes(t *testing.T) {
 	if got := statusForExitCode(143); got != "failed" {
 		t.Errorf("statusForExitCode(143) = %q, want failed", got)
 	}
+
+	opts := permissionOptionsSummary(map[string]any{
+		"options": []any{
+			map[string]any{"optionId": "allow_once", "label": "Allow once"},
+			map[string]any{"optionId": "deny", "name": "Deny"},
+		},
+	})
+	if len(opts) != 2 || opts[0] != "allow_once (Allow once)" || opts[1] != "deny (Deny)" {
+		t.Errorf("permissionOptionsSummary = %v, want [allow_once (Allow once), deny (Deny)]", opts)
+	}
 }

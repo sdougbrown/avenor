@@ -166,14 +166,11 @@ func permissionOptionsSummary(perm map[string]any) []string {
 		}
 		id, _ := m["optionId"].(string)
 		if id == "" {
-			id, _ = m["option_id"].(string)
-		}
-		if id == "" {
-			id, _ = m["id"].(string)
+			continue
 		}
 		name, _ := m["name"].(string)
-		if id == "" {
-			continue
+		if name == "" {
+			name, _ = m["label"].(string)
 		}
 		if name != "" {
 			out = append(out, fmt.Sprintf("%s (%s)", id, name))
