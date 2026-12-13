@@ -162,6 +162,9 @@ func (s *Supervisor) transactLifecycle(child *childRuntime, sig lifecycleSignal,
 	if err := s.applyOwnedLifecycleEffects(child, eff); err != nil {
 		return cont, eff, err
 	}
+	if sig.kind == signalAttemptPreparing {
+		child.notifiedTurnEnd = false
+	}
 	return cont, eff, nil
 }
 

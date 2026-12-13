@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 // surfaceAnnotation names the surfaces that publish a property. It is
@@ -111,4 +114,31 @@ func requiredSpawnFields() []string {
 		required = append(required, name)
 	}
 	return required
+}
+
+var (
+	spawnSchemaOnce     sync.Once
+	spawnSchemaResolved *jsonschema.Resolved
+)
+
+// validateSpawnInput checks a peer-stripped spawn argument object against the
+// published spawn input schema, preserving the same closed-property validation
+// the typed tool wrapper enforces.
+func validateSpawnInput(raw json.RawMessage) error {
+	spawnSchemaOnce.Do(func() {
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(publishedSpawnInputSchema(), &schema); err != nil {
+			panic(fmt.Sprintf("parse spawn input schema: %v", err))
+		}
+		resolved, err := schema.Resolve(nil)
+		if err != nil {
+			panic(fmt.Sprintf("resolve spawn input schema: %v", err))
+		}
+		spawnSchemaResolved = resolved
+	})
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("invalid spawn arguments: %w", err)
+	}
+	return spawnSchemaResolved.Validate(value)
 }

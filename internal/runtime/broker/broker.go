@@ -2469,6 +2469,22 @@ func (b *Broker) Reachable(runID string) bool {
 	return st.peerUnavailableLocked(time.Now()) == ""
 }
 
+// CanReach reports whether runID can be reached from this broker, either as a
+// live local run or through an installed parent/child messenger link. A local
+// tombstone (retired or expired) answers false and is never forwarded.
+func (b *Broker) CanReach(runID string) bool {
+	if b.GetRun(runID) != nil {
+		return b.Reachable(runID)
+	}
+	return b.seam().Reachable(runID)
+}
+
+// Tell delivers a fire-and-forget message through the broker's active
+// messenger seam, routing locally or across a parent link as configured.
+func (b *Broker) Tell(ctx context.Context, req messaging.TellRequest) error {
+	return b.seam().Tell(ctx, req)
+}
+
 // OwnedReachableToken reports the token of a run this broker minted whose
 // peer identity is neither retired nor expired. It is the non-minting lookup
 // a bind boundary answers credentials from: a record minted by another writer

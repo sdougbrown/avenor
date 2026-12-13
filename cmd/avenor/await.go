@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/avenor/client"
 	"github.com/sdougbrown/avenor/internal/diagnote"
+	"github.com/sdougbrown/avenor/internal/permission"
 	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/supervisor"
 	clicontract "github.com/sdougbrown/cli-contract"
@@ -645,15 +646,8 @@ func emitAwaitTransition(out *awaitOutput, previous, state runstate.State, snaps
 	return state
 }
 
-func permissionSummary(permission map[string]any) string {
-	for _, key := range []string{"summary", "question", "description", "message", "tool", "command"} {
-		if value, ok := permission[key].(string); ok {
-			if normalized := strings.Join(strings.Fields(value), " "); normalized != "" {
-				return normalized
-			}
-		}
-	}
-	return "permission requested"
+func permissionSummary(perm map[string]any) string {
+	return permission.Summary(perm)
 }
 
 func (out *awaitOutput) attention(summary string) {

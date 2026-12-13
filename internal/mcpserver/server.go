@@ -360,11 +360,11 @@ func NewServer(opts Options) (*Server, error) {
 		Description: "Wait for a run to finish and return its complete final output. An explicit timeout is honored within one status poll. Without one, the wait budget bounds the wait. When the response carries wait_clamped, the budget supplied the bound. wait_hint names the wait to run instead: the shell-side avenor await on stdio, another result call with an explicit timeout on HTTP.",
 	}, s.handleAvenorResult)
 
-	mcp.AddTool(mcpServer, &mcp.Tool{
+	mcpServer.AddTool(&mcp.Tool{
 		Name:        "spawn",
 		Description: "Spawn a new avenor run. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. On a stdio server the response includes await_command: a ready-to-run avenor await shell command for waiting on the new run. An HTTP server returns only wait_hint, guiding a backgrounded result call.",
 		InputSchema: publishedSpawnInputSchema(),
-	}, s.handleAvenorSpawn)
+	}, s.handleAvenorSpawnRaw)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "shutdown",
@@ -1206,7 +1206,46 @@ func resolveSpawnIdentity(cl ControlClient, runtimeID string, result map[string]
 	return identity
 }
 
+// handleAvenorSpawnRaw strips any hook-injected peer binding before validating
+// against the closed published spawn schema, matching the message and peers
+// handlers while keeping the model-facing schema unchanged.
+func (s *Server) handleAvenorSpawnRaw(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	raw, binding, err := splitPeerFile(toolArguments(req))
+	if err != nil {
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error(), Facts: map[string]string{}})
+	}
+	if err := validateSpawnInput(raw); err != nil {
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error(), Facts: map[string]string{}})
+	}
+	var args spawnArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error(), Facts: map[string]string{}})
+	}
+	res, out, err := s.handleAvenorSpawnWithBinding(ctx, req, args, binding)
+	if err != nil {
+		return &mcp.CallToolResult{
+			Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+			IsError: true,
+		}, nil
+	}
+	if res != nil {
+		return res, nil
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(encoded)}},
+		StructuredContent: out,
+	}, nil
+}
+
 func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest, args spawnArgs) (*mcp.CallToolResult, any, error) {
+	return s.handleAvenorSpawnWithBinding(ctx, req, args, peerBinding{})
+}
+
+func (s *Server) handleAvenorSpawnWithBinding(ctx context.Context, req *mcp.CallToolRequest, args spawnArgs, binding peerBinding) (*mcp.CallToolResult, any, error) {
 	if args.Dir == "" {
 		return nil, nil, fmt.Errorf("dir is required")
 	}
@@ -1314,8 +1353,19 @@ func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest
 	// on the supervisor that holds it: elsewhere no consumer serves that run, so
 	// the child starts without a parent route. parent_run_id is broker identity;
 	// the runtime parent (parent_id) stays this supervisor's own bookkeeping.
+	// When no launch-bound conversation is present, a hook-bound peer record
+	// supplies the parent run id instead, marked parent_peer so the supervisor
+	// routes lifecycle notifications without claiming ownership of the peer.
 	if parentRunID := s.boundParentRun(supervisorPath); parentRunID != "" {
 		params["parent_run_id"] = parentRunID
+	} else if binding.file != "" {
+		peer, err := readPeerRecord(binding.file, binding.host)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the avenor %s peer record cannot be used: %s", peerHostTitle(binding.host), sanitizeCredential(err.Error(), ""))
+		}
+		params["parent_run_id"] = peer.record.RunID
+		params["parent_peer"] = true
+		params["parent_broker_url"] = peer.record.BrokerURL
 	}
 
 	if args.Label != "" && args.IdempotencyKey == "" {
@@ -1404,6 +1454,9 @@ func (s *Server) handleAvenorSpawn(ctx context.Context, req *mcp.CallToolRequest
 	}
 	if awaitCommand != "" {
 		response["await_command"] = awaitCommand
+	}
+	if parentWarning, _ := result["parent_warning"].(string); parentWarning != "" {
+		response["parent_warning"] = parentWarning
 	}
 	return nil, response, nil
 }

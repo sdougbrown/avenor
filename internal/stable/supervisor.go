@@ -229,6 +229,15 @@ type SpawnParams struct {
 	SessionID              string                           `json:"session_id,omitempty"`
 	ParentID               string                           `json:"parent_id,omitempty"`     // runtime ID of the parent agent
 	ParentRunID            string                           `json:"parent_run_id,omitempty"` // broker run ID of the parent, for channel messaging
+	// ParentPeer marks ParentRunID as a hook-bound peer verified by the MCP
+	// server rather than a supervisor-owned conversation binding. The supervisor
+	// routes child lifecycle notifications to it when reachable without claiming
+	// ownership of its broker record.
+	ParentPeer bool `json:"parent_peer,omitempty"`
+	// ParentBrokerURL is the broker base URL recorded for a hook-bound peer
+	// parent. The supervisor verifies it against its own broker or configured
+	// parentlink broker before attaching parent lifecycle notifications.
+	ParentBrokerURL string `json:"parent_broker_url,omitempty"`
 	// IdempotencyKey makes a retried spawn return the stored result of the
 	// first spawn under the same key instead of starting a second runtime.
 	// Empty disables idempotency.
@@ -338,6 +347,9 @@ type SpawnResult struct {
 	// stable.Config.BrokerParentToken / AVENOR_PARENT_BROKER_TOKEN — and must
 	// never be plumbed through the spawn path in its place.
 	ParentToken string `json:"parent_token,omitempty"`
+	// ParentWarning explains why a hook-bound peer parent could not be attached
+	// for lifecycle pushes (broker mismatch or unreachable/stale peer).
+	ParentWarning string `json:"parent_warning,omitempty"`
 	// AnswerToken is the credential for answering this run's pending
 	// permission request. It is minted at spawn and returned only here, so the
 	// run that spawned it holds the proof and a sibling does not: the parent
@@ -431,6 +443,16 @@ type childRuntime struct {
 	noPark   bool
 	roster   *rosterconfig.Config
 	parentID string // runtime ID of the parent agent, empty for top-level
+	// parentRunID is the broker run ID of the spawning parent (conversation
+	// binding, hook-bound peer, or nested parent runtime) that receives child
+	// lifecycle notifications. Immutable after Spawn sets it.
+	parentRunID string
+	// notifiedTurnEnd, notifiedTerminal, and lastNotifiedPermID deduplicate
+	// parent lifecycle pushes across parked turns, teardown, and repeated
+	// permission events. Protected by child.mu.
+	notifiedTurnEnd    bool
+	notifiedTerminal   bool
+	lastNotifiedPermID string
 	// answerToken is this run's own permission-answer credential: a secret
 	// minted at spawn and handed to the spawner alone, so answering an ask is
 	// held to the run that created it rather than to an id its siblings share.
@@ -2175,10 +2197,23 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	// for that route either — the bound conversation's credential stays with the
 	// host that consumes it.
 	var parentToken string
+	var parentWarning string
+	effectiveParentRunID := ""
 	if params.ParentRunID != "" && s.broker != nil {
 		if params.boundParent {
 			if err := s.requireBoundParent(params.ParentRunID); err != nil {
 				return SpawnResult{}, err
+			}
+			effectiveParentRunID = params.ParentRunID
+		} else if params.ParentPeer {
+			if !s.peerParentBrokerMatches(params.ParentBrokerURL) {
+				parentWarning = fmt.Sprintf("peer parent %s belongs to broker %s, which does not match this supervisor's broker (%s); child lifecycle pushes are disabled for this run", params.ParentRunID, params.ParentBrokerURL, s.broker.URL())
+				fmt.Fprintf(s.stderrWriter(), "avenor stable: %s\n", parentWarning)
+			} else if s.broker.CanReach(params.ParentRunID) {
+				effectiveParentRunID = params.ParentRunID
+			} else {
+				parentWarning = fmt.Sprintf("peer parent %s is not reachable on this broker; child lifecycle pushes are disabled for this run", params.ParentRunID)
+				fmt.Fprintf(s.stderrWriter(), "avenor stable: %s\n", parentWarning)
 			}
 		} else {
 			var err error
@@ -2189,10 +2224,14 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 				// without a credential the supervisor could vouch for.
 				fmt.Fprintf(s.stderrWriter(), "avenor stable: parent run %s left unadopted: %v; the child is told the parent's run ID only\n", params.ParentRunID, err)
 			}
+			effectiveParentRunID = params.ParentRunID
 		}
-		parentNote := fmt.Sprintf("Your parent's broker run ID is %q. Report status updates, findings, and questions back to your parent run %q with your surface's own messaging tool: use the action your surface calls tell for a status update, and ask when you need a reply.\n\n", params.ParentRunID, params.ParentRunID)
-		promptText = parentNote + promptText
+		if effectiveParentRunID != "" {
+			parentNote := fmt.Sprintf("Your parent's broker run ID is %q. Report status updates, findings, and questions back to your parent run %q with your surface's own messaging tool: use the action your surface calls tell for a status update, and ask when you need a reply.\n\n", effectiveParentRunID, effectiveParentRunID)
+			promptText = parentNote + promptText
+		}
 	}
+	child.parentRunID = effectiveParentRunID
 
 	if createArtifactDir {
 		if _, err := createArtifactRunDir(s.runID, rtID); err != nil {
@@ -2414,6 +2453,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		SentinelFile:     sentinelFile,
 		BrokerURL:        brokerURL,
 		ParentToken:      parentToken,
+		ParentWarning:    parentWarning,
 		AnswerToken:      answerToken,
 		Agent:            params.Agent,
 		AgentProfile:     params.AgentProfile,
@@ -5168,6 +5208,12 @@ func (child *childRuntime) complete(s *Supervisor, boundary completionBoundary) 
 		}
 		// The runtime no longer counts as live; re-evaluate the idle timer.
 		s.signalRuntimeActivity()
+		if boundary != afterSpawnRollback {
+			child.mu.Lock()
+			notice := captureTerminalFallbackNoticeLocked(child)
+			child.mu.Unlock()
+			s.notifyParentLifecycle(notice)
+		}
 	})
 }
 
@@ -5838,6 +5884,7 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 				w.child.usage[k] = v
 			}
 		}
+		var permNotice, endNotice *parentLifecycleNotice
 		switch presentation.Event {
 		case "agent.status":
 			if phase, _ := presentation.Fields["phase"].(string); phase != "" && w.child.phase != runstate.PhaseDone {
@@ -5891,6 +5938,7 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 				}
 				w.child.permission["path_escapes_cwd"] = escapes
 			}
+			permNotice = capturePermissionNoticeLocked(w.child)
 		case "permission.response":
 			w.child.pendingPermission = false
 			w.child.permission = nil
@@ -5912,6 +5960,7 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 				w.child.fullFinalOutput = fullFinalOutput
 				w.child.finalOutputTruncated = events.FinalOutputTruncated(fullFinalOutput)
 			}
+			endNotice = captureSessionEndNoticeLocked(w.child, stopReason)
 		case "avenor.error":
 			// Only the prompt error names the provider failure a turn died of;
 			// cli-sourced diagnostics (permission, cancel, teardown) must not
@@ -5923,6 +5972,10 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 			}
 		}
 		w.child.mu.Unlock()
+		if w.supervisor != nil {
+			w.supervisor.notifyParentLifecycle(permNotice)
+			w.supervisor.notifyParentLifecycle(endNotice)
+		}
 	}
 	// The recorder is fed only once the durable write succeeded, so a failed
 	// write cannot leave the broker holding a terminal record for a run whose
@@ -6174,10 +6227,11 @@ func (s *Supervisor) SpawnMCP(raw json.RawMessage) (any, error) {
 	s.applySpawnCallerParent(raw, &p)
 	s.applySpawnParentRunID(&p)
 	// A non-empty parent on this verb is the conversation binding or the live
-	// child runtime the MCP surface's launch named, never a caller-chosen run id:
-	// the spawn requires this supervisor to hold it live, so a restart or
-	// replacement is reported to the host instead of minted into a ghost parent.
-	p.boundParent = p.ParentRunID != ""
+	// child runtime the MCP surface's launch named, unless the MCP server
+	// verified a hook-bound peer (parent_peer). For launch-bound parents, the
+	// spawn requires this supervisor to hold it live so a restart or replacement
+	// is reported to the host instead of minted into a ghost parent.
+	p.boundParent = p.ParentRunID != "" && !p.ParentPeer
 	gated, err := s.authorizeMCPLaunchWrapper(p)
 	if err != nil {
 		return nil, err

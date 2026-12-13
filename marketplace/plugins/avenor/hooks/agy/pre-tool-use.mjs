@@ -1,4 +1,4 @@
-// PreToolUse: bind Avenor's message and peers tools to this Antigravity
+// PreToolUse: bind Avenor's message, peers, and spawn tools to this Antigravity
 // conversation's broker record. Refuses any call where the model supplied a
 // peer binding argument, covering both `call_mcp_tool` and direct MCP names.
 
@@ -28,7 +28,7 @@ if (toolName === "call_mcp_tool") {
   const innerTool = typeof rawArgs.ToolName === "string" ? rawArgs.ToolName : "";
   if (isAvenorServerName(serverName)) {
     isAvenorCall = true;
-    if (innerTool === "message" || innerTool === "peers") {
+    if (innerTool === "message" || innerTool === "peers" || innerTool === "spawn") {
       isLazyWrapper = true;
       avenorTool = innerTool;
       toolArgs = rawArgs.Arguments !== null && typeof rawArgs.Arguments === "object" ? rawArgs.Arguments : {};

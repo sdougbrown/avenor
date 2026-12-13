@@ -13,9 +13,11 @@ skill set that teaches a model how to drive it.
   `agy-<repo>`) and store a mode-0600 identity record under
   `$AVENOR_HOME/peers/agy/<conversationId>/identity.json`.
 - `PreToolUse` (`hooks/agy/pre-tool-use.mjs`) binds Avenor's `message`
-  (non-`resume`) and `peers` tools via `agy_peer_file` for both lazy
+  (non-`resume`), `peers`, and `spawn` tools via `agy_peer_file` for both lazy
   `call_mcp_tool` calls and direct MCP tool names, and denies calls carrying
-  model-supplied peer binding arguments.
+  model-supplied peer binding arguments. Binding `spawn` lets the supervisor
+  push child lifecycle transitions (`pending_permission`, `done`, `failed`,
+  `timeout`, `killed`) straight into the conversation's broker inbox.
 - `sidecars/peer-poller` (`hooks/agy/sidecar.mjs`) runs as an Antigravity
   sidecar (receiving `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`),
   long-polls `/poll-control` for active conversations owned by the Language
