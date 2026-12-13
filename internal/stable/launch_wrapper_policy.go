@@ -5,9 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 // LaunchWrapperPolicyFile is the on-disk JSON schema for the MCP launch
@@ -15,20 +21,26 @@ import (
 //
 //	{"allowed_argv": [["/usr/bin/nice", "-n", "5"]]}
 type LaunchWrapperPolicyFile struct {
-	AllowedArgv [][]string `json:"allowed_argv"`
+	AllowedArgv    [][]string           `json:"allowed_argv,omitempty"`
+	LaunchWrappers []NamedLaunchWrapper `json:"launch_wrappers,omitempty"`
 }
 
-// MCPLaunchWrapperPolicy is the in-memory MCP launch wrapper policy. A nil
-// policy means launch_wrapper is disabled for MCP-driven spawns on this
-// supervisor; a non-nil policy permits only argv arrays that exactly match an
-// allowed_argv entry.
+type NamedLaunchWrapper struct {
+	ID          string   `json:"id"`
+	Description string   `json:"description"`
+	Argv        []string `json:"argv"`
+}
+
+// MCPLaunchWrapperPolicy keeps the raw argv allowlist separate from wrappers
+// that can only be selected by ID.
 type MCPLaunchWrapperPolicy struct {
-	AllowedArgv [][]string
+	AllowedArgv    [][]string
+	LaunchWrappers []NamedLaunchWrapper
 }
 
-// LoadMCPLaunchWrapperPolicy reads and validates a policy file strictly:
-// unknown fields, trailing data, empty allowlists, empty entries, empty
-// elements, NUL bytes, and non-absolute executables are all rejected.
+var launchWrapperIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// LoadMCPLaunchWrapperPolicy reads and validates the operator's policy.
 func LoadMCPLaunchWrapperPolicy(path string) (*MCPLaunchWrapperPolicy, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -40,31 +52,77 @@ func LoadMCPLaunchWrapperPolicy(path string) (*MCPLaunchWrapperPolicy, error) {
 	if err := dec.Decode(&file); err != nil {
 		return nil, err
 	}
-	if dec.More() {
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
 		return nil, errors.New("trailing data after JSON object")
 	}
-	if len(file.AllowedArgv) == 0 {
-		return nil, errors.New("allowed_argv must contain at least one entry")
+	if len(file.AllowedArgv) == 0 && len(file.LaunchWrappers) == 0 {
+		return nil, errors.New("allowed_argv or launch_wrappers must contain at least one entry")
 	}
-	policy := &MCPLaunchWrapperPolicy{AllowedArgv: make([][]string, len(file.AllowedArgv))}
 	for i, entry := range file.AllowedArgv {
-		if len(entry) == 0 {
-			return nil, fmt.Errorf("allowed_argv entry %d is empty", i)
+		if err := validatePolicyArgv(fmt.Sprintf("allowed_argv entry %d", i), entry); err != nil {
+			return nil, err
 		}
-		if !filepath.IsAbs(entry[0]) {
-			return nil, fmt.Errorf("allowed_argv entry %d executable must be an absolute path: %q", i, entry[0])
-		}
-		for j, element := range entry {
-			if element == "" {
-				return nil, fmt.Errorf("allowed_argv entry %d element %d is empty", i, j)
-			}
-			if strings.ContainsRune(element, '\x00') {
-				return nil, fmt.Errorf("allowed_argv entry %d element %d contains a NUL byte", i, j)
-			}
-		}
-		policy.AllowedArgv[i] = entry
 	}
-	return policy, nil
+	seen := make(map[string]bool, len(file.LaunchWrappers))
+	for i, entry := range file.LaunchWrappers {
+		if !launchWrapperIDPattern.MatchString(entry.ID) {
+			return nil, fmt.Errorf("launch_wrappers entry %d id must start with a letter or digit and contain only letters, digits, hyphens and underscores", i)
+		}
+		if seen[entry.ID] {
+			return nil, fmt.Errorf("launch_wrappers: duplicate id %q", entry.ID)
+		}
+		seen[entry.ID] = true
+		if strings.TrimSpace(entry.Description) == "" || strings.ContainsFunc(entry.Description, unicode.IsControl) {
+			return nil, fmt.Errorf("launch wrapper %q description must be non-blank and contain no control characters", entry.ID)
+		}
+		if err := validatePolicyArgv(fmt.Sprintf("launch wrapper %q argv", entry.ID), entry.Argv); err != nil {
+			return nil, err
+		}
+	}
+	return &MCPLaunchWrapperPolicy{AllowedArgv: file.AllowedArgv, LaunchWrappers: file.LaunchWrappers}, nil
+}
+
+func validatePolicyArgv(field string, argv []string) error {
+	if len(argv) == 0 {
+		return fmt.Errorf("%s is empty", field)
+	}
+	if !filepath.IsAbs(argv[0]) {
+		return fmt.Errorf("%s executable must be an absolute path: %q", field, argv[0])
+	}
+	for i, element := range argv {
+		if element == "" {
+			return fmt.Errorf("%s element %d is empty", field, i)
+		}
+		if strings.ContainsRune(element, '\x00') {
+			return fmt.Errorf("%s element %d contains a NUL byte", field, i)
+		}
+	}
+	return nil
+}
+
+func (p *MCPLaunchWrapperPolicy) placementArgv(id string) ([]string, error) {
+	if p != nil {
+		for _, entry := range p.LaunchWrappers {
+			if entry.ID == id {
+				if err := validatePolicyArgv(fmt.Sprintf("launch wrapper %q argv", id), entry.Argv); err != nil {
+					return nil, err
+				}
+				return slices.Clone(entry.Argv), nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("placement: unknown ID %q on this supervisor", id)
+}
+
+func (p *MCPLaunchWrapperPolicy) placements() []runtime.Placement {
+	if p == nil || len(p.LaunchWrappers) == 0 {
+		return nil
+	}
+	placements := make([]runtime.Placement, 0, len(p.LaunchWrappers))
+	for _, entry := range p.LaunchWrappers {
+		placements = append(placements, runtime.Placement{ID: entry.ID, Description: entry.Description})
+	}
+	return placements
 }
 
 // mcpLaunchWrapperAllowed reports whether wrapper exactly matches one
@@ -74,17 +132,7 @@ func mcpLaunchWrapperAllowed(policy *MCPLaunchWrapperPolicy, wrapper []string) b
 		return false
 	}
 	for _, allowed := range policy.AllowedArgv {
-		if len(allowed) != len(wrapper) {
-			continue
-		}
-		match := true
-		for i := range allowed {
-			if allowed[i] != wrapper[i] {
-				match = false
-				break
-			}
-		}
-		if match {
+		if slices.Equal(allowed, wrapper) {
 			return true
 		}
 	}

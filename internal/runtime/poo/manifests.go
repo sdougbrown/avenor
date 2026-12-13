@@ -27,7 +27,7 @@ type manifestContent struct{ feed, registry []byte }
 // renderManifests renders the feed and CLI registry one poo launch is given.
 // Delegation commands address controlSocket and use runID as the parent of
 // nested runs. A leaf child receives only messaging and peer discovery.
-func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegation bool) (manifestContent, error) {
+func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegation bool, placements ...runtime.Placement) (manifestContent, error) {
 	executable, err := avenorExecutable()
 	if err != nil {
 		return manifestContent{}, fmt.Errorf("avenor executable: %w", err)
@@ -58,6 +58,7 @@ func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegati
 		Delegation:     delegation,
 	}
 	if delegation {
+		spec.Placements = placements
 		spec.SpawnCommand = []string{executable, "spawn", socketFlag, parentRunIDFlag, "--backend=poo"}
 		spec.StatusCommand = []string{executable, "status", socketFlag, parentRunIDFlag}
 		spec.AwaitCommand = []string{executable, "await", socketFlag, "--until=done", "--print-output", "--format=result", "--timeout=35m"}
@@ -161,9 +162,9 @@ func pruneManifests(root, current string) {
 	}
 }
 
-func messagingManifests(brokerURL, runID, controlSocket string, delegation bool) (manifestPaths, error) {
+func messagingManifests(brokerURL, runID, controlSocket string, delegation bool, placements []runtime.Placement) (manifestPaths, error) {
 	stateHome := appdir.StateHome()
-	content, err := renderManifests(stateHome, brokerURL, runID, controlSocket, delegation)
+	content, err := renderManifests(stateHome, brokerURL, runID, controlSocket, delegation, placements...)
 	if err != nil {
 		return manifestPaths{}, fmt.Errorf("render poo manifests: %w", err)
 	}

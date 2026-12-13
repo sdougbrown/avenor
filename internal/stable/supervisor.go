@@ -113,12 +113,9 @@ type Config struct {
 	// runChild goroutines would otherwise race against.
 	Stderr io.Writer
 
-	// MCPLaunchWrapperPolicy gates the launch_wrapper parameter on MCP-driven
-	// spawns (the control spawn_mcp verb). Nil disables launch_wrapper for
-	// MCP on this supervisor: any MCP spawn carrying a wrapper is rejected.
-	// A non-nil policy permits only argv arrays that exactly match an entry in
-	// the operator's allowlist. Control-socket spawns and the CLI are
-	// operator-trusted and are not gated by this policy.
+	// MCPLaunchWrapperPolicy gates wrapper selection on the spawn_mcp verb.
+	// The operator's raw allowlist and named wrappers are independent. Trusted
+	// spawns on the spawn verb continue to accept raw argv without this policy.
 	MCPLaunchWrapperPolicy *MCPLaunchWrapperPolicy
 
 	// BrokerParentURL is the http:// address of the parent broker this
@@ -201,11 +198,14 @@ type SpawnParams struct {
 	// process command at launch. Avenor does not interpret it; empty or
 	// absent means the backend is launched unwrapped. Probes and helper
 	// processes are never wrapped.
-	LaunchWrapper     []string `json:"launch_wrapper,omitempty"`
-	OnEvent           string   `json:"on_event,omitempty"`
-	SentinelFile      string   `json:"sentinel_file,omitempty"`
-	PermissionHandler string   `json:"permission_handler,omitempty"`
-	AutoApprove       bool     `json:"auto_approve,omitempty"`
+	LaunchWrapper []string `json:"launch_wrapper,omitempty"`
+	// Placement is consumed by spawn_mcp before identity resolution.
+	// Keeping the raw value distinguishes omission from an explicit null.
+	Placement         json.RawMessage `json:"placement,omitempty"`
+	OnEvent           string          `json:"on_event,omitempty"`
+	SentinelFile      string          `json:"sentinel_file,omitempty"`
+	PermissionHandler string          `json:"permission_handler,omitempty"`
+	AutoApprove       bool            `json:"auto_approve,omitempty"`
 	// PermissionDecider routes this runtime's permission requests to a
 	// deciding agent (the resolved permission policy's decider) instead of a
 	// local resolver: no file permission handler is derived, and a pending
@@ -2336,6 +2336,9 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		Broker:          s.broker,
 		BrokerToken:     child.brokerToken,
 		Provenance:      runtime.DirectLaunchProvenance(rtID, params.Label, 1),
+	}
+	if child.delegation && child.messagingOn && backend == "poo" {
+		startOpts.Placements = s.config.MCPLaunchWrapperPolicy.placements()
 	}
 	discovery := cli.DiscoverServer(params.ServerURL, os.Getenv)
 	startOpts.ServerURL = discovery.URL
@@ -6036,8 +6039,7 @@ func (s *Supervisor) resolveDirectSpawnIdentity(params SpawnParams) (SpawnParams
 	return params, backend, nil
 }
 
-// spawnMCPAuthorizationDisabled is the exact error an MCP spawn receives when
-// the supervisor has no launch wrapper policy configured.
+// errMCPLaunchWrapperDisabled is the error when raw wrapper selection is disabled.
 var errMCPLaunchWrapperDisabled = errors.New("launch_wrapper: disabled for MCP on this supervisor")
 
 // authorizeMCPLaunchFields refuses a spawn_mcp request whose effective launch
@@ -6110,6 +6112,23 @@ func (d mcpLaunchDecision) carried(params SpawnParams) SpawnParams {
 // before reservations, idempotency, or any process creation, and the params it
 // returns carry the identity it approved.
 func (s *Supervisor) authorizeMCPLaunchWrapper(params SpawnParams) (SpawnParams, error) {
+	policy := s.config.MCPLaunchWrapperPolicy
+	hasPlacement := params.Placement != nil
+	if hasPlacement {
+		if params.LaunchWrapper != nil {
+			return params, errors.New("placement and launch_wrapper are mutually exclusive")
+		}
+		var id string
+		if err := json.Unmarshal(params.Placement, &id); err != nil || id == "" {
+			return params, errors.New("placement: must be a non-empty string")
+		}
+		argv, err := policy.placementArgv(id)
+		if err != nil {
+			return params, err
+		}
+		params.LaunchWrapper = argv
+		params.Placement = nil
+	}
 	if len(params.LaunchWrapper) > 0 {
 		if err := runtime.ValidateLaunchWrapper(params.LaunchWrapper); err != nil {
 			return params, fmt.Errorf("launch_wrapper: %w", err)
@@ -6122,13 +6141,15 @@ func (s *Supervisor) authorizeMCPLaunchWrapper(params SpawnParams) (SpawnParams,
 	if err != nil {
 		return params, err
 	}
-	if len(decision.params.LaunchWrapper) == 0 {
+	// Placement argv went through the same identity resolution as raw
+	// argv, including resume conflicts; it is authorized by ID only.
+	if hasPlacement || len(decision.params.LaunchWrapper) == 0 {
 		return decision.carried(params), nil
 	}
-	if s.config.MCPLaunchWrapperPolicy == nil {
+	if policy == nil || len(policy.AllowedArgv) == 0 {
 		return params, errMCPLaunchWrapperDisabled
 	}
-	if !mcpLaunchWrapperAllowed(s.config.MCPLaunchWrapperPolicy, decision.params.LaunchWrapper) {
+	if !mcpLaunchWrapperAllowed(policy, decision.params.LaunchWrapper) {
 		return params, errors.New("launch_wrapper: argv is not allowed by this supervisor")
 	}
 	return decision.carried(params), nil
@@ -6234,6 +6255,9 @@ func (s *Supervisor) Spawn(raw json.RawMessage) (any, error) {
 	p, err := parseStableSpawn(raw)
 	if err != nil {
 		return nil, err
+	}
+	if p.Placement != nil {
+		return nil, errors.New("placement: requires spawn_mcp")
 	}
 	s.applySpawnCallerParent(raw, &p)
 	return s.finishSpawn(p)

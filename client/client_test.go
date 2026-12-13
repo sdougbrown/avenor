@@ -129,6 +129,51 @@ func TestClientIdentity(t *testing.T) {
 	}
 }
 
+func TestClientPlacementRejectsOlderSupervisor(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	spawnCount := make(chan int, 1)
+	go func() {
+		defer serverConn.Close()
+		count := 0
+		defer func() { spawnCount <- count }()
+		decoder := json.NewDecoder(serverConn)
+		encoder := json.NewEncoder(serverConn)
+		for {
+			var request Request
+			if err := decoder.Decode(&request); err != nil {
+				return
+			}
+			response := Response{JSONRPC: "2.0", ID: request.ID}
+			switch request.Method {
+			case "identity":
+				response.Result = json.RawMessage(`{"token":"old-supervisor","spawn_mcp_launch_wrapper_id":true}`)
+			case "spawn", "spawn_mcp":
+				count++
+				response.Result = json.RawMessage(`{"runtime_id":"rt_unwrapped"}`)
+			default:
+				response.Error = &RespError{Code: -32601, Message: "method not found"}
+			}
+			if err := encoder.Encode(response); err != nil {
+				return
+			}
+		}
+	}()
+	c := newClient(clientConn)
+	defer c.Close()
+
+	if _, err := c.SpawnMCP(map[string]any{"dir": "/tmp/work", "prompt": "work", "placement": "review-ro"}); err == nil ||
+		!strings.Contains(err.Error(), "placement: not supported") {
+		t.Fatalf("spawn with placement = %v, want unsupported error before spawn_mcp", err)
+	}
+	if result, err := c.SpawnMCP(map[string]any{"dir": "/tmp/work", "prompt": "work"}); err != nil || result["runtime_id"] != "rt_unwrapped" {
+		t.Fatalf("ordinary spawn = %v, %v, want existing direct path", result, err)
+	}
+	c.Close()
+	if got := <-spawnCount; got != 1 {
+		t.Fatalf("old supervisor received %d spawns, want only the direct spawn", got)
+	}
+}
+
 func TestClientCancel(t *testing.T) {
 	path, cleanup := startTestServer(t)
 	defer cleanup()

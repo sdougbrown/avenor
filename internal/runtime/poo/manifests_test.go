@@ -17,6 +17,7 @@ import (
 	avenorfeed "github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/manifest"
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	poofeed "github.com/sdougbrown/poo/feed"
 	"github.com/sdougbrown/poo/tool/cliregistry"
@@ -547,9 +548,97 @@ func TestDelegationManifests(t *testing.T) {
 		{"prompt": "work", "dir": "/tmp/work", "parent_run_id": "rt_other"},
 		{"prompt": "work", "dir": "/tmp/work", "socket": "/tmp/other.sock"},
 		{"prompt": "work", "dir": "/tmp/work", "backend": "pi"},
+		{"prompt": "work", "dir": "/tmp/work", "placement": "review-ro"},
 	} {
 		if _, err := catalog.Plan("avenor_spawn", args); err == nil {
 			t.Fatalf("avenor_spawn accepted a forged coordinate: %v", args)
+		}
+	}
+}
+
+func TestDelegationManifestAdvertisesPlacements(t *testing.T) {
+	root := t.TempDir()
+	choices := []runtime.Placement{
+		{ID: "review-ro", Description: `Read the "review" checkout`},
+		{ID: "edit-rw", Description: "Edit the selected worktree"},
+	}
+	leaf, err := renderManifests(root, "http://example.com:80", "rt_leaf", "/tmp/supervisor.sock", false, choices...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(leaf.registry), "avenor_spawn") {
+		t.Fatal("configured wrapper choices enabled delegation for a leaf")
+	}
+	content, err := renderManifests(root, "http://example.com:80", "rt_parent", "/tmp/supervisor.sock", true, choices...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := publishManifests(root, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := cliregistry.Load(paths.registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Type        string
+			Description string
+			Enum        []string
+		}
+		Required []string
+	}
+	for _, tool := range cliregistry.NewCall(catalog).Tools() {
+		spec := tool.Spec()
+		if spec.Name == "avenor_spawn" {
+			if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	field := schema.Properties["placement"]
+	if field.Type != "string" || !slices.Equal(field.Enum, []string{"review-ro", "edit-rw"}) ||
+		slices.Contains(schema.Required, "placement") {
+		t.Fatalf("spawn schema does not offer an optional string enum: %+v", schema)
+	}
+	for _, choice := range choices {
+		if !strings.Contains(field.Description, choice.ID+": "+choice.Description) {
+			t.Fatalf("description %q omits %q", field.Description, choice.Description)
+		}
+	}
+
+	for _, tc := range []struct {
+		id   string
+		flag string
+	}{
+		{"review-ro", "--placement=review-ro"},
+		{"", ""},
+		{"unknown", ""},
+	} {
+		args := map[string]any{"prompt": "work", "dir": "/tmp/work"}
+		if tc.id != "" {
+			args["placement"] = tc.id
+		}
+		plan, err := catalog.Plan("avenor_spawn", args)
+		if tc.id == "unknown" {
+			if err == nil {
+				t.Fatal("unknown placement passed Poo tool validation")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var flag string
+		for _, arg := range plan.Argv {
+			if strings.HasPrefix(arg, "--placement") {
+				flag = arg
+			}
+		}
+		if flag != tc.flag || !slices.Contains(plan.Argv, "--dir=/tmp/work") {
+			t.Fatalf("spawn plan = %v, want placement flag %q and original directory", plan.Argv, tc.flag)
 		}
 	}
 }

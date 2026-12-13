@@ -61,6 +61,13 @@ type DenialRecovery interface {
 	RecoveredDenialIsCompletion() bool
 }
 
+// Placement is the metadata a delegated spawn tool may advertise.
+// The supervisor retains the corresponding argv.
+type Placement struct {
+	ID          string
+	Description string
+}
+
 // StartOptions holds options for starting a new session.
 type StartOptions struct {
 	Agent        string
@@ -87,6 +94,8 @@ type StartOptions struct {
 	// address. The supervisor that spawns the child sets it; a backend never
 	// invents one.
 	ControlSocket string
+	// Placements are the operator-configured choices for child launches.
+	Placements []Placement
 	// ClaudeMCPWait holds the first prompt of a claude session until this long
 	// after launch, so MCP servers Claude Code connects in the background are
 	// available to the first turn. Zero sends the prompt as soon as the
@@ -281,6 +290,9 @@ func MergeStartOptions(base, override StartOptions) StartOptions {
 	}
 	if override.ControlSocket != "" {
 		merged.ControlSocket = override.ControlSocket
+	}
+	if override.Placements != nil {
+		merged.Placements = override.Placements
 	}
 	if override.ClaudeMCPWait != 0 {
 		merged.ClaudeMCPWait = override.ClaudeMCPWait

@@ -535,6 +535,11 @@ resolves. `--model` and `--thinking` override the backend model and reasoning
 level that profile or the conversation would otherwise use. `--prompt` and
 `--prompt-stdin` are mutually exclusive.
 
+Select a placement with `--placement paddock-review`. The supervisor handling
+the spawn looks up the ID in its [launch wrapper policy](backends.md#named-wrappers).
+Omit the flag to use that supervisor's normal launch behavior. In either case,
+`--dir` selects an existing checkout on the supervisor host.
+
 A nested run uses the run-scoped form instead of a conversation binding:
 
 ```sh

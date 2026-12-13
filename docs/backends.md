@@ -57,7 +57,37 @@ The policy file is strict JSON:
 {"allowed_argv": [["/usr/bin/nice", "-n", "5"]]}
 ```
 
-Unknown fields, trailing data, an empty allowlist, empty entries, empty elements, NUL bytes, and non-absolute executables are rejected at supervisor startup (`mcp launch wrapper policy: <reason>`). An MCP spawn carrying a wrapper must **exactly match** one `allowed_argv` entry — same executable (absolute path), same flags, same order, no extra or missing arguments. A wrapper that is not allowed is rejected with `launch_wrapper: argv is not allowed by this supervisor` before any process is created; a supervisor with no policy rejects every wrapped MCP spawn with `launch_wrapper: disabled for MCP on this supervisor`. Every MCP spawn goes through the gated `spawn_mcp` verb; the spawn tool has no route to the plain `spawn` verb, so omitting a field cannot skip the gate. MCP servers fail closed against older supervisors that predate `spawn_mcp`, wrapped or not.
+Unknown fields, trailing data, a policy with no entries, empty argv arrays, empty elements, NUL bytes, and non-absolute executables are rejected at supervisor startup (`mcp launch wrapper policy: <reason>`). A raw `launch_wrapper` must **exactly match** one `allowed_argv` entry — same executable (absolute path), same flags, same order, no extra or missing arguments. A wrapper that is not allowed is rejected with `launch_wrapper: argv is not allowed by this supervisor` before any process is created; a supervisor with no raw allowlist rejects raw wrappers with `launch_wrapper: disabled for MCP on this supervisor`. Every MCP spawn goes through the gated `spawn_mcp` verb; the spawn tool has no route to the plain `spawn` verb, so omitting a field cannot skip the gate. MCP servers fail closed against older supervisors that predate `spawn_mcp`, wrapped or not.
+
+### Named wrappers
+
+To offer a choice of environments to a delegated Poo worker, add `launch_wrappers`
+to the same JSON policy. You can omit `allowed_argv` when you only want named
+selection. A named entry does not add its command to the raw argv allowlist.
+Use unique IDs beginning with an ASCII letter or digit and containing only
+letters, digits, hyphens and underscores. Give each a single-line description.
+
+```json
+{
+  "launch_wrappers": [
+    {
+      "id": "paddock-review",
+      "description": "Read the existing checkout without writing to it.",
+      "argv": ["/opt/bin/paddock", "run", "--profile", "reviewer", "--"]
+    }
+  ]
+}
+```
+
+With messaging and delegation enabled, Poo's `avenor_spawn` tool lists the
+available IDs and descriptions under `placement`. Placements belong to the
+supervisor handling the spawn. That supervisor keeps the commands and runs
+the wrapper for the selected placement in the requested `dir`. Configure the
+selected profile to provide the backend, its environment, and any messaging
+paths. Omit `placement` to use the handling supervisor's normal launch behavior.
+An unknown placement fails before launch.
+
+### Spawn policy checks
 
 What `spawn_mcp` gates:
 

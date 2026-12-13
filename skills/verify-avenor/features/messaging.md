@@ -231,6 +231,26 @@ prose:
   plane (`avenor control --socket <sock> shutdown graceful`) and close the
   host's stdin.
 
+### Placement for delegated Poo runs
+
+Start a disposable supervisor with `--mcp-launch-wrapper-policy` pointing
+to a [named wrapper policy](../../../docs/backends.md#named-wrappers). Use
+two different IDs and descriptions. Have one wrapper write a marker in the
+requested working directory before it runs `exec "$@"`. Spawn a wrapped
+Poo parent with `--messaging=true --delegation` and inspect the first provider
+request.
+
+- `avenor_spawn` exposes both IDs under `placement.enum` and their
+   descriptions, without either wrapper's executable path or arguments.
+- Select the marker wrapper through `placement`. Check the child starts in the
+   requested directory, the marker exists there and the parent receives a
+   successful spawn result. Omit `placement` for a fresh directory. Confirm the
+   handling supervisor uses its normal launch behavior: the child runs there
+   without a marker.
+- Pass an unknown ID through `avenor spawn --placement` with the
+   live parent coordinates. Expect an error and no new child. Restart without
+   a policy and verify a new delegated parent has no `placement` field.
+
 ### Failed poo children
 
 Spawn a poo parent with `avenor control --socket "$SOCK" spawn --backend poo

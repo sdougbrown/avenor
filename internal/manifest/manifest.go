@@ -5,10 +5,12 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"text/template"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 //go:embed templates/*.tmpl
@@ -30,6 +32,7 @@ type Spec struct {
 	Delegation    bool
 	DelegationEnv map[string]string
 	SpawnCommand  []string
+	Placements    []runtime.Placement
 	StatusCommand []string
 	AwaitCommand  []string
 	ResultCommand []string
@@ -87,8 +90,9 @@ func RenderRegistry(spec Spec) ([]byte, error) {
 func execute(spec Spec, name string) ([]byte, error) {
 	data := struct {
 		Spec
-		Timeout     string
-		PeersSchema map[string]any
+		Timeout         string
+		PeersSchema     map[string]any
+		PlacementSchema map[string]any
 	}{Spec: spec, Timeout: MessageTimeout().String()}
 	if name == "registry.json.tmpl" {
 		// The CLI registry accepts the validation vocabulary, but not these
@@ -97,6 +101,18 @@ func execute(spec Spec, name string) ([]byte, error) {
 		delete(data.PeersSchema, "$id")
 		properties := data.PeersSchema["properties"].(map[string]any)
 		delete(properties["action"].(map[string]any), "default")
+		if spec.Delegation && len(spec.Placements) > 0 {
+			ids := make([]string, 0, len(spec.Placements))
+			var description strings.Builder
+			description.WriteString("Placement configured on the supervisor handling this spawn. Omit to use that supervisor's normal launch behavior.")
+			for _, placement := range spec.Placements {
+				ids = append(ids, placement.ID)
+				fmt.Fprintf(&description, "\n- %s: %s", placement.ID, placement.Description)
+			}
+			data.PlacementSchema = map[string]any{
+				"type": "string", "enum": ids, "description": description.String(),
+			}
+		}
 	}
 	jsonValue := func(value any) string { b, _ := json.Marshal(value); return string(b) }
 	t, err := template.New("manifests").Funcs(template.FuncMap{"json": jsonValue}).ParseFS(templates, "templates/*.tmpl")

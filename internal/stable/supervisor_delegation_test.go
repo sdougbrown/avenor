@@ -3,6 +3,7 @@ package stable
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,7 +49,14 @@ func TestSpawnDelegationRequiresMessagingAndSocket(t *testing.T) {
 func TestSpawnDelegationReachesProvider(t *testing.T) {
 	t.Parallel()
 	socket := newStableSocketPath(t, "delegation-launch")
-	sup := newTestSupervisor(t, Config{ControlSocket: socket, MaxRuntimes: 1})
+	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, `{
+		"allowed_argv":[["/usr/bin/nice"]],
+		"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := newTestSupervisor(t, Config{ControlSocket: socket, MaxRuntimes: 1, MCPLaunchWrapperPolicy: policy})
 	observed := make(chan runtime.StartOptions, 1)
 	sup.newProviderFunc = func(opts runtime.StartOptions, _ string) (runtime.Provider, error) {
 		observed <- opts
@@ -64,6 +72,10 @@ func TestSpawnDelegationReachesProvider(t *testing.T) {
 		if !opts.Delegation || opts.ControlSocket != socket || !opts.MessagingOn {
 			t.Fatalf("launch options = delegation %v socket %q messaging %v, want delegation on the supervisor socket with messaging",
 				opts.Delegation, opts.ControlSocket, opts.MessagingOn)
+		}
+		want := []runtime.Placement{{ID: "review-ro", Description: "Review read-only"}}
+		if !slices.Equal(opts.Placements, want) || len(opts.LaunchWrapper) != 0 {
+			t.Fatalf("launch got placements %v and argv %q, want placements %v and direct launch", opts.Placements, opts.LaunchWrapper, want)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("provider not constructed")
@@ -132,8 +144,8 @@ func (n *nestedSupervisor) children() int {
 
 // spawnMCP drives the gated spawn verb with the parent run the MCP surface
 // declares, or no parent for a top-level child.
-func (n *nestedSupervisor) spawnMCP(parentRunID string) (SpawnResult, error) {
-	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: "/tmp", ParentRunID: parentRunID})
+func (n *nestedSupervisor) spawnMCP(parentRunID, backend string) (SpawnResult, error) {
+	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: "/tmp", Backend: backend, ParentRunID: parentRunID})
 	if err != nil {
 		return SpawnResult{}, err
 	}
@@ -151,7 +163,7 @@ func (n *nestedSupervisor) spawnMCP(parentRunID string) (SpawnResult, error) {
 func TestRequireBoundParentAcceptsALiveChildRuntime(t *testing.T) {
 	t.Parallel()
 	n := newNestedSupervisor(t)
-	parent, err := n.spawnMCP("")
+	parent, err := n.spawnMCP("", "")
 	if err != nil {
 		t.Fatalf("spawn parent runtime: %v", err)
 	}
@@ -169,7 +181,7 @@ func TestRequireBoundParentAcceptsALiveChildRuntime(t *testing.T) {
 func TestRequireBoundParentRefusesARetiredChildRuntime(t *testing.T) {
 	t.Parallel()
 	n := newNestedSupervisor(t)
-	parent, err := n.spawnMCP("")
+	parent, err := n.spawnMCP("", "")
 	if err != nil {
 		t.Fatalf("spawn parent runtime: %v", err)
 	}
@@ -298,11 +310,16 @@ func TestRequireBoundParentRefusesAnUnknownRuntime(t *testing.T) {
 func TestSpawnMCPNestedDelegationTracksParent(t *testing.T) {
 	t.Parallel()
 	n := newNestedSupervisor(t)
-	parent, err := n.spawnMCP("")
+	wrapper := []string{"/bin/wrap", "--ro"}
+	parent, err := n.sup.spawn(SpawnParams{
+		Prompt: "work", Dir: t.TempDir(), Backend: "poo",
+		Messaging: new(true), Delegation: new(true), LaunchWrapper: wrapper,
+	})
 	if err != nil {
 		t.Fatalf("spawn parent runtime: %v", err)
 	}
-	child, err := n.spawnMCP(parent.RuntimeID)
+	awaitNthPrompt(t, n.provider, 1)
+	child, err := n.spawnMCP(parent.RuntimeID, "poo")
 	if err != nil {
 		t.Fatalf("spawn nested child with parent %s: %v", parent.RuntimeID, err)
 	}
@@ -330,17 +347,20 @@ func TestSpawnMCPNestedDelegationTracksParent(t *testing.T) {
 		t.Fatalf("nested child parent_id = %q, want %q", parentID, parent.RuntimeID)
 	}
 
-	note := awaitNthPrompt(t, n.provider, 2)
+	note := awaitNthPrompt(t, n.provider, 1)
 	if !strings.Contains(note, `"`+parent.RuntimeID+`"`) {
 		t.Fatalf("grandchild note = %q, want it to name the child run %q", note, parent.RuntimeID)
 	}
 
-	// A leaf child never receives the delegation launch option unless it asked.
 	starts, _ := n.provider.launches()
-	for i, opts := range starts {
-		if opts.Delegation {
-			t.Fatalf("child %d launched with delegation though no spawn asked for it", i)
-		}
+	if len(starts) != 2 {
+		t.Fatalf("provider starts = %d, want 2", len(starts))
+	}
+	if !starts[0].Delegation || !slices.Equal(starts[0].LaunchWrapper, wrapper) {
+		t.Fatalf("parent launch = delegation %t, wrapper %v; want a wrapped, delegating parent", starts[0].Delegation, starts[0].LaunchWrapper)
+	}
+	if starts[1].Delegation || len(starts[1].LaunchWrapper) != 0 || starts[1].Dir != "/tmp" {
+		t.Fatalf("child launch = delegation %t, wrapper %v, dir %q; want a direct leaf in /tmp", starts[1].Delegation, starts[1].LaunchWrapper, starts[1].Dir)
 	}
 }
 
