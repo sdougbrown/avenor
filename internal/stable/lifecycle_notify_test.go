@@ -331,3 +331,32 @@ func TestPeerParentReceivesTerminalFailurePush(t *testing.T) {
 		t.Errorf("unexpected failure push: %q", msgs[0])
 	}
 }
+
+func TestClassifyLifecycleStatusUsesCanonicalExitCodes(t *testing.T) {
+	cases := []struct {
+		stopReason string
+		want       string
+	}{
+		{"end_turn", "done"},
+		{runtime.ToolDeniedStopReason, "failed"},
+		{"refusal", "failed"},
+		{"max_tokens", "failed"},
+		{"rate_limited", "failed"},
+		{"quota_exhausted", "failed"},
+		{"timeout", "timeout"},
+		{"progress_timeout", "timeout"},
+		{"cancelled", "killed"},
+		{"unknown_reason", "failed"},
+	}
+	for _, tc := range cases {
+		if got := classifySessionEndStatus(tc.stopReason); got != tc.want {
+			t.Errorf("classifySessionEndStatus(%q) = %q, want %q", tc.stopReason, got, tc.want)
+		}
+	}
+	if got := statusForExitCode(137); got != "failed" {
+		t.Errorf("statusForExitCode(137) = %q, want failed", got)
+	}
+	if got := statusForExitCode(143); got != "failed" {
+		t.Errorf("statusForExitCode(143) = %q, want failed", got)
+	}
+}

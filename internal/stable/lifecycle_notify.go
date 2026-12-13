@@ -10,6 +10,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/permission"
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 const (
@@ -124,33 +125,32 @@ func captureTerminalFallbackNoticeLocked(child *childRuntime) *parentLifecycleNo
 	}
 }
 
-func classifySessionEndStatus(stopReason string) string {
-	switch strings.ToLower(strings.TrimSpace(stopReason)) {
-	case "timeout", "deadline_exceeded":
-		return "timeout"
-	case "cancelled", "canceled", "killed":
-		return "killed"
-	case "error", "failed", "failure":
-		return "failed"
-	default:
+// statusForExitCode maps Avenor's canonical exit code (from
+// runtime.ExitCodeForStopReason or child.exitCode) to the parent-facing
+// lifecycle status, matching internal/runtime/exit.go and the workflow
+// attempt classifier.
+func statusForExitCode(exitCode int) string {
+	switch exitCode {
+	case 0:
 		return "done"
+	case 124:
+		return "timeout"
+	case 130:
+		return "killed"
+	default:
+		return "failed"
 	}
 }
 
+func classifySessionEndStatus(stopReason string) string {
+	return statusForExitCode(runtime.ExitCodeForStopReason(strings.TrimSpace(stopReason)))
+}
+
 func classifyTerminalFallbackStatus(child *childRuntime) string {
-	if s := classifySessionEndStatus(child.lastStopReason); s != "done" {
-		return s
+	if child.lastStopReason != "" {
+		return classifySessionEndStatus(child.lastStopReason)
 	}
-	if child.exitCode == 124 {
-		return "timeout"
-	}
-	if child.exitCode == 130 || child.exitCode == 137 || child.exitCode == 143 {
-		return "killed"
-	}
-	if child.exitCode != 0 {
-		return "failed"
-	}
-	return "done"
+	return statusForExitCode(child.exitCode)
 }
 
 func permissionOptionsSummary(perm map[string]any) []string {
