@@ -162,6 +162,9 @@ func (s *Supervisor) transactLifecycle(child *childRuntime, sig lifecycleSignal,
 	if err := s.applyOwnedLifecycleEffects(child, eff); err != nil {
 		return cont, eff, err
 	}
+	if sig.kind == signalAttemptPreparing {
+		child.notifiedTurnEnd = false
+	}
 	return cont, eff, nil
 }
 
@@ -216,7 +219,6 @@ func (s *Supervisor) applyOwnedLifecycleEffects(child *childRuntime, eff []lifec
 		switch e.kind {
 		case effectClearPresentation:
 			child.phase, child.phaseLabel = runstate.PhaseNone, ""
-			child.notifiedTurnEnd = false
 		case effectSetAgentPresentation:
 			child.phase = e.phase
 			if e.label != "" {

@@ -81,6 +81,9 @@ func captureSessionEndNoticeLocked(child *childRuntime, stopReason string) *pare
 			detail:      child.lastErrorText,
 		}
 	}
+	if child.notifiedTurnEnd {
+		return nil
+	}
 	child.notifiedTurnEnd = true
 	preview := child.finalOutput
 	if preview != "" {
