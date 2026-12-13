@@ -66,7 +66,7 @@ type client struct {
 
 	mu          sync.Mutex
 	pending     map[string]chan rpcReply
-	asks        map[string]permissionAsk
+	asks        map[permissionAskKey]permissionAsk
 	subs        map[string][]chan events.Event
 	subscribed  map[string]bool
 	held        map[string][]events.Event
@@ -85,11 +85,14 @@ type client struct {
 	closeOnce   sync.Once
 }
 
-// permissionAsk is one ask poo is waiting on: the session it belongs to and
-// the request id an answer must reply to.
-type permissionAsk struct {
+type permissionAskKey struct {
 	sessionID string
-	id        json.RawMessage
+	askID     string
+}
+
+// permissionAsk holds the request id an answer must reply to.
+type permissionAsk struct {
+	id json.RawMessage
 }
 
 // credentialEnvNames are the variables a poo child keeps for its own
@@ -171,7 +174,7 @@ func startClient(ctx context.Context, opts runtime.StartOptions, observe func(se
 		stdin:       stdin,
 		stdout:      stdout,
 		pending:     map[string]chan rpcReply{},
-		asks:        map[string]permissionAsk{},
+		asks:        map[permissionAskKey]permissionAsk{},
 		subs:        map[string][]chan events.Event{},
 		subscribed:  map[string]bool{},
 		held:        map[string][]events.Event{},
@@ -591,10 +594,7 @@ func (c *client) routeNotification(msg envelope) {
 		// poo resolved the ask itself, by an answer or by its own chain
 		// timeout, so a late answer has nothing left to reply to.
 		c.mu.Lock()
-		id := stringField(ev.Fields, "ask_id")
-		if ask, ok := c.asks[id]; ok && ask.sessionID == ev.SessionID {
-			delete(c.asks, id)
-		}
+		delete(c.asks, permissionAskKey{sessionID: ev.SessionID, askID: stringField(ev.Fields, "ask_id")})
 		c.mu.Unlock()
 	}
 	for _, translated := range translateEvent(ev) {
@@ -650,7 +650,7 @@ func (c *client) routeServerRequest(msg envelope) {
 		c.mu.Unlock()
 		return
 	}
-	c.asks[params.AskID] = permissionAsk{sessionID: params.SessionID, id: append(json.RawMessage(nil), msg.ID...)}
+	c.asks[permissionAskKey{sessionID: params.SessionID, askID: params.AskID}] = permissionAsk{id: append(json.RawMessage(nil), msg.ID...)}
 	c.mu.Unlock()
 	c.deliver(permissionRequestEvent(params))
 }
@@ -682,12 +682,13 @@ func permissionRequestEvent(params protocol.AskParams) events.Event {
 // is refused instead of written twice.
 func (c *client) answerPermission(sessionID, requestID string, response runtime.PermissionResponse) error {
 	c.mu.Lock()
-	ask, pending := c.asks[requestID]
-	if pending && ask.sessionID == sessionID {
-		delete(c.asks, requestID)
+	key := permissionAskKey{sessionID: sessionID, askID: requestID}
+	ask, pending := c.asks[key]
+	if pending {
+		delete(c.asks, key)
 	}
 	c.mu.Unlock()
-	if !pending || ask.sessionID != sessionID {
+	if !pending {
 		return fmt.Errorf("permission ask %q is not pending for session %q", requestID, sessionID)
 	}
 	decision := protocol.DecisionDeny
