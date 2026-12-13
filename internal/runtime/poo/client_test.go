@@ -1,12 +1,16 @@
 package poo
 
 import (
+	"encoding/json"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/avenor/internal/events"
+	avenorruntime "github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // newBareClient is a client with its tables in place and no process behind it:
@@ -167,6 +171,76 @@ func TestParkedPermissionEventsSurviveSubscriptionGap(t *testing.T) {
 	c.subscribe("ses_1", next)
 	if len(next) != 2 || (<-next).Event != "permission.request" || (<-next).Event != "avenor.permission.answered" {
 		t.Fatal("parked permission events were not replayed in order")
+	}
+}
+
+func TestPermissionAsksAreScopedBySession(t *testing.T) {
+	for _, answered := range []bool{false, true} {
+		name := "both answered by client"
+		if answered {
+			name = "first resolved by event"
+		}
+		t.Run(name, func(t *testing.T) {
+			c := newBareClient()
+			c.asks = map[permissionAskKey]permissionAsk{}
+			out, err := os.CreateTemp(t.TempDir(), "replies")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = out.Close() })
+			c.stdin = out
+			for _, ask := range []struct{ session, id string }{{"session-a", "srv-1"}, {"session-b", "srv-2"}} {
+				params, err := json.Marshal(protocol.AskParams{SessionID: ask.session, AskID: "a1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id, _ := json.Marshal(ask.id)
+				c.routeServerRequest(envelope{Method: protocol.MethodPermissionAsk, ID: id, Params: params})
+				ch := make(chan events.Event, 1)
+				c.subscribe(ask.session, ch)
+				select {
+				case ev := <-ch:
+					if ev.Fields["request_id"] != "a1" {
+						t.Fatalf("request ID = %v, want a1", ev.Fields["request_id"])
+					}
+				default:
+					t.Fatalf("session %s received no permission request", ask.session)
+				}
+			}
+			if answered {
+				c.routeNotification(envelope{Method: protocol.MethodEvent, Params: json.RawMessage(`{"session_id":"session-a","type":"permission.answered","ask_id":"a1"}`)})
+				if err := c.answerPermission("session-a", "a1", avenorruntime.PermissionResponse{Allow: true}); err == nil {
+					t.Fatal("resolved ask accepted a late answer")
+				}
+			} else if err := c.answerPermission("session-a", "a1", avenorruntime.PermissionResponse{Allow: true}); err != nil {
+				t.Fatalf("answer session A: %v", err)
+			}
+			if err := c.answerPermission("session-b", "a1", avenorruntime.PermissionResponse{Allow: false}); err != nil {
+				t.Fatalf("answer session B: %v", err)
+			}
+			if _, err := out.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			decoder := json.NewDecoder(out)
+			want := []struct{ id, decision string }{{"srv-1", "allow"}, {"srv-2", "deny"}}
+			if answered {
+				want = want[1:]
+			}
+			for _, w := range want {
+				var reply struct {
+					ID     string `json:"id"`
+					Result struct {
+						Decision string `json:"decision"`
+					} `json:"result"`
+				}
+				if err := decoder.Decode(&reply); err != nil {
+					t.Fatal(err)
+				}
+				if reply.ID != w.id || reply.Result.Decision != w.decision {
+					t.Errorf("reply = %s/%s, want %s/%s", reply.ID, reply.Result.Decision, w.id, w.decision)
+				}
+			}
+		})
 	}
 }
 
