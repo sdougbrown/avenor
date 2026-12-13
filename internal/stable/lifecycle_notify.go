@@ -10,6 +10,7 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/permission"
 )
 
 const (
@@ -49,7 +50,7 @@ func capturePermissionNoticeLocked(child *childRuntime) *parentLifecycleNotice {
 	if reqID != "" {
 		child.lastNotifiedPermID = reqID
 	}
-	detail := permissionSummary(child.permission)
+	detail := events.BoundedRunes(permission.Summary(child.permission), 200)
 	options := permissionOptionsSummary(child.permission)
 	return &parentLifecycleNotice{
 		parentRunID: child.parentRunID,
@@ -148,22 +149,6 @@ func classifyTerminalFallbackStatus(child *childRuntime) string {
 		return "failed"
 	}
 	return "done"
-}
-
-func permissionSummary(perm map[string]any) string {
-	if cmd, _ := perm["command"].(string); cmd != "" {
-		return events.BoundedRunes(cmd, 200)
-	}
-	if summary, _ := perm["summary"].(string); summary != "" {
-		return events.BoundedRunes(summary, 200)
-	}
-	if tool, _ := perm["tool"].(string); tool != "" {
-		return tool
-	}
-	if title, _ := perm["title"].(string); title != "" {
-		return title
-	}
-	return ""
 }
 
 func permissionOptionsSummary(perm map[string]any) []string {

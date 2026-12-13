@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { readFileSync } from "node:fs"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -85,4 +86,12 @@ test("the spawn tool is bound and refuses spoofed peer bindings", async () => {
     const refused = await run({ tool, args: { dir: "/tmp/repo", prompt: "hi", [name]: "/x" }, bound: true })
     assert.equal(refused.output.hookSpecificOutput.permissionDecision, "deny", name)
   }
+
+  const codexHooks = JSON.parse(readFileSync(new URL("../hooks/codex.json", import.meta.url), "utf8"))
+  const matcher = new RegExp(codexHooks.hooks.PreToolUse[0].matcher)
+  assert.equal(matcher.test("mcp__avenor__message"), true)
+  assert.equal(matcher.test("mcp__avenor__peers"), true)
+  assert.equal(matcher.test("mcp__avenor__spawn"), true)
+  assert.equal(matcher.test("mcp__plugin_avenor_avenor__spawn"), true)
+  assert.equal(matcher.test("mcp__avenor__status"), false)
 })
