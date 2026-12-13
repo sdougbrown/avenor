@@ -5,7 +5,7 @@ description: Select an available backend, then delegate and supervise independen
 
 # Orchestrate with Avenor
 
-Use the Avenor MCP tools for the full run lifecycle. Do not replace them with shell commands while the tools are available.
+Use the Avenor MCP tools for spawning, inspecting, messaging, and answering permissions. Do not replace those calls with shell commands while the tools are available. The one exception is waiting: on a stdio MCP server, run `spawn`'s `await_command` in a background shell to wake when a run settles.
 
 These are the MCP server's tool names — `spawn`, `status`, `result`, `answer_permission`, `message`, `peers`, `events`, `kill`, `shutdown` and `workflow` — because that server registers them without a prefix. Agent extensions register the same tools with an `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on), and `avenor_inspect` exists only on Pi and OpenCode.
 
@@ -15,7 +15,7 @@ These are the MCP server's tool names — `spawn`, `status`, `result`, `answer_p
 2. Resolve `dir` to the absolute path of the repository the user placed in scope.
 3. Select the backend using the workflow below.
 4. Preserve any requested agent, model, label, and timeout. Omit optional overrides rather than guessing them.
-5. Call `spawn` with a complete, self-contained prompt and the selected `backend`. Retain the returned `run_id`, `label`, and `supervisor_id`.
+5. Call `spawn` with a complete, self-contained prompt and the selected `backend`. Retain the returned `run_id`, `label`, `supervisor_id`, and (on stdio MCP) `await_command`.
 
 ## Select a backend
 
@@ -52,34 +52,40 @@ must distinguish them because each requires a different action.
 | `waiting` (`pending_permission`) | Agent hit a tool approval gate. It is blocked mid-task, not finished. | Inspect the offered options. Call `answer_permission` with an offered `option_id`, then resume monitoring. |
 | `unknown` | Supervisor reported a status this client does not recognize. | Keep waiting; report it if it persists. |
 
-### Two supervision patterns
+### Supervision patterns
 
-**Blocking pattern** — call `result` and let it handle the lifecycle:
+Choose the first pattern your host supports:
 
-- `result` waits until the run reaches a terminal state (`done`, `failed`,
-  `timeout`, `killed`) or a waiting state (`pending_permission`). It handles the
-  polling internally and returns the first meaningful state change.
-- This is the simplest pattern: one call, no loop. Use this when you can afford
-  to wait rather than parallelize other work.
-- After `pending_permission`, answer it with `answer_permission` and call
-  `result` again.
+**1. Background `await_command` (preferred on stdio hosts with background shells)**
 
-**Polling pattern** — call `status` periodically and dispatch on the
-returned state:
+- On a stdio MCP server, `spawn` returns `await_command` (an `avenor await ... --socket ...` command) and `wait_hint`.
+- Run `await_command` in a background shell so the host wakes you when the run emits `ATTENTION`, `TURN-DONE`, or `END`. No polling loop or `sleep` is needed.
+- When woken, call `answer_permission` (on `ATTENTION`) or `result` (on `TURN-DONE` / `END`), then re-arm if the run continues.
+- If a host sandbox blocks the supervisor socket under `~/.avenor/sockets/`, fall back to `result` or polling instead of retrying.
+
+**2. Blocking `result` (synchronous wait or HTTP MCP)**
+
+- Call `result` to wait until the run reaches a terminal state (`done`, `failed`, `timeout`, `killed`) or `pending_permission`.
+- Without an explicit `timeout`, the wait budget can return early with `wait_clamped: true` and a `wait_hint`. Pass an explicit `timeout` (for example `"10m"`) to wait through the turn. Background the tool call when your host supports it, which is the default on HTTP MCP where `await_command` is omitted.
+- After `pending_permission`, call `answer_permission` and call `result` again.
+
+**3. Polling `status` (fallback only)**
+
+Use polling only when you must work in parallel and cannot background `await_command` or `result`. Prefer the host's native timer or scheduler over shell `sleep`:
 
 ```
 loop:
   s = status(run_id, view="lifecycle")
 
   if s.status == "running":
-    wait a few seconds, repeat the loop
+    schedule a brief check (avoid shell sleep), repeat the loop
 
   if s.status == "waiting" and s.pending_permission:
     answer permission, then repeat the loop
 
   if s.status == "done":
-    full = status(run_id, view="full")
-    check full.final_output and changed files
+    full = result(run_id, wait=false)
+    check full output and changed files
     if output is a question or empty:
       call message with action="resume" and your answer
     else:
@@ -89,23 +95,19 @@ loop:
     report failure, exit loop
 ```
 
+**Peer push messages vs. lifecycle transitions:** with an active peer layer (Antigravity, Claude Code, or Codex), child `message` calls arrive as push messages. Run lifecycle transitions (`done`, `failed`, `pending_permission`) do not push through the peer inbox yet. Supervise spawned runs with one of the patterns above.
+
 ### Common monitoring pitfalls
 
+- **Falling into a shell `sleep` loop.** Prefer `spawn`'s `await_command` in a background shell, or `result` with an explicit `timeout`. When polling is unavoidable, use the host's native timer/scheduler instead of `sleep`.
+- **Ignoring `wait_clamped: true`.** A `result` call without an explicit `timeout` can return early when the server's wait budget expires. Follow its `wait_hint` rather than treating the early return as a finished or failed run.
 - **Watching only for file changes.** An agent that finishes its turn without
   writing anything has still finished its turn. Do not treat an empty working
-  tree as "still running." Check `status` to see if the run is done and
-  inspect its output.
+  tree as "still running." Check `status` or `result` to see if the run is done
+  and inspect its output.
 - **Watching only for `session.end`.** A permission-blocked run never reaches
-  `session.end`. Use the polling pattern above, which checks both terminal
-  and waiting states.
-- **Monitoring from outside the MCP surface.** When you orchestrate from a
-  shell script or cron rather than the MCP tools, do not tail the event log
-  for `session.end`. Block with `avenor await <run-id|label>` — it waits on a
-  run until it needs attention or reaches a terminal state and emits
-  `ATTENTION`/`TURN-DONE`/`END` transition lines with meaningful exit codes.
-  Inside the MCP surface, the blocking/polling patterns above remain the
-  way to supervise; keep the explicit "do not replace MCP tools with shell
-  commands while they are available" boundary.
+  `session.end`. `avenor await`, `result`, and the `status` check above all
+  surface both waiting (`pending_permission`) and terminal states.
 - **Confusing "done but empty" with "still running."** A file-watch cannot
   distinguish them. One needs a follow-up; the other needs patience.
 
