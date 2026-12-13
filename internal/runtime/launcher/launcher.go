@@ -11,7 +11,11 @@ package launcher
 import (
 	"context"
 	"os/exec"
+	"syscall"
+	"time"
 )
+
+const WrapperCleanupGrace = 5 * time.Second
 
 // Argv returns the full argv for a backend launch: the wrapper prefix when one
 // is configured, then the backend binary and its arguments. An empty wrapper
@@ -23,12 +27,16 @@ func Argv(bin string, args []string, wrapper []string) []string {
 	return append(argv, args...)
 }
 
-// Command builds the exec.Cmd for a backend process. With a wrapper, the
-// wrapper's first element is the executable and Args carries the full prefixed
-// argv; without one this is exactly exec.CommandContext(ctx, bin, args...).
-// Stdio, environment, working directory, and wait/signal handling remain the
-// caller's responsibility either way.
+// Command builds the exec.Cmd for a backend process. Without a wrapper it
+// behaves like exec.CommandContext(ctx, bin, args...). With a wrapper,
+// cancellation sends SIGTERM first so the wrapper can clean up before os/exec
+// escalates to SIGKILL.
 func Command(ctx context.Context, wrapper []string, bin string, args ...string) *exec.Cmd {
 	argv := Argv(bin, args, wrapper)
-	return exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	if len(wrapper) != 0 {
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = WrapperCleanupGrace
+	}
+	return cmd
 }

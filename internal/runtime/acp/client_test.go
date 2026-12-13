@@ -137,6 +137,7 @@ exit 0
 func TestClientDecodeFailureBoundsFramePreview(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "long-frame.sh")
 	body := "#!/bin/sh\n" +
+		"read -r request || exit 1\n" +
 		"printf '%s\\n' " + strings.Repeat("x", 300) + "\n" +
 		"exec sleep 30\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {

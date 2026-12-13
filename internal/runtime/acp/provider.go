@@ -805,8 +805,10 @@ func (p *Provider) Close() error {
 	if p.Queue != nil {
 		p.Queue.Discard()
 	}
-	if cleanup != nil {
-		_ = cleanup()
+	if client != nil && client.cancelWrapper != nil {
+		defer runCleanup(cleanup)
+	} else {
+		runCleanup(cleanup)
 	}
 	var err error
 	if client != nil {
@@ -912,7 +914,11 @@ func (p *Provider) ensureClient(ctx context.Context, opts runtime.StartOptions, 
 	if p.lifetimeCtx == nil {
 		p.lifetimeCtx, p.lifetimeCancel = context.WithCancel(context.Background())
 	}
-	launchCtx, keepAlive, settle := p.launches.Begin(ctx)
+	var cleanupGrace time.Duration
+	if len(opts.LaunchWrapper) != 0 {
+		cleanupGrace = launcher.WrapperCleanupGrace
+	}
+	launchCtx, keepAlive, settle := p.launches.BeginWithCleanupGrace(ctx, cleanupGrace)
 	p.mu.Unlock()
 	handedOff := false
 	defer func() {
