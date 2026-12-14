@@ -125,7 +125,8 @@ describe('setupAvenor', () => {
     const spawn = added.find((tool) => tool.name === 'avenor_spawn')!
     expect(spawn.input.type).toBe('object')
     expect(spawn.input.properties.agent).toBeDefined()
-    expect(spawn.input.properties.wait.default).toBe(true)
+    expect(spawn.input.properties.wait).toBeDefined()
+    expect(spawn.input.required ?? []).not.toContain('wait')
     expect(spawn.execute).toBeInstanceOf(Function)
 
     expect(permissionHooks.map((hook) => hook.name)).toEqual(['evaluate'])

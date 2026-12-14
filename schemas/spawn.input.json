@@ -214,7 +214,7 @@
         "pi",
         "opencode"
       ],
-      "description": "Block until the run completes, showing live progress; false returns at once with the run id."
+      "description": "Returns at once with the run id; the run's lifecycle transitions (a pending permission, done, failed) are pushed to the spawning session's inbox automatically. true blocks the tool call until the run settles or asks for a permission."
     }
   }
 }

@@ -27,6 +27,10 @@ export interface TrackedRun {
   /** One terminal completion waiting for a safe model-facing delivery. Run
    * identity lives on this tracked run. */
   pendingNotice?: CompletionNotice
+  /** The terminal status the session was already told about, by either the
+   * push path or the polling tick's notice, so the two paths stay mutually
+   * exclusive per transition. */
+  notifiedTerminal?: string
 }
 
 /** One terminal completion waiting for a safe model-facing delivery. */

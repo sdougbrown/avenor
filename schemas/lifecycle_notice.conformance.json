@@ -1,0 +1,51 @@
+{
+  "$schema": "https://avenor.dev/schemas/lifecycle_notice.conformance.json",
+  "description": "The one place the supervisor's parent lifecycle notice is pinned across surfaces: the Go test in internal/stable formats these inputs with formatParentLifecycleNotice and requires the exact text, and the TypeScript test in packages/core parses that text with parseLifecycleNotice and requires the same status and child id back. A reworded prefix, header, status vocabulary, or trailing hint fails both together.",
+  "prefix": "[avenor lifecycle: ",
+  "notices": [
+    {
+      "name": "waiting-permission",
+      "input": {
+        "status": "waiting (pending_permission)",
+        "label": "worker",
+        "childID": "rt_1",
+        "detail": "read /etc/hosts",
+        "options": ["allow_once (Allow once)"]
+      },
+      "text": "[avenor lifecycle: waiting (pending_permission)] run \"worker\" (rt_1)\nRequest: read /etc/hosts\nOptions: allow_once (Allow once)\nVerify with status using run_id \"rt_1\", then call answer_permission with that run_id and an offered option_id to unblock it."
+    },
+    {
+      "name": "done-with-preview",
+      "input": {
+        "status": "done",
+        "label": "worker",
+        "childID": "rt_1",
+        "stop_reason": "end_turn",
+        "preview": "all green"
+      },
+      "text": "[avenor lifecycle: done] run \"worker\" (rt_1) (stop_reason=end_turn)\nOutput preview: all green\nCall result with run_id \"rt_1\" for the full output."
+    },
+    {
+      "name": "failed-with-detail",
+      "input": {
+        "status": "failed",
+        "label": "worker",
+        "childID": "rt_1",
+        "stop_reason": "error",
+        "detail": "the build broke"
+      },
+      "text": "[avenor lifecycle: failed] run \"worker\" (rt_1) (stop_reason=error)\nDetail: the build broke"
+    },
+    {
+      "name": "done-quoted-label",
+      "input": {
+        "status": "done",
+        "label": "say \"hi\"",
+        "childID": "rt_2",
+        "stop_reason": "end_turn",
+        "preview": "ok"
+      },
+      "text": "[avenor lifecycle: done] run \"say \\\"hi\\\"\" (rt_2) (stop_reason=end_turn)\nOutput preview: ok\nCall result with run_id \"rt_2\" for the full output."
+    }
+  ]
+}

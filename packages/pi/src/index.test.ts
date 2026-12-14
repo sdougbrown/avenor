@@ -2819,7 +2819,7 @@ describe('Avenor Pi extension', () => {
 
     // The blocking spawn holds its wait open while avenor_result resolves the
     // same run and consumes it.
-    const spawned = h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker', supervisor_id: SOCK }, undefined, undefined, h.ctx)
+    const spawned = h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker', supervisor_id: SOCK, wait: true }, undefined, undefined, h.ctx)
     await waitFor(() => Boolean(emitEnded))
     await h.registeredTools.avenor_result.execute('t2', { run_id: 'worker' }, undefined, undefined, h.ctx)
     expect(h.emitted.filter(([channel]) => channel === CHANNEL_RUN_TERMINAL)).toHaveLength(1)
@@ -2862,7 +2862,7 @@ describe('Avenor Pi extension', () => {
       spawnTool: mock(async () => ({ run_id: 'r1', label: 'worker', supervisor_id: SOCK, runtime_id: 'rt1' })),
     })
 
-    const spawned = h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker', supervisor_id: SOCK }, undefined, undefined, h.ctx)
+    const spawned = h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker', supervisor_id: SOCK, wait: true }, undefined, undefined, h.ctx)
     await waitFor(() => Boolean(emitEnded))
     done = true
     // Polling observes the terminal run first and emits the event; the blocking
