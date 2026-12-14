@@ -1,7 +1,7 @@
 {
   "name": "avenor",
   "displayName": "Avenor",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "description": "Inspect available local backends, delegate work to independent agents, and supervise their runs through Avenor.",
   "author": {
     "name": "Doug Brown",
