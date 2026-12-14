@@ -34,6 +34,11 @@ func (h *gatedHandler) RuntimeCancel(string) error {
 	return nil
 }
 
+func (h *gatedHandler) RuntimeCancelChild(string, string) error {
+	h.record("cancel-child")
+	return nil
+}
+
 func (h *gatedHandler) RuntimePrompt(_, _, _ string) error {
 	h.record("prompt")
 	return nil

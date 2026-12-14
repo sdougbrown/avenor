@@ -11,7 +11,7 @@
     },
     "delegation": {
       "type": "boolean",
-      "description": "The registry includes the spawn, status, await, result and answer entries alongside avenor_message."
+      "description": "The registry includes the spawn, status, await, result, cancel and answer entries alongside avenor_message and avenor_peers."
     }
   },
   "rules": [

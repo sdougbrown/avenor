@@ -38,6 +38,11 @@ func (s *ownerStub) RuntimeCancel(runtimeID string) error {
 	return nil
 }
 
+func (s *ownerStub) RuntimeCancelChild(cancelToken, runtimeID string) error {
+	s.record("cancel:" + runtimeID)
+	return nil
+}
+
 func (s *ownerStub) RuntimeAnswerPermission(runtimeID, requestID, optionID, _ string) error {
 	s.record("answer_permission:" + runtimeID + ":" + requestID + ":" + optionID)
 	return nil

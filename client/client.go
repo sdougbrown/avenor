@@ -691,6 +691,18 @@ func (c *Client) Cancel(runtimeID string) error {
 	return c.Call("cancel", params, nil)
 }
 
+// CancelChild cancels one child this run spawned. The cancel token the spawn
+// result carried is the proof the supervisor holds the cancel to, so a run
+// presents the credential it was given for that child and cannot cancel a run
+// it did not create.
+func (c *Client) CancelChild(cancelToken, runtimeID string) error {
+	params := map[string]string{
+		"cancel_token": cancelToken,
+		"runtime_id":   runtimeID,
+	}
+	return c.Call("cancel_child", params, nil)
+}
+
 // Prompt sends a follow-up prompt to the one-shot session or a runtime.
 func (c *Client) Prompt(runtimeID, text string) error {
 	return c.PromptWithRequestID(runtimeID, text, "")

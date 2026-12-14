@@ -35,6 +35,7 @@ func app() *clicontract.App {
 			spawnCommand(),
 			statusCommand(),
 			resultCommand(),
+			cancelCommand(),
 			{
 				Name:  "probe",
 				Short: "run a one-shot backend probe and write the transcript",

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/avenor/client"
@@ -384,6 +385,52 @@ func handleBoundResult(ctx context.Context, inv clicontract.Invocation, _ io.Wri
 		return nil, fmt.Errorf("avenor result: %w", err)
 	}
 	return result, nil
+}
+
+func cancelCommand() *clicontract.Command {
+	return &clicontract.Command{
+		Name:  "cancel",
+		Short: "cancel one child this parent spawned",
+		Flags: append(bindCoordinateFlags(),
+			parentRunFlag(),
+			clicontract.Flag{Name: "runtime", Kind: clicontract.String, Usage: "runtime id reported by spawn", Required: true},
+			clicontract.Flag{Name: "cancel-token", Kind: clicontract.String, Usage: "the cancel_token avenor spawn reported for this child; read it from stdin with --cancel-token-stdin to keep it off argv"},
+			clicontract.Flag{Name: "cancel-token-stdin", Kind: clicontract.Bool, Usage: "read the cancel token from stdin to EOF"},
+		),
+		InputRules: nonEmptyRequiredRules("runtime"),
+		Handle:     handleBoundCancel,
+	}
+}
+
+func handleBoundCancel(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (any, error) {
+	coords, err := boundCommandCoordinates(inv, "avenor cancel")
+	if err != nil {
+		return nil, err
+	}
+	cancelToken := inv.Flags["cancel-token"]
+	if inv.Bools["cancel-token-stdin"] {
+		if cancelToken != "" {
+			return nil, usageErrorf("avenor cancel: --cancel-token and --cancel-token-stdin are mutually exclusive")
+		}
+		text, err := readStdinText("cancel token stdin", os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("avenor cancel: %w", err)
+		}
+		cancelToken = strings.TrimSpace(text)
+	}
+	if cancelToken == "" {
+		return nil, usageErrorf("avenor cancel: --cancel-token or --cancel-token-stdin is required")
+	}
+	c, _, err := attachBoundCommand(ctx, coords)
+	if err != nil {
+		return nil, fmt.Errorf("avenor cancel: %w", err)
+	}
+	defer c.Close()
+	id := inv.Flags["runtime"]
+	if err := c.CancelChild(cancelToken, id); err != nil {
+		return nil, fmt.Errorf("avenor cancel: %w", err)
+	}
+	return map[string]any{"runtime_id": id, "cancel_requested": true}, nil
 }
 
 // boundCommandCoordinates resolves the coordinates a bound command requires,

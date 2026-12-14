@@ -371,7 +371,7 @@ func TestSpawnAllowsWorkflowSpawn(t *testing.T) {
 // the runtime stops, and its sentinel records the session the resume continues.
 func finishSeedForResume(t *testing.T, sup *Supervisor, seed SpawnResult, sentinel string) {
 	t.Helper()
-	if err := sup.RuntimeCancel(seed.RuntimeID); err != nil {
+	if err := sup.RuntimeCancelChild(seed.CancelToken, seed.RuntimeID); err != nil {
 		t.Fatalf("cancel seed: %v", err)
 	}
 	child := sup.runtimeByID(seed.RuntimeID)

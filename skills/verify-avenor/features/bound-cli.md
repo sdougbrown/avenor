@@ -4,7 +4,7 @@ A host session that Avenor did not launch — plain `poo` with a feed and
 registered commands, for example — reaches one supervisor through its native
 host name and native session ID. A socket may be configured explicitly instead.
 Only the feed binds. `avenor spawn`, `avenor status`, `avenor result`,
-`avenor await` and `avenor message` resolve the conversation's supervisor per
+`avenor cancel`, `avenor await` and `avenor message` resolve the conversation's supervisor per
 call — the run verbs read the live binding too, so no credential is ever handed
 to a command, and no command starts a supervisor. `await` is the one exception
 on the read side: it derives the socket path and keeps its credential-free dial,
@@ -32,7 +32,7 @@ Behaviour that follows from the derivation:
 - `avenor feed broker --bind-host poo --bind-session ID` derives the path, starts
   the supervisor when nothing serves it, binds the conversation once, and serves
   the inbox. It stops the supervisor it started when it stops serving.
-- `spawn`, `status`, `result`, `await` and `message` derive the same path and
+- `spawn`, `status`, `result`, `cancel`, `await` and `message` derive the same path and
   only attach. A run before the session's feed has started its supervisor exits
   1, names the derived path and starts nothing.
 - `--socket`/`AVENOR_SOCKET` is attach-only and never derived: a socket that is
@@ -308,6 +308,13 @@ is pinned is the package that derives it):
 - A sandboxed host session must give the feed write access to the sockets root
   (for `poo`, the session's read-write binds) because the feed creates the
   socket and its owner record there; commands only read it.
+- To verify `cancel`, spawn a child with the feed's bind coordinates, then run
+  `avenor cancel --runtime <runtime_id> --cancel-token <cancel_token>` with the
+  same coordinates and the token the spawn result reported. Check for
+  `cancel_requested: true`, a `KILLED` sentinel and `stop_reason: cancelled`
+  in the child's status. The supervisor must still answer status requests.
+  A cancel with a token the supervisor did not mint for that child is refused
+  with `caller did not spawn the runtime it names`.
 - `status` and `result` read any runtime the conversation's supervisor knows, by
   runtime ID. The tool path cannot choose the supervisor, host or session, and
   cannot spawn as another conversation's child.

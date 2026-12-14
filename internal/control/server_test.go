@@ -298,6 +298,45 @@ func TestAnswerChildPermissionNeedsNoOwner(t *testing.T) {
 	}
 }
 
+// TestCancelChildNeedsNoOwner covers the credential the delegation tool
+// carries: a nested run cancels a child by presenting the cancel token its
+// spawn result reported, so the verb is reachable without the owner record
+// the plain cancel path needs.
+func TestCancelChildNeedsNoOwner(t *testing.T) {
+	s, _ := NewTestServer(NewState("run_1", "", 0))
+	mock := &mockStableHandler{}
+	s.SetStableHandler(mock)
+	path := testSocketPath(t)
+	if err := s.Start(path); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	conn := mustDial(t, path)
+	defer conn.Close()
+	params, _ := json.Marshal(map[string]string{
+		"cancel_token": "tok_child",
+		"runtime_id":   "rt_child",
+	})
+	_ = writeReq(t, conn, Request{JSONRPC: "2.0", ID: 1, Method: "cancel_child", Params: params})
+	resp := readResp(t, conn)
+	if resp.Error != nil {
+		t.Fatalf("a non-owner cancel was refused: %+v", resp.Error)
+	}
+	if len(mock.cancelCalls) != 1 || mock.cancelCalls[0] != (cancelCall{runtimeID: "rt_child", cancelToken: "tok_child"}) {
+		t.Fatalf("supervisor was asked to cancel %+v, want one tok_child call for rt_child", mock.cancelCalls)
+	}
+
+	// The refusal a run gets when it presents a credential that is not the
+	// token is a refusal, not a transport error, so the caller can read it and
+	// stop.
+	mock.cancelErr = ErrNotASpawnedChild
+	_ = writeReq(t, conn, Request{JSONRPC: "2.0", ID: 2, Method: "cancel_child", Params: params})
+	if got := readResp(t, conn); got.Error == nil || got.Error.Code != -32001 {
+		t.Fatalf("sibling cancel = %+v, want a -32001 refusal", got)
+	}
+}
+
 func TestJSONAnswerPermissionSameRepeatIsAccepted(t *testing.T) {
 	s, cap := NewTestServer(NewState("run_1", "", 0))
 	path := testSocketPath(t)
@@ -2261,6 +2300,9 @@ type mockStableHandler struct {
 	childAnswer    childAnswerCall
 	childAnswerErr error
 
+	cancelCalls []cancelCall
+	cancelErr   error
+
 	lookupCaller messaging.Caller
 	lookupReq    messaging.MessageBindRequest
 	lookupResult messaging.MessageBindResult
@@ -2302,7 +2344,21 @@ func (m *mockStableHandler) RuntimeStatus(runtimeID string) (any, error) {
 	return map[string]any{"runtime_id": runtimeID, "status": "running"}, nil
 }
 
-func (m *mockStableHandler) RuntimeCancel(runtimeID string) error { return nil }
+// cancelCall is one cancellation the supervisor was asked to perform.
+type cancelCall struct {
+	runtimeID   string
+	cancelToken string
+}
+
+func (m *mockStableHandler) RuntimeCancel(runtimeID string) error {
+	m.cancelCalls = append(m.cancelCalls, cancelCall{runtimeID: runtimeID})
+	return m.cancelErr
+}
+
+func (m *mockStableHandler) RuntimeCancelChild(cancelToken, runtimeID string) error {
+	m.cancelCalls = append(m.cancelCalls, cancelCall{runtimeID: runtimeID, cancelToken: cancelToken})
+	return m.cancelErr
+}
 
 func (m *mockStableHandler) RuntimeWaitTurn(ctx context.Context, runtimeID string, timeout time.Duration) (any, error) {
 	if m.waitStarted != nil {

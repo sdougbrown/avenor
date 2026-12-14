@@ -469,6 +469,10 @@ func TestDelegationManifests(t *testing.T) {
 	}{
 		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
 		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
+		// The cancel entry carries the child's token on stdin, like the answer
+		// entry: the supervisor holds the cancel to the token, so the token never
+		// appears in argv and a sibling never holds one.
+		{"avenor_cancel", map[string]any{"runtime": "rt_child", "cancel_token": "tok_child"}, []string{"cancel", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--cancel-token-stdin", "--runtime=rt_child"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
 		// The answer entry carries the caller's own run as its parent and the
 		// child's token on stdin: the supervisor holds the answer to the token,

@@ -354,7 +354,11 @@ type SpawnResult struct {
 	// permission request. It is minted at spawn and returned only here, so the
 	// run that spawned it holds the proof and a sibling does not: the parent
 	// run id every sibling shares cannot serve, because they all know it.
-	AnswerToken      string `json:"answer_token,omitempty"`
+	AnswerToken string `json:"answer_token,omitempty"`
+	// CancelToken is the credential for cancelling this run: the same minted
+	// secret, so the run that spawned it holds the only proof the supervisor
+	// accepts and a sibling holding the parent run id cannot cancel it.
+	CancelToken      string `json:"cancel_token,omitempty"`
 	Agent            string `json:"agent,omitempty"`
 	AgentProfile     string `json:"agent_profile,omitempty"`
 	Model            string `json:"model,omitempty"`
@@ -445,7 +449,9 @@ type childRuntime struct {
 	parentID string // runtime ID of the parent agent, empty for top-level
 	// parentRunID is the broker run ID of the spawning parent (conversation
 	// binding, hook-bound peer, or nested parent runtime) that receives child
-	// lifecycle notifications. Immutable after Spawn sets it.
+	// lifecycle notifications. Immutable after Spawn sets it; Spawn writes it
+	// after publication, under child.mu, because status readers reach it from
+	// the moment the child is registered.
 	parentRunID string
 	// notifiedTurnEnd, notifiedTerminal, and lastNotifiedPermID deduplicate
 	// parent lifecycle pushes across parked turns, teardown, and repeated
@@ -2231,7 +2237,9 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 			promptText = parentNote + promptText
 		}
 	}
+	child.mu.Lock()
 	child.parentRunID = effectiveParentRunID
+	child.mu.Unlock()
 
 	if createArtifactDir {
 		if _, err := createArtifactRunDir(s.runID, rtID); err != nil {
@@ -2455,6 +2463,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		ParentToken:      parentToken,
 		ParentWarning:    parentWarning,
 		AnswerToken:      answerToken,
+		CancelToken:      answerToken,
 		Agent:            params.Agent,
 		AgentProfile:     params.AgentProfile,
 		Model:            params.Model,
@@ -6363,6 +6372,7 @@ func (s *Supervisor) RuntimeStatus(rtID string) (any, error) {
 		"event_path":         rt.onEvent,
 		"sentinel_file":      rt.sentinelFile,
 		"parent_id":          rt.parentID,
+		"parent_run_id":      rt.parentRunID,
 		"children":           rt.children,
 		"pid":                rt.session.PID,
 		"phase":              string(rt.phase),
@@ -6506,6 +6516,31 @@ func (s *Supervisor) waitTurnResultLocked(child *childRuntime) map[string]any {
 }
 
 func (s *Supervisor) RuntimeCancel(rtID string) error {
+	return s.cancelRuntime(rtID)
+}
+
+// RuntimeCancelChild cancels one child a run spawned, on the proof that the
+// caller spawned it. The credential is the cancel token the spawn result
+// carries: it reaches that one caller and no other run, so a sibling holding
+// the parent run id they share cannot cancel a run it did not create.
+func (s *Supervisor) RuntimeCancelChild(cancelToken, rtID string) error {
+	if cancelToken == "" {
+		return errors.New("cancel child: the cancel token avenor spawn reported is required")
+	}
+	s.controlMu.Lock()
+	rt := s.runtimes[rtID]
+	s.controlMu.Unlock()
+	if rt == nil {
+		return &control.RuntimeNotFoundError{RuntimeID: rtID}
+	}
+	rt.mu.Lock()
+	expected := rt.answerToken
+	rt.mu.Unlock()
+	// A refusal names what was asked and not the credential, matching the
+	// answer-permission path: the caller learns it does not hold the token.
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(cancelToken)) != 1 {
+		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
+	}
 	return s.cancelRuntime(rtID)
 }
 

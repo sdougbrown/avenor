@@ -128,6 +128,7 @@ type StableHandler interface {
 	RuntimeStatus(runtimeID string) (any, error)
 	RuntimeWaitTurn(ctx context.Context, runtimeID string, timeout time.Duration) (any, error)
 	RuntimeCancel(runtimeID string) error
+	RuntimeCancelChild(cancelToken, runtimeID string) error
 	RuntimePrompt(runtimeID, text, requestID string) error
 	RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error
 	RuntimeAnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error
@@ -1530,6 +1531,38 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		// starts the run's teardown, which stops this server and closes the
 		// connection, so a response written after the cancel can lose that race.
 		return c.answerAsyncThenRun(success(req.ID, map[string]any{"ok": true}), s.cancelFn, cancelAckTimeout)
+	case "cancel_child":
+		// The proof is the cancel token the child's spawn result carried, not
+		// owner authority: a nested run cancels the children it spawned, and
+		// nothing else.
+		if s.stableHandler == nil {
+			return failure(req.ID, -32601, "method not found", nil)
+		}
+		var p struct {
+			CancelToken string `json:"cancel_token"`
+			RuntimeID   string `json:"runtime_id"`
+		}
+		if len(req.Params) > 0 {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
+			}
+		}
+		if p.CancelToken == "" || p.RuntimeID == "" {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"cancel_token", "runtime_id"}})
+		}
+		err := s.stableHandler.RuntimeCancelChild(p.CancelToken, p.RuntimeID)
+		if err == nil {
+			return success(req.ID, map[string]any{"cancel_requested": true})
+		}
+		var notFound *RuntimeNotFoundError
+		switch {
+		case errors.Is(err, ErrNotASpawnedChild):
+			return failure(req.ID, -32001, err.Error(), nil)
+		case errors.As(err, &notFound):
+			return runtimeNotFound(req.ID, p.RuntimeID)
+		default:
+			return failure(req.ID, -32000, err.Error(), nil)
+		}
 	case "answer_child_permission":
 		// The proof is the parent run id, not owner authority: a nested run
 		// answers the children it spawned, and nothing else.

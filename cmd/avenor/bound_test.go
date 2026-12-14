@@ -23,13 +23,14 @@ import (
 type boundHandler struct {
 	control.StableHandler
 
-	mu       sync.Mutex
-	lookups  []messaging.MessageBindRequest
-	binds    []messaging.MessageBindRequest
-	spawned  []map[string]any
-	statuses []string
-	waits    []string
-	results  []string
+	mu        sync.Mutex
+	lookups   []messaging.MessageBindRequest
+	binds     []messaging.MessageBindRequest
+	spawned   []map[string]any
+	statuses  []string
+	waits     []string
+	results   []string
+	cancelled []string
 
 	bound     messaging.MessageBindResult
 	bindErr   error
@@ -71,7 +72,44 @@ func (h *boundHandler) RuntimeStatus(runtimeID string) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.statuses = append(h.statuses, runtimeID)
-	return map[string]any{"runtime_id": runtimeID, "status": "running"}, nil
+	return map[string]any{"runtime_id": runtimeID, "status": "running", "parent_run_id": boundRunID}, nil
+}
+
+func (h *boundHandler) RuntimeCancel(runtimeID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cancelled = append(h.cancelled, runtimeID)
+	return nil
+}
+
+func (h *boundHandler) RuntimeCancelChild(cancelToken, runtimeID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cancelled = append(h.cancelled, runtimeID+"/"+cancelToken)
+	return nil
+}
+
+func TestBoundCancelOnlyCancelsOwnChild(t *testing.T) {
+	h := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, h)
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{boundCommandArgs("cancel", socket, "--runtime="), false},
+		{boundCommandArgs("cancel", socket, "--runtime", "rt_child", "--cancel-token", "tok_child"), true},
+		{[]string{"cancel", "--socket", socket, "--parent-run-id", boundRunID, "--runtime", "rt_nested", "--cancel-token", "tok_nested"}, true},
+	} {
+		var out, stderr bytes.Buffer
+		if code := runDeclared(tc.args, &out, &stderr); (code == 0) != tc.ok {
+			t.Fatalf("%v: exit %d, %s", tc.args, code, &stderr)
+		}
+	}
+	// Ownership is enforced by the supervisor on the cancel token, not here:
+	// the handler saw both children the CLI forwarded with their tokens.
+	if got := strings.Join(h.cancelled, ","); got != "rt_child/tok_child,rt_nested/tok_nested" {
+		t.Fatalf("cancelled %q, want only the two owned children with their tokens", got)
+	}
 }
 
 func (h *boundHandler) RuntimeWaitTurn(_ context.Context, runtimeID string, _ time.Duration) (any, error) {
