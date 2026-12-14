@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type {
   Client,
   MessageInbound,
+  MessagePeersParams,
   MessagePeersResult,
   MessageSendResult,
   MessageWaitResult,
@@ -54,7 +55,7 @@ export interface MessageClient {
     body: string
   }): Promise<MessageSendResult>
   messageWithdraw(params: { message_id: string; generation: string }): Promise<MessageWithdrawResult>
-  messagePeers(params: { generation: string }): Promise<MessagePeersResult>
+  messagePeers(params: MessagePeersParams): Promise<MessagePeersResult>
   resume(params: {
     run_id: string
     target: string
@@ -88,7 +89,7 @@ export interface ChildBroker {
   ): Promise<ProviderResult>
   reply(askerRunId: string | undefined, inboundAskId: string, message: string): Promise<ProviderResult>
   withdraw(messageId: string): Promise<ProviderResult>
-  peers(): Promise<PeersProviderResult>
+  peers(target?: string): Promise<PeersProviderResult>
   rename(req: RenameRequest): Promise<ProviderResult>
   updateWorkingOn(workingOn: string): Promise<ProviderResult>
   last(runId: string): Promise<ProviderResult>
@@ -362,8 +363,8 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
   const { surface, supervisorId, generation, client, pendingAsks, pollGeneration } = options
   const claims: AskClaims = new Map()
 
-  async function listedPeers(): Promise<PeersProviderResult> {
-    const result = await client.messagePeers({ generation })
+  async function listedPeers(target?: string): Promise<PeersProviderResult> {
+    const result = await client.messagePeers({ generation, target })
     return {
       ...peerListing(result),
       detail: result.peers_error || undefined,
@@ -430,7 +431,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
   async function peerRunState(runId: string): Promise<RunFacts | undefined> {
     let listed: PeersProviderResult
     try {
-      listed = await listedPeers()
+      listed = await listedPeers(runId)
     } catch (error) {
       if (isGenerationMismatchError(error)) throw error
       return undefined
@@ -458,7 +459,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
         const external = findExternalRunById(supervisorId, ref)
         if (external?.runtimeId) return unique(external)
       }
-      const { peers, detail } = await listedPeers()
+      const { peers, detail } = await listedPeers(ref)
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by
         // a peer it missed. Refuse the whole lookup the way the Go providers
@@ -472,7 +473,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
 
     async state(runId: string, publicRunId?: string): Promise<RunFacts> {
       if (runId === SUPERVISOR_RUN_ID) {
-        const { peers, detail } = await listedPeers()
+        const { peers, detail } = await listedPeers(runId)
         if (detail) {
           // The listing was incomplete, so the status it holds may be stale or
           // shadowed. Refuse the read the way the Go providers do.
@@ -887,11 +888,6 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
   const { surface, runId, broker, pendingAsks, pollGeneration } = options
   const claims: AskClaims = new Map()
 
-  async function listedPeers(): Promise<{ peers: PeerRecord[]; detail?: string }> {
-    const result = await broker.peers()
-    return { peers: result.peers, detail: result.detail }
-  }
-
   const provider: MessageProvider = {
     caller: () => ({ kind: 'broker', runId }),
     surface: () => surface,
@@ -900,7 +896,7 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     async resolve(ref: string): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
       if (ref === runId) return { runId, label: ref, match: 'unique' }
-      const { peers, detail } = await listedPeers()
+      const { peers, detail } = await broker.peers(ref)
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by
         // a peer it missed. Refuse the whole lookup the way the Go providers
@@ -911,7 +907,7 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     },
 
     async state(targetRunId: string): Promise<RunFacts> {
-      const { peers, detail } = await listedPeers()
+      const { peers, detail } = await broker.peers(targetRunId)
       if (detail) {
         // The listing was incomplete, so the status it holds may be stale or
         // shadowed. Refuse the read the way the Go providers do.

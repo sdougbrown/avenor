@@ -181,7 +181,7 @@ type BrokerGenerationPin = () => Promise<string>
 
 /** Read the ask generation `/sessions` advertises, or empty for none. */
 async function readGeneration(env: SubAgentEnv, fetchImpl: typeof fetch): Promise<string> {
-  const body = await getBroker(env, '/sessions', fetchImpl) as Record<string, unknown> | null
+  const body = await getBroker(env, '/sessions?preflight=1', fetchImpl) as Record<string, unknown> | null
   return typeof body?.generation === 'string' ? body.generation : ''
 }
 
@@ -683,8 +683,9 @@ export function createBrokerChildBroker(
       }
     },
 
-    async peers() {
-      const body = await getBroker(env, '/sessions', transport)
+    async peers(target) {
+      const path = target ? `/sessions?target=${encodeURIComponent(target)}` : '/sessions'
+      const body = await getBroker(env, path, transport)
       if (options.strictPeers) {
         const rows = body !== null && typeof body === 'object' ? (body as Record<string, unknown>).sessions : undefined
         if (!Array.isArray(rows) || rows.some(row => !row || typeof row.run_id !== 'string' || !row.run_id)) {
