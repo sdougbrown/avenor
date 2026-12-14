@@ -195,7 +195,7 @@ func formatParentLifecycleNotice(n *parentLifecycleNotice) string {
 		if len(n.options) > 0 {
 			fmt.Fprintf(&b, "Options: %s\n", strings.Join(n.options, ", "))
 		}
-		fmt.Fprintf(&b, "Call answer_permission with run_id %q and an offered option_id to unblock it.", n.label)
+		fmt.Fprintf(&b, "Verify with status using run_id %q, then call answer_permission with that run_id and an offered option_id to unblock it.", n.childID)
 		return b.String()
 	}
 	if n.detail != "" {
@@ -205,7 +205,7 @@ func formatParentLifecycleNotice(n *parentLifecycleNotice) string {
 		fmt.Fprintf(&b, "Output preview: %s\n", n.preview)
 	}
 	if n.status == "done" {
-		fmt.Fprintf(&b, "Call result with run_id %q for the full output.", n.label)
+		fmt.Fprintf(&b, "Call result with run_id %q for the full output.", n.childID)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

@@ -86,6 +86,15 @@ type TrackedRun = {
   monitoring: boolean
   latestSeq?: number
   lastSnapshot?: RunSnapshotView
+  /**
+   * The child carries a parent route to this session's bound run, so the
+   * supervisor pushes its lifecycle transitions into the inbox the session's
+   * feed consumes. True only when the spawn named the parent run; a run
+   * without a route is supervised by this plugin's monitor prompts alone.
+   */
+  parentRoute?: boolean
+  /** The permission request the session was already told about. */
+  notifiedPermKey?: string
 }
 
 /** The owner connection's provider: execution and resume authority only. */
@@ -799,22 +808,40 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   async function monitorRun(run: TrackedRun): Promise<void> {
     const outcome = await observeTrackedRun(run)
 
+    // While the child's parent route is live — the session's feed is
+    // consuming the inbox the supervisor pushes lifecycle transitions onto —
+    // the pushes are the notification and this monitor only tracks state.
+    // When the feed is down, this monitor falls back to prompting the
+    // session itself, exactly as it does for a route-less run; the broker
+    // keeps the notices queued, so a feed that recovers would hand them to
+    // the push path and the two paths stay mutually exclusive per run.
+    const pushesLive = pushChannelLive(run)
+
     if (outcome.kind === 'error') {
-      await notifySession(
-        run.orchestratorSessionId,
-        `Monitoring of "${run.label}" (run_id: ${run.runId}) failed: ${outcome.error ?? 'unknown error'}. The run may still be active — use avenor_status to check.`,
-      )
+      if (!pushesLive) {
+        await notifySession(
+          run.orchestratorSessionId,
+          `Monitoring of "${run.label}" (run_id: ${run.runId}) failed: ${outcome.error ?? 'unknown error'}. The run may still be active — use avenor_status to check.`,
+        )
+      }
       return
     }
 
     if (outcome.kind === 'waiting') {
-      if (!outcome.notified) {
+      if (!outcome.notified && !pushesLive) {
         await notifySession(run.orchestratorSessionId, buildWaitingText(run, outcome.snapshot))
       }
       return
     }
 
     if (outcome.kind === 'terminal') {
+      if (pushesLive) {
+        // The push path owns the notification and the bookkeeping: it
+        // renders the completion, retains it for the panel, and unregisters
+        // the run when the queued notice is delivered. Unregistering here
+        // would strand the run's own notice as an untracked raw frame.
+        return
+      }
       const inspection = await loadInspection(run)
       const snapshot = inspection?.snapshot ?? outcome.snapshot
       await notifySession(
@@ -1439,7 +1466,81 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     console.error(`[avenor] feed ${runId}: ${line}`)
   }
 
-  /** Deliver one feed record into its session, rendered as an inbound frame. */
+  /**
+   * The supervisor pushes a child's lifecycle transitions into the parent
+   * run's inbox as messages whose text opens with this prefix (see
+   * internal/stable/lifecycle_notify.go formatParentLifecycleNotice). The
+   * prefix is server-generated prose, and the record's `from` is the
+   * broker's own stamp, so the pair is trustworthy; a notice the plugin
+   * cannot parse is delivered verbatim rather than dropped.
+   */
+  const LIFECYCLE_PREFIX = '[avenor lifecycle: '
+
+  function parseLifecycleNotice(text: string): string | undefined {
+    if (!text.startsWith(LIFECYCLE_PREFIX)) return undefined
+    const end = text.indexOf(']', LIFECYCLE_PREFIX.length)
+    return end === -1 ? undefined : text.slice(LIFECYCLE_PREFIX.length, end)
+  }
+
+  /**
+   * Whether this session's feed is consuming the inbox the child's pushes
+   * arrive on. A run with a parent route is notified through those pushes
+   * only while the feed is live; when it is not, the monitor falls back to
+   * prompting the session itself, as it does for a route-less run.
+   */
+  function pushChannelLive(run: TrackedRun): boolean {
+    return run.parentRoute === true && conversationFeeds.has(run.orchestratorSessionId)
+  }
+
+  /**
+   * Deliver one pushed lifecycle notice for a run this plugin tracks. The
+   * push is the notification: it renders the host-tailored frame (the same
+   * texts the monitor would have sent) and owns the terminal bookkeeping,
+   * so the monitor never prompts for a route-live run. A queued permission
+   * notice for a request the session was already told about — by an explicit
+   * blocking spawn's own result — is skipped; the mark the blocking path
+   * leaves is what dedupes it.
+   */
+  async function deliverLifecycleNotice(sessionId: string, run: TrackedRun, status: string): Promise<void> {
+    if (status === 'waiting (pending_permission)') {
+      const snapshot = (await loadInspection(run))?.snapshot ?? run.lastSnapshot
+      if (!snapshot) return
+      const requestKey = snapshot.pending_permission?.request_id
+      if (requestKey !== undefined && requestKey === run.notifiedPermKey) return
+      if (requestKey !== undefined) run.notifiedPermKey = requestKey
+      await notifySession(sessionId, buildWaitingText(run, snapshot))
+      return
+    }
+    const inspection = await loadInspection(run)
+    const snapshot = inspection?.snapshot ?? run.lastSnapshot
+    if (!snapshot) return
+    await notifySession(sessionId, buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output))
+    retainCompletedRun(run, terminalStatus(snapshot, inspection?.status), inspection?.final_output, snapshot)
+    await stopMonitor(run.runId, 'shutdown')
+    unregisterRun(run.runId)
+  }
+
+  /**
+   * Terminal statuses a blocking spawn result already reported to its
+   * session, keyed by run id. A run the blocking path unregisters is no
+   * longer tracked, so its queued done notice would otherwise fall through
+   * to the raw frame below and duplicate the result the turn just rendered.
+   * Bounded like the reply table: a run id is never reused, so an evicted
+   * entry at worst lets one stale notice through.
+   */
+  const suppressedLifecycle = new Map<string, string>()
+  const MAX_SUPPRESSED_LIFECYCLE = 128
+
+  function suppressLifecycle(runId: string, status: string): void {
+    suppressedLifecycle.set(runId, status)
+    if (suppressedLifecycle.size > MAX_SUPPRESSED_LIFECYCLE) {
+      suppressedLifecycle.delete(suppressedLifecycle.keys().next().value!)
+    }
+  }
+
+  /**
+   * Deliver one feed record into its session, rendered as an inbound frame.
+   */
   async function deliverFeedRecord(sessionId: string, feed: FeedProcess, line: string): Promise<void> {
     let record: { text?: unknown; from?: unknown; id?: unknown }
     try { record = JSON.parse(line) as typeof record } catch { return }
@@ -1447,6 +1548,33 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     const id = typeof record.id === 'string' ? record.id : ''
     const from = typeof record.from === 'string' && record.from ? record.from : 'unknown'
     if (!text || !id) return
+    // A lifecycle notice for a run this plugin tracks is the push path's
+    // notification: it renders here and never reaches the model as a peer
+    // frame. A notice for an untracked run falls through, except one whose
+    // transition a blocking spawn result already reported — that duplicate
+    // is dropped. Any other untracked notice (a plugin reload dropped the
+    // tracking, or the record names a foreign run) is delivered verbatim,
+    // so the transition is still heard. The sender the broker stamps on a
+    // lifecycle notice is the child's runtime id, so the tracked-run lookup
+    // resolves through the same mappings the frame header uses.
+    const lifecycleStatus = parseLifecycleNotice(text)
+    if (lifecycleStatus !== undefined) {
+      const tracked = trackedRuns.get(from)
+        ?? trackedRuns.get(runtimeIdToRunId.get(from) ?? '')
+        ?? trackedRuns.get(sessionIdToRunId.get(from) ?? '')
+      if (tracked) {
+        try {
+          await deliverLifecycleNotice(sessionId, tracked, lifecycleStatus)
+        } catch (error) {
+          console.error(`[avenor] lifecycle push for session ${sessionId} failed:`, error instanceof Error ? error.message : error)
+        }
+        return
+      }
+      if (suppressedLifecycle.has(from)) {
+        suppressedLifecycle.delete(from)
+        return
+      }
+    }
     // Only a run this host tracks supplies a name it knows; the row's sender
     // field is the broker's stamp, but a peer must not be able to name itself
     // in the header the model reads.
@@ -1989,7 +2117,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     tool: {
       avenor_spawn: tool({
         description:
-          `Dispatch an agent run via avenor. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. Optional thinking accepts ${[...THINKING_LEVELS].slice(0, -1).join(', ')}, or ${THINKING_LEVELS[THINKING_LEVELS.length - 1]}; unsupported backends reject explicit values. Blocks by default, showing live progress as an updating tool call. Set wait=false for fire-and-forget — you will be re-prompted automatically on completion.`,
+          `Dispatch an agent run via avenor. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. Optional thinking accepts ${[...THINKING_LEVELS].slice(0, -1).join(', ')}, or ${THINKING_LEVELS[THINKING_LEVELS.length - 1]}; unsupported backends reject explicit values. Returns at once; the run's lifecycle transitions (a pending permission, done, failed) are pushed into this session's inbox automatically — answer a permission push with avenor_answer_permission and follow a done push with avenor_result for the full output. Set wait=true to block until the run settles or asks for a permission.`,
         args: {
     agent: tool.schema.string().optional().describe(spawnFieldDescription('agent')),
     prompt: tool.schema.string().optional().describe(spawnFieldDescription('prompt')),
@@ -2004,7 +2132,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     roster_entry: tool.schema.string().optional().describe(spawnFieldDescription('roster_entry')),
     server_url: tool.schema.string().optional().describe(spawnFieldDescription('server_url')),
     supervisor_id: tool.schema.string().optional().describe(spawnFieldDescription('supervisor_id')),
-    wait: tool.schema.boolean().default(true).describe(spawnFieldDescription('wait')),
+    wait: tool.schema.boolean().optional().describe(spawnFieldDescription('wait')),
         },
         async execute(args, context: ToolContext) {
           validateSpawnSelection({
@@ -2016,12 +2144,14 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           })
 
           // The conversation's own bound run is the spawn parent, so a child's
-          // messages ride the same inbox the session's feed consumes. A bind
-          // that cannot land leaves no parent route at all: execution
-          // continues, and nothing is advertised that no consumer serves. The
+          // lifecycle transitions ride the same inbox the session's feed
+          // consumes, and its messages do too. A bind that cannot land leaves
+          // no parent route at all: execution continues, and the result says
+          // so rather than advertising pushes no consumer serves. The
           // messaging switch itself stays owned by the spawn option on the
           // backend side; this surface only names the parent.
           let ownerRunId: string | undefined
+          let parentWarning: string | undefined
           try {
             const binding = await bindConversation(context.sessionID)
             // A parent route only resolves on the broker that holds the parent
@@ -2031,9 +2161,11 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             if (spawnSharesConversationSupervisor(binding, args.supervisor_id)) {
               ownerRunId = binding.runId
             } else {
+              parentWarning = `Lifecycle pushes are disabled for this run: the target supervisor ${args.supervisor_id} cannot reach this session's peer (bound on ${binding.supervisorId}). Supervise it with avenor_result or avenor_status.`
               console.error(`[avenor] spawn targets supervisor ${args.supervisor_id}; the conversation's parent run lives on ${binding.supervisorId}, so the child starts without a parent route`)
             }
           } catch (error) {
+            parentWarning = `Lifecycle pushes are unavailable for this run: the session's broker binding failed (${error instanceof Error ? error.message : String(error)}). Supervise it with avenor_result or avenor_status.`
             console.error('[avenor] conversation bind failed; messaging unavailable for this session:', error instanceof Error ? error.message : error)
           }
           const result = await spawnTool({
@@ -2065,6 +2197,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             label: result.label,
             supervisorId: result.supervisor_id || args.supervisor_id,
             monitoring: false,
+            ...(ownerRunId !== undefined ? { parentRoute: true } : {}),
           }
           trackedRuns.set(result.run_id, run)
           registerSessionId(undefined, result.runtime_id, result.run_id)
@@ -2072,10 +2205,14 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
           if (!args.wait) {
             void monitorRun(run).catch(console.error)
+            const dispatch = `Dispatched "${result.label}" (run_id: ${result.run_id}). Its lifecycle transitions are delivered to this session automatically; when a push reports a pending permission, answer it with avenor_answer_permission, and after a done push call avenor_result for the full output.`
             return {
               title: `${result.label} — dispatched`,
-              output: `Dispatched "${result.label}" (run_id: ${result.run_id}). Completion will be delivered automatically; use avenor_status with view "lifecycle" for progress or avenor_result to wait for the final result.`,
-              metadata: hostIdentityMetadata(run),
+              output: parentWarning !== undefined ? `${dispatch}\n\n${parentWarning}` : dispatch,
+              metadata: {
+                ...hostIdentityMetadata(run),
+                ...(parentWarning !== undefined ? { parent_warning: parentWarning } : {}),
+              },
             }
           }
 
@@ -2091,6 +2228,18 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             },
           })
 
+          // The blocking path reports the transition itself, so it leaves the
+          // mark the push dedupe reads: a queued lifecycle notice for a
+          // transition this turn already rendered is dropped, not delivered
+          // twice. A waiting run stays tracked, so its later done push is
+          // the completion notification; only the terminal mark is needed.
+          if (outcome.kind === 'waiting' && outcome.snapshot.pending_permission?.request_id !== undefined) {
+            run.notifiedPermKey = outcome.snapshot.pending_permission.request_id
+          }
+          if (outcome.kind === 'terminal') {
+            suppressLifecycle(result.run_id, terminalStatus(outcome.snapshot))
+          }
+
           if (outcome.kind === 'terminal') {
             const inspection = await loadInspection(run)
             const snapshot = inspection?.snapshot ?? outcome.snapshot
@@ -2104,6 +2253,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
                 session_id: inspection?.status.session_id ?? snapshot.identity.session_id,
                 final_output: clipTail(inspection?.final_output ?? snapshot.final_output, FINAL_OUTPUT_CHARS),
                 ...buildSnapshotMetadata(snapshot, run, inspection?.status),
+                ...(parentWarning !== undefined ? { parent_warning: parentWarning } : {}),
               },
             }
           }
@@ -2181,6 +2331,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
                 const inspection = run.lastSnapshot?.ended ? undefined : await loadInspection(run)
                 retainCompletedRun(run, result.status, result.output, inspection?.snapshot)
               }
+              // The result reported the terminal transition itself, so a queued
+              // done push for a route-live run is dropped rather than showing
+              // up as a raw frame after the run left tracking.
+              if (run?.parentRoute) suppressLifecycle(args.run_id, result.status)
               unregisterRun(args.run_id)
             } else if (run) {
               void monitorRun(run).catch(console.error)

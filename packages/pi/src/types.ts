@@ -27,6 +27,16 @@ export interface TrackedRun {
   /** One terminal completion waiting for a safe model-facing delivery. Run
    * identity lives on this tracked run. */
   pendingNotice?: CompletionNotice
+  /**
+   * The child carries a parent route to this session's run, so the supervisor
+   * pushes its lifecycle transitions into the inbox the host ask poll drains.
+   * A run without a route is notified by the polling tick alone.
+   */
+  parentRoute?: boolean
+  /** The terminal status the session was already told about, by either the
+   * push path or the polling tick's notice, so the two paths stay mutually
+   * exclusive per transition. */
+  notifiedTerminal?: string
 }
 
 /** One terminal completion waiting for a safe model-facing delivery. */

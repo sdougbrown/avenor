@@ -208,7 +208,7 @@ func TestPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {
 	if !strings.Contains(second[0], "all tests green") {
 		t.Errorf("done push missing output preview: %q", second[0])
 	}
-	if !strings.Contains(second[0], `Call result with run_id "worker-push"`) {
+	if !strings.Contains(second[0], `Call result with run_id "rt_1"`) {
 		t.Errorf("done push missing result hint: %q", second[0])
 	}
 

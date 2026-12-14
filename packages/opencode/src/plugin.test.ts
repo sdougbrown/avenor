@@ -522,7 +522,7 @@ describe('AvenorPlugin', () => {
       promptAsync: async (_sessionID, text) => { if (text.includes('finished with status')) notified = true },
       getMessage: async () => undefined, getSessionTitle: async () => undefined,
     }, { retainPanelHistory: true })
-    await core.tool!.avenor_spawn.execute({ wait: false }, transcriptToolContext('panel-parent'))
+    await core.tool!.avenor_spawn.execute({ wait: false, supervisor_id: '/tmp/avenor-other.sock' }, transcriptToolContext('panel-parent'))
 
     await waitFor(() => notified && core.panelSnapshot('panel-parent').runs[0]?.status === 'done', 'the background transcript')
     expect(core.panelSnapshot('panel-parent').transcript).toEqual([{ kind: 'assistant', text: 'final answer' }])
@@ -907,7 +907,7 @@ describe('AvenorPlugin', () => {
     const spawn = hooks.tool?.avenor_spawn as any
 
     await spawn.execute(
-      { agent: 'jockey', wait: false },
+      { agent: 'jockey', wait: false, supervisor_id: '/tmp/avenor-other.sock' },
       {
         sessionID: 'orchestrator-session',
         directory: '/tmp/test',
@@ -964,7 +964,7 @@ describe('AvenorPlugin', () => {
     try {
       const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
       await (hooks.tool?.avenor_spawn as any).execute(
-        { agent: 'jockey', wait: false },
+        { agent: 'jockey', wait: false, supervisor_id: '/tmp/avenor-other.sock' },
         { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
       )
       await flush()
@@ -995,7 +995,7 @@ describe('AvenorPlugin', () => {
     try {
       const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync as any) }) as any)
       await (hooks.tool?.avenor_spawn as any).execute(
-        { agent: 'jockey', wait: false },
+        { agent: 'jockey', wait: false, supervisor_id: '/tmp/avenor-other.sock' },
         { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
       )
       await flush()
@@ -1026,7 +1026,7 @@ describe('AvenorPlugin', () => {
     try {
       const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
       await (hooks.tool?.avenor_spawn as any).execute(
-        { agent: 'jockey', wait: false },
+        { agent: 'jockey', wait: false, supervisor_id: '/tmp/avenor-other.sock' },
         { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
       )
       await flush()
@@ -1105,7 +1105,7 @@ describe('AvenorPlugin', () => {
     const spawn = hooks.tool?.avenor_spawn as any
 
     await spawn.execute(
-      { agent: 'jockey', wait: false },
+      { agent: 'jockey', wait: false, supervisor_id: '/tmp/avenor-other.sock' },
       {
         sessionID: 'orchestrator-session',
         directory: '/tmp/test',
@@ -1364,6 +1364,213 @@ describe('AvenorPlugin', () => {
     expect(frames).toHaveLength(1)
     expect(frames[0]).toContain('unstamped body')
     expect(frames[0]).toContain('unknown')
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('renders a pushed done notice for a tracked run and owns the bookkeeping', async () => {
+    const completionStream = makeEventClient([
+      { event: 'session.end', runtime_id: 'rt-1', seq: 1, final_output: 'final answer', stop_reason: 'end_turn' },
+    ])
+    dialQueue.push(completionStream)
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey', wait: false },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    await flush()
+    const child = spawnProcessMock.mock.results[0]?.value as any
+    // The supervisor stamps a lifecycle notice with the child's runtime id,
+    // not its run id, so the tracked-run lookup must resolve through the
+    // runtime mapping the frame header already uses.
+    child.stdout.emit('data', Buffer.from(JSON.stringify({
+      text: '[avenor lifecycle: done] run "test run" (rt-1)\nOutput preview: final answer\nCall result with run_id "rt-1" for the full output.',
+      from: 'rt-1',
+      id: 'life-1',
+    })) + '\n')
+    await waitFor(() => promptAsync.mock.calls.length > 0, 'the rendered completion')
+
+    // The push is re-rendered, never shown as a peer frame: the model reads
+    // the host's own completion text, not the server's generic notice.
+    const delivered = (promptAsync.mock.calls[0]?.[0] as PromptArgs).body.parts[0].text
+    expect(delivered).toContain('finished with status')
+    expect(delivered).toContain('final answer')
+    expect(delivered).not.toContain('[avenor lifecycle:')
+
+    // The push owns the terminal bookkeeping, so a later idle re-notifies
+    // nothing: the run was unregistered by the notice it already delivered.
+    await hooks.event?.({ event: { type: 'session.idle', properties: { sessionID: 'orchestrator-session' } } as any })
+    await flush()
+    expect(promptAsync.mock.calls.length).toBe(1)
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('prompts the answer route for a pushed permission notice', async () => {
+    const hangingStream = makeEventClient([], { hangAfterExhausted: true })
+    dialQueue.push(hangingStream)
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey', wait: false },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    inspectToolMock.mockResolvedValueOnce({
+      ...(await inspectToolMock()),
+      status: {
+        run_id: 'run-1', runtime_id: 'rt-1', session_id: 'child-session', status: 'waiting', latest_seq: 1,
+        pending_permission: { request_id: 'perm-2', description: 'read /outside/project', options: [] },
+      } as any,
+      snapshot: makeSnapshot({
+        identity: { runtime_id: 'rt-1', session_id: 'child-session', run_id: 'run-1', run_label: 'test run' },
+        pending_permission: { request_id: 'perm-2', description: 'read /outside/project', options: [] },
+      }),
+    })
+    const child = spawnProcessMock.mock.results[0]?.value as any
+    child.stdout.emit('data', Buffer.from(JSON.stringify({
+      text: '[avenor lifecycle: waiting (pending_permission)] run "test run" (run-1)\nRequest: read /outside/project\nOptions: allow_once (Allow once)\nVerify with status using run_id "run-1", then call answer_permission with that run_id and an offered option_id to unblock it.',
+      from: 'run-1',
+      id: 'life-2',
+    })) + '\n')
+    await waitFor(() => promptAsync.mock.calls.length > 0, 'the rendered permission ask')
+
+    const delivered = (promptAsync.mock.calls[0]?.[0] as PromptArgs).body.parts[0].text
+    expect(delivered).toContain('Permission request: read /outside/project')
+    expect(delivered).toContain('avenor_answer_permission')
+    expect(delivered).not.toContain('[avenor lifecycle:')
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('drops a queued permission notice the blocking result already reported', async () => {
+    const waitingStream = makeEventClient([
+      { event: 'permission.request', runtime_id: 'rt-1', session_id: 'child-session', seq: 1, request_id: 'perm-1', description: 'read /outside/project', options: [] },
+    ])
+    dialQueue.push(waitingStream)
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    const result = await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey', wait: true },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    expect(String((result as ToolOutput).output)).toContain('waiting')
+
+    // The queued push names the same permission request the blocking result
+    // just reported: it is skipped rather than delivered twice. The run is
+    // still tracked, so this is the notify-side mark, not the tombstone.
+    inspectToolMock.mockResolvedValueOnce({
+      ...(await inspectToolMock()),
+      status: {
+        run_id: 'run-1', runtime_id: 'rt-1', session_id: 'child-session', status: 'waiting', latest_seq: 1,
+        pending_permission: { request_id: 'perm-1', description: 'read /outside/project', options: [] },
+      } as any,
+      snapshot: makeSnapshot({
+        identity: { runtime_id: 'rt-1', session_id: 'child-session', run_id: 'run-1', run_label: 'test run' },
+        pending_permission: { request_id: 'perm-1', description: 'read /outside/project', options: [] },
+      }),
+    })
+    const child = spawnProcessMock.mock.results[0]?.value as any
+    child.stdout.emit('data', Buffer.from(JSON.stringify({
+      text: '[avenor lifecycle: waiting (pending_permission)] run "test run" (run-1)\nRequest: read /outside/project\nOptions: allow_once (Allow once)\nVerify with status using run_id "run-1", then call answer_permission with that run_id and an offered option_id to unblock it.',
+      from: 'run-1',
+      id: 'life-3',
+    })) + '\n')
+    await flush()
+    expect(promptAsync.mock.calls.length).toBe(0)
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('drops a done notice a blocking result already reported', async () => {
+    const completionStream = makeEventClient([
+      { event: 'session.end', runtime_id: 'rt-1', seq: 1, final_output: 'final answer', stop_reason: 'end_turn' },
+    ])
+    dialQueue.push(completionStream)
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    const result = await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey', wait: true },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    expect(String((result as ToolOutput).output)).toContain('final answer')
+
+    // The run was unregistered by the blocking result, so the queued notice
+    // would fall through to a raw frame; the tombstone the result left drops
+    // it instead of duplicating the completion the turn just rendered.
+    const child = spawnProcessMock.mock.results[0]?.value as any
+    child.stdout.emit('data', Buffer.from(JSON.stringify({
+      text: '[avenor lifecycle: done] run "test run" (run-1)\nOutput preview: final answer\nCall result with run_id "test run" for the full output.',
+      from: 'run-1',
+      id: 'life-4',
+    })) + '\n')
+    await flush()
+    expect(promptAsync.mock.calls.length).toBe(0)
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('delivers a lifecycle notice for an untracked run verbatim', async () => {
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    await (hooks.tool?.avenor_peers as any).execute({ action: 'list' }, toolContext('orchestrator-session'))
+    const child = spawnProcessMock.mock.results[0]?.value as any
+    child.stdout.emit('data', Buffer.from(JSON.stringify({
+      text: '[avenor lifecycle: done] run "elsewhere" (run-9)\nOutput preview: unrelated',
+      from: 'run-9',
+      id: 'life-5',
+    })) + '\n')
+    await waitFor(() => promptAsync.mock.calls.length > 0, 'the untracked notice to be delivered')
+
+    const delivered = (promptAsync.mock.calls[0]?.[0] as PromptArgs).body.parts[0].text
+    expect(delivered).toContain('[avenor lifecycle: done] run "elsewhere" (run-9)')
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('reports parent_warning on a spawn whose target supervisor cannot reach the peer', async () => {
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    const result = await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey', wait: false, supervisor_id: '/tmp/avenor-other.sock' },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    const output = String((result as ToolOutput).output)
+    expect(output).toContain('Dispatched')
+    expect(output).toContain('Lifecycle pushes are disabled for this run')
+    expect((result as ToolOutput).metadata).toMatchObject({ parent_warning: expect.stringContaining('avenor_result') })
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('reports parent_warning on a spawn whose conversation bind failed', async () => {
+    messageBindMock.mockRejectedValueOnce(new Error('broker down'))
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    const result = await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey', wait: false },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    const output = String((result as ToolOutput).output)
+    expect(output).toContain('Dispatched')
+    expect(output).toContain('Lifecycle pushes are unavailable for this run')
+    expect(output).toContain('broker down')
+    expect((result as ToolOutput).metadata).toMatchObject({ parent_warning: expect.any(String) })
+
+    await (hooks.tool?.avenor_shutdown as any).execute({}, {})
+  })
+
+  it('dispatches without blocking when wait is omitted', async () => {
+    const promptAsync = mock(async (_args: PromptArgs) => {})
+    const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    const result = await (hooks.tool?.avenor_spawn as any).execute(
+      { agent: 'jockey' },
+      { sessionID: 'orchestrator-session', directory: '/tmp/test', abort: new AbortController().signal, metadata: () => {} },
+    )
+    // The schema default is wait=false: the tool returns the dispatch result
+    // at once instead of blocking on the run's first stopping point.
+    expect(String((result as ToolOutput).output)).toContain('Dispatched "test run"')
+    expect(String((result as ToolOutput).output)).toContain('delivered to this session automatically')
 
     await (hooks.tool?.avenor_shutdown as any).execute({}, {})
   })

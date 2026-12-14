@@ -326,6 +326,22 @@ function buildWaitingText(run: { runId: string; label: string; agent?: string },
 
 export { isTerminalStatus }
 
+/**
+ * The supervisor pushes a child's lifecycle transitions into the parent run's
+ * inbox as messages whose text opens with this prefix (see
+ * internal/stable/lifecycle_notify.go formatParentLifecycleNotice). The prefix
+ * is server-generated prose and the row's from_run_id is the broker's own
+ * stamp, so the pair is trustworthy enough to gate rendering; a notice that
+ * does not parse is delivered verbatim as a peer frame.
+ */
+const LIFECYCLE_PREFIX = '[avenor lifecycle: '
+
+export function parseLifecycleNotice(text: string): string | undefined {
+  if (!text.startsWith(LIFECYCLE_PREFIX)) return undefined
+  const end = text.indexOf(']', LIFECYCLE_PREFIX.length)
+  return end === -1 ? undefined : text.slice(LIFECYCLE_PREFIX.length, end)
+}
+
 export function renderStatusLines(entries: RunStatusEntry[]): string[] {
   const active = entries.filter(e => !isTerminalStatus(e.status))
   if (active.length === 0) return []
@@ -1105,6 +1121,26 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           }
           while (hostDeliveryQueue.length > 0) {
             const ask = hostDeliveryQueue[0]
+            // A lifecycle notice for a run this session tracks is the push
+            // path's notification: it renders here with this host's own text
+            // and never reaches the model as a peer frame. A notice for an
+            // untracked run (a foreign child, or tracking the session lost)
+            // falls through and is delivered verbatim, so the transition is
+            // still heard.
+            const lifecycleStatus = parseLifecycleNotice(ask.message)
+            const pushRun = lifecycleStatus !== undefined ? trackedRuns.get(ask.from_run_id) : undefined
+            if (pushRun && lifecycleStatus) {
+              try {
+                await deliverLifecyclePush(pushRun, lifecycleStatus)
+              } catch (error) {
+                // Same redelivery contract as a failed ask: the notice stays
+                // queued ahead of the frames that follow.
+                reportPeerFailure('deliver', error, { deliver: notifyOrLog })
+                break
+              }
+              hostDeliveryQueue.shift()
+              continue
+            }
             try {
               await surfaceInboundAsk(hostPendingAsks, ask, 'Ask from sub-agent')
             } catch (error) {
@@ -1196,7 +1232,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       updateWidget(lastStatusEntries)
     }
 
-    function upsertTrackedRun(run: WatchRunRef, status?: StatusResult, blocking = false): void {
+    function upsertTrackedRun(run: WatchRunRef, status?: StatusResult, blocking = false, parentRoute = false): void {
       const key = trackedRunKey(run.supervisorId, run.runId)
       const current = trackedRuns.get(key)
       // Mutate the existing entry in place: a fresh object would leave a result
@@ -1216,6 +1252,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       if (!current) tracked.startTime = Date.now()
       tracked.lastStatus = status ?? current?.lastStatus
       tracked.blocking = current?.blocking ?? blocking
+      tracked.parentRoute = parentRoute
       trackedRuns.set(key, tracked)
     }
 
@@ -1316,6 +1353,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     function clearPendingNotices(): void {
       for (const run of trackedRuns.values()) {
         run.pendingNotice = undefined
+        // The mark goes with the notice: handing delivery back to the poll
+        // means the transition is untold again and the rebuilt notice is the
+        // delivery, not a duplicate.
+        run.notifiedTerminal = undefined
         // An in-flight send belongs to the session that was just replaced; its
         // confirmation can no longer match, so delivery is handed back to the
         // poll with a fresh retry budget.
@@ -1388,6 +1429,66 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
 
     function sendCompletionNotice(notice: CompletionNotice): void {
       sendUserMessageLogged(notice.text, 'avenor tick: sendUserMessage failed')
+    }
+
+    /**
+     * Deliver one pushed lifecycle notice for a run this session tracks. The
+     * push is the notification: it renders this host's own text and owns the
+     * terminal bookkeeping, so the polling tick never notices for a run the
+     * push path has already told the session about. A transition the tick
+     * already delivered — the marks both paths read — is skipped rather than
+     * delivered twice.
+     */
+    async function deliverLifecyclePush(run: TrackedRun, status: string): Promise<void> {
+      if (status === 'waiting (pending_permission)') {
+        if (run.permissionNotified) return
+        run.permissionNotified = true
+        let refreshed: StatusResult | undefined
+        try {
+          const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
+          refreshed = asStatusResult(raw)
+        } catch {
+          refreshed = run.lastStatus
+        }
+        if (refreshed) {
+          run.lastStatus = refreshed
+          run.agent = refreshed.agent ?? run.agent
+          sendUserMessageLogged(
+            buildWaitingText({ runId: run.runId, label: run.label, agent: run.agent }, refreshed),
+            'avenor push: sendUserMessage for permission failed',
+          )
+        }
+        return
+      }
+      if (run.notifiedTerminal !== undefined) return
+      run.notifiedTerminal = status
+      let refreshed: StatusResult | undefined
+      try {
+        const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
+        refreshed = asStatusResult(raw)
+      } catch {
+        refreshed = run.lastStatus
+      }
+      if (!refreshed) return
+      run.lastStatus = refreshed
+      emitRunTerminal({
+        run,
+        runtimeId: refreshed.runtime_id,
+        label: run.label,
+        agent: run.agent ?? refreshed.agent ?? 'unknown',
+        status: refreshed.status,
+        nestedCount: run.nestedCount,
+        backend: refreshed.backend,
+      })
+      const finalOutput = await resolveFinalOutput(run, refreshed)
+      run.pendingNotice = undefined
+      sendUserMessageLogged(
+        buildCompletionText({ runId: run.runId, label: run.label }, refreshed, finalOutput),
+        'avenor push: sendUserMessage for completion failed',
+      )
+      // The push path owns the terminal transition: the run leaves tracking so
+      // the polling tick folds it out of the widget instead of noticing again.
+      trackedRuns.delete(run.runId)
     }
 
     async function pollRuns(): Promise<RunStatusEntry[]> {
@@ -1650,9 +1751,16 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               }
             }
 
-            const notice: CompletionNotice = run.pendingNotice ?? {
-              status: entry.status as CompletionNotice['status'],
-              text: buildCompletionText({ runId: run.runId, label: run.label }, run.lastStatus!, finalOutput),
+            let notice = run.pendingNotice
+            if (!notice) {
+              notice = {
+                status: entry.status as CompletionNotice['status'],
+                text: buildCompletionText({ runId: run.runId, label: run.label }, run.lastStatus!, finalOutput),
+              }
+              // A fresh notice is the moment this transition becomes told; the
+              // mark is what a pushed lifecycle notice reads to keep the push
+              // path from delivering the same transition again.
+              run.notifiedTerminal = entry.status
             }
 
             // A blocking result call owns delivery while it is in flight. Keep
@@ -2657,12 +2765,12 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       name: 'avenor_spawn',
       label: 'Avenor Spawn',
       description:
-        `Dispatch an agent run via avenor. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. Optional thinking accepts ${[...THINKING_LEVELS].slice(0, -1).join(', ')}, or ${THINKING_LEVELS[THINKING_LEVELS.length - 1]}; unsupported backends reject explicit values. Blocks by default, showing live progress. Set wait=false for fire-and-forget. With several blocking spawns in parallel, the first stopping point (a permission request, an inbound ask, or completion) interrupts the other waits.`,
+        `Dispatch an agent run via avenor. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. Optional thinking accepts ${[...THINKING_LEVELS].slice(0, -1).join(', ')}, or ${THINKING_LEVELS[THINKING_LEVELS.length - 1]}; unsupported backends reject explicit values. Returns at once; the run's lifecycle transitions (a pending permission, done, failed) are delivered to this session automatically — answer a permission notice with avenor_answer_permission and follow a done notice with avenor_result for the full output. Set wait=true to block until the run settles or asks for a permission.`,
       promptSnippet: 'Dispatch sub-agent runs via avenor (spawn, status, result, inspect, events, follow-up, shutdown)',
       promptGuidelines: [
-        'Use avenor_spawn to delegate well-defined tasks to sub-agents.',
+        'Use avenor_spawn to delegate well-defined tasks to sub-agents. It returns at once; completion and permission notices are delivered to this session automatically, so end your turn rather than polling.',
         'Use avenor_status (view "lifecycle") only to check progress or pending permissions.',
-        'Use avenor_result to retrieve the final result of a sub-agent; it waits by default, but set wait=false for runs that already completed. When awaiting multiple runs, the first stopping point (a permission request, an inbound ask, or completion) interrupts the other waits.',
+        'Use avenor_result to retrieve the final result of a sub-agent after its done notice; it waits by default, but set wait=false for runs that already completed. When awaiting multiple runs, the first stopping point (a permission request, an inbound ask, or completion) interrupts the other waits.',
         'Use avenor_inspect to review a bounded transcript and tool activity from a run.',
         'Use avenor_events only when you specifically need raw event payloads.',
         'Use avenor_message with action "resume" to iterate on a completed run.',
@@ -2684,7 +2792,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           roster_entry: params.roster_entry,
         })
 
-        const wait = params.wait ?? true
+        const wait = params.wait ?? false
         const dir = params.dir ?? ctx.cwd
         const label = params.label ?? `${params.agent ?? params.roster_entry ?? params.model ?? 'avenor'}-${Date.now()}`
         const rosterMode = Boolean(params.roster_entry)
@@ -2694,13 +2802,20 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         const agentProfile = rosterMode || backend === 'pi' ? resolveAgentProfile(entries) : undefined
         const hostParams = { ...params, backend }
 
-        // The host polls only its singleton's ask queue. Non-local and nested
-        // spawns omit the parent note rather than advertise an unread queue.
+        // The host drains the supervisor's own inbox through the ask poll, so a
+        // child with this parent route has its lifecycle transitions delivered
+        // here. Naming another supervisor would hand it a parent run nothing
+        // serves; the spawn warns instead of advertising pushes no consumer
+        // reads.
         const parentRunId = isSubAgentBrokerMode
           ? undefined
           : !params.supervisor_id || Boolean(deps.Supervisor.isCurrentInstance?.(params.supervisor_id))
             ? SUPERVISOR_RUN_ID
             : undefined
+        const parentWarning = parentRunId !== undefined ? undefined
+          : isSubAgentBrokerMode
+            ? 'Lifecycle pushes are unavailable for this run: this session\'s own broker identity has no parent route. Supervise it with avenor_result or avenor_status.'
+            : `Lifecycle pushes are disabled for this run: the target supervisor ${params.supervisor_id} cannot reach this session's peer. Supervise it with avenor_result or avenor_status.`
 
         const spawningSessionGeneration = sessionGeneration
         const result = await deps.spawnTool({
@@ -2738,19 +2853,21 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           supervisorId,
           runtimeId: result.runtime_id,
         }
-        upsertTrackedRun(runRef, undefined, wait)
+        upsertTrackedRun(runRef, undefined, wait, parentRunId !== undefined)
         startPolling()
 
         if (!wait) {
+          const dispatch = `Dispatched "${label}" (run_id: ${result.run_id}). Its lifecycle transitions are delivered to this session automatically; when a notice reports a pending permission, answer it with avenor_answer_permission, and after a done notice call avenor_result for the full output.`
           return {
             content: [{
               type: 'text',
-              text: `Dispatched "${label}" (run_id: ${result.run_id}). Completion will be delivered automatically; use avenor_status with view "lifecycle" for progress or avenor_result to wait for the final result.`,
+              text: parentWarning !== undefined ? `${dispatch}\n\n${parentWarning}` : dispatch,
             }],
             details: {
               run_id: result.run_id,
               label,
               ...spawnIdentityMetadata(hostParams),
+              ...(parentWarning !== undefined ? { parent_warning: parentWarning } : {}),
             },
           }
         }

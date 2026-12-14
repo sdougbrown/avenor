@@ -63,9 +63,11 @@ describe('opencode spawn arguments', () => {
     expect(backend.safeParse('opencode-htt').success).toBe(false)
   })
 
-  it('keeps wait defaulting to blocking when the caller omits it', async () => {
-    const wait = (await spawnArgs()).wait as unknown as { parse: (value: unknown) => unknown }
-    expect(wait.parse(undefined)).toBe(true)
+  it('accepts an omitted wait so push mode is the omission default', async () => {
+    const wait = (await spawnArgs()).wait as unknown as { safeParse: (value: unknown) => { success: boolean } }
+    // The field is optional: the host refuses no call that omits it, and the
+    // execute handler treats an undefined wait as the push-mode default.
+    expect(wait.safeParse(undefined).success).toBe(true)
   })
 
   it('refuses an empty dir', async () => {
