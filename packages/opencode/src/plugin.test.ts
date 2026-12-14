@@ -1496,12 +1496,13 @@ describe('AvenorPlugin', () => {
     expect(String((result as ToolOutput).output)).toContain('final answer')
 
     // The run was unregistered by the blocking result, so the queued notice
-    // would fall through to a raw frame; the tombstone the result left drops
+    // would fall through to a raw frame; the tombstone the result left —
+    // keyed under the runtime id the broker stamps, not the run id — drops
     // it instead of duplicating the completion the turn just rendered.
     const child = spawnProcessMock.mock.results[0]?.value as any
     child.stdout.emit('data', Buffer.from(JSON.stringify({
-      text: '[avenor lifecycle: done] run "test run" (run-1)\nOutput preview: final answer\nCall result with run_id "test run" for the full output.',
-      from: 'run-1',
+      text: '[avenor lifecycle: done] run "test run" (rt-1)\nOutput preview: final answer\nCall result with run_id "rt-1" for the full output.',
+      from: 'rt-1',
       id: 'life-4',
     })) + '\n')
     await flush()

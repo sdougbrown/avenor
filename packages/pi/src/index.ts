@@ -1123,12 +1123,17 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             const ask = hostDeliveryQueue[0]
             // A lifecycle notice for a run this session tracks is the push
             // path's notification: it renders here with this host's own text
-            // and never reaches the model as a peer frame. A notice for an
-            // untracked run (a foreign child, or tracking the session lost)
-            // falls through and is delivered verbatim, so the transition is
-            // still heard.
+            // and never reaches the model as a peer frame. The broker stamps
+            // the notice with the child's runtime id, so the tracked-run
+            // lookup matches on the runtime id or the run id — never a raw
+            // map get, whose keys carry the supervisor prefix. A notice for
+            // an untracked run (a foreign child, or tracking the session
+            // lost) falls through and is delivered verbatim, so the
+            // transition is still heard.
             const lifecycleStatus = parseLifecycleNotice(ask.message)
-            const pushRun = lifecycleStatus !== undefined ? trackedRuns.get(ask.from_run_id) : undefined
+            const pushRun = lifecycleStatus !== undefined
+              ? [...trackedRuns.values()].find(run => run.runId === ask.from_run_id || run.runtimeId === ask.from_run_id)
+              : undefined
             if (pushRun && lifecycleStatus) {
               try {
                 await deliverLifecyclePush(pushRun, lifecycleStatus)
@@ -1486,9 +1491,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         buildCompletionText({ runId: run.runId, label: run.label }, refreshed, finalOutput),
         'avenor push: sendUserMessage for completion failed',
       )
-      // The push path owns the terminal transition: the run leaves tracking so
-      // the polling tick folds it out of the widget instead of noticing again.
-      trackedRuns.delete(run.runId)
+      // The push path owns the terminal transition: the run leaves tracking
+      // so the polling tick folds it out of the widget instead of noticing
+      // again. The delete must name the key the map is keyed by.
+      trackedRuns.delete(trackedRunKey(run.supervisorId, run.runId))
     }
 
     async function pollRuns(): Promise<RunStatusEntry[]> {

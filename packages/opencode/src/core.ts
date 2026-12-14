@@ -812,13 +812,14 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     // consuming the inbox the supervisor pushes lifecycle transitions onto —
     // the pushes are the notification and this monitor only tracks state.
     // When the feed is down, this monitor falls back to prompting the
-    // session itself, exactly as it does for a route-less run; the broker
-    // keeps the notices queued, so a feed that recovers would hand them to
-    // the push path and the two paths stay mutually exclusive per run.
-    const pushesLive = pushChannelLive(run)
-
+    // session itself, exactly as it does for a route-less run. Whatever this
+    // monitor reports, it leaves the mark the push dedupe reads, so a queued
+    // notice for a transition the session was just told about is dropped.
+    // Liveness is read at the decision, not at monitor start: a dispatch
+    // monitor starts mid-turn, before the session's first idle binds the
+    // feed, so a start-time snapshot would be stale for every one.
     if (outcome.kind === 'error') {
-      if (!pushesLive) {
+      if (!pushChannelLive(run)) {
         await notifySession(
           run.orchestratorSessionId,
           `Monitoring of "${run.label}" (run_id: ${run.runId}) failed: ${outcome.error ?? 'unknown error'}. The run may still be active — use avenor_status to check.`,
@@ -828,14 +829,16 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
 
     if (outcome.kind === 'waiting') {
-      if (!outcome.notified && !pushesLive) {
+      if (!outcome.notified && !pushChannelLive(run)) {
+        const requestKey = outcome.snapshot.pending_permission?.request_id
+        if (requestKey !== undefined) run.notifiedPermKey = requestKey
         await notifySession(run.orchestratorSessionId, buildWaitingText(run, outcome.snapshot))
       }
       return
     }
 
     if (outcome.kind === 'terminal') {
-      if (pushesLive) {
+      if (pushChannelLive(run)) {
         // The push path owns the notification and the bookkeeping: it
         // renders the completion, retains it for the panel, and unregisters
         // the run when the queued notice is delivered. Unregistering here
@@ -849,6 +852,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output),
       )
       retainCompletedRun(run, terminalStatus(outcome.snapshot, inspection?.status), inspection?.final_output, outcome.snapshot)
+      // The run leaves tracking here and its runtime mapping is dropped with
+      // it, so the supervisor's queued done notice needs the tombstone under
+      // both ids to be dropped instead of delivered as a raw frame.
+      suppressLifecycle(run.runId, terminalStatus(outcome.snapshot), run.runtimeId)
       unregisterRun(run.runId)
       return
     }
@@ -1505,6 +1512,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (status === 'waiting (pending_permission)') {
       const snapshot = (await loadInspection(run))?.snapshot ?? run.lastSnapshot
       if (!snapshot) return
+      // The run may have answered the permission — or ended entirely — before
+      // its queued notice was delivered; rendering a waiting prompt for an
+      // ended run would only be contradicted by the done notice behind it.
+      if (snapshot.ended) return
       const requestKey = snapshot.pending_permission?.request_id
       if (requestKey !== undefined && requestKey === run.notifiedPermKey) return
       if (requestKey !== undefined) run.notifiedPermKey = requestKey
@@ -1521,20 +1532,26 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   /**
-   * Terminal statuses a blocking spawn result already reported to its
-   * session, keyed by run id. A run the blocking path unregisters is no
-   * longer tracked, so its queued done notice would otherwise fall through
-   * to the raw frame below and duplicate the result the turn just rendered.
-   * Bounded like the reply table: a run id is never reused, so an evicted
-   * entry at worst lets one stale notice through.
+   * Terminal statuses a path that is not the push channel already reported to
+   * its session, keyed by the run's id and its runtime id. The broker stamps
+   * a lifecycle notice with the child's runtime id, while the reporting path
+   * knows the run id, so both must key the dedupe. A run the reporting path
+   * unregisters is no longer tracked — and its runtime mapping is dropped
+   * with it — so a queued done notice would otherwise fall through to the
+   * raw frame below and duplicate the result the turn just rendered. Bounded
+   * like the reply table: neither id is ever reused, so an evicted entry at
+   * worst lets one stale notice through.
    */
   const suppressedLifecycle = new Map<string, string>()
   const MAX_SUPPRESSED_LIFECYCLE = 128
 
-  function suppressLifecycle(runId: string, status: string): void {
-    suppressedLifecycle.set(runId, status)
-    if (suppressedLifecycle.size > MAX_SUPPRESSED_LIFECYCLE) {
-      suppressedLifecycle.delete(suppressedLifecycle.keys().next().value!)
+  function suppressLifecycle(runId: string, status: string, runtimeId?: string): void {
+    const keys = runtimeId !== undefined ? [runId, runtimeId] : [runId]
+    for (const key of keys) {
+      suppressedLifecycle.set(key, status)
+      if (suppressedLifecycle.size > MAX_SUPPRESSED_LIFECYCLE) {
+        suppressedLifecycle.delete(suppressedLifecycle.keys().next().value!)
+      }
     }
   }
 
@@ -2237,7 +2254,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             run.notifiedPermKey = outcome.snapshot.pending_permission.request_id
           }
           if (outcome.kind === 'terminal') {
-            suppressLifecycle(result.run_id, terminalStatus(outcome.snapshot))
+            suppressLifecycle(result.run_id, terminalStatus(outcome.snapshot), result.runtime_id)
           }
 
           if (outcome.kind === 'terminal') {
@@ -2334,7 +2351,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
               // The result reported the terminal transition itself, so a queued
               // done push for a route-live run is dropped rather than showing
               // up as a raw frame after the run left tracking.
-              if (run?.parentRoute) suppressLifecycle(args.run_id, result.status)
+              if (run) suppressLifecycle(args.run_id, result.status, run.runtimeId)
               unregisterRun(args.run_id)
             } else if (run) {
               void monitorRun(run).catch(console.error)

@@ -493,9 +493,13 @@ describe('pushed lifecycle notices', () => {
   }
 
   it('renders a pushed done notice for a tracked run instead of a peer frame', async () => {
+    // The notice carries the production stamp — the child's runtime id, not
+    // its run id — so the tracked-run lookup must resolve through the runtime
+    // id. Whichever path (push or poll) delivers first leaves the mark the
+    // other reads, so exactly one rendered notice is the invariant either way.
     const asks: HostAsk[] = [{
       message_id: 'life-1',
-      from_run_id: 'r1',
+      from_run_id: 'rt1',
       message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
       expects_reply: false,
     }]
@@ -514,8 +518,6 @@ describe('pushed lifecycle notices', () => {
       expect(text).toContain('finished with status')
       expect(text).toContain('all green')
       expect(text).not.toContain('[avenor lifecycle:')
-      // The push owns the terminal bookkeeping, so the polling tick delivers
-      // nothing more and no peer frame reaches the session.
       await waitFor(() => harness.emitted.some(([channel]) => channel === 'avenor:run:terminal'))
       expect(harness.sendUserMessage.mock.calls.length).toBe(1)
       expect(harness.sendMessage.mock.calls.length).toBe(0)
@@ -525,12 +527,7 @@ describe('pushed lifecycle notices', () => {
   })
 
   it('skips a pushed notice the polling tick already delivered', async () => {
-    const asks: HostAsk[] = [{
-      message_id: 'life-2',
-      from_run_id: 'r1',
-      message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
-      expects_reply: false,
-    }]
+    const asks: HostAsk[] = []
     const brokerReceiveTool = drainOnce(asks)
     const harness = await startExtensionHarness({
       deps: { brokerReceiveTool, messageTool: realMessageTool, hostProviderFor: mock(async () => makeMessageProvider()), ...spawnDeps() },
@@ -538,10 +535,17 @@ describe('pushed lifecycle notices', () => {
     })
     try {
       await harness.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker' }, undefined, undefined, harness.ctx)
-      // The polling tick sees the terminal run first and delivers its notice;
-      // the queued push for the same transition is then skipped.
+      // The polling tick sees the terminal run first and delivers its notice.
       await waitFor(() => harness.sendUserMessage.mock.calls.length > 0)
-      await waitFor(() => harness.sendUserMessage.mock.calls.length === 1 && harness.sendMessage.mock.calls.length === 0, scaleMs(200))
+      // Only then does the queued lifecycle notice drain; the mark the tick's
+      // notice left makes the push skip it instead of double-delivering.
+      asks.push({
+        message_id: 'life-2',
+        from_run_id: 'rt1',
+        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        expects_reply: false,
+      })
+      await waitFor(() => harness.emitted.some(([channel]) => channel === 'avenor:run:terminal'))
       expect(harness.sendUserMessage.mock.calls.length).toBe(1)
       expect(harness.sendMessage.mock.calls.length).toBe(0)
     } finally {
