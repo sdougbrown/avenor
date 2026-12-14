@@ -553,6 +553,93 @@ describe('pushed lifecycle notices', () => {
     }
   })
 
+  it('drops a done notice a blocking result already reported', async () => {
+    const asks: HostAsk[] = []
+    const brokerReceiveTool = drainOnce(asks)
+    const resultTool = mock(async () => ({ run_id: 'r1', label: 'worker', status: 'done', ready: true, output: 'all green' }))
+    const harness = await startExtensionHarness({
+      deps: {
+        brokerReceiveTool,
+        messageTool: realMessageTool,
+        hostProviderFor: mock(async () => makeMessageProvider()),
+        ...spawnDeps(),
+        resultTool,
+      },
+      extOptions: { subAgentEnv: null, pollIntervalMs: 10 },
+    })
+    try {
+      await harness.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker' }, undefined, undefined, harness.ctx)
+      // The result retrieves the completed run without blocking and reports
+      // the transition itself; the run leaves tracking. A queued done notice
+      // would otherwise fall through to a raw frame after that.
+      await harness.registeredTools.avenor_result.execute(
+        't2', { run_id: 'worker', wait: false }, undefined, undefined, harness.ctx,
+      )
+      asks.push({
+        message_id: 'life-3',
+        from_run_id: 'rt1',
+        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        expects_reply: false,
+      })
+      // The next ask-poll tick drains the queue; the tombstone drops the
+      // notice instead of rendering or forwarding it.
+      await waitFor(() => harness.emitted.some(([channel]) => channel === 'avenor:run:terminal') || asks.length === 0, scaleMs(200))
+      expect(harness.sendUserMessage.mock.calls.length).toBe(0)
+      expect(harness.sendMessage.mock.calls.length).toBe(0)
+    } finally {
+      await harness.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
+  it('defers a pushed notice while a blocking call owns the run', async () => {
+    // The blocking avenor_result owns delivery while it waits: a done notice
+    // drained mid-wait stays queued, and after the wait renders the completion
+    // inline the tombstone drops it, never delivering it twice.
+    const asks: HostAsk[] = []
+    const brokerReceiveTool = drainOnce(asks)
+    let done = false
+    const statusTool = mock(async (args: { runId?: string } = {}) => {
+      if (!args.runId) return { runs: [], count: 0 }
+      return done
+        ? { run_id: 'r1', label: 'worker', status: 'done', runtime_id: 'rt1', final_output: 'all green' }
+        : { run_id: 'r1', label: 'worker', status: 'running', runtime_id: 'rt1' }
+    })
+    const resultTool = mock(async () => {
+      // Flipping mid-call models the run finishing while the result call is
+      // blocked on it.
+      done = true
+      return { run_id: 'r1', label: 'worker', status: 'done', ready: true, output: 'all green' }
+    })
+    const harness = await startExtensionHarness({
+      deps: {
+        brokerReceiveTool,
+        messageTool: realMessageTool,
+        hostProviderFor: mock(async () => makeMessageProvider()),
+        ...spawnDeps({ statusTool }),
+        resultTool,
+      },
+      extOptions: { subAgentEnv: null, pollIntervalMs: 10 },
+    })
+    try {
+      await harness.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker' }, undefined, undefined, harness.ctx)
+      asks.push({
+        message_id: 'life-4',
+        from_run_id: 'rt1',
+        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        expects_reply: false,
+      })
+      const result = await harness.registeredTools.avenor_result.execute(
+        't2', { run_id: 'worker' }, undefined, undefined, harness.ctx,
+      )
+      expect(String((result.content as Array<{ type: string; text: string }>)[0].text)).toContain('all green')
+      await waitFor(() => harness.emitted.some(([channel]) => channel === 'avenor:run:terminal'))
+      expect(harness.sendUserMessage.mock.calls.length).toBe(0)
+      expect(harness.sendMessage.mock.calls.length).toBe(0)
+    } finally {
+      await harness.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
   it('reports parent_warning on a spawn whose target supervisor cannot reach the peer', async () => {
     const harness = await startExtensionHarness({
       deps: { messageTool: realMessageTool, hostProviderFor: mock(async () => makeMessageProvider()), ...spawnDeps() },

@@ -1134,17 +1134,33 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             const pushRun = lifecycleStatus !== undefined
               ? [...trackedRuns.values()].find(run => run.runId === ask.from_run_id || run.runtimeId === ask.from_run_id)
               : undefined
-            if (pushRun && lifecycleStatus) {
-              try {
-                await deliverLifecyclePush(pushRun, lifecycleStatus)
-              } catch (error) {
-                // Same redelivery contract as a failed ask: the notice stays
-                // queued ahead of the frames that follow.
-                reportPeerFailure('deliver', error, { deliver: notifyOrLog })
-                break
+            if (lifecycleStatus !== undefined) {
+              if (pushRun) {
+                try {
+                  const handled = await deliverLifecyclePush(pushRun, lifecycleStatus)
+                  if (!handled) {
+                    // A blocking call owns this run's delivery right now; the
+                    // notice stays queued and the next tick retries it after
+                    // that call has rendered the transition itself.
+                    break
+                  }
+                } catch (error) {
+                  // Same redelivery contract as a failed ask: the notice stays
+                  // queued ahead of the frames that follow.
+                  reportPeerFailure('deliver', error, { deliver: notifyOrLog })
+                  break
+                }
+                hostDeliveryQueue.shift()
+                continue
               }
-              hostDeliveryQueue.shift()
-              continue
+              if (suppressedLifecycle.has(ask.from_run_id)) {
+                // The transition was already reported by a blocking result or
+                // spawn whose run has left tracking: the record is dropped
+                // rather than delivered as a raw duplicate frame.
+                suppressedLifecycle.delete(ask.from_run_id)
+                hostDeliveryQueue.shift()
+                continue
+              }
             }
             try {
               await surfaceInboundAsk(hostPendingAsks, ask, 'Ask from sub-agent')
@@ -1437,16 +1453,20 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     }
 
     /**
-     * Deliver one pushed lifecycle notice for a run this session tracks. The
-     * push is the notification: it renders this host's own text and owns the
-     * terminal bookkeeping, so the polling tick never notices for a run the
-     * push path has already told the session about. A transition the tick
-     * already delivered — the marks both paths read — is skipped rather than
+     * Deliver one pushed lifecycle notice for a run this session tracks.
+     * Returns false when the notice must stay queued: the run's delivery is
+     * owned by an in-flight blocking call right now, and that call renders
+     * the transition itself when it returns. The push is the notification
+     * otherwise: it renders this host's own text and owns the terminal
+     * bookkeeping, so the polling tick never notices for a run the push path
+     * has already told the session about. A transition the tick already
+     * delivered — the marks both paths read — is skipped rather than
      * delivered twice.
      */
-    async function deliverLifecyclePush(run: TrackedRun, status: string): Promise<void> {
+    async function deliverLifecyclePush(run: TrackedRun, status: string): Promise<boolean> {
+      if (run.blocking) return false
       if (status === 'waiting (pending_permission)') {
-        if (run.permissionNotified) return
+        if (run.permissionNotified) return true
         run.permissionNotified = true
         let refreshed: StatusResult | undefined
         try {
@@ -1463,9 +1483,9 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             'avenor push: sendUserMessage for permission failed',
           )
         }
-        return
+        return true
       }
-      if (run.notifiedTerminal !== undefined) return
+      if (run.notifiedTerminal !== undefined) return true
       run.notifiedTerminal = status
       let refreshed: StatusResult | undefined
       try {
@@ -1474,7 +1494,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       } catch {
         refreshed = run.lastStatus
       }
-      if (!refreshed) return
+      if (!refreshed) return true
       run.lastStatus = refreshed
       emitRunTerminal({
         run,
@@ -1495,6 +1515,30 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       // so the polling tick folds it out of the widget instead of noticing
       // again. The delete must name the key the map is keyed by.
       trackedRuns.delete(trackedRunKey(run.supervisorId, run.runId))
+      return true
+    }
+
+    /**
+     * Terminal statuses a path that is not the push channel already reported
+     * to its session, keyed by the run's id and its runtime id. The broker
+     * stamps a lifecycle notice with the child's runtime id, while the
+     * reporting path knows the run id, so both must key the dedupe: the run
+     * leaves tracking when the reporting path unregisters it, and a queued
+     * done notice would otherwise fall through to the raw frame below and
+     * duplicate the completion the tool result just rendered. Bounded: neither
+     * id is ever reused, so an evicted entry at worst lets one stale notice
+     * through.
+     */
+    const suppressedLifecycle = new Map<string, string>()
+    const MAX_SUPPRESSED_LIFECYCLE = 128
+
+    function suppressLifecycle(runId: string, status: string, runtimeId?: string): void {
+      for (const key of runtimeId !== undefined ? [runId, runtimeId] : [runId]) {
+        suppressedLifecycle.set(key, status)
+        if (suppressedLifecycle.size > MAX_SUPPRESSED_LIFECYCLE) {
+          suppressedLifecycle.delete(suppressedLifecycle.keys().next().value!)
+        }
+      }
     }
 
     async function pollRuns(): Promise<RunStatusEntry[]> {
@@ -2985,6 +3029,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         }
 
         if (isTerminalStatus(status.status)) {
+          // Mark before the first render-side await: a queued done push
+          // landing inside resolveFinalOutput must meet the tombstone, and
+          // the run's removal below drops its runtime mapping with it.
+          suppressLifecycle(result.run_id, status.status, status.runtime_id ?? runRef.runtimeId)
           const finalOutput = await resolveFinalOutput({ runId: result.run_id, supervisorId }, status)
           const runKey = trackedRunKey(supervisorId, result.run_id)
           const tracked = trackedRuns.get(runKey)
@@ -3026,7 +3074,9 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         const agent = theme.fg('toolTitle', theme.bold('avenor_spawn '))
         const agentName = theme.fg('accent', args.agent ?? args.roster_entry ?? args.model ?? 'roster')
         const label = args.label ? theme.fg('dim', ` "${args.label}"`) : ''
-        const wait = args.wait === false ? theme.fg('warning', ' [async]') : ''
+        // The effective mode, not the explicit argument: omission means the
+        // push-mode default, which is as asynchronous as an explicit false.
+        const wait = !(args.wait ?? false) ? theme.fg('warning', ' [async]') : ''
         return new Text(agent + agentName + label + wait, 0, 0)
       },
       renderResult(result, { isPartial }, theme) {
@@ -3184,6 +3234,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             // did not receive the output, so keep the run tracked and let the
             // polling tick deliver the completion later.
             if (resultRun) {
+              // The result reported the terminal transition itself; the
+              // tombstone keeps a queued push from duplicating it after the
+              // run leaves tracking.
+              suppressLifecycle(resultRun.runId, result.status, resultRun.runtimeId)
               trackedRuns.delete(trackedRunKey(resultRun.supervisorId, resultRun.runId))
               updateWidget(lastStatusEntries)
               // A label may resolve to one tracked run while the canonical result

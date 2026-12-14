@@ -95,6 +95,12 @@ type TrackedRun = {
   parentRoute?: boolean
   /** The permission request the session was already told about. */
   notifiedPermKey?: string
+  /**
+   * True while an in-session tool call owns this run's delivery — a blocking
+   * spawn wait or an avenor_result wait. The pushed-notice path defers to
+   * that call, which renders the transition itself when it returns.
+   */
+  blocking?: boolean
 }
 
 /** The owner connection's provider: execution and resume authority only. */
@@ -845,6 +851,9 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         // would strand the run's own notice as an untracked raw frame.
         return
       }
+      // Mark before rendering: the notify below awaits, and a queued notice
+      // arriving inside that window must meet the tombstone already set.
+      suppressLifecycle(run.runId, terminalStatus(outcome.snapshot), run.runtimeId)
       const inspection = await loadInspection(run)
       const snapshot = inspection?.snapshot ?? outcome.snapshot
       await notifySession(
@@ -855,7 +864,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       // The run leaves tracking here and its runtime mapping is dropped with
       // it, so the supervisor's queued done notice needs the tombstone under
       // both ids to be dropped instead of delivered as a raw frame.
-      suppressLifecycle(run.runId, terminalStatus(outcome.snapshot), run.runtimeId)
       unregisterRun(run.runId)
       return
     }
@@ -1509,6 +1517,11 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * leaves is what dedupes it.
    */
   async function deliverLifecycleNotice(sessionId: string, run: TrackedRun, status: string): Promise<void> {
+    // A blocking tool call owns this run's delivery right now and renders the
+    // transition itself when it returns; delivering here would double it. The
+    // notice is simply not consumed further — the dedupe marks the blocking
+    // path leaves cover the run's remaining queued notices.
+    if (run.blocking) return
     if (status === 'waiting (pending_permission)') {
       const snapshot = (await loadInspection(run))?.snapshot ?? run.lastSnapshot
       if (!snapshot) return
@@ -1524,7 +1537,20 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
     const inspection = await loadInspection(run)
     const snapshot = inspection?.snapshot ?? run.lastSnapshot
-    if (!snapshot) return
+    if (!snapshot) {
+      // The inspection failed and the monitor left no snapshot: refusing to
+      // render would silently consume the notice — the supervisor dedupes
+      // transitions and will never re-push it. Render the completion from the
+      // status the notice itself carries instead; the model can still follow
+      // up with avenor_status for detail.
+      const fallback = createRunSnapshot()
+      fallback.identity = { ...fallback.identity, run_id: run.runId, run_label: run.label }
+      fallback.phase = status
+      await notifySession(sessionId, buildCompletionText(run, fallback, { status, run_id: run.runId } as StatusResult))
+      await stopMonitor(run.runId, 'shutdown')
+      unregisterRun(run.runId)
+      return
+    }
     await notifySession(sessionId, buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output))
     retainCompletedRun(run, terminalStatus(snapshot, inspection?.status), inspection?.final_output, snapshot)
     await stopMonitor(run.runId, 'shutdown')
@@ -2235,15 +2261,24 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
           context.metadata({ title: `Starting ${result.label}…` })
 
-          const outcome = await observeTrackedRun(run, {
-            abort: context.abort,
-            onSnapshot: (snapshot) => {
-              context.metadata({
-                title: snapshot.pending_permission ? `[blocked] ${result.label}` : result.label,
-                metadata: buildSnapshotMetadata(snapshot, run),
-              })
-            },
-          })
+          // The blocking claim tells the push path that this call renders the
+          // run's transitions itself: a lifecycle notice arriving mid-wait is
+          // deferred to it instead of prompting the session twice.
+          run.blocking = true
+          let outcome: Awaited<ReturnType<typeof observeTrackedRun>>
+          try {
+            outcome = await observeTrackedRun(run, {
+              abort: context.abort,
+              onSnapshot: (snapshot) => {
+                context.metadata({
+                  title: snapshot.pending_permission ? `[blocked] ${result.label}` : result.label,
+                  metadata: buildSnapshotMetadata(snapshot, run),
+                })
+              },
+            })
+          } finally {
+            run.blocking = false
+          }
 
           // The blocking path reports the transition itself, so it leaves the
           // mark the push dedupe reads: a queued lifecycle notice for a
@@ -2335,6 +2370,9 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           const run = trackedRuns.get(args.run_id)
           if (run) await stopMonitor(run.runId, 'result')
 
+          // The blocking claim covers the wait: a lifecycle notice arriving
+          // while this call renders the transition itself is deferred.
+          if (run) run.blocking = true
           try {
             const result = await resultTool({
               runId: args.run_id,
@@ -2360,6 +2398,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           } catch (error) {
             if (run) void monitorRun(run).catch(console.error)
             throw error
+          } finally {
+            if (run) run.blocking = false
           }
         },
       }),
