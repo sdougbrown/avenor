@@ -955,11 +955,11 @@ function toolError(refusal) {
  */
 async function resolveTarget(d, ref, allowSelf = false) {
   const targetRef = allowSelf && ref === "self" && broker !== null ? broker.runID : ref
-  const listing = await readListing(d, targetRef)
+  const excludeRunId = allowSelf || broker === null ? "" : broker.runID
+  const listing = await readListing(d, targetRef === excludeRunId ? "" : targetRef)
   if (listing.incomplete !== "") {
     return { match: "incomplete", runId: "", candidates: [], generation: "", incomplete: listing.incomplete }
   }
-  const excludeRunId = allowSelf || broker === null ? "" : broker.runID
   const hit = matchSession(listing.sessions ?? [], targetRef, excludeRunId)
   return {
     match: hit.match,
