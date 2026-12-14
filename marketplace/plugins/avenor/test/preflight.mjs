@@ -921,7 +921,7 @@ let gateCopies = 0
 /** A copy whose /sessions answer is fixed, and whose every other call is real. */
 function listingStub(body, onRead) {
   return async (url, init = {}) => {
-    if (url.endsWith('/sessions')) {
+    if (new URL(url).pathname === '/sessions') {
       onRead()
       return { status: 200, ok: true, headers: {}, text: JSON.stringify(body) }
     }
@@ -1055,6 +1055,29 @@ if (partialTell.code !== 'refused' || !partialTell.text.includes('the peer listi
   process.exit(1)
 }
 
+const excludedID = freshRunId('claude-excluded')
+let deliveredTo
+const excluded = await layerCopy({ base: '2.1.311' }, {
+  AVENOR_BROKER_URL: BROKER, AVENOR_RUN_ID: excludedID,
+}, async (url, init = {}) => {
+  const { pathname, searchParams } = new URL(url)
+  if (pathname === '/sessions') {
+    const sessions = [{ run_id: excludedID }]
+    if (!searchParams.has('target')) sessions.push({ run_id: 'other', label: excludedID })
+    return { status: 200, ok: true, headers: {}, text: JSON.stringify({ sessions, generation: 'gen' }) }
+  }
+  if (pathname === '/send') {
+    deliveredTo = JSON.parse(init.body).to_run_id
+    return { status: 200, ok: true, headers: {}, text: '{"queued":true}' }
+  }
+  const response = await fetch(url, init)
+  return { status: response.status, ok: response.ok, headers: {}, text: await response.text() }
+})
+await excluded.hooks['session.send'](excluded.d, {
+  to: `avenor:${excludedID}`, text: 'by label', origin: { kind: 'model' },
+})
+if (deliveredTo !== 'other') throw new Error('session.send hid a label matching the excluded caller ID')
+
 console.log('=== 11b2. unknown and ambiguous tell refusals never send or guess ===')
 // The router's own error vocabulary: an unknown target is unknown_target, and a
 // label matching two runs is ambiguous_name with both candidates. Neither may
@@ -1176,7 +1199,7 @@ const listingFailCopy = await layerCopy({ base: '2.1.311' }, {
   AVENOR_BROKER_URL: BROKER,
   AVENOR_RUN_ID: freshRunId('claude-listfail'),
 }, async (url, init = {}) => {
-  if (String(url).endsWith('/sessions')) {
+  if (new URL(url).pathname === '/sessions') {
     listingFailReads += 1
     throw new Error('the run listing was cut')
   }

@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { createBrokerChildBroker, postBroker } from './broker-http.js'
+import { createChildMessageProvider } from './tools/message-provider.js'
 
 const env = { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_1', token: 'tok' } as const
 
@@ -48,9 +49,9 @@ function stubFetch(handlers: Record<string, (init: RequestInit | undefined) => R
   const calls: FetchCall[] = []
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     const href = String(url)
-    const path = new URL(href).pathname + new URL(href).search
+    const path = new URL(href).pathname
     calls.push({ url: href, init, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> })
-    const handler = handlers[path.split('?')[0]]
+    const handler = handlers[path]
     if (!handler) {
       // The broker always answers /sessions; a child pins its generation there.
       if (path === '/sessions') {
@@ -293,7 +294,7 @@ describe('child broker routes', () => {
       message: 'green',
     })
     expect(payload).not.toHaveProperty('expects_reply')
-    expect(calls.some(call => call.url.endsWith('/sessions'))).toBe(false)
+    expect(calls.some(call => call.url.endsWith('/sessions?preflight=1'))).toBe(false)
   })
 
   it('sends a reply to a tell with no to_run_id, leaving the broker to resolve the sender', async () => {
@@ -405,6 +406,23 @@ describe('child broker routes', () => {
     const result = await createBrokerChildBroker(env, fetchImpl).peers()
     expect(result.peers).toEqual([{ run_id: 'supervisor', label: 'main' }])
     expect(result.detail).toBe('peer sparky has an unreadable session record: unexpected end of JSON input')
+  })
+
+  it('resolves a local supervisor while discovery reports an incomplete listing', async () => {
+    const fetchImpl = (async (url: string) => {
+      const target = new URL(url).searchParams.get('target')
+      return Response.json({
+        sessions: [{ run_id: 'supervisor', label: 'main', status: 'running' }],
+        peers_error: target === 'supervisor' ? '' : 'parent unavailable',
+      })
+    }) as unknown as typeof fetch
+    const child = createChildMessageProvider({
+      surface: 'pi-child', runId: env.runId, broker: createBrokerChildBroker(env, fetchImpl),
+    })
+    expect((await child.resolve('supervisor')).runId).toBe('supervisor')
+    expect((await child.state('supervisor')).live).toBe(true)
+    await expect(child.resolve('main')).rejects.toThrow('parent unavailable')
+    expect((await child.peers()).detail).toBe('parent unavailable')
   })
 
   it('leaves a complete listing without a peers detail', async () => {
@@ -522,7 +540,7 @@ describe('child broker generation pin', () => {
     })
     expect((await broker.ask('supervisor', 'still green?', 'av1.m.21')).outcome).toBe('replied')
 
-    expect(calls.filter(call => call.url.endsWith('/sessions'))).toHaveLength(1)
+    expect(calls.filter(call => call.url.endsWith('/sessions?preflight=1'))).toHaveLength(1)
     expect(calls.filter(call => call.url.endsWith('/send')).map(call => call.body.generation))
       .toEqual([generation, generation])
     expect(calls.filter(call => call.url.endsWith('/wait_reply')).map(call => call.body.generation))
@@ -585,7 +603,7 @@ describe('child broker generation pin', () => {
     const broker = createBrokerChildBroker(env, fetchImpl)
     expect((await broker.ask('supervisor', 'first', 'av1.m.33')).outcome).toBe('replied')
     expect((await broker.ask('supervisor', 'second', 'av1.m.34')).outcome).toBe('replied')
-    expect(calls.filter(call => call.url.endsWith('/sessions'))).toHaveLength(2)
+    expect(calls.filter(call => call.url.endsWith('/sessions?preflight=1'))).toHaveLength(2)
     expect(calls.filter(call => call.url.endsWith('/send')).map(call => call.body.generation))
       .toEqual(['', 'gen-2'])
   })
@@ -594,7 +612,7 @@ describe('child broker generation pin', () => {
     const { calls, fetchImpl } = generationBroker({ advertised: '' })
     const result = await createBrokerChildBroker(env, fetchImpl).ask('supervisor', 'q', 'av1.m.24')
     expect(result).toEqual({ outcome: 'not-sent', messageId: 'av1.m.24' })
-    expect(calls.filter(call => call.url.endsWith('/sessions'))).toHaveLength(1)
+    expect(calls.filter(call => call.url.endsWith('/sessions?preflight=1'))).toHaveLength(1)
     expect(calls.some(call => call.url.endsWith('/cancel_message'))).toBe(false)
   })
 })

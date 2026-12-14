@@ -578,7 +578,7 @@ describe('statusTool broker peers', () => {
 
     const result = singleRun(await peerStatusTool({ runId: 'claude-1', supervisorId }))
 
-    expect(peersMock).toHaveBeenCalledWith({ generation: 'gen-1' })
+    expect(peersMock).toHaveBeenCalledWith({ generation: 'gen-1', target: 'claude-1' })
     expect(result).toEqual({
       run_id: 'claude-1',
       label: 'planner',

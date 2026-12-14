@@ -265,7 +265,7 @@ describe('eventsTool broker peers', () => {
     listed(peerRow('claude-1', { label: 'planner', status: 'running' }))
 
     await expect(eventsTool({ runId: 'claude-1', supervisorId })).rejects.toThrow(new Error(refusal))
-    expect(peersMock).toHaveBeenCalledWith({ generation: 'gen-1' })
+    expect(peersMock).toHaveBeenCalledWith({ generation: 'gen-1', target: 'claude-1' })
     expect(historyMock).not.toHaveBeenCalled()
     expect(closeMock).toHaveBeenCalledTimes(1)
   })

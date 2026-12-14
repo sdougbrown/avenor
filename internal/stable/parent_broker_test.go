@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -13,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/avenor/client"
+	"github.com/sdougbrown/avenor/internal/childmessaging"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/parentlink"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
@@ -147,6 +150,98 @@ func TestThreeTierBranchAttribution(t *testing.T) {
 	awaitRegistryOwner(t, "the grandparent to adopt the middle branch's later run", grandparentLink.Registry(), branchKey(middleBroker, "mid-run-2"))
 	if grandparentLink.Registry().Owns(branchKey(childBroker, "child-run")) {
 		t.Fatal("the grandparent's registry holds the child's run in the middle branch's claim, want it left to the child branch alone")
+	}
+}
+
+func TestLocalTargetsDuringParentOutage(t *testing.T) {
+	t.Parallel()
+	parent, _ := startTestParentBroker(t)
+	upstream, err := url.Parse("http://" + parent.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	var offline atomic.Bool
+	var blocked atomic.Int32
+	outer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() && r.Method == http.MethodGet {
+			blocked.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(outer.Close)
+	sup := newTestSupervisor(t, Config{
+		ControlSocket: newStableSocketPath(t, "offline"), MaxRuntimes: 2,
+		BrokerParentURL: outer.URL, BrokerParentToken: testLinkToken,
+	})
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+	token, err := sup.broker.CreateRun("rt_local", "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := childmessaging.NewMessageProvider(messaging.SurfaceChanneltools, childmessaging.Options{
+		RunID: "rt_local", Token: token, BrokerURL: "http://" + sup.broker.Addr(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Close() })
+	ctx := context.Background()
+	offline.Store(true)
+	if err := child.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	target, err := child.Resolve(ctx, messaging.SupervisorRunID)
+	if err != nil || target.RunID != messaging.SupervisorRunID {
+		t.Fatalf("resolve supervisor: %+v, %v", target, err)
+	}
+	if facts, err := child.RunState(ctx, target.RunID); err != nil || facts.RunID != target.RunID {
+		t.Fatalf("supervisor state: %+v, %v", facts, err)
+	}
+	if err := sup.control.Start(sup.config.ControlSocket); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.control.Stop()
+	cl, err := client.Dial(sup.config.ControlSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	peers, err := cl.MessagePeersContext(ctx, messaging.PeersRequest{Target: "rt_local", Generation: child.Generation()})
+	if err != nil || len(peers.Peers) != 1 || peers.Peers[0].RunID != "rt_local" {
+		t.Fatalf("resolve child: %+v, %v", peers, err)
+	}
+	msgID := newStableMsgID(t)
+	from := messaging.Identity{RunID: target.RunID}
+	to := messaging.Identity{RunID: peers.Peers[0].RunID}
+	sent, err := sup.messaging.Send(ctx, messaging.SendRequest{
+		From: from, To: to, MessageID: msgID, Generation: child.Generation(), Body: `{"message":"ping"}`,
+	})
+	if err != nil || sent.Outcome != messaging.OutcomeSent {
+		t.Fatalf("local ask: %+v, %v", sent, err)
+	}
+	asker := deliveredAsker(t, sup.broker, to.RunID, msgID)
+	reply, err := child.Reply(ctx, messaging.ReplyRequest{
+		From: to, ToRunID: asker, CorrelationID: msgID, MessageID: msgID, Body: `{"message":"pong"}`,
+	})
+	if err != nil || reply.Outcome != messaging.OutcomeReplied {
+		t.Fatalf("reply: %+v, %v", reply, err)
+	}
+	waited, err := sup.messaging.Wait(ctx, messaging.WaitRequest{Sender: from, MessageID: msgID, Generation: child.Generation(), Timeout: 5 * time.Second})
+	if err != nil || waited.Outcome != messaging.OutcomeReplied || waited.Reply == nil || waited.Reply.FromRunID != to.RunID {
+		t.Fatalf("local reply: %+v, %v", waited, err)
+	}
+	if blocked.Load() != 0 {
+		t.Fatal("local lookup contacted the parent")
+	}
+	if _, err := child.Resolve(ctx, "worker"); !errors.Is(err, messaging.ErrIncompleteListing) {
+		t.Fatalf("label lookup: %v, want incomplete listing", err)
+	}
+	offline.Store(false)
+	if match, err := child.Resolve(ctx, "worker"); err != nil || match.RunID != "rt_local" {
+		t.Fatalf("label after recovery: %+v, %v", match, err)
 	}
 }
 

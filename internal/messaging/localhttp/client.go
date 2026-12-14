@@ -343,7 +343,11 @@ func (t *Transport) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 	if err := t.Open(req.Generation); err != nil {
 		return messaging.PeersResult{}, err
 	}
-	body, err := t.sessions(ctx)
+	path := pathSessions
+	if req.Target != "" {
+		path += "?target=" + url.QueryEscape(req.Target)
+	}
+	body, err := t.sessions(ctx, path)
 	if err != nil {
 		return messaging.PeersResult{}, err
 	}
@@ -369,7 +373,7 @@ func (t *Transport) Preflight(ctx context.Context) (messaging.PreflightResult, e
 	if t.IsClosed() {
 		return messaging.PreflightResult{}, messaging.ErrTransportClosed
 	}
-	body, err := t.sessions(ctx)
+	body, err := t.sessions(ctx, pathSessions+"?preflight=1")
 	if err != nil {
 		return messaging.PreflightResult{}, err
 	}
@@ -421,8 +425,8 @@ func (t *Transport) generationOutcome(ctx context.Context, pinned string) messag
 	return messaging.OutcomePossiblyPending
 }
 
-func (t *Transport) sessions(ctx context.Context) (envelope, error) {
-	status, raw, err := t.roundTrip(ctx, http.MethodGet, pathSessions, 0, nil)
+func (t *Transport) sessions(ctx context.Context, path string) (envelope, error) {
+	status, raw, err := t.roundTrip(ctx, http.MethodGet, path, 0, nil)
 	if err != nil {
 		return envelope{}, err
 	}

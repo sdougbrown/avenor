@@ -123,6 +123,8 @@ type ReceiveResult struct {
 
 // PeersRequest lists peers visible to Sender.
 type PeersRequest struct {
+	// Target lets the broker answer with one exact local run ID. Labels and misses need the full listing.
+	Target     string
 	Sender     Identity
 	Generation string
 }

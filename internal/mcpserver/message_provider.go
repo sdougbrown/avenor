@@ -168,8 +168,8 @@ func (p *mcpMessageProvider) Role() string { return "host" }
 // listedPeers lists the broker's visible peers for the supervisor session and
 // decodes them with the contract's own peer decoder, so Resolve and
 // peerRunState read one peer shape.
-func (p *mcpMessageProvider) listedPeers(ctx context.Context) ([]messaging.PeerRecord, error) {
-	peers, err := p.Peers(ctx, messaging.PeersRequest{Sender: messaging.Identity{RunID: messaging.SupervisorRunID}})
+func (p *mcpMessageProvider) listedPeers(ctx context.Context, target string) ([]messaging.PeerRecord, error) {
+	peers, err := p.Peers(ctx, messaging.PeersRequest{Target: target, Sender: messaging.Identity{RunID: messaging.SupervisorRunID}})
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref string) (messaging
 			Match:       messaging.MatchUnique,
 		}, nil
 	}
-	peers, err := p.listedPeers(ctx)
+	peers, err := p.listedPeers(ctx, ref)
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
@@ -402,7 +402,7 @@ func runFactsFromStatus(runID string, status map[string]any) messaging.RunFacts 
 // broker-only run holds no sentinel and no session, so it is never resumable
 // from here; the supervisor owns a resume.
 func (p *mcpMessageProvider) peerRunState(ctx context.Context, runID string) (messaging.RunFacts, error) {
-	peers, err := p.listedPeers(ctx)
+	peers, err := p.listedPeers(ctx, runID)
 	if err != nil {
 		return messaging.RunFacts{}, err
 	}

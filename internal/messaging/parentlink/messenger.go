@@ -200,9 +200,16 @@ func (m *Messenger) Holds(runID string) bool {
 // beside the peers that were reached.
 func (m *Messenger) Peers(ctx context.Context, req messaging.PeersRequest) (messaging.PeersResult, error) {
 	result, err := m.local.Peers(ctx, req)
-	peers := result.Peers
 	caller, _ := messaging.CallerRun(ctx)
-	peers = m.registry.Export(peers, caller)
+	peers := m.registry.Export(result.Peers, caller)
+	if req.Target != "" {
+		for _, peer := range peers {
+			if peer.RunID == req.Target {
+				result.Peers = []messaging.Peer{peer}
+				return result, err
+			}
+		}
+	}
 	if m.up == nil {
 		return messaging.PeersResult{Peers: peers, Generation: result.Generation}, err
 	}

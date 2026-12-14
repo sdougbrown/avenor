@@ -217,6 +217,7 @@ export interface MessageReceiveResult {
 
 export interface MessagePeersParams {
   generation: string
+  target?: string
 }
 
 export interface MessagePeer {

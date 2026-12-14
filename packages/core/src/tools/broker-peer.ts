@@ -24,7 +24,7 @@ export async function lookupBrokerPeer(
 ): Promise<BrokerPeerLookup> {
   try {
     const { generation } = await client.messagePreflight()
-    const listing = await client.messagePeers({ generation })
+    const listing = await client.messagePeers({ generation, target: ref })
     if (listing.peers_error) return { match: 'none' }
     const { resolution, row } = matchPeerRows(peerRecords(listing), ref)
     switch (resolution.match) {

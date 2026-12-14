@@ -20,7 +20,7 @@ func (s *Server) brokerPeer(ctx context.Context, cl ControlClient, supervisorPat
 	if err != nil {
 		return messaging.PeerRecord{}, none
 	}
-	peers, err := provider.listedPeers(ctx)
+	peers, err := provider.listedPeers(ctx, key)
 	if err != nil {
 		return messaging.PeerRecord{}, none
 	}

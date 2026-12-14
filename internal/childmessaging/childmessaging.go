@@ -121,8 +121,9 @@ func (p *MessageProvider) Preflight(ctx context.Context) (messaging.PreflightRes
 // listedPeers reads the broker's visible peers for this caller. It decodes them
 // with the contract's own peer decoder, so a field added to the peer contract
 // reaches Resolve and RunState instead of stopping at a local copy.
-func (p *MessageProvider) listedPeers(ctx context.Context) ([]messaging.PeerRecord, error) {
+func (p *MessageProvider) listedPeers(ctx context.Context, target string) ([]messaging.PeerRecord, error) {
 	peers, err := p.transport.Peers(ctx, messaging.PeersRequest{
+		Target:     target,
 		Sender:     messaging.Identity{RunID: p.opts.RunID},
 		Generation: p.Generation(),
 	})
@@ -142,7 +143,7 @@ func (p *MessageProvider) Resolve(ctx context.Context, ref string) (messaging.Re
 	if ref == p.opts.RunID {
 		return messaging.Resolution{RunID: p.opts.RunID, Label: ref, Match: messaging.MatchUnique}, nil
 	}
-	sessions, err := p.listedPeers(ctx)
+	sessions, err := p.listedPeers(ctx, ref)
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
@@ -170,7 +171,7 @@ func (p *MessageProvider) Resolve(ctx context.Context, ref string) (messaging.Re
 // does. A child holds no phase stream and cannot read the target's sentinel, so
 // it is never resumable from here: the supervisor owns a resume.
 func (p *MessageProvider) RunState(ctx context.Context, runID string) (messaging.RunFacts, error) {
-	sessions, err := p.listedPeers(ctx)
+	sessions, err := p.listedPeers(ctx, runID)
 	if err != nil {
 		return messaging.RunFacts{}, err
 	}

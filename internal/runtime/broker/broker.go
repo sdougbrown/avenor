@@ -1649,7 +1649,13 @@ func (b *Broker) handleCancelMessage(w http.ResponseWriter, r *http.Request) {
 // carries peers_error beside whatever it did return, so a partial list never
 // reads as a complete one.
 func (b *Broker) handleSessions(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if query.Get("preflight") == "1" {
+		writeJSONBody(w, http.StatusOK, map[string]any{"generation": b.store.Generation(), "messaging_protocol": messaging.ProtocolVersion})
+		return
+	}
 	peers, listingErr := b.seam().Peers(r.Context(), messaging.PeersRequest{
+		Target:     query.Get("target"),
 		Generation: b.store.Generation(),
 	})
 
