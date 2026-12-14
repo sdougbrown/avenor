@@ -636,6 +636,14 @@ carries the `model` and `thinking` overrides, and the answer entry reaches the
 supervisor through its bind coordinates, reading the child's `answer_token` on
 stdin.
 
+Load the feed manifest alongside the CLI registry. A session with the tools
+but not the feed still spawns children with a parent route, and their lifecycle
+transitions (a pending permission, done, failed) then queue in an inbox nothing
+drains. With the feed loaded, the same transitions wake the session as they
+happen, so ending the turn and reading the inbox beats an `avenor_await`: a
+foreground await blocks the turn for its whole budget while a permission notice
+waits behind it.
+
 ## avenor peers
 
 Use `avenor peers` to list the peers visible to the same inbox identity used
