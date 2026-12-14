@@ -1514,8 +1514,12 @@ describe('AvenorPlugin', () => {
   it('delivers a lifecycle notice for an untracked run verbatim', async () => {
     const promptAsync = mock(async (_args: PromptArgs) => {})
     const hooks = await AvenorPlugin(makeCtx({ client: makeClient(promptAsync) }) as any)
+    // The feed consumer has to exist for the record to be read; the notice
+    // itself names a run this session does not track, so it must reach the
+    // model verbatim instead of being swallowed by the tracked-run gate.
     await (hooks.tool?.avenor_peers as any).execute({ action: 'list' }, toolContext('orchestrator-session'))
     const child = spawnProcessMock.mock.results[0]?.value as any
+    expect(child).toBeDefined()
     child.stdout.emit('data', Buffer.from(JSON.stringify({
       text: '[avenor lifecycle: done] run "elsewhere" (run-9)\nOutput preview: unrelated',
       from: 'run-9',

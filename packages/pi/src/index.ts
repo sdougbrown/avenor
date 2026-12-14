@@ -34,6 +34,7 @@ import {
   eventsTool,
   extractTurnText,
   getSupervisorClient,
+  parseLifecycleNotice,
   brokerIsLocal,
   defaultHostLabel,
   gitToplevel,
@@ -66,6 +67,7 @@ import {
   type AskClaims,
   type Client,
   type InspectResult,
+  type LifecycleNotice,
   type MessageProvider,
   type ProviderResult,
   type ResultResult,
@@ -325,22 +327,6 @@ function buildWaitingText(run: { runId: string; label: string; agent?: string },
 }
 
 export { isTerminalStatus }
-
-/**
- * The supervisor pushes a child's lifecycle transitions into the parent run's
- * inbox as messages whose text opens with this prefix (see
- * internal/stable/lifecycle_notify.go formatParentLifecycleNotice). The prefix
- * is server-generated prose and the row's from_run_id is the broker's own
- * stamp, so the pair is trustworthy enough to gate rendering; a notice that
- * does not parse is delivered verbatim as a peer frame.
- */
-const LIFECYCLE_PREFIX = '[avenor lifecycle: '
-
-export function parseLifecycleNotice(text: string): string | undefined {
-  if (!text.startsWith(LIFECYCLE_PREFIX)) return undefined
-  const end = text.indexOf(']', LIFECYCLE_PREFIX.length)
-  return end === -1 ? undefined : text.slice(LIFECYCLE_PREFIX.length, end)
-}
 
 export function renderStatusLines(entries: RunStatusEntry[]): string[] {
   const active = entries.filter(e => !isTerminalStatus(e.status))
@@ -1123,21 +1109,21 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             const ask = hostDeliveryQueue[0]
             // A lifecycle notice for a run this session tracks is the push
             // path's notification: it renders here with this host's own text
-            // and never reaches the model as a peer frame. The broker stamps
-            // the notice with the child's runtime id, so the tracked-run
-            // lookup matches on the runtime id or the run id — never a raw
-            // map get, whose keys carry the supervisor prefix. A notice for
-            // an untracked run (a foreign child, or tracking the session
-            // lost) falls through and is delivered verbatim, so the
-            // transition is still heard.
-            const lifecycleStatus = parseLifecycleNotice(ask.message)
-            const pushRun = lifecycleStatus !== undefined
-              ? [...trackedRuns.values()].find(run => run.runId === ask.from_run_id || run.runtimeId === ask.from_run_id)
+            // and never reaches the model as a peer frame. The notice's
+            // header names the child run, so the tracked-run lookup matches
+            // that id against the run id or runtime id — never a raw map
+            // get, whose keys carry the supervisor prefix. A notice for an
+            // untracked run (a foreign child, or tracking the session lost)
+            // falls through and is delivered verbatim, so the transition is
+            // still heard.
+            const notice = parseLifecycleNotice(ask.message)
+            const pushRun = notice !== undefined
+              ? [...trackedRuns.values()].find(run => run.runId === notice.childId || run.runtimeId === notice.childId)
               : undefined
-            if (lifecycleStatus !== undefined) {
+            if (notice !== undefined) {
               if (pushRun) {
                 try {
-                  const handled = await deliverLifecyclePush(pushRun, lifecycleStatus)
+                  const handled = await deliverLifecyclePush(pushRun, notice)
                   if (!handled) {
                     // A blocking call owns this run's delivery right now; the
                     // notice stays queued and the next tick retries it after
@@ -1153,11 +1139,12 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
                 hostDeliveryQueue.shift()
                 continue
               }
-              if (suppressedLifecycle.has(ask.from_run_id)) {
+              if (suppressedLifecycle.has(ask.from_run_id) || suppressedLifecycle.has(notice.childId)) {
                 // The transition was already reported by a blocking result or
                 // spawn whose run has left tracking: the record is dropped
                 // rather than delivered as a raw duplicate frame.
                 suppressedLifecycle.delete(ask.from_run_id)
+                suppressedLifecycle.delete(notice.childId)
                 hostDeliveryQueue.shift()
                 continue
               }
@@ -1253,7 +1240,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       updateWidget(lastStatusEntries)
     }
 
-    function upsertTrackedRun(run: WatchRunRef, status?: StatusResult, blocking = false, parentRoute = false): void {
+    function upsertTrackedRun(run: WatchRunRef, status?: StatusResult, blocking = false): void {
       const key = trackedRunKey(run.supervisorId, run.runId)
       const current = trackedRuns.get(key)
       // Mutate the existing entry in place: a fresh object would leave a result
@@ -1273,7 +1260,6 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       if (!current) tracked.startTime = Date.now()
       tracked.lastStatus = status ?? current?.lastStatus
       tracked.blocking = current?.blocking ?? blocking
-      tracked.parentRoute = parentRoute
       trackedRuns.set(key, tracked)
     }
 
@@ -1461,11 +1447,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
      * polling tick delivers, and both paths read the same marks so a
      * transition is never delivered twice.
      */
-    async function deliverLifecyclePush(run: TrackedRun, status: string): Promise<boolean> {
+    async function deliverLifecyclePush(run: TrackedRun, notice: LifecycleNotice): Promise<boolean> {
       if (run.blocking) return false
-      if (status === 'waiting (pending_permission)') {
+      if (notice.status === 'waiting (pending_permission)') {
         if (run.permissionNotified) return true
-        run.permissionNotified = true
         let refreshed: StatusResult | undefined
         try {
           const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
@@ -1473,18 +1458,20 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         } catch {
           refreshed = run.lastStatus
         }
-        if (refreshed) {
-          run.lastStatus = refreshed
-          run.agent = refreshed.agent ?? run.agent
-          sendUserMessageLogged(
-            buildWaitingText({ runId: run.runId, label: run.label, agent: run.agent }, refreshed),
-            'avenor push: sendUserMessage for permission failed',
-          )
-        }
+        // Corroborate the claim against the fetched state: the notice text is
+        // never a source of state, so a forged prefix cannot inject a fake
+        // permission ask.
+        if (!refreshed?.pending_permission) return true
+        run.permissionNotified = true
+        run.lastStatus = refreshed
+        run.agent = refreshed.agent ?? run.agent
+        sendUserMessageLogged(
+          buildWaitingText({ runId: run.runId, label: run.label, agent: run.agent }, refreshed),
+          'avenor push: sendUserMessage for permission failed',
+        )
         return true
       }
       if (run.notifiedTerminal !== undefined) return true
-      run.notifiedTerminal = status
       let refreshed: StatusResult | undefined
       try {
         const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
@@ -1492,7 +1479,11 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       } catch {
         refreshed = run.lastStatus
       }
-      if (!refreshed) return true
+      // Corroborate the terminal claim: a notice claiming done for a run that
+      // is still going is dropped, so a forged prefix cannot stop a live
+      // run's delivery machinery.
+      if (!refreshed || !isTerminalStatus(refreshed.status)) return true
+      run.notifiedTerminal = notice.status
       run.lastStatus = refreshed
       emitRunTerminal({
         run,
@@ -2902,7 +2893,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           supervisorId,
           runtimeId: result.runtime_id,
         }
-        upsertTrackedRun(runRef, undefined, wait, parentRunId !== undefined)
+        upsertTrackedRun(runRef, undefined, wait)
         startPolling()
 
         if (!wait) {

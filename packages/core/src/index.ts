@@ -17,6 +17,7 @@ export type {
   ThinkingLevel,
 } from './client.js'
 export { normalizeRunEvent, extractEventText } from './run-events.js'
+export { LIFECYCLE_PREFIX, parseLifecycleNotice, type LifecycleNotice } from './lifecycle-notice.js'
 export type {
   NormalizedRunEvent,
   RunChunkRole,

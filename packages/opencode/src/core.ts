@@ -39,6 +39,7 @@ import {
   normalizeTurnStopReason,
   isInvalidNameRefusal,
   observeRun,
+  parseLifecycleNotice,
   PEER_MESSAGE_NOTICE,
   peersTool,
   postBroker,
@@ -49,6 +50,7 @@ import {
   takenLabelsFromListing,
   type MessageProvider,
   type ProviderResult,
+  type LifecycleNotice,
   type RunObserver,
   type RunSnapshot,
   type RunSnapshotView,
@@ -1482,22 +1484,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   /**
-   * The supervisor pushes a child's lifecycle transitions into the parent
-   * run's inbox as messages whose text opens with this prefix (see
-   * internal/stable/lifecycle_notify.go formatParentLifecycleNotice). The
-   * prefix is server-generated prose, and the record's `from` is the
-   * broker's own stamp, so the pair is trustworthy; a notice the plugin
-   * cannot parse is delivered verbatim rather than dropped.
-   */
-  const LIFECYCLE_PREFIX = '[avenor lifecycle: '
-
-  function parseLifecycleNotice(text: string): string | undefined {
-    if (!text.startsWith(LIFECYCLE_PREFIX)) return undefined
-    const end = text.indexOf(']', LIFECYCLE_PREFIX.length)
-    return end === -1 ? undefined : text.slice(LIFECYCLE_PREFIX.length, end)
-  }
-
-  /**
    * Whether this session's feed is consuming the inbox the child's pushes
    * arrive on. A run with a parent route is notified through those pushes
    * only while the feed is live; when it is not, the monitor falls back to
@@ -1511,25 +1497,29 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * Deliver one pushed lifecycle notice for a run this plugin tracks. The
    * push is the notification: it renders the host-tailored frame (the same
    * texts the monitor would have sent) and owns the terminal bookkeeping,
-   * so the monitor never prompts for a route-live run. A queued permission
-   * notice for a request the session was already told about — by an explicit
+   * so the monitor never prompts for a route-live run. Every claim is
+   * corroborated against the run's fetched status before it renders — the
+   * notice text is never a source of state, so a forged prefix cannot
+   * inject status text or corrupt bookkeeping. A queued permission notice
+   * for a request the session was already told about — by an explicit
    * blocking spawn's own result — is skipped; the mark the blocking path
    * leaves is what dedupes it.
    */
-  async function deliverLifecycleNotice(sessionId: string, run: TrackedRun, status: string): Promise<void> {
+  async function deliverLifecycleNotice(sessionId: string, run: TrackedRun, notice: LifecycleNotice): Promise<void> {
     // A blocking tool call owns this run's delivery right now and renders the
     // transition itself when it returns; delivering here would double it. The
     // notice is simply not consumed further — the dedupe marks the blocking
     // path leaves cover the run's remaining queued notices.
     if (run.blocking) return
-    if (status === 'waiting (pending_permission)') {
+    if (notice.status === 'waiting (pending_permission)') {
       const snapshot = (await loadInspection(run))?.snapshot ?? run.lastSnapshot
       if (!snapshot) return
-      // The run may have answered the permission — or ended entirely — before
-      // its queued notice was delivered; rendering a waiting prompt for an
-      // ended run would only be contradicted by the done notice behind it.
-      if (snapshot.ended) return
-      const requestKey = snapshot.pending_permission?.request_id
+      // Corroborate: the claimed waiting state must be real. The run may have
+      // answered the permission — or ended entirely — before its queued
+      // notice was delivered; rendering a waiting prompt then would only be
+      // contradicted by the done notice behind it.
+      if (snapshot.ended || !snapshot.pending_permission) return
+      const requestKey = snapshot.pending_permission.request_id
       if (requestKey !== undefined && requestKey === run.notifiedPermKey) return
       if (requestKey !== undefined) run.notifiedPermKey = requestKey
       await notifySession(sessionId, buildWaitingText(run, snapshot))
@@ -1545,12 +1535,16 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       // up with avenor_status for detail.
       const fallback = createRunSnapshot()
       fallback.identity = { ...fallback.identity, run_id: run.runId, run_label: run.label }
-      fallback.phase = status
-      await notifySession(sessionId, buildCompletionText(run, fallback, { status, run_id: run.runId } as StatusResult))
+      fallback.phase = notice.status
+      await notifySession(sessionId, buildCompletionText(run, fallback, { status: notice.status, run_id: run.runId } as StatusResult))
       await stopMonitor(run.runId, 'shutdown')
       unregisterRun(run.runId)
       return
     }
+    // Corroborate the terminal claim against the fetched state: a notice
+    // claiming done for a run that is still going is dropped, so a forged
+    // prefix cannot stop the monitoring of a live run.
+    if (!snapshot.ended && !(inspection?.status && isTerminalStatus(inspection.status.status))) return
     await notifySession(sessionId, buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output))
     retainCompletedRun(run, terminalStatus(snapshot, inspection?.status), inspection?.final_output, snapshot)
     await stopMonitor(run.runId, 'shutdown')
@@ -1596,26 +1590,27 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     // frame. The tombstone is consulted before the tracked resolution: the
     // monitor's fallback path sets it while the run is still registered (its
     // render awaits are still in flight), so a notice drained in that window
-    // must be dropped, not routed to the tracked run again. A notice for an
+    // must be dropped, not routed to the tracked run again. The header's
+    // child id resolves the tracked run — the sender the broker stamps is the
+    // child's runtime id and the header names the same id. A notice for an
     // untracked run falls through, except one whose transition a blocking
     // spawn result already reported — that duplicate is dropped. Any other
     // untracked notice (a plugin reload dropped the tracking, or the record
     // names a foreign run) is delivered verbatim, so the transition is still
-    // heard. The sender the broker stamps on a lifecycle notice is the
-    // child's runtime id, so the tracked-run lookup resolves through the
-    // same mappings the frame header uses.
-    const lifecycleStatus = parseLifecycleNotice(text)
-    if (lifecycleStatus !== undefined) {
-      if (suppressedLifecycle.has(from)) {
+    // heard.
+    const notice = parseLifecycleNotice(text)
+    if (notice !== undefined) {
+      if (suppressedLifecycle.has(from) || suppressedLifecycle.has(notice.childId)) {
         suppressedLifecycle.delete(from)
+        suppressedLifecycle.delete(notice.childId)
         return
       }
-      const tracked = trackedRuns.get(from)
-        ?? trackedRuns.get(runtimeIdToRunId.get(from) ?? '')
-        ?? trackedRuns.get(sessionIdToRunId.get(from) ?? '')
+      const tracked = trackedRuns.get(notice.childId)
+        ?? trackedRuns.get(runtimeIdToRunId.get(notice.childId) ?? '')
+        ?? trackedRuns.get(sessionIdToRunId.get(notice.childId) ?? '')
       if (tracked) {
         try {
-          await deliverLifecycleNotice(sessionId, tracked, lifecycleStatus)
+          await deliverLifecycleNotice(sessionId, tracked, notice)
         } catch (error) {
           console.error(`[avenor] lifecycle push for session ${sessionId} failed:`, error instanceof Error ? error.message : error)
         }
