@@ -386,6 +386,46 @@ func handleBoundResult(ctx context.Context, inv clicontract.Invocation, _ io.Wri
 	return result, nil
 }
 
+func killCommand() *clicontract.Command {
+	return &clicontract.Command{
+		Name:  "kill",
+		Short: "stop one child this parent spawned",
+		Flags: append(bindCoordinateFlags(),
+			parentRunFlag(),
+			clicontract.Flag{Name: "runtime", Kind: clicontract.String, Usage: "runtime id reported by spawn", Required: true},
+		),
+		InputRules: nonEmptyRequiredRules("runtime"),
+		Handle:     handleBoundKill,
+	}
+}
+
+func handleBoundKill(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (any, error) {
+	coords, err := boundCommandCoordinates(inv, "avenor kill")
+	if err != nil {
+		return nil, err
+	}
+	c, parent, err := attachBoundCommand(ctx, coords)
+	if err != nil {
+		return nil, fmt.Errorf("avenor kill: %w", err)
+	}
+	defer c.Close()
+	if coords.runScoped() {
+		parent = coords.parentRunID
+	}
+	id := inv.Flags["runtime"]
+	status, err := c.Status(id)
+	if err != nil {
+		return nil, fmt.Errorf("avenor kill: %w", err)
+	}
+	if parent == "" || status["parent_run_id"] != parent {
+		return nil, fmt.Errorf("avenor kill: runtime %q is not a child of this parent", id)
+	}
+	if err := c.Cancel(id); err != nil {
+		return nil, fmt.Errorf("avenor kill: %w", err)
+	}
+	return map[string]any{"runtime_id": id, "cancel_requested": true}, nil
+}
+
 // boundCommandCoordinates resolves the coordinates a bound command requires,
 // naming the command in the refusals so a model reading stderr knows which call
 // was misconfigured.

@@ -37,7 +37,7 @@ func manifestCommand() *clicontract.Command {
 				Name:  "cli-registry",
 				Short: "print the CLI-registry manifest",
 				Flags: append(manifestAttachmentFlags(),
-					clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "include the spawn, status, await, result and answer permission entries alongside avenor_message and avenor_peers"},
+					clicontract.Flag{Name: "delegation", Kind: clicontract.Bool, Usage: "include the spawn, status, await, result, kill and answer permission entries alongside avenor_message and avenor_peers"},
 					clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory for avenor_message; omitted uses its default"},
 				),
 				Handle: handleManifestCLIRegistry,
@@ -100,6 +100,7 @@ func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, 
 	spec.AwaitCommand = appendManifestFlag([]string{executable, "await"}, socketFlag)
 	spec.AwaitCommand = append(spec.AwaitCommand, "--until=done", "--print-output", "--format=result", "--timeout=35m")
 	spec.ResultCommand = appendManifestFlag([]string{executable, "result"}, socketFlag)
+	spec.KillCommand = appendManifestFlag([]string{executable, "kill"}, socketFlag)
 	spec.AnswerCommand = appendManifestFlag([]string{executable, "control"}, socketFlag)
 	spec.AnswerCommand = append(spec.AnswerCommand, "answer-child-permission")
 	registry, err := manifest.RenderRegistry(spec)

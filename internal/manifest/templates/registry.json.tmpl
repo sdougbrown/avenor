@@ -84,6 +84,23 @@
       ],
       "output": {"mode": "raw"}
     },
+    "avenor_kill": {
+      "description": "Stop one child you spawned. Use avenor_status to check when it stops. The supervisor and other runs keep running.",
+      "command": {{json .KillCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."}
+        },
+        "required": ["runtime"],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {"property": "runtime", "style": "equals", "flag": "--runtime"}
+      ],
+      "output": {"mode": "json"}
+    },
     "avenor_answer_permission": {
       "description": "Answer one child's pending permission request so the child keeps going instead of waiting out its asker chain. avenor_status reports a waiting child as pending_permission, carries the child's runtime_id, and puts the options the request offers in its permission record. Pass those with the answer_token that avenor_spawn returned for that child: the token is what the supervisor holds the answer to. A sibling cannot answer another sibling's request, and no run can answer its own.",
       "command": {{json .AnswerCommand}},

@@ -23,13 +23,14 @@ import (
 type boundHandler struct {
 	control.StableHandler
 
-	mu       sync.Mutex
-	lookups  []messaging.MessageBindRequest
-	binds    []messaging.MessageBindRequest
-	spawned  []map[string]any
-	statuses []string
-	waits    []string
-	results  []string
+	mu        sync.Mutex
+	lookups   []messaging.MessageBindRequest
+	binds     []messaging.MessageBindRequest
+	spawned   []map[string]any
+	statuses  []string
+	waits     []string
+	results   []string
+	cancelled []string
 
 	bound     messaging.MessageBindResult
 	bindErr   error
@@ -71,7 +72,36 @@ func (h *boundHandler) RuntimeStatus(runtimeID string) (any, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.statuses = append(h.statuses, runtimeID)
-	return map[string]any{"runtime_id": runtimeID, "status": "running"}, nil
+	return map[string]any{"runtime_id": runtimeID, "status": "running", "parent_run_id": boundRunID}, nil
+}
+
+func (h *boundHandler) RuntimeCancel(runtimeID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cancelled = append(h.cancelled, runtimeID)
+	return nil
+}
+
+func TestBoundKillOnlyCancelsOwnChild(t *testing.T) {
+	h := &boundHandler{bound: liveBinding()}
+	socket := startOwnerControlServer(t, h)
+	for _, tc := range []struct {
+		args []string
+		ok   bool
+	}{
+		{boundCommandArgs("kill", socket, "--runtime="), false},
+		{[]string{"kill", "--socket", socket, "--parent-run-id", "rt_other", "--runtime", "rt_child"}, false},
+		{boundCommandArgs("kill", socket, "--runtime", "rt_child"), true},
+		{[]string{"kill", "--socket", socket, "--parent-run-id", boundRunID, "--runtime", "rt_nested"}, true},
+	} {
+		var out, stderr bytes.Buffer
+		if code := runDeclared(tc.args, &out, &stderr); (code == 0) != tc.ok {
+			t.Fatalf("%v: exit %d, %s", tc.args, code, &stderr)
+		}
+	}
+	if got := strings.Join(h.cancelled, ","); got != "rt_child,rt_nested" {
+		t.Fatalf("cancelled %q, want only the two owned children", got)
+	}
 }
 
 func (h *boundHandler) RuntimeWaitTurn(_ context.Context, runtimeID string, _ time.Duration) (any, error) {

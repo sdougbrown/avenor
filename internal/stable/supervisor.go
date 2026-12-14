@@ -6363,6 +6363,7 @@ func (s *Supervisor) RuntimeStatus(rtID string) (any, error) {
 		"event_path":         rt.onEvent,
 		"sentinel_file":      rt.sentinelFile,
 		"parent_id":          rt.parentID,
+		"parent_run_id":      rt.parentRunID,
 		"children":           rt.children,
 		"pid":                rt.session.PID,
 		"phase":              string(rt.phase),

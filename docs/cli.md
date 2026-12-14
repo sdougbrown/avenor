@@ -552,8 +552,8 @@ avenor spawn --socket /run/avenor/conversation.sock --parent-run-id rt_01J9ZTFRO
 `$AVENOR_SOCKET`) and never reads `$AVENOR_PARENT_RUN_ID`. The supervisor
 checks that the parent is a live runtime before adopting it, so a retired run's
 id is refused. `--delegation` gives the spawned poo child its own
-`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
-`avenor_answer_permission` entries; the four that address the supervisor are
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_kill` and
+`avenor_answer_permission` entries; the entries that address the supervisor are
 fixed to its socket and the child's own run id, and the answer entry derives the
 response file from the child's sentinel. It requires messaging. `--delegation=false` refuses delegation a selected roster entry
 declares. `--agent` and `--label` are shared with the conversation form.
@@ -578,6 +578,14 @@ and must be at least 1 when given. A nested child names its attachment with
 runtime is then queried directly, with no conversation binding to look up.
 The result is the supervisor's status snapshot as JSON: `status`, `phase`,
 `pending_permission`, `sentinel_file`, `final_output` and the launch identity.
+
+## avenor kill
+
+Run `avenor kill --runtime rt_1` to request cancellation of a child you spawned.
+Use the `runtime_id` from `avenor spawn`. The command checks the child’s
+`parent_run_id` against the conversation binding or `--parent-run-id`.
+A successful response reports `cancel_requested: true`. Use `avenor status`
+to check when the child stops.
 
 ## avenor result
 
@@ -614,7 +622,7 @@ invoke.
 
 `--delegation` needs bind coordinates. With `--broker-env` the delegation
 entries have no supervisor to address — the broker environment reaches the feed
-broker, not the spawn, status, await, result and answer verbs — so
+broker, not the spawn, status, await, result, kill and answer verbs — so
 `manifest cli-registry --broker-env --delegation` is refused.
 
 `manifest feed` accepts `--parent-broker-env`, which adds
@@ -630,7 +638,7 @@ parent-broker references are inert there — nothing in that feed reads them. It
 is meant for a `--bind-host` attachment, where the feed's supervisor inherits
 them. `manifest cli-registry`
 emits `avenor_message` and `avenor_peers`. The `--delegation` flag adds
-`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_kill` and
 `avenor_answer_permission`. The spawn entry
 carries the `model` and `thinking` overrides, and the answer entry reaches the
 supervisor through its bind coordinates, reading the child's `answer_token` on
@@ -728,7 +736,7 @@ Spawn flags (all optional):
 | `--no-park` | End the run when its turn succeeds instead of parking it for follow-up prompts. Releases the backend immediately; a prompt queued before the run ended still runs as its next turn, and once it has ended it cannot be prompted, so a follow-up has to resume it in a new runtime, which keeps the opt-out (see [stable.md](stable.md#spawning-child-runtimes)) |
 | `--persist-sessions` | Persist the backend session (see [backends.md](backends.md#persisted-sessions-and-resume)) |
 | `--messaging` | Request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. |
-| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result` and `avenor_answer_permission` entries on this supervisor. All five are fixed to the child's own run; the answer entry takes the child's `answer_token` from stdin and answers only a run it spawned. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
+| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_kill` and `avenor_answer_permission` entries on this supervisor. The kill entry stops only a direct child; the answer entry takes the child's `answer_token` from stdin and answers only a run it spawned. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
 | `--timeout` | Overall session timeout (Go duration: `30s`, `5m`, etc.) |
 | `--max-retries` | Maximum retry attempts on transient failure |
 | `--launch-wrapper` | Opaque argv prefix placed in front of the backend process command; repeatable, each use adds one element (e.g. `--launch-wrapper nice --launch-wrapper -n --launch-wrapper 5`). Avenor does not interpret the wrapper — see [backends.md](backends.md#launch-wrapper) |
