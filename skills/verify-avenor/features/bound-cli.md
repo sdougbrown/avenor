@@ -309,9 +309,12 @@ is pinned is the package that derives it):
   (for `poo`, the session's read-write binds) because the feed creates the
   socket and its owner record there; commands only read it.
 - To verify `cancel`, spawn a child with the feed's bind coordinates, then run
-  `avenor cancel --runtime <runtime_id>` with the same coordinates. Check for
+  `avenor cancel --runtime <runtime_id> --cancel-token <cancel_token>` with the
+  same coordinates and the token the spawn result reported. Check for
   `cancel_requested: true`, a `KILLED` sentinel and `stop_reason: cancelled`
   in the child's status. The supervisor must still answer status requests.
+  A cancel with a token the supervisor did not mint for that child is refused
+  with `caller did not spawn the runtime it names`.
 - `status` and `result` read any runtime the conversation's supervisor knows, by
   runtime ID. The tool path cannot choose the supervisor, host or session, and
   cannot spawn as another conversation's child.

@@ -26,6 +26,11 @@ func (s *controlStub) RuntimeCancel(runtimeID string) error {
 	return nil
 }
 
+func (s *controlStub) RuntimeCancelChild(cancelToken, runtimeID string) error {
+	s.cancelled = append(s.cancelled, runtimeID)
+	return nil
+}
+
 func (s *controlStub) RuntimePrompt(runtimeID, text, _ string) error {
 	s.prompted = append(s.prompted, runtimeID+":"+text)
 	return nil

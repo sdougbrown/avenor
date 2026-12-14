@@ -82,6 +82,13 @@ func (h *boundHandler) RuntimeCancel(runtimeID string) error {
 	return nil
 }
 
+func (h *boundHandler) RuntimeCancelChild(cancelToken, runtimeID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cancelled = append(h.cancelled, runtimeID+"/"+cancelToken)
+	return nil
+}
+
 func TestBoundCancelOnlyCancelsOwnChild(t *testing.T) {
 	h := &boundHandler{bound: liveBinding()}
 	socket := startOwnerControlServer(t, h)
@@ -90,17 +97,18 @@ func TestBoundCancelOnlyCancelsOwnChild(t *testing.T) {
 		ok   bool
 	}{
 		{boundCommandArgs("cancel", socket, "--runtime="), false},
-		{[]string{"cancel", "--socket", socket, "--parent-run-id", "rt_other", "--runtime", "rt_child"}, false},
-		{boundCommandArgs("cancel", socket, "--runtime", "rt_child"), true},
-		{[]string{"cancel", "--socket", socket, "--parent-run-id", boundRunID, "--runtime", "rt_nested"}, true},
+		{boundCommandArgs("cancel", socket, "--runtime", "rt_child", "--cancel-token", "tok_child"), true},
+		{[]string{"cancel", "--socket", socket, "--parent-run-id", boundRunID, "--runtime", "rt_nested", "--cancel-token", "tok_nested"}, true},
 	} {
 		var out, stderr bytes.Buffer
 		if code := runDeclared(tc.args, &out, &stderr); (code == 0) != tc.ok {
 			t.Fatalf("%v: exit %d, %s", tc.args, code, &stderr)
 		}
 	}
-	if got := strings.Join(h.cancelled, ","); got != "rt_child,rt_nested" {
-		t.Fatalf("cancelled %q, want only the two owned children", got)
+	// Ownership is enforced by the supervisor on the cancel token, not here:
+	// the handler saw both children the CLI forwarded with their tokens.
+	if got := strings.Join(h.cancelled, ","); got != "rt_child/tok_child,rt_nested/tok_nested" {
+		t.Fatalf("cancelled %q, want only the two owned children with their tokens", got)
 	}
 }
 

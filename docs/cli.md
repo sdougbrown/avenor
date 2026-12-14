@@ -581,11 +581,12 @@ The result is the supervisor's status snapshot as JSON: `status`, `phase`,
 
 ## avenor cancel
 
-Run `avenor cancel --runtime rt_1` to cancel a child you spawned.
-Use the `runtime_id` from `avenor spawn`. The command checks the child’s
-`parent_run_id` against the conversation binding or `--parent-run-id`.
-A successful response reports `cancel_requested: true`. Use `avenor status`
-to check when the child stops.
+Run `avenor cancel --runtime rt_1 --cancel-token <token>` to cancel a child you
+spawned, with the `cancel_token` from `avenor spawn` (read it from stdin with
+`--cancel-token-stdin`). The supervisor verifies the token before cancelling:
+only the run whose spawn result carried it can cancel the child, so a sibling
+holding the parent run id they share cannot. A successful response reports
+`cancel_requested: true`. Use `avenor status` to check when the child stops.
 
 ## avenor result
 
@@ -736,7 +737,7 @@ Spawn flags (all optional):
 | `--no-park` | End the run when its turn succeeds instead of parking it for follow-up prompts. Releases the backend immediately; a prompt queued before the run ended still runs as its next turn, and once it has ended it cannot be prompted, so a follow-up has to resume it in a new runtime, which keeps the opt-out (see [stable.md](stable.md#spawning-child-runtimes)) |
 | `--persist-sessions` | Persist the backend session (see [backends.md](backends.md#persisted-sessions-and-resume)) |
 | `--messaging` | Request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. |
-| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. The cancel entry stops only a direct child; the answer entry takes the child's `answer_token` from stdin and answers only a run it spawned. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
+| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. The cancel and answer entries take the child's token from stdin and reach only a run this one spawned; the supervisor verifies each token. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
 | `--timeout` | Overall session timeout (Go duration: `30s`, `5m`, etc.) |
 | `--max-retries` | Maximum retry attempts on transient failure |
 | `--launch-wrapper` | Opaque argv prefix placed in front of the backend process command; repeatable, each use adds one element (e.g. `--launch-wrapper nice --launch-wrapper -n --launch-wrapper 5`). Avenor does not interpret the wrapper — see [backends.md](backends.md#launch-wrapper) |

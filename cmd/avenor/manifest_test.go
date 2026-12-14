@@ -289,9 +289,12 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 			t.Errorf("spawn argv = %v, missing %s", plan.Argv, flag)
 		}
 	}
-	cancel, err := catalog.Plan("avenor_cancel", map[string]any{"runtime": "rt_child"})
-	if err != nil || !slices.Equal(cancel.Argv[1:], []string{"cancel", "--runtime=rt_child"}) {
+	cancel, err := catalog.Plan("avenor_cancel", map[string]any{"runtime": "rt_child", "cancel_token": "tok_child"})
+	if err != nil || !slices.Equal(cancel.Argv[1:], []string{"cancel", "--cancel-token-stdin", "--runtime=rt_child"}) {
 		t.Fatalf("cancel plan = %v, %v", cancel, err)
+	}
+	if cancel.Stdin == nil || *cancel.Stdin != "tok_child" {
+		t.Fatalf("the cancel token does not ride stdin: %v", cancel.Stdin)
 	}
 	answer, err := catalog.Plan("avenor_answer_permission", map[string]any{
 		"answer_token": "tok_child", "runtime": "rt_child", "option": "allow",

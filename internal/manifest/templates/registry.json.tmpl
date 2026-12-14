@@ -2,7 +2,7 @@
   "version": 1,
   "tools": {
 {{if .Delegation}}    "avenor_spawn": {
-      "description": "Start a child run on this supervisor. It returns when the child is registered, not when its work is done. The result carries runtime_id, session_id, sentinel_file and answer_token. Use runtime_id with avenor_status, avenor_await and avenor_result, and answer_token with avenor_answer_permission. Your run is the child's parent, so its messages arrive in your inbox.",
+      "description": "Start a child run on this supervisor. It returns when the child is registered, not when its work is done. The result carries runtime_id, session_id, sentinel_file and answer_token (also the cancel_token). Use runtime_id with avenor_status, avenor_await and avenor_result, answer_token with avenor_answer_permission, and cancel_token with avenor_cancel. Your run is the child's parent, so its messages arrive in your inbox.",
       "command": {{json .SpawnCommand}},
 {{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
 {{end}}      "inputSchema": {
@@ -85,19 +85,21 @@
       "output": {"mode": "raw"}
     },
     "avenor_cancel": {
-      "description": "Cancel one child you spawned. Use avenor_status to check when it stops. The supervisor and other runs keep running.",
+      "description": "Cancel one child you spawned. Use the runtime_id and the cancel_token that avenor_spawn returned for that child; the supervisor holds the cancel to the token, so a sibling cannot cancel a run it did not spawn. Use avenor_status to check when the child stops. The supervisor and other runs keep running.",
       "command": {{json .CancelCommand}},
 {{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
 {{end}}      "inputSchema": {
         "type": "object",
         "properties": {
-          "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."}
+          "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."},
+          "cancel_token": {"type": "string", "description": "The cancel_token avenor_spawn reported for this child. It rides stdin, so it stays out of argv and process listings."}
         },
-        "required": ["runtime"],
+        "required": ["runtime", "cancel_token"],
         "additionalProperties": false
       },
       "bindings": [
-        {"property": "runtime", "style": "equals", "flag": "--runtime"}
+        {"property": "runtime", "style": "equals", "flag": "--runtime"},
+        {"property": "cancel_token", "style": "stdin", "flag": "--cancel-token-stdin"}
       ],
       "output": {"mode": "json"}
     },

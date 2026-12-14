@@ -52,6 +52,8 @@ func (h *MessageHandler) RuntimeWaitTurn(context.Context, string, time.Duration)
 
 func (h *MessageHandler) RuntimeCancel(string) error { return nil }
 
+func (h *MessageHandler) RuntimeCancelChild(string, string) error { return nil }
+
 func (h *MessageHandler) RuntimePrompt(string, string, string) error { return nil }
 
 func (h *MessageHandler) RuntimeAnswerPermission(string, string, string, string) error { return nil }
