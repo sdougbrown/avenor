@@ -1,6 +1,6 @@
 {
   "name": "@dougbots/avenor-dsh",
-  "version": "0.31.1",
+  "version": "0.31.2",
   "type": "module",
   "description": "Avenor delegation for DeepSeek Harness",
   "repository": {
