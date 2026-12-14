@@ -954,11 +954,11 @@ function toolError(refusal) {
  * TS resolvers apply the same rule to the same field.
  */
 async function resolveTarget(d, ref, allowSelf = false) {
-  const listing = await readListing(d)
+  const targetRef = allowSelf && ref === "self" && broker !== null ? broker.runID : ref
+  const listing = await readListing(d, targetRef)
   if (listing.incomplete !== "") {
     return { match: "incomplete", runId: "", candidates: [], generation: "", incomplete: listing.incomplete }
   }
-  const targetRef = allowSelf && ref === "self" && broker !== null ? broker.runID : ref
   const excludeRunId = allowSelf || broker === null ? "" : broker.runID
   const hit = matchSession(listing.sessions ?? [], targetRef, excludeRunId)
   return {
@@ -978,8 +978,8 @@ async function resolveTarget(d, ref, allowSelf = false) {
  * carried none, and `generation` is the ask generation the listing advertises.
  * A transport failure throws.
  */
-async function readListing(d) {
-  const body = await brokerGet(d, "/sessions")
+async function readListing(d, target = "") {
+  const body = await brokerGet(d, target ? "/sessions?target=" + encodeURIComponent(target) : "/sessions")
   const answer = body === null || typeof body !== "object" ? {} : body
   return {
     incomplete: typeof answer.peers_error === "string" ? answer.peers_error : "",

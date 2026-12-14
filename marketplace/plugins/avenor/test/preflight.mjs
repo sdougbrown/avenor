@@ -921,7 +921,7 @@ let gateCopies = 0
 /** A copy whose /sessions answer is fixed, and whose every other call is real. */
 function listingStub(body, onRead) {
   return async (url, init = {}) => {
-    if (url.endsWith('/sessions')) {
+    if (new URL(url).pathname === '/sessions') {
       onRead()
       return { status: 200, ok: true, headers: {}, text: JSON.stringify(body) }
     }
@@ -1176,7 +1176,7 @@ const listingFailCopy = await layerCopy({ base: '2.1.311' }, {
   AVENOR_BROKER_URL: BROKER,
   AVENOR_RUN_ID: freshRunId('claude-listfail'),
 }, async (url, init = {}) => {
-  if (String(url).endsWith('/sessions')) {
+  if (new URL(url).pathname === '/sessions') {
     listingFailReads += 1
     throw new Error('the run listing was cut')
   }

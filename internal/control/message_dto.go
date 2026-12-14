@@ -100,6 +100,7 @@ type MessageReceiveResult struct {
 
 // MessagePeersParams is the message_peers request.
 type MessagePeersParams struct {
+	Target     string `json:"target,omitempty"`
 	Generation string `json:"generation"`
 }
 
@@ -336,7 +337,7 @@ func NewMessageBindParams(req messaging.MessageBindRequest) MessageBindParams {
 
 // NewMessagePeersParams projects a peers request onto the wire shape.
 func NewMessagePeersParams(req messaging.PeersRequest) MessagePeersParams {
-	return MessagePeersParams{Generation: req.Generation}
+	return MessagePeersParams{Target: req.Target, Generation: req.Generation}
 }
 
 func (p MessageBindParams) request() messaging.MessageBindRequest {
@@ -344,7 +345,7 @@ func (p MessageBindParams) request() messaging.MessageBindRequest {
 }
 
 func (p MessagePeersParams) request(from messaging.Identity) messaging.PeersRequest {
-	return messaging.PeersRequest{Sender: from, Generation: p.Generation}
+	return messaging.PeersRequest{Target: p.Target, Sender: from, Generation: p.Generation}
 }
 
 // NewResumeParams projects a resume request onto the wire shape.

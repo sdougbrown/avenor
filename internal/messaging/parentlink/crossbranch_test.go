@@ -296,6 +296,18 @@ func TestParentPeerExportHidesSiblingBranches(t *testing.T) {
 		t.Fatalf("branch listing = %v, want no sibling branch run", listed)
 	}
 
+	ctx := messaging.WithCallerRun(context.Background(), first.key("asker"))
+	target := sibling.key("target")
+	result, err := parent.link.Peers(ctx, messaging.PeersRequest{Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, peer := range result.Peers {
+		if peer.RunID == target {
+			t.Fatal("targeted lookup exposed a sibling branch")
+		}
+	}
+
 	status, body = getSessions(t, parent.broker.Addr(), "orchestrator", parent.token(t, "orchestrator"))
 	if status != http.StatusOK {
 		t.Fatalf("parent sessions = (%d, %v), want 200", status, body)
