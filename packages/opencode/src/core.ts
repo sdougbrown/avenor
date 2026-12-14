@@ -1593,15 +1593,23 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (!text || !id) return
     // A lifecycle notice for a run this plugin tracks is the push path's
     // notification: it renders here and never reaches the model as a peer
-    // frame. A notice for an untracked run falls through, except one whose
-    // transition a blocking spawn result already reported — that duplicate
-    // is dropped. Any other untracked notice (a plugin reload dropped the
-    // tracking, or the record names a foreign run) is delivered verbatim,
-    // so the transition is still heard. The sender the broker stamps on a
-    // lifecycle notice is the child's runtime id, so the tracked-run lookup
-    // resolves through the same mappings the frame header uses.
+    // frame. The tombstone is consulted before the tracked resolution: the
+    // monitor's fallback path sets it while the run is still registered (its
+    // render awaits are still in flight), so a notice drained in that window
+    // must be dropped, not routed to the tracked run again. A notice for an
+    // untracked run falls through, except one whose transition a blocking
+    // spawn result already reported — that duplicate is dropped. Any other
+    // untracked notice (a plugin reload dropped the tracking, or the record
+    // names a foreign run) is delivered verbatim, so the transition is still
+    // heard. The sender the broker stamps on a lifecycle notice is the
+    // child's runtime id, so the tracked-run lookup resolves through the
+    // same mappings the frame header uses.
     const lifecycleStatus = parseLifecycleNotice(text)
     if (lifecycleStatus !== undefined) {
+      if (suppressedLifecycle.has(from)) {
+        suppressedLifecycle.delete(from)
+        return
+      }
       const tracked = trackedRuns.get(from)
         ?? trackedRuns.get(runtimeIdToRunId.get(from) ?? '')
         ?? trackedRuns.get(sessionIdToRunId.get(from) ?? '')
@@ -1611,10 +1619,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         } catch (error) {
           console.error(`[avenor] lifecycle push for session ${sessionId} failed:`, error instanceof Error ? error.message : error)
         }
-        return
-      }
-      if (suppressedLifecycle.has(from)) {
-        suppressedLifecycle.delete(from)
         return
       }
     }

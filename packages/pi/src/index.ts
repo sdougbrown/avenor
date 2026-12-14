@@ -1457,11 +1457,9 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
      * Returns false when the notice must stay queued: the run's delivery is
      * owned by an in-flight blocking call right now, and that call renders
      * the transition itself when it returns. The push is the notification
-     * otherwise: it renders this host's own text and owns the terminal
-     * bookkeeping, so the polling tick never notices for a run the push path
-     * has already told the session about. A transition the tick already
-     * delivered — the marks both paths read — is skipped rather than
-     * delivered twice.
+     * otherwise: it renders this host's own text into the notice the
+     * polling tick delivers, and both paths read the same marks so a
+     * transition is never delivered twice.
      */
     async function deliverLifecyclePush(run: TrackedRun, status: string): Promise<boolean> {
       if (run.blocking) return false
@@ -1505,16 +1503,17 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         nestedCount: run.nestedCount,
         backend: refreshed.backend,
       })
-      const finalOutput = await resolveFinalOutput(run, refreshed)
-      run.pendingNotice = undefined
-      sendUserMessageLogged(
-        buildCompletionText({ runId: run.runId, label: run.label }, refreshed, finalOutput),
-        'avenor push: sendUserMessage for completion failed',
-      )
-      // The push path owns the terminal transition: the run leaves tracking
-      // so the polling tick folds it out of the widget instead of noticing
-      // again. The delete must name the key the map is keyed by.
-      trackedRuns.delete(trackedRunKey(run.supervisorId, run.runId))
+      const finalOutput = run.pendingNotice ? undefined : await resolveFinalOutput(run, refreshed)
+      if (!run.pendingNotice) {
+        run.pendingNotice = {
+          status: refreshed.status as CompletionNotice['status'],
+          text: buildCompletionText({ runId: run.runId, label: run.label }, refreshed, finalOutput),
+        }
+      }
+      // The polling tick owns the send: its idle-delivery machinery retains
+      // the notice across compaction, defers while the session is busy, and
+      // re-arms sends the host never confirmed — a direct fire-and-forget
+      // send here would bypass all of that and lose the completion.
       return true
     }
 
