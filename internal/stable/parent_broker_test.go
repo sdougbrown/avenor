@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/avenor/client"
 	"github.com/sdougbrown/avenor/internal/childmessaging"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/parentlink"
@@ -199,7 +200,16 @@ func TestLocalTargetsDuringParentOutage(t *testing.T) {
 	if facts, err := child.RunState(ctx, target.RunID); err != nil || facts.RunID != target.RunID {
 		t.Fatalf("supervisor state: %+v, %v", facts, err)
 	}
-	peers, err := sup.messaging.Peers(ctx, messaging.PeersRequest{Target: "rt_local", Generation: child.Generation()})
+	if err := sup.control.Start(sup.config.ControlSocket); err != nil {
+		t.Fatal(err)
+	}
+	defer sup.control.Stop()
+	cl, err := client.Dial(sup.config.ControlSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	peers, err := cl.MessagePeersContext(ctx, messaging.PeersRequest{Target: "rt_local", Generation: child.Generation()})
 	if err != nil || len(peers.Peers) != 1 || peers.Peers[0].RunID != "rt_local" {
 		t.Fatalf("resolve child: %+v, %v", peers, err)
 	}
