@@ -240,10 +240,11 @@ Beyond the tools, the extension integrates with Pi's TUI and event system:
 
 ### Completion notices
 
-A fire-and-forget spawn (`wait: false`) promises one thing: you hear about the
-run when it ends. Each finished run produces one notice — label, terminal
-status, bounded output preview — and where it lands depends on your session at
-that moment.
+A dispatch (`avenor_spawn`, which returns at once — `wait: true` opts into the
+blocking call) promises one thing: you hear about the run when it needs you.
+Each transition produces one notice — a pending permission with the answer
+route, or label, terminal status, bounded output preview for a finish — and
+where it lands depends on your session at that moment.
 
 - **Idle.** The notice is sent as a user message and starts its own turn. It
   counts as unread until Pi confirms the message landed, and while compaction is
@@ -258,6 +259,10 @@ that moment.
   that ends in abort or error delivers nothing; the notices wait.
 
 Every terminal status queues a notice — `done`, `failed`, `timeout`, `killed`.
+A run spawned with a parent route also has its supervisor push the transitions
+into the inbox the ask poll drains; the extension renders those pushes with the
+same host-tailored text, and the mark both delivery paths read keeps a pushed
+notice and a polled notice from double-delivering the same transition.
 
 `avenor_result` and a blocking `avenor_spawn` (`wait: true`) own delivery while
 they run; `avenor_result` takes the label you spawned with, so you need not keep
@@ -325,7 +330,17 @@ is not an `avenor_spawn` parameter and applies only to Pi-backed child runs.
 
 ## Typical workflows
 
-**Blocking (default):**
+**Push mode (default):**
+```
+1. avenor_spawn × N        →  each returns run_id immediately
+2. (child transitions)     →  waiting/done/failed notices are delivered to this
+                              session automatically; end your turn and read them
+3. avenor_answer_permission →  when a notice reports a pending permission
+4. avenor_result           →  after a done notice, retrieve the final output
+5. /avenor-watch <id>      →  open live diagnostics for a specific run
+```
+
+**Blocking (`wait=true`):**
 ```
 1. avenor_spawn            →  tool call shows live progress, blocks until done
 2. tool call returns       →  completion preview with status + session_id
@@ -333,15 +348,6 @@ is not an `avenor_spawn` parameter and applies only to Pi-backed child runs.
 4. avenor_inspect          →  inspect transcript and tool details when needed
 5. avenor_message           →  action "resume" to optionally iterate
 6. avenor_shutdown         →  clean up when finished
-```
-
-**Parallel / fire-and-forget (`wait=false`):**
-```
-1. avenor_spawn × N        →  each returns run_id immediately
-2. (status widget updates) →  persistent widget shows all active runs
-3. avenor_status           →  optional compact lifecycle/permission check
-4. avenor_result           →  wait for and retrieve each final output
-5. /avenor-watch <id>      →  open live diagnostics for a specific run
 ```
 
 ## Dependencies

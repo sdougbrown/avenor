@@ -58,7 +58,7 @@ Choose the first pattern your host supports:
 
 **1. Peer-layer lifecycle push (preferred when the host peer layer is active)**
 
-- With an active peer layer (Antigravity sidecar, Claude Code peer layer, Codex poller, or MCP `avenor://inbox`), `spawn` binds your peer automatically.
+- With an active peer layer (Antigravity sidecar, Claude Code peer layer, Codex poller, MCP `avenor://inbox`, or the Pi and OpenCode plugins' push delivery), `spawn` binds your peer automatically. On Pi and OpenCode, `avenor_spawn` returns at once (wait defaults to false) and the transitions are delivered as session notices; `wait=true` opts back into the blocking call.
 - Child transitions (`waiting (pending_permission)`, `done`, `failed`, `timeout`, `killed`) push into your inbox without polling or background shells.
 - Check the `spawn` result for `parent_warning`. If present, the target supervisor cannot reach your peer; fall back to a pattern below.
 - When a push arrives, call `answer_permission` (on `pending_permission`) or `result` (on `done`) for the full output.

@@ -41,8 +41,8 @@ Once registered, the plugin exposes these tools that your OpenCode agent can cal
 
 When a run is dispatched with `avenor_spawn`, the plugin:
 
-1. **Blocks by default** — the tool call stays open, updating its title and metadata as the sub-agent runs, exactly like OpenCode's own sub-agent tool calls. The tool returns when the run reaches a terminal state.
-2. **Re-prompts on completion** — when a `wait=false` (fire-and-forget) run finishes, the plugin automatically injects a completion message into the orchestrating session so the LLM picks up without manual polling.
+1. **Returns at once by default** — the tool dispatches the run and returns `run_id` immediately. The run's lifecycle transitions (a pending permission, done, failed) are pushed into the session's inbox and delivered as prompts, so the model is woken when the run needs it. `wait=true` opts into the blocking call, which shows live progress and returns at the run's first stopping point.
+2. **Re-prompts on lifecycle transitions** — for a run the session spawned as the parent, the supervisor pushes the transition into the session's broker inbox and the plugin renders it (the completion text, or the pending permission with `avenor_answer_permission` instructions). When no parent route exists — the bind failed or the spawn targeted another supervisor, reported as `parent_warning` in the result — the plugin's own monitor prompts the session instead.
 3. **Routes permissions** — when a sub-agent running under the `opencode-http` backend requests a permission, the plugin injects a re-prompt into the orchestrating session. The LLM can call `avenor_answer_permission` to respond; the normal permission dialog is also shown as a fallback.
 4. **Formats results** — OpenCode returns concise, bounded prose in its shared `output` for `avenor_status`, `avenor_result`, `avenor_answer_permission`, `avenor_message`, `avenor_peers`, `avenor_events`, `avenor_inspect`, and `avenor_shutdown`. Structured metadata stays in host/session state.
 5. **Publishes its own finished turn** — each conversation publishes its settled turns as its own bound run through the broker's peer last-message route, in per-conversation order, so a peer's `avenor_peers` `action: "last"` reads the conversation it names.
@@ -70,9 +70,9 @@ history evicts them. The panel does not load older runs from disk.
 
 Dispatch an agent run in the current working directory.
 
-**Blocking mode (default, `wait=true`):** the tool call shows live progress updates and returns a structured result when the run finishes.
+**Push mode (default, `wait` omitted or `false`):** returns immediately with `run_id`. Lifecycle transitions arrive as inbox pushes; see [Behaviour](#behaviour). The result carries `parent_warning` when pushes are unavailable for the run.
 
-**Fire-and-forget (`wait=false`):** returns immediately with `run_id`. The orchestrating session is re-prompted automatically on completion.
+**Blocking (`wait=true`):** the tool call shows live progress updates and returns a structured result when the run finishes or asks for a permission.
 
 | Argument | Required | Description |
 |---|---|---|
@@ -86,7 +86,7 @@ Dispatch an agent run in the current working directory.
 | `backend` | no | Backend override; direct mode defaults to Avenor's `opencode-acp` backend when omitted |
 | `roster_file` | no | Path to a top-level roster map |
 | `roster_entry` | no | Key within `roster_file` |
-| `wait` | no | Block until complete (default `true`) |
+| `wait` | no | Block until the run settles or asks for a permission (default `false`) |
 | `supervisor_id` | no | Reuse an existing supervisor by socket path |
 
 The spawn's parent route is the conversation's own bound run, so it is passed
@@ -242,7 +242,18 @@ supervisor a conversation is bound to drops it.
 
 ## Typical workflows
 
-**Blocking (default):**
+**Push mode (default):**
+```
+1. avenor_spawn × N         →  each returns run_id immediately
+2. (child transitions)      →  supervisor pushes waiting/done/failed into this session's inbox;
+                               the plugin renders the notice as a prompt
+3. avenor_answer_permission →  when a push reports a pending permission
+4. avenor_result            →  after a done push, retrieve the complete final output
+5. avenor_message           →  optionally iterate with action "resume"
+6. avenor_shutdown          →  clean up when finished
+```
+
+**Blocking (`wait=true`):**
 ```
 1. avenor_spawn            →  tool call shows live progress, blocks until done
 2. (avenor_answer_permission  →  if a permission is routed to this session mid-run)
@@ -250,16 +261,6 @@ supervisor a conversation is bound to drops it.
 4. avenor_result           →  retrieve the complete final output when needed
 5. avenor_message          →  optionally iterate with action "resume"
 6. avenor_shutdown         →  clean up when finished
-```
-
-**Parallel / fire-and-forget (`wait=false`):**
-```
-1. avenor_spawn × N        →  each returns run_id immediately
-2. plugin starts monitoring each run immediately
-3. (sub-agent finishes)    →  plugin re-prompts this session automatically
-4. avenor_answer_permission  →  if a permission was routed here mid-run
-5. avenor_result           →  wait for and retrieve the final output
-6. avenor_events           →  inspect raw event history when needed
 ```
 
 ## Dependencies
