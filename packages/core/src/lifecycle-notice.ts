@@ -27,7 +27,10 @@ export function parseLifecycleNotice(text: string): LifecycleNotice | undefined 
   const end = text.indexOf(']', LIFECYCLE_PREFIX.length)
   if (end === -1) return undefined
   const status = text.slice(LIFECYCLE_PREFIX.length, end)
-  const header = /^ run "(?:[^"]*)" \(([^)]+)\)/.exec(text.slice(end + 1))
+  // The label is Go %q-quoted, so interior quotes arrive escaped and the
+  // quoted run must allow escape pairs; a bare [^"]* would stop at the first
+  // escaped quote and unparse a perfectly well-formed notice.
+  const header = /^ run "(?:[^"\\]|\\.)*" \(([^)]+)\)/.exec(text.slice(end + 1))
   if (!header) return undefined
   return { status, childId: header[1] }
 }

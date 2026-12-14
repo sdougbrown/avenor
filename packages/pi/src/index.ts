@@ -1110,16 +1110,15 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             // A lifecycle notice for a run this session tracks is the push
             // path's notification: it renders here with this host's own text
             // and never reaches the model as a peer frame. The notice's
-            // header names the child run, so the tracked-run lookup matches
-            // that id against the run id or runtime id — never a raw map
-            // get, whose keys carry the supervisor prefix. A notice for an
-            // untracked run (a foreign child, or tracking the session lost)
-            // falls through and is delivered verbatim, so the transition is
-            // still heard.
+            // header names the child run, and the lookup is scoped to the
+            // supervisor the ask poll serves — a same-id run tracked from
+            // another supervisor must never bind the push, and an ambiguous
+            // id resolves to nothing rather than to a first hit. A notice
+            // for an untracked run (a foreign child, or tracking the session
+            // lost) falls through and is delivered verbatim, so the
+            // transition is still heard.
             const notice = parseLifecycleNotice(ask.message)
-            const pushRun = notice !== undefined
-              ? [...trackedRuns.values()].find(run => run.runId === notice.childId || run.runtimeId === notice.childId)
-              : undefined
+            const pushRun = notice !== undefined ? resolveLifecyclePushRun(notice.childId) : undefined
             if (notice !== undefined) {
               if (pushRun) {
                 try {
@@ -1436,6 +1435,26 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
 
     function sendCompletionNotice(notice: CompletionNotice): void {
       sendUserMessageLogged(notice.text, 'avenor tick: sendUserMessage failed')
+    }
+
+    /**
+     * Resolve the tracked run a pushed lifecycle notice names. The ask poll
+     * serves the singleton supervisor, so the lookup is scoped to it: a
+     * same-id run tracked from another supervisor is excluded, and an
+     * ambiguous id resolves to nothing rather than to a first hit — the same
+     * contract the result-path resolution holds, so flags and telemetry are
+     * never bound to the wrong supervisor's run.
+     */
+    function resolveLifecyclePushRun(childId: string): TrackedRun | undefined {
+      const singletonScope = (run: TrackedRun): boolean =>
+        !run.supervisorId || Boolean(deps.Supervisor.isCurrentInstance?.(run.supervisorId))
+      const matches: TrackedRun[] = []
+      for (const run of trackedRuns.values()) {
+        if (run.runId !== childId && run.runtimeId !== childId) continue
+        if (!singletonScope(run)) continue
+        matches.push(run)
+      }
+      return matches.length === 1 ? matches[0] : undefined
     }
 
     /**

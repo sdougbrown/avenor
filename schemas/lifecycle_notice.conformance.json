@@ -35,6 +35,17 @@
         "detail": "the build broke"
       },
       "text": "[avenor lifecycle: failed] run \"worker\" (rt_1) (stop_reason=error)\nDetail: the build broke"
+    },
+    {
+      "name": "done-quoted-label",
+      "input": {
+        "status": "done",
+        "label": "say \"hi\"",
+        "childID": "rt_2",
+        "stop_reason": "end_turn",
+        "preview": "ok"
+      },
+      "text": "[avenor lifecycle: done] run \"say \\\"hi\\\"\" (rt_2) (stop_reason=end_turn)\nOutput preview: ok\nCall result with run_id \"rt_2\" for the full output."
     }
   ]
 }
