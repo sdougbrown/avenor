@@ -469,7 +469,7 @@ func TestDelegationManifests(t *testing.T) {
 	}{
 		{"avenor_spawn", map[string]any{"prompt": "work", "dir": "/tmp/work"}, []string{"spawn", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--backend=poo"}},
 		{"avenor_status", map[string]any{"runtime": "rt_child"}, []string{"status", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
-		{"avenor_kill", map[string]any{"runtime": "rt_child"}, []string{"kill", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--runtime=rt_child"}},
+		{"avenor_cancel", map[string]any{"runtime": "rt_child"}, []string{"cancel", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--runtime=rt_child"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
 		// The answer entry carries the caller's own run as its parent and the
 		// child's token on stdin: the supervisor holds the answer to the token,

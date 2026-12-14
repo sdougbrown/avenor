@@ -445,7 +445,9 @@ type childRuntime struct {
 	parentID string // runtime ID of the parent agent, empty for top-level
 	// parentRunID is the broker run ID of the spawning parent (conversation
 	// binding, hook-bound peer, or nested parent runtime) that receives child
-	// lifecycle notifications. Immutable after Spawn sets it.
+	// lifecycle notifications. Immutable after Spawn sets it; Spawn writes it
+	// after publication, under child.mu, because status readers reach it from
+	// the moment the child is registered.
 	parentRunID string
 	// notifiedTurnEnd, notifiedTerminal, and lastNotifiedPermID deduplicate
 	// parent lifecycle pushes across parked turns, teardown, and repeated
@@ -2231,7 +2233,9 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 			promptText = parentNote + promptText
 		}
 	}
+	child.mu.Lock()
 	child.parentRunID = effectiveParentRunID
+	child.mu.Unlock()
 
 	if createArtifactDir {
 		if _, err := createArtifactRunDir(s.runID, rtID); err != nil {

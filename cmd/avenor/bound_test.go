@@ -82,17 +82,17 @@ func (h *boundHandler) RuntimeCancel(runtimeID string) error {
 	return nil
 }
 
-func TestBoundKillOnlyCancelsOwnChild(t *testing.T) {
+func TestBoundCancelOnlyCancelsOwnChild(t *testing.T) {
 	h := &boundHandler{bound: liveBinding()}
 	socket := startOwnerControlServer(t, h)
 	for _, tc := range []struct {
 		args []string
 		ok   bool
 	}{
-		{boundCommandArgs("kill", socket, "--runtime="), false},
-		{[]string{"kill", "--socket", socket, "--parent-run-id", "rt_other", "--runtime", "rt_child"}, false},
-		{boundCommandArgs("kill", socket, "--runtime", "rt_child"), true},
-		{[]string{"kill", "--socket", socket, "--parent-run-id", boundRunID, "--runtime", "rt_nested"}, true},
+		{boundCommandArgs("cancel", socket, "--runtime="), false},
+		{[]string{"cancel", "--socket", socket, "--parent-run-id", "rt_other", "--runtime", "rt_child"}, false},
+		{boundCommandArgs("cancel", socket, "--runtime", "rt_child"), true},
+		{[]string{"cancel", "--socket", socket, "--parent-run-id", boundRunID, "--runtime", "rt_nested"}, true},
 	} {
 		var out, stderr bytes.Buffer
 		if code := runDeclared(tc.args, &out, &stderr); (code == 0) != tc.ok {

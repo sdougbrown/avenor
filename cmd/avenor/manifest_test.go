@@ -220,7 +220,7 @@ func TestManifestCLIRegistryMessagingByDefault(t *testing.T) {
 func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	data := renderManifest(t, "cli-registry", "--bind-host", "poo", "--delegation")
 	registry := decodeRegistry(t, data)
-	want := []string{"avenor_answer_permission", "avenor_await", "avenor_kill", "avenor_message", "avenor_peers", "avenor_result", "avenor_spawn", "avenor_status"}
+	want := []string{"avenor_answer_permission", "avenor_await", "avenor_cancel", "avenor_message", "avenor_peers", "avenor_result", "avenor_spawn", "avenor_status"}
 	if names := sortedToolNames(registry); !reflect.DeepEqual(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
@@ -289,9 +289,9 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 			t.Errorf("spawn argv = %v, missing %s", plan.Argv, flag)
 		}
 	}
-	kill, err := catalog.Plan("avenor_kill", map[string]any{"runtime": "rt_child"})
-	if err != nil || !slices.Equal(kill.Argv[1:], []string{"kill", "--runtime=rt_child"}) {
-		t.Fatalf("kill plan = %v, %v", kill, err)
+	cancel, err := catalog.Plan("avenor_cancel", map[string]any{"runtime": "rt_child"})
+	if err != nil || !slices.Equal(cancel.Argv[1:], []string{"cancel", "--runtime=rt_child"}) {
+		t.Fatalf("cancel plan = %v, %v", cancel, err)
 	}
 	answer, err := catalog.Plan("avenor_answer_permission", map[string]any{
 		"answer_token": "tok_child", "runtime": "rt_child", "option": "allow",

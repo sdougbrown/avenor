@@ -84,9 +84,9 @@
       ],
       "output": {"mode": "raw"}
     },
-    "avenor_kill": {
-      "description": "Stop one child you spawned. Use avenor_status to check when it stops. The supervisor and other runs keep running.",
-      "command": {{json .KillCommand}},
+    "avenor_cancel": {
+      "description": "Cancel one child you spawned. Use avenor_status to check when it stops. The supervisor and other runs keep running.",
+      "command": {{json .CancelCommand}},
 {{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
 {{end}}      "inputSchema": {
         "type": "object",
