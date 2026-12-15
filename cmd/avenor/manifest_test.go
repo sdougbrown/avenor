@@ -195,6 +195,51 @@ func TestManifestAttachmentRefusals(t *testing.T) {
 	}
 }
 
+func TestManifestCLIRegistryModelFacingSchemas(t *testing.T) {
+	var registry struct {
+		Tools map[string]struct {
+			Schema map[string]any `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(renderManifest(t, "cli-registry", "--bind-host", "poo", "--delegation"), &registry); err != nil {
+		t.Fatal(err)
+	}
+	for name, tool := range registry.Tools {
+		for property, value := range tool.Schema["properties"].(map[string]any) {
+			description, _ := value.(map[string]any)["description"].(string)
+			if strings.TrimSpace(description) == "" {
+				t.Errorf("%s property %s has no description", name, property)
+			}
+		}
+	}
+	for _, name := range []string{"avenor_message", "avenor_peers"} {
+		schema := registry.Tools[name].Schema
+		for _, key := range []string{"$schema", "$id", "title", "description"} {
+			if _, ok := schema[key]; ok {
+				t.Errorf("%s schema contains %s", name, key)
+			}
+		}
+	}
+	properties := registry.Tools["avenor_message"].Schema["properties"].(map[string]any)
+	actions := properties["action"].(map[string]any)["enum"]
+	if !reflect.DeepEqual(actions, []any{"tell", "ask", "reply", "withdraw"}) {
+		t.Errorf("message actions = %v", actions)
+	}
+	for _, name := range []string{"idempotency_key", "label", "payload"} {
+		if _, ok := properties[name]; ok {
+			t.Errorf("message schema exposes unsupported property %s", name)
+		}
+	}
+	for _, value := range properties {
+		description, _ := value.(map[string]any)["description"].(string)
+		for _, forbidden := range []string{"resume", "control", "Prior run"} {
+			if strings.Contains(strings.ToLower(description), strings.ToLower(forbidden)) {
+				t.Errorf("message property description exposes unsupported action: %q", description)
+			}
+		}
+	}
+}
+
 func TestManifestCLIRegistryMessagingByDefault(t *testing.T) {
 	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo"))
 	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message", "avenor_peers"}) {
@@ -314,6 +359,18 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	// the arguments are compared literally.
 	if len(await.Argv) != len(wantAwait) || !reflect.DeepEqual(await.Argv[1:], wantAwait[1:]) {
 		t.Fatalf("await argv = %v, want %v", await.Argv, wantAwait)
+	}
+	message, err := catalog.Plan("avenor_message", map[string]any{"action": "ask", "target": "peer", "message": "question", "timeout_ms": 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flag := range []string{"--action=ask", "--target=peer", "--timeout-ms=1000", "--message-stdin"} {
+		if !slices.Contains(message.Argv, flag) {
+			t.Errorf("message argv = %v, missing %s", message.Argv, flag)
+		}
+	}
+	if message.Stdin == nil || *message.Stdin != "question" {
+		t.Errorf("message stdin = %v, want question", message.Stdin)
 	}
 	list, err := catalog.Plan("avenor_peers", map[string]any{})
 	if err != nil {
