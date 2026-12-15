@@ -93,14 +93,23 @@ func execute(spec Spec, name string) ([]byte, error) {
 	data := struct {
 		Spec
 		Timeout         string
+		MessageSchema   map[string]any
 		PeersSchema     map[string]any
 		PlacementSchema map[string]any
 	}{Spec: spec, Timeout: MessageTimeout().String()}
 	if name == "registry.json.tmpl" {
-		// The CLI registry accepts the validation vocabulary, but not these
-		// annotations. The router supplies the omitted action's default.
+		// resume is owner-only, and control_reply has no supported surface.
+		data.MessageSchema = messaging.MessageInputFlatSchemaFor("tell", "ask", "reply", "withdraw")
 		data.PeersSchema = messaging.PeersInputFlatSchema()
-		delete(data.PeersSchema, "$id")
+		for _, schema := range []map[string]any{data.MessageSchema, data.PeersSchema} {
+			for _, key := range []string{"$schema", "$id", "title", "description"} {
+				delete(schema, key)
+			}
+		}
+		messageProperties := data.MessageSchema["properties"].(map[string]any)
+		messageProperties["action"].(map[string]any)["description"] = "Action to perform: tell — Deliver a message without creating a reply edge; ask — Deliver a message and wait for one reply; reply — Answer an inbound message; withdraw — Retract an ask this caller sent."
+		messageProperties["target"].(map[string]any)["description"] = "Recipient: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
+		messageProperties["message"].(map[string]any)["description"] = "Text the recipient reads, question the recipient answers, or reply text the asker reads."
 		properties := data.PeersSchema["properties"].(map[string]any)
 		delete(properties["action"].(map[string]any), "default")
 		if spec.Delegation && len(spec.Placements) > 0 {

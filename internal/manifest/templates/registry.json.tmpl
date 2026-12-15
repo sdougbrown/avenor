@@ -146,24 +146,11 @@
       "output": {"mode": "raw"}
     },
     "avenor_message": {
-      "description": "Tell, ask, reply to or withdraw an Avenor message",
+      "description": "Tell sends a message to target; ask sends a question to target and waits for one reply up to timeout_ms. Both need target and message. Reply answers an inbound message using reply_to and message; withdraw retracts an ask you sent using message_id.",
       "command": {{json .MessageCommand}},
       "env": {{json .MessageEnv}},
       "timeout": {{json .Timeout}},
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          {{/* resume is owner-only; control_reply has no supported surface. */}}
-          "action": {"type": "string", "enum": ["tell", "ask", "reply", "withdraw"]},
-          "target": {"type": "string"},
-          "message": {"type": "string"},
-          "reply_to": {"type": "string"},
-          "message_id": {"type": "string"},
-          "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 600000}
-        },
-        "required": ["action"],
-        "additionalProperties": false
-      },
+      "inputSchema": {{json .MessageSchema}},
       "bindings": [
         {"property": "action", "style": "equals", "flag": "--action"},
         {"property": "target", "style": "equals", "flag": "--target"},

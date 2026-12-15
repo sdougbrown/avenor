@@ -67,6 +67,30 @@ func PeersInputSchema() map[string]any { return decodeSchema(peersInputSchemaJSO
 // every action requires — the action itself.
 func MessageInputFlatSchema() map[string]any { return decodeSchema(messageInputFlatSchemaJSON) }
 
+// MessageInputFlatSchemaFor returns the flat avenor_message schema narrowed to
+// the given actions, for a surface that supports only those: the action enum
+// lists them in the order given, and the properties are the ones the
+// applicability table permits for at least one of them.
+func MessageInputFlatSchemaFor(actions ...string) map[string]any {
+	schema := MessageInputFlatSchema()
+	permitted := map[string]bool{}
+	for _, action := range actions {
+		for _, name := range messageApplicability[action].Permitted {
+			permitted[name] = true
+		}
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for name := range properties {
+		if !permitted[name] {
+			delete(properties, name)
+		}
+	}
+	if action, ok := properties["action"].(map[string]any); ok {
+		action["enum"] = append([]string(nil), actions...)
+	}
+	return schema
+}
+
 // PeersInputFlatSchema returns the flat object schema MCP surfaces publish for
 // avenor_peers, compiled from the per-action union the same way. Its required set
 // is the union's intersection, which is empty: the list action takes no
