@@ -101,6 +101,10 @@ type SessionInfo struct {
 	SessionID         string `json:"session_id,omitempty"`
 	ParentRunID       string `json:"parent_run_id,omitempty"`
 	PendingPermission bool   `json:"pending_permission,omitempty"`
+	// ActivityAt is when Status or PendingPermission last changed, in unix
+	// seconds, as stamped by the broker that owns the run. LastSeen is presence;
+	// this is the run's own state change.
+	ActivityAt int64 `json:"activity_at,omitempty"`
 	// WorkingOn is the run's self-published blurb: what it is working on, in
 	// its own words. Empty when the run published none.
 	WorkingOn string `json:"working_on,omitempty"`
@@ -2270,6 +2274,7 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 			claim.ParentRunID = st.Info.ParentRunID
 			claim.Status = st.Info.Status
 			claim.PendingPermission = st.Info.PendingPermission
+			claim.ActivityAt = st.Info.ActivityAt
 		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
@@ -2423,6 +2428,7 @@ func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 	if st.Info == nil {
 		st.Info = &SessionInfo{RunID: st.RunID}
 	}
+	previousStatus, previousPending := st.Info.Status, st.Info.PendingPermission
 	changed := st.Info.Backend != activity.Backend ||
 		st.Info.Dir != activity.Dir ||
 		st.Info.SessionID != activity.SessionID ||
@@ -2435,6 +2441,9 @@ func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 	st.Info.ParentRunID = activity.ParentRunID
 	st.Info.Status = activity.Status
 	st.Info.PendingPermission = activity.PendingPermission
+	if st.Info.Status != previousStatus || st.Info.PendingPermission != previousPending {
+		st.Info.ActivityAt = time.Now().Unix()
+	}
 	return changed
 }
 
@@ -2804,6 +2813,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Info.ParentRunID = claim.ParentRunID
 	st.Info.Status = claim.Status
 	st.Info.PendingPermission = claim.PendingPermission
+	st.Info.ActivityAt = claim.ActivityAt
 	st.Mu.Unlock()
 	return st.Token
 }
