@@ -201,6 +201,25 @@ func TestNativePermissionWaitRaisesAndClearsAttention(t *testing.T) {
 	}
 }
 
+func TestBoundConversationPublishesItsOwnActivity(t *testing.T) {
+	b := peerBroker(t)
+	token, _, err := b.EnsurePeerRun("poo-conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := map[string]any{"run_id": "poo-conversation", "token": token}
+	code, body := peerPost(t, b, "/heartbeat", map[string]any{
+		"run_id": "poo-conversation", "token": token, "status": "running", "pending_permission": true,
+		"session_id": "poo-session", "backend": "poo", "dir": "/work/repo",
+	})
+	if code != 200 {
+		t.Fatalf("bound conversation activity: %d %v", code, body)
+	}
+	if got := sessionActivity(t, b, creds); !sameRow(got, "running", "poo-session", "poo", "/work/repo") || !got.PendingPermission {
+		t.Fatalf("bound conversation shows %+v", got)
+	}
+}
+
 func TestHeartbeatCannotOverrideSupervisedActivity(t *testing.T) {
 	b := peerBroker(t)
 	token, err := b.CreateRun("rt_1", "worker")

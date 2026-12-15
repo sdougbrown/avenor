@@ -1064,7 +1064,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", code)
 		return
 	case http.StatusForbidden:
-		http.Error(w, "only self-registered runs can publish activity", code)
+		http.Error(w, "a supervised or adopted run's activity is published by its owner", code)
 		return
 	case http.StatusGone:
 		writePeerGone(w, peerCode)
@@ -2473,7 +2473,7 @@ func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool 
 // RecordHeartbeat renews runID's peer lease, records activity when it is
 // non-nil, and reports the HTTP outcome the /heartbeat handler should answer:
 // 200 ok, 401 unknown or mismatched credential, 403 activity from a supervised
-// or adopted run, or 410 with the peer-gone code.
+// child or an adopted run, or 410 with the peer-gone code.
 func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (status int, peerCode string) {
 	b.mu.RLock()
 	st := b.runs[runID]
@@ -2481,7 +2481,10 @@ func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (st
 		b.mu.RUnlock()
 		return http.StatusUnauthorized, ""
 	}
-	if activity != nil && (st.owner != "" || st.descendant) {
+	// A supervised child's activity is its supervisor's to publish, and an
+	// adopted descendant's is its branch's. A peer this broker minted for a
+	// native conversation is the conversation's own to report.
+	if activity != nil && ((st.owner != "" && !st.peer) || st.descendant) {
 		b.mu.RUnlock()
 		return http.StatusForbidden, ""
 	}
