@@ -1035,6 +1035,9 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		Dir       string `json:"dir"`
 		SessionID string `json:"session_id"`
 		Status    string `json:"status"`
+		// PendingPermission rides the activity snapshot: a native harness
+		// reports its permission wait the way a supervisor reports a child's.
+		PendingPermission bool `json:"pending_permission"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1052,6 +1055,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if body.Status != "" {
 		activity = &RunActivity{
 			Backend: body.Backend, Dir: body.Dir, SessionID: body.SessionID, Status: body.Status,
+			PendingPermission: body.PendingPermission,
 		}
 	}
 	code, peerCode := b.RecordHeartbeat(authenticatedCaller(r), body.Token, activity)

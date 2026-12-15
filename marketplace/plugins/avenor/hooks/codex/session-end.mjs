@@ -12,7 +12,8 @@ if (peerDirFor(undefined, sessionID) === "") {
 }
 
 const record = readRecord(sessionID);
-const turnOnly = input.hook_event_name === "Stop";
+// Stop and Interrupt end a turn; only SessionEnd ends the peer.
+const turnOnly = input.hook_event_name === "Stop" || input.hook_event_name === "Interrupt";
 if (turnOnly) {
   if (record !== null) {
     await publishActivity(record, "idle", input.cwd || process.cwd());

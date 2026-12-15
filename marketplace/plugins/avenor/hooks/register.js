@@ -87,6 +87,9 @@ let broker = null
 let peerRecordDir = ""
 let provisionedRun = false
 let busyTurns = 0
+// The tool uses whose permission check asked the person and that have not run
+// yet: a subagent's prompt blocks on the person as much as the main loop's.
+const waitingTools = new Set()
 const pendingReplies = new Map()
 const MAX_REMEMBERED_MESSAGES = 128
 
@@ -106,6 +109,9 @@ export async function register(on) {
   await on("tool.call", { tool: "mcp__plugin_avenor_avenor__peers" }, async (d, e, next) => bindPeers(d, e, next))
   await on("tool.call", { tool: "mcp__avenor__spawn" }, async (d, e, next) => bindPeers(d, e, next))
   await on("tool.call", { tool: "mcp__plugin_avenor_avenor__spawn" }, async (d, e, next) => bindPeers(d, e, next))
+
+  await on("tool.check", async (d, e, next) => toolChecked(d, e, next))
+  await on("tool.call", async (d, e) => toolRan(d, e))
 
   await on("session.end", async (d, e) => removePeerRecord(d, e))
 
@@ -694,8 +700,34 @@ async function turnTicked(d, e, delta) {
   if (busyTurns < 0) {
     busyTurns = 0
   }
+  if (busyTurns === 0) {
+    // A denied prompt never reaches tool.call; the main turn's end is where
+    // it stops waiting.
+    waitingTools.clear()
+  }
   if (wasBusy !== (busyTurns > 0)) {
     await publishActivity(d, busyTurns > 0 ? "running" : "idle")
+  }
+  return undefined
+}
+
+/**
+ * The permission check's verdict passes through untouched; an "ask" means the
+ * person is about to be prompted, and the tool's own call answers it.
+ */
+async function toolChecked(d, e, next) {
+  const verdict = await next(e)
+  const asked = verdict !== null && typeof verdict === "object" && verdict.decision === "ask"
+  if (asked) {
+    waitingTools.add(String(e.tool_use_id))
+    await publishActivity(d, "running")
+  }
+  return verdict
+}
+
+async function toolRan(d, e) {
+  if (waitingTools.delete(String(e.tool_use_id))) {
+    await publishActivity(d, "running")
   }
   return undefined
 }
@@ -705,7 +737,13 @@ async function publishActivity(d, status) {
     return
   }
   try {
-    const activity = { status, backend: "claude", session_id: await d.session.id(), dir: await d.session.root() }
+    const activity = {
+      status,
+      pending_permission: waitingTools.size > 0,
+      backend: "claude",
+      session_id: await d.session.id(),
+      dir: await d.session.root(),
+    }
     await brokerPost(d, "/heartbeat", activity)
   } catch (err) {
     await logLayer(d, "activity update failed: " + errorText(err))

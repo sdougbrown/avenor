@@ -172,6 +172,35 @@ func TestActivityAtMovesOnlyWhenActivityChanges(t *testing.T) {
 	}
 }
 
+func TestNativePermissionWaitRaisesAndClearsAttention(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "claude-main"})
+	beat := func(pending bool) {
+		t.Helper()
+		if code, body := peerPost(t, b, "/heartbeat", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"], "status": "running",
+			"pending_permission": pending, "session_id": "s-1", "backend": "claude", "dir": "/work/repo",
+		}); code != 200 {
+			t.Fatalf("heartbeat pending=%v: %d %v", pending, code, body)
+		}
+	}
+	beat(true)
+	if got := sessionActivity(t, b, creds); !got.PendingPermission || got.Status != "running" {
+		t.Fatalf("waiting turn shows %+v", got)
+	}
+	if claims := b.ParentRunClaims(); len(claims) != 1 || !claims[0].PendingPermission {
+		t.Fatalf("parent claim %+v, want the wait", claims)
+	}
+	peerPost(t, b, "/heartbeat", creds)
+	if !sessionActivity(t, b, creds).PendingPermission {
+		t.Fatal("a plain heartbeat cleared the wait")
+	}
+	beat(false)
+	if sessionActivity(t, b, creds).PendingPermission {
+		t.Fatal("the answered wait still shows")
+	}
+}
+
 func TestHeartbeatCannotOverrideSupervisedActivity(t *testing.T) {
 	b := peerBroker(t)
 	token, err := b.CreateRun("rt_1", "worker")

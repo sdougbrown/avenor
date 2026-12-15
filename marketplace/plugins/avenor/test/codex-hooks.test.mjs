@@ -385,6 +385,63 @@ test("a provisioned Codex peer publishes no activity", async (t) => {
   assert.deepEqual(calls, []);
 });
 
+test("Codex flags a permission wait until the tool runs or the turn stops", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-permission-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const beats = [];
+  const broker = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    if (req.url === "/heartbeat") beats.push(JSON.parse(raw));
+    res.end("{}");
+  });
+  await new Promise(resolve => broker.listen(0, "127.0.0.1", resolve));
+  t.after(() => broker.close());
+  const session_id = "thread-perm";
+  writeRecord({
+    session_id, broker_url: "http://127.0.0.1:" + broker.address().port,
+    run_id: "codex-perm", run_token: "token", provisioned: false,
+  }, home);
+  const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/codex.json", import.meta.url)));
+  const runHook = async (hook_event_name) => {
+    const script = hooks[hook_event_name][0].hooks[0].command.split("/").at(-1);
+    const child = spawn(process.execPath, [path.join(path.dirname(SESSION_START), script)], {
+      env: { ...process.env, AVENOR_HOME: home }, stdio: ["pipe", "pipe", "inherit"],
+    });
+    let out = "";
+    child.stdout.on("data", chunk => { out += chunk; });
+    child.stdin.end(JSON.stringify({ session_id, hook_event_name, cwd: home, tool_name: "shell" }));
+    assert.equal(await new Promise(resolve => child.on("close", resolve)), 0);
+    if (hook_event_name === "PermissionRequest" || hook_event_name === "PostToolUse") {
+      assert.deepEqual(JSON.parse(out), {}, hook_event_name + " decides nothing");
+    }
+  };
+  const last = () => {
+    const beat = beats.at(-1);
+    return { status: beat.status, pending: beat.pending_permission === true };
+  };
+
+  await runHook("UserPromptSubmit");
+  await runHook("PermissionRequest");
+  assert.deepEqual(last(), { status: "running", pending: true });
+  await runHook("PostToolUse");
+  assert.deepEqual(last(), { status: "running", pending: false });
+  const quiet = beats.length;
+  await runHook("PostToolUse");
+  assert.equal(beats.length, quiet, "a tool that never waited sends no heartbeat");
+
+  await runHook("PermissionRequest");
+  await runHook("Stop");
+  assert.deepEqual(last(), { status: "idle", pending: false });
+  await runHook("PostToolUse");
+  assert.equal(beats.at(-1).status, "idle", "a stopped turn's wait is already cleared");
+
+  await runHook("UserPromptSubmit");
+  await runHook("PermissionRequest");
+  await runHook("Interrupt");
+  assert.deepEqual(last(), { status: "idle", pending: false }, "an interrupted turn ends the wait, not the peer");
+});
+
 function repo(name, branch) {
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-repo-")), name);
   fs.mkdirSync(dir);
