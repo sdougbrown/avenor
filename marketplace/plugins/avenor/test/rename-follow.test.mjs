@@ -90,6 +90,36 @@ test("only the main Claude conversation changes the roster's activity", async ()
   assert.equal(activity.status, "idle")
   await hooks["session.end"](d, { sessionId: SESSION, reason: "exit" })
   assert.equal(activity.status, "ended")
+  assert.equal(activity.body.pending_permission, false)
+})
+
+test("a permission prompt flags the conversation until its tool runs or the turn ends", async () => {
+  const { d, hooks, activity } = await fixture("permission", null)
+  const check = (id, decision) => hooks["tool.check"](d, { tool: "Bash", tool_use_id: id }, async () => ({ decision }))
+  await hooks["turn.start"](d, {})
+
+  assert.deepEqual(await check("t1", "allow"), { decision: "allow" }, "the check's verdict passes through")
+  assert.equal(activity.body.pending_permission, false, "an allowed tool never waits")
+
+  assert.deepEqual(await check("t2", "ask"), { decision: "ask" })
+  assert.equal(activity.body.status, "running")
+  assert.equal(activity.body.pending_permission, true)
+  await check("t3", "ask")
+  assert.equal(await hooks["tool.call"](d, { tool: "Bash", tool_use_id: "t2" }), undefined)
+  assert.equal(activity.body.pending_permission, true, "a second prompt still waits")
+  await hooks["tool.call"](d, { tool: "Bash", tool_use_id: "t3" })
+  assert.equal(activity.body.pending_permission, false)
+
+  await check("t4", "ask")
+  await hooks["turn.complete"](d, { agentId: "nested" })
+  assert.equal(activity.body.pending_permission, true, "a subagent's turn end leaves the prompt open")
+  await hooks["turn.complete"](d, {})
+  assert.deepEqual([activity.body.status, activity.body.pending_permission], ["idle", false], "a denied prompt clears when the turn ends")
+
+  await check("t5", "ask")
+  assert.equal(activity.body.pending_permission, true)
+  await hooks["session.end"](d, { sessionId: SESSION, reason: "exit" })
+  assert.deepEqual([activity.body.status, activity.body.pending_permission], ["ended", false], "a session that ends during a prompt reports no wait")
 })
 
 function title(name) {

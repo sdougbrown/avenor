@@ -55,7 +55,7 @@ async function session(tag, { env = {}, sessionId = SESSION, runExit = 0, broker
   const mod = await import(PLUGIN + "/hooks/register.js?peers-binding-" + tag)
   const peersHooks = []
   await mod.register((event, matcher, hook) => {
-    if (event === "tool.call") {
+    if (event === "tool.call" && typeof matcher !== "function") {
       peersHooks.push({ tool: matcher.tool, hook })
     } else {
       hooks[event] = typeof matcher === "function" ? matcher : hook

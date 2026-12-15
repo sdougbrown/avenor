@@ -101,6 +101,14 @@ type SessionInfo struct {
 	SessionID         string `json:"session_id,omitempty"`
 	ParentRunID       string `json:"parent_run_id,omitempty"`
 	PendingPermission bool   `json:"pending_permission,omitempty"`
+	// ActivityAt is when Status or PendingPermission last changed, in unix
+	// seconds, as stamped by the broker that owns the run. LastSeen is presence;
+	// this is the run's own state change.
+	ActivityAt int64 `json:"activity_at,omitempty"`
+	// ParentLocal marks ParentRunID as a run of this broker's own branch.
+	// It stays internal: the parent broker receives the namespaced key in
+	// the claim instead.
+	ParentLocal bool `json:"-"`
 	// WorkingOn is the run's self-published blurb: what it is working on, in
 	// its own words. Empty when the run published none.
 	WorkingOn string `json:"working_on,omitempty"`
@@ -1031,6 +1039,9 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		Dir       string `json:"dir"`
 		SessionID string `json:"session_id"`
 		Status    string `json:"status"`
+		// PendingPermission rides the activity snapshot: a native harness
+		// reports its permission wait the way a supervisor reports a child's.
+		PendingPermission bool `json:"pending_permission"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1048,6 +1059,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if body.Status != "" {
 		activity = &RunActivity{
 			Backend: body.Backend, Dir: body.Dir, SessionID: body.SessionID, Status: body.Status,
+			PendingPermission: body.PendingPermission,
 		}
 	}
 	code, peerCode := b.RecordHeartbeat(authenticatedCaller(r), body.Token, activity)
@@ -1056,7 +1068,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", code)
 		return
 	case http.StatusForbidden:
-		http.Error(w, "only self-registered runs can publish activity", code)
+		http.Error(w, "a supervised or adopted run's activity is published by its owner", code)
 		return
 	case http.StatusGone:
 		writePeerGone(w, peerCode)
@@ -2270,6 +2282,8 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 			claim.ParentRunID = st.Info.ParentRunID
 			claim.Status = st.Info.Status
 			claim.PendingPermission = st.Info.PendingPermission
+			claim.ActivityAt = st.Info.ActivityAt
+			claim.ParentLocal = st.Info.ParentLocal
 		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
@@ -2417,24 +2431,31 @@ type RunActivity struct {
 	ParentRunID       string
 	Status            string
 	PendingPermission bool
+	ParentLocal       bool
 }
 
 func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 	if st.Info == nil {
 		st.Info = &SessionInfo{RunID: st.RunID}
 	}
+	previousStatus, previousPending := st.Info.Status, st.Info.PendingPermission
 	changed := st.Info.Backend != activity.Backend ||
 		st.Info.Dir != activity.Dir ||
 		st.Info.SessionID != activity.SessionID ||
 		st.Info.ParentRunID != activity.ParentRunID ||
 		st.Info.Status != activity.Status ||
-		st.Info.PendingPermission != activity.PendingPermission
+		st.Info.PendingPermission != activity.PendingPermission ||
+		st.Info.ParentLocal != activity.ParentLocal
 	st.Info.Backend = activity.Backend
 	st.Info.Dir = activity.Dir
 	st.Info.SessionID = activity.SessionID
 	st.Info.ParentRunID = activity.ParentRunID
 	st.Info.Status = activity.Status
 	st.Info.PendingPermission = activity.PendingPermission
+	st.Info.ParentLocal = activity.ParentLocal
+	if st.Info.Status != previousStatus || st.Info.PendingPermission != previousPending {
+		st.Info.ActivityAt = time.Now().Unix()
+	}
 	return changed
 }
 
@@ -2457,10 +2478,9 @@ func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool 
 	return true
 }
 
-// RecordHeartbeat renews runID's peer lease, records activity when it is
-// non-nil, and reports the HTTP outcome the /heartbeat handler should answer:
-// 200 ok, 401 unknown or mismatched credential, 403 activity from a supervised
-// or adopted run, or 410 with the peer-gone code.
+// RecordHeartbeat renews runID's peer lease and records activity when it is
+// non-nil. It reports the HTTP outcome for the /heartbeat handler: 200 ok,
+// 401 bad credential, 403 for a supervised or adopted run, 410 peer-gone.
 func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (status int, peerCode string) {
 	b.mu.RLock()
 	st := b.runs[runID]
@@ -2468,7 +2488,10 @@ func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (st
 		b.mu.RUnlock()
 		return http.StatusUnauthorized, ""
 	}
-	if activity != nil && (st.owner != "" || st.descendant) {
+	// A supervised child's activity is its supervisor's to publish, and an
+	// adopted descendant's is its branch's. A peer this broker minted for a
+	// native conversation is the conversation's own to report.
+	if activity != nil && ((st.owner != "" && !st.peer) || st.descendant) {
 		b.mu.RUnlock()
 		return http.StatusForbidden, ""
 	}
@@ -2804,6 +2827,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Info.ParentRunID = claim.ParentRunID
 	st.Info.Status = claim.Status
 	st.Info.PendingPermission = claim.PendingPermission
+	st.Info.ActivityAt = claim.ActivityAt
 	st.Mu.Unlock()
 	return st.Token
 }

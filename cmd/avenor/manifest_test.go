@@ -92,6 +92,17 @@ func TestManifestFeedBoundConversation(t *testing.T) {
 	}
 }
 
+func TestManifestFeedObserveAsksPooForItsObserverSocket(t *testing.T) {
+	entry := decodeFeed(t, renderManifest(t, "feed", "--bind-host", "poo", "--observe")).Feeds["avenor-inbox"]
+	if got := entry.Env[envPooObserveSocket]; got != observeSocketReference {
+		t.Fatalf("feed env = %v, want %s=%s", entry.Env, envPooObserveSocket, observeSocketReference)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runDeclared([]string{"manifest", "feed", "--broker-env", "--observe"}, &stdout, &stderr); code == 0 {
+		t.Fatalf("--observe without a poo binding rendered %s", &stdout)
+	}
+}
+
 func TestManifestFeedCarriesAttachmentAndParentBroker(t *testing.T) {
 	data := renderManifest(t, "feed",
 		"--bind-host", "poo",

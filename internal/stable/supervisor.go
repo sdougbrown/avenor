@@ -458,6 +458,10 @@ type childRuntime struct {
 	// after publication, under child.mu, because status readers reach it from
 	// the moment the child is registered.
 	parentRunID string
+	// parentLocal records that parentRunID belongs to this branch's own broker,
+	// so its claim upward namespaces the parent even after the parent leaves
+	// the live listing. Immutable after Spawn sets it.
+	parentLocal bool
 	// notifiedTurnEnd, notifiedTerminal, and lastNotifiedPermID deduplicate
 	// parent lifecycle pushes across parked turns, teardown, and repeated
 	// permission events. Protected by child.mu.
@@ -2210,18 +2214,21 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	var parentToken string
 	var parentWarning string
 	effectiveParentRunID := ""
+	parentLocal := false
 	if params.ParentRunID != "" && s.broker != nil {
 		if params.boundParent {
 			if err := s.requireBoundParent(params.ParentRunID); err != nil {
 				return SpawnResult{}, err
 			}
 			effectiveParentRunID = params.ParentRunID
+			parentLocal = true
 		} else if params.ParentPeer {
 			if !s.peerParentBrokerMatches(params.ParentBrokerURL) {
 				parentWarning = fmt.Sprintf("peer parent %s belongs to broker %s, which does not match this supervisor's broker (%s); child lifecycle pushes are disabled for this run", params.ParentRunID, params.ParentBrokerURL, s.broker.URL())
 				fmt.Fprintf(s.stderrWriter(), "avenor stable: %s\n", parentWarning)
 			} else if s.broker.CanReach(params.ParentRunID) {
 				effectiveParentRunID = params.ParentRunID
+				parentLocal = params.ParentBrokerURL == "" || sameBrokerURL(params.ParentBrokerURL, s.broker.URL())
 			} else {
 				parentWarning = fmt.Sprintf("peer parent %s is not reachable on this broker; child lifecycle pushes are disabled for this run", params.ParentRunID)
 				fmt.Fprintf(s.stderrWriter(), "avenor stable: %s\n", parentWarning)
@@ -2229,6 +2236,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		} else {
 			var err error
 			parentToken, _, err = s.broker.EnsureRun(params.ParentRunID, "")
+			parentLocal = true
 			if err != nil {
 				// A parent that registered itself through the broker's open route is
 				// not this supervisor's record to adopt, so the note carries the run ID
@@ -2244,6 +2252,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 	}
 	child.mu.Lock()
 	child.parentRunID = effectiveParentRunID
+	child.parentLocal = parentLocal
 	child.mu.Unlock()
 
 	if createArtifactDir {
@@ -2661,19 +2670,18 @@ func (s *Supervisor) registerBrokerRun() (string, string) {
 	return s.brokerRunID, token
 }
 
-// parentRunClaims publishes the broker's owned runs to the parent broker,
-// namespacing each local parent reference with this branch's identity so the
-// parent can address a parent run it also holds.
+// parentRunClaims publishes the broker's owned runs to the parent broker. It
+// namespaces each local parent reference with this branch's identity, so the
+// parent can address a parent run it also holds. The child records the
+// parent's origin, so a parent that left the live listing keeps this branch's
+// key. The root does not see a hub peer's ID.
 func (s *Supervisor) parentRunClaims() []messaging.RunClaim {
 	claims := s.broker.ParentRunClaims()
-	local := make(map[string]string, len(claims))
-	for _, claim := range claims {
-		local[claim.RunID] = parentlink.ParentRunKey(s.brokerIdentity, claim.RunID)
-	}
 	for i := range claims {
-		if key, ok := local[claims[i].ParentRunID]; ok {
-			claims[i].ParentRunID = key
+		if claims[i].ParentLocal && claims[i].ParentRunID != "" && !strings.Contains(claims[i].ParentRunID, "@") {
+			claims[i].ParentRunID = parentlink.ParentRunKey(s.brokerIdentity, claims[i].ParentRunID)
 		}
+		claims[i].ParentLocal = false
 	}
 	return claims
 }
@@ -2689,6 +2697,7 @@ func (s *Supervisor) syncRunActivityLocked(child *childRuntime) {
 		Dir:               child.dir,
 		SessionID:         child.session.SessionID,
 		ParentRunID:       child.parentRunID,
+		ParentLocal:       child.parentLocal,
 		Status:            string(child.lc.runtimeStatus()),
 		PendingPermission: child.pendingPermission && !child.lc.isCompleted(),
 	})

@@ -4,6 +4,8 @@
 // ../peer-common.mjs; this file binds it to "codex" and adds `codex queue`.
 
 import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 
 import {
   PEER_BINDINGS,
@@ -56,11 +58,20 @@ export const QUEUE_TIMEOUT_MS = 20000;
 
 const HOST = "codex";
 
-export async function publishActivity(record, status, cwd) {
+// publishActivity reports the thread's status and whether it waits on a
+// permission prompt. It alone writes the wait marker, so PostToolUse can tell
+// an answered prompt from an ordinary tool call without asking the broker.
+export async function publishActivity(record, status, cwd, pendingPermission = false) {
   if (record.provisioned !== false) return;
+  const marker = permissionWaitPath(record.session_id);
+  if (marker !== "") {
+    if (pendingPermission) fs.writeFileSync(marker, "", { mode: 0o600 });
+    else fs.rmSync(marker, { force: true });
+  }
   try {
     const result = await postAuthed(record.broker_url, "/heartbeat", record, {
       backend: HOST, session_id: record.session_id, dir: cwd, status,
+      pending_permission: pendingPermission,
     });
     if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
   } catch (err) {
@@ -74,6 +85,11 @@ export function peerRoot(home = avenorHome()) {
 
 export function peerDirFor(home, sessionID) {
   return peerDirForHost(HOST, home, sessionID);
+}
+
+export function permissionWaitPath(sessionID, home = avenorHome()) {
+  const dir = peerDirFor(home, sessionID);
+  return dir === "" ? "" : path.join(dir, "permission-wait");
 }
 
 export function recordPathFor(home, sessionID) {

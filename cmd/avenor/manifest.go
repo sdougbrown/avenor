@@ -16,6 +16,14 @@ import (
 // resolves the reference for the session executing the entry.
 const sessionIDReference = "session:id"
 
+// observeSocketReference is poo's scoped reference to its observer socket.
+// Naming it opts the poo session into observation, so the feed can publish the
+// session's activity; a poo that predates it refuses the whole manifest.
+const observeSocketReference = "session:observe_socket"
+
+// envPooObserveSocket carries the observer socket to `avenor feed broker`.
+const envPooObserveSocket = runtime.EnvPooObserveSocket
+
 // manifestCommand declares the two canonical manifests a host session attaches
 // to. They are printed as JSON, so a host registers them without copying argv.
 func manifestCommand() *clicontract.Command {
@@ -30,6 +38,7 @@ func manifestCommand() *clicontract.Command {
 					clicontract.Flag{Name: "parent-broker-env", Kind: clicontract.Bool, Usage: "add AVENOR_PARENT_BROKER_URL and AVENOR_PARENT_BROKER_TOKEN to the feed's environment for a top-level session joining an outer broker"},
 					clicontract.Flag{Name: "lock-dir", Kind: clicontract.String, Usage: "feed lock directory; omitted uses avenor feed broker's default"},
 					clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory; omitted uses avenor feed broker's default"},
+					clicontract.Flag{Name: "observe", Kind: clicontract.Bool, Usage: "with --bind-host poo, ask poo for its observer socket so the feed publishes the session's activity to its bound run; needs a poo that resolves session:observe_socket"},
 				),
 				Handle: handleManifestFeed,
 			},
@@ -62,6 +71,12 @@ func handleManifestFeed(ctx context.Context, inv clicontract.Invocation, stderr 
 	env, socketFlag, err := resolveManifestAttachment(inv, "avenor manifest feed")
 	if err != nil {
 		return nil, err
+	}
+	if inv.Bools["observe"] {
+		if inv.Flags["bind-host"] != "poo" {
+			return nil, usageErrorf("avenor manifest feed: --observe needs --bind-host poo")
+		}
+		env[envPooObserveSocket] = observeSocketReference
 	}
 	if inv.Bools["parent-broker-env"] {
 		env[token.EnvBrokerParentURL] = "env?:" + token.EnvBrokerParentURL

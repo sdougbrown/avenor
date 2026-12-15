@@ -129,6 +129,97 @@ func TestHeartbeatRejectsInvalidActivityAndLeavesRosterUnchanged(t *testing.T) {
 	}
 }
 
+func TestActivityAtMovesOnlyWhenActivityChanges(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "codex-thread"})
+	beat := func(status string) {
+		t.Helper()
+		if code, body := peerPost(t, b, "/heartbeat", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": status, "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+		}); code != 200 {
+			t.Fatalf("heartbeat %s: %d %v", status, code, body)
+		}
+	}
+	beat("running")
+	st := b.GetRun(creds["run_id"].(string))
+	st.Mu.Lock()
+	st.Info.ActivityAt = 1
+	st.Mu.Unlock()
+
+	beat("running")
+	peerPost(t, b, "/heartbeat", creds)
+	if got := sessionActivity(t, b, creds).ActivityAt; got != 1 {
+		t.Fatalf("unchanged activity moved activity_at to %d", got)
+	}
+	beat("idle")
+	got := sessionActivity(t, b, creds).ActivityAt
+	if got <= 1 {
+		t.Fatalf("status change left activity_at at %d", got)
+	}
+	if claims := b.ParentRunClaims(); len(claims) != 1 || claims[0].ActivityAt != got {
+		t.Fatalf("parent claim %+v, want activity_at %d", claims, got)
+	}
+
+	// The owning branch stamps the change; an adopting parent keeps its stamp.
+	b.ownRun(messaging.ClaimedRun{Key: "desc", RunClaim: messaging.RunClaim{RunID: "desc", Status: "idle", ActivityAt: 42}}, true)
+	desc := b.GetRun("desc")
+	desc.Mu.Lock()
+	adopted := desc.Info.ActivityAt
+	desc.Mu.Unlock()
+	if adopted != 42 {
+		t.Fatalf("adopted activity_at = %d, want the branch's 42", adopted)
+	}
+}
+
+func TestNativePermissionWaitRaisesAndClearsAttention(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "claude-main"})
+	beat := func(pending bool) {
+		t.Helper()
+		if code, body := peerPost(t, b, "/heartbeat", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"], "status": "running",
+			"pending_permission": pending, "session_id": "s-1", "backend": "claude", "dir": "/work/repo",
+		}); code != 200 {
+			t.Fatalf("heartbeat pending=%v: %d %v", pending, code, body)
+		}
+	}
+	beat(true)
+	if got := sessionActivity(t, b, creds); !got.PendingPermission || got.Status != "running" {
+		t.Fatalf("waiting turn shows %+v", got)
+	}
+	if claims := b.ParentRunClaims(); len(claims) != 1 || !claims[0].PendingPermission {
+		t.Fatalf("parent claim %+v, want the wait", claims)
+	}
+	peerPost(t, b, "/heartbeat", creds)
+	if !sessionActivity(t, b, creds).PendingPermission {
+		t.Fatal("a plain heartbeat cleared the wait")
+	}
+	beat(false)
+	if sessionActivity(t, b, creds).PendingPermission {
+		t.Fatal("the answered wait still shows")
+	}
+}
+
+func TestBoundConversationPublishesItsOwnActivity(t *testing.T) {
+	b := peerBroker(t)
+	token, _, err := b.EnsurePeerRun("poo-conversation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := map[string]any{"run_id": "poo-conversation", "token": token}
+	code, body := peerPost(t, b, "/heartbeat", map[string]any{
+		"run_id": "poo-conversation", "token": token, "status": "running", "pending_permission": true,
+		"session_id": "poo-session", "backend": "poo", "dir": "/work/repo",
+	})
+	if code != 200 {
+		t.Fatalf("bound conversation activity: %d %v", code, body)
+	}
+	if got := sessionActivity(t, b, creds); !sameRow(got, "running", "poo-session", "poo", "/work/repo") || !got.PendingPermission {
+		t.Fatalf("bound conversation shows %+v", got)
+	}
+}
+
 func TestHeartbeatCannotOverrideSupervisedActivity(t *testing.T) {
 	b := peerBroker(t)
 	token, err := b.CreateRun("rt_1", "worker")

@@ -89,6 +89,11 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// A bound poo conversation that handed over its observer socket publishes
+	// its activity to that run while the inbox runs.
+	if socket := os.Getenv(envPooObserveSocket); socket != "" && requested && coords.host == "poo" && coords.session != "" {
+		go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: brokerURL, RunID: runID, Token: token, Log: stderr}.Run(ctx)
+	}
 	return exitCode((feed.Broker{RunID: runID, Token: token, BrokerURL: brokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, AsksDir: inv.Flags["asks-dir"], Out: os.Stdout, Log: stderr}).Run(ctx)), nil
 }
 
