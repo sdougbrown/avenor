@@ -39,6 +39,23 @@ func TestPeerListingKeepsThePeersItRead(t *testing.T) {
 	}
 }
 
+func TestDecodePeerRecordsKeepsActivityFields(t *testing.T) {
+	records, err := decodePeerRecords([]Peer{{
+		RunID:   "rt-live",
+		Session: []byte(`{"run_id":"rt-live","status":"running","session_id":"thread-1","parent_run_id":"parent@branch","pending_permission":true}`),
+	}})
+	if err != nil {
+		t.Fatalf("decodePeerRecords: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("records = %+v, want one", records)
+	}
+	r := records[0]
+	if r.Status != "running" || r.SessionID != "thread-1" || r.ParentRunID != "parent@branch" || !r.PendingPermission {
+		t.Fatalf("activity fields = %+v", r)
+	}
+}
+
 // TestDecodePeerRecordsKeepsThePeerID pins that a session record's own
 // run_id cannot rename the peer the listing names, so a peer cannot claim
 // another run's id.

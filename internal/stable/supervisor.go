@@ -134,6 +134,11 @@ type Config struct {
 	// claim wholesale.
 	BrokerParentToken string
 
+	// BrokerParentRefresh is how often an idle parent link re-publishes this
+	// branch's run set when no activity change fires one. Zero uses the
+	// parentlink package's default interval.
+	BrokerParentRefresh time.Duration
+
 	// BrokerAddr is the broker's bind address; empty uses ephemeral loopback.
 	// Children on this host connect to this address, so wildcards are refused.
 	// BrokerURLPath locates its published URL.
@@ -2543,11 +2548,12 @@ func (s *Supervisor) installParentLink() {
 		return
 	}
 	options := parentlink.Options{
-		ParentURL:  s.config.BrokerParentURL,
-		Token:      s.config.BrokerParentToken,
-		Endpoint:   s.externalBrokerURL(),
-		Generation: s.broker.Store().Generation,
-		Runs:       s.parentRunClaims,
+		ParentURL:       s.config.BrokerParentURL,
+		Token:           s.config.BrokerParentToken,
+		Endpoint:        s.externalBrokerURL(),
+		Generation:      s.broker.Store().Generation,
+		Runs:            s.parentRunClaims,
+		RefreshInterval: s.config.BrokerParentRefresh,
 		// The relay carries the asker's display name, so the branch that receives
 		// the ask reads the name the asking branch gave it.
 		DisplayName: s.broker.DisplayName,

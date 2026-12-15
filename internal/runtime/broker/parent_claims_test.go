@@ -183,6 +183,47 @@ func TestParentRunClaimsExcludeARetiredDescendantRecord(t *testing.T) {
 	}
 	awaitRecordGone(t, b, link.Registry(), "run-x")
 
+	// In the same window a peer listing must not expose the retired row's
+	// roster fields to a sibling branch, nor to the parent's own callers.
+	resp = postParentRegister(t, b.Addr(), map[string]any{
+		"child_id":   "child-a",
+		"endpoint":   "http://child-a",
+		"generation": "gen-a",
+		"runs": []messaging.RunClaim{{
+			RunID: "run-x", Label: "run-x", Token: "tok-x",
+			Backend: "codex", Dir: "/work/secret", SessionID: "thread-1", Status: "running", PendingPermission: true,
+		}},
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("re-register child-a with activity = %d, want 200", resp.StatusCode)
+	}
+	awaitAdoptedRecord(t, b, link.Registry(), "run-x")
+	rootCreds := map[string]any{"run_id": "root-run", "token": rootToken}
+	sessionsBefore := parentSessions(t, b, rootCreds)
+	if len(sessionsBefore) != 2 {
+		t.Fatalf("sessions before retirement = %d, want root + child", len(sessionsBefore))
+	}
+	paused, release = pause.armRegister()
+	applyDone = make(chan int, 1)
+	go func() {
+		applyDone <- postParentRegister(t, b.Addr(), map[string]any{
+			"child_id": "child-a", "endpoint": "http://child-a", "generation": "gen-a",
+			"runs": []messaging.RunClaim{},
+		}).StatusCode
+	}()
+	<-paused
+	sessionsDuring := parentSessions(t, b, rootCreds)
+	for _, s := range sessionsDuring {
+		if s.RunID == parentlink.ParentRunKey("child-a", "run-x") {
+			t.Fatalf("retired descendant row still listed in retirement window: %+v", s)
+		}
+	}
+	close(release)
+	if code := <-applyDone; code != http.StatusOK {
+		t.Fatalf("the retirement registration answered %d, want 200", code)
+	}
+	awaitRecordGone(t, b, link.Registry(), "run-x")
+
 	// The same window exists when a child deregisters its whole claim.
 	resp = postParentRegister(t, b.Addr(), map[string]any{
 		"child_id":   "child-a",
@@ -226,6 +267,28 @@ func TestParentRunClaimsExcludeARetiredDescendantRecord(t *testing.T) {
 		t.Fatalf("the deregistration answered %d, want 200", code)
 	}
 	awaitRecordGone(t, b, link.Registry(), "run-x")
+}
+
+// parentSessions reads the broker's session listing as the given run.
+func parentSessions(t *testing.T, b *Broker, creds map[string]any) []SessionInfo {
+	t.Helper()
+	code, body := peerGet(t, b, "/sessions", creds)
+	if code != http.StatusOK {
+		t.Fatalf("GET /sessions = %d, body %v", code, body)
+	}
+	rows := []SessionInfo{}
+	for _, raw := range body["sessions"].([]any) {
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := SessionInfo{}
+		if err := json.Unmarshal(encoded, &info); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, info)
+	}
+	return rows
 }
 
 // awaitAdoptedRecord waits until the registry adopted runID and the

@@ -376,13 +376,17 @@ describe('child broker routes', () => {
   it('lists peers from /sessions with header credentials', async () => {
     const { calls, fetchImpl } = stubFetch({
       '/sessions': () => Response.json({
-        sessions: [{ run_id: 'supervisor', label: 'main', kind: 'supervisor', status: 'running' }],
+        sessions: [{
+          run_id: 'supervisor', label: 'main', kind: 'supervisor', status: 'running',
+          session_id: 'ses-1', parent_run_id: 'parent-1', pending_permission: true,
+        }],
       }),
     })
     const result = await createBrokerChildBroker(env, fetchImpl).peers()
-    expect(result.peers).toEqual([
-      { run_id: 'supervisor', label: 'main', kind: 'supervisor', status: 'running' },
-    ])
+    expect(result.peers).toEqual([{
+      run_id: 'supervisor', label: 'main', kind: 'supervisor', status: 'running',
+      session_id: 'ses-1', parent_run_id: 'parent-1', pending_permission: true,
+    }])
     const headers = calls[0].init?.headers as Record<string, string>
     expect(headers['X-Avenor-Run-Id']).toBe('rt_1')
     expect(headers['X-Avenor-Run-Token']).toBe('tok')

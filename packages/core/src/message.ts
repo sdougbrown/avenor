@@ -45,6 +45,9 @@ export interface PeerRecord {
   backend?: string
   model?: string
   dir?: string
+  session_id?: string
+  parent_run_id?: string
+  pending_permission?: boolean
   /** The peer's self-published blurb; empty when it published none. */
   working_on?: string
   /** Unix seconds the peer last published the blurb. */

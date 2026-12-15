@@ -110,6 +110,8 @@ func TestParentRosterTracksChildActivity(t *testing.T) {
 	sup := newTestSupervisor(t, Config{
 		ControlSocket: socket, MaxRuntimes: 1,
 		BrokerParentURL: hub.URL(), BrokerParentToken: testLinkToken,
+		// Long enough that only a change notification can explain a new row.
+		BrokerParentRefresh: 10 * time.Minute,
 	})
 	t.Cleanup(func() { _ = sup.Shutdown("kill") })
 	finish := make(chan struct{})

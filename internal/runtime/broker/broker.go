@@ -2176,8 +2176,15 @@ func (b *Broker) sessions() []SessionInfo {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
+	seam := b.parentLink
 	sessions := make([]SessionInfo, 0, len(b.runs))
 	for _, st := range b.runs {
+		// A descendant record is only a view of a registered child branch's
+		// run. Once the branch no longer owns its key — including the window
+		// between deregistration and record deletion — the row is gone.
+		if st.descendant && seam != nil && !seam.Owns(st.RunID) {
+			continue
+		}
 		st.Mu.Lock()
 		if st.peerUnavailableLocked(time.Now()) != "" {
 			st.Mu.Unlock()
