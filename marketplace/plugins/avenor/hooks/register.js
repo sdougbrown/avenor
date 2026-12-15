@@ -87,8 +87,8 @@ let broker = null
 let peerRecordDir = ""
 let provisionedRun = false
 let busyTurns = 0
-// The tool uses whose permission check asked the person and that have not run
-// yet: a subagent's prompt blocks on the person as much as the main loop's.
+// Tool uses whose permission check asked the person and that have not run
+// yet. A subagent's prompt blocks on the person too.
 const waitingTools = new Set()
 const pendingReplies = new Map()
 const MAX_REMEMBERED_MESSAGES = 128

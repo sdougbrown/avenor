@@ -2478,10 +2478,9 @@ func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool 
 	return true
 }
 
-// RecordHeartbeat renews runID's peer lease, records activity when it is
-// non-nil, and reports the HTTP outcome the /heartbeat handler should answer:
-// 200 ok, 401 unknown or mismatched credential, 403 activity from a supervised
-// child or an adopted run, or 410 with the peer-gone code.
+// RecordHeartbeat renews runID's peer lease and records activity when it is
+// non-nil. It reports the HTTP outcome for the /heartbeat handler: 200 ok,
+// 401 bad credential, 403 for a supervised or adopted run, 410 peer-gone.
 func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (status int, peerCode string) {
 	b.mu.RLock()
 	st := b.runs[runID]

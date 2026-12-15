@@ -603,9 +603,9 @@ func TestAdvertisedBrokerURLIsTheParentRelayEndpoint(t *testing.T) {
 }
 
 // TestChildKeepsANamespacedParentAfterTheParentLeavesTheListing pins the
-// parent-key provenance: a child whose parent belongs to this branch names
-// the parent under this branch's key even after the parent stops being
-// claimed upward, so the root never mistakes it for a hub peer's ID.
+// parent-key provenance. A child whose parent belongs to this branch keeps
+// this branch's key for it after the parent stops being claimed upward. The
+// root then never mistakes it for a hub peer's ID.
 func TestChildKeepsANamespacedParentAfterTheParentLeavesTheListing(t *testing.T) {
 	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "parent-key"), MaxRuntimes: 2})
 	t.Cleanup(func() { _ = sup.Shutdown("kill") })

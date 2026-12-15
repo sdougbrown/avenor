@@ -22,9 +22,9 @@ const (
 )
 
 // PooActivity publishes one poo session's activity to the run it is bound
-// to. poo's observer socket sends the whole roster of observable sessions on
-// connect and after every change; this keeps the session's own row and sends a
-// heartbeat whenever its activity changed.
+// to. poo's observer socket sends every observable session on connect and
+// after each change. This keeps the session's own row and sends a heartbeat
+// when that row's activity changes.
 type PooActivity struct {
 	// Socket is the observer socket poo resolved for `session:observe_socket`.
 	Socket string

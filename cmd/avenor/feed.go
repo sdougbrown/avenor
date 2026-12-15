@@ -89,8 +89,8 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	// A bound poo conversation that handed over its observer socket has its
-	// activity published to the run it is bound to, for as long as the inbox runs.
+	// A bound poo conversation that handed over its observer socket publishes
+	// its activity to that run while the inbox runs.
 	if socket := os.Getenv(envPooObserveSocket); socket != "" && requested && coords.host == "poo" && coords.session != "" {
 		go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: brokerURL, RunID: runID, Token: token, Log: stderr}.Run(ctx)
 	}
