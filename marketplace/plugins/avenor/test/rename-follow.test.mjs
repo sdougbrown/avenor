@@ -90,6 +90,7 @@ test("only the main Claude conversation changes the roster's activity", async ()
   assert.equal(activity.status, "idle")
   await hooks["session.end"](d, { sessionId: SESSION, reason: "exit" })
   assert.equal(activity.status, "ended")
+  assert.equal(activity.body.pending_permission, false)
 })
 
 test("a permission prompt flags the conversation until its tool runs or the turn ends", async () => {
@@ -114,6 +115,11 @@ test("a permission prompt flags the conversation until its tool runs or the turn
   assert.equal(activity.body.pending_permission, true, "a subagent's turn end leaves the prompt open")
   await hooks["turn.complete"](d, {})
   assert.deepEqual([activity.body.status, activity.body.pending_permission], ["idle", false], "a denied prompt clears when the turn ends")
+
+  await check("t5", "ask")
+  assert.equal(activity.body.pending_permission, true)
+  await hooks["session.end"](d, { sessionId: SESSION, reason: "exit" })
+  assert.deepEqual([activity.body.status, activity.body.pending_permission], ["ended", false], "a session that ends during a prompt reports no wait")
 })
 
 function title(name) {

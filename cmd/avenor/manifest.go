@@ -22,7 +22,7 @@ const sessionIDReference = "session:id"
 const observeSocketReference = "session:observe_socket"
 
 // envPooObserveSocket carries the observer socket to `avenor feed broker`.
-const envPooObserveSocket = "POO_OBSERVE_SOCKET"
+const envPooObserveSocket = runtime.EnvPooObserveSocket
 
 // manifestCommand declares the two canonical manifests a host session attaches
 // to. They are printed as JSON, so a host registers them without copying argv.

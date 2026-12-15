@@ -77,6 +77,9 @@ const (
 	EnvPooFeedsPath       = "POO_FEEDS_PATH"
 	EnvPooCLIRegistryPath = "POO_CLI_REGISTRY_PATH"
 	EnvPooCredentialEnv   = "POO_CREDENTIAL_ENV"
+	// EnvPooObserveSocket names the local observe socket a feed manifest
+	// asked poo for. A child must not inherit its parent conversation's socket.
+	EnvPooObserveSocket = "POO_OBSERVE_SOCKET"
 )
 
 // scrubbedEnvNames excludes launch identity, the broker and test names, the
@@ -89,7 +92,7 @@ const (
 // provisioned instead of an inherited set.
 var scrubbedEnvNames = append(
 	append(append([]string(nil), identityEnvNames...), brokerEnvNames...),
-	append([]string{envRetiredPeerName, EnvPooFeedsPath, EnvPooCLIRegistryPath, EnvPooCredentialEnv, EnvControlSocket, EnvBindHost, EnvBindSession}, peerEnvNames...)...,
+	append([]string{envRetiredPeerName, EnvPooFeedsPath, EnvPooCLIRegistryPath, EnvPooCredentialEnv, EnvPooObserveSocket, EnvControlSocket, EnvBindHost, EnvBindSession}, peerEnvNames...)...,
 )
 
 var identityEnvKeys = func() map[string]struct{} {

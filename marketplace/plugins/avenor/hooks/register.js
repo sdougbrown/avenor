@@ -279,6 +279,8 @@ async function removePeerRecord(d, e) {
   // same broker run under another session id, so its record stays bound.
   const goesOn = e.reason === "clear" || e.reason === "resume"
   if (!goesOn) {
+    // A session that ends during a prompt is over, not waiting.
+    waitingTools.clear()
     await publishActivity(d, "ended")
   }
   if (peerRecordDir === "" || goesOn) {

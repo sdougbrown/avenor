@@ -82,7 +82,7 @@ func TestScrubIdentityEnv(t *testing.T) {
 		},
 		{
 			name:    "inherited poo manifests are scrubbed",
-			environ: []string{"POO_FEEDS_PATH=/parent/feeds", "POO_CLI_REGISTRY_PATH=/parent/registry", "PATH=/usr/bin"},
+			environ: []string{"POO_FEEDS_PATH=/parent/feeds", "POO_CLI_REGISTRY_PATH=/parent/registry", "POO_OBSERVE_SOCKET=/parent/observe/wire.sock", "PATH=/usr/bin"},
 			want:    []string{"PATH=/usr/bin"},
 		},
 		{
