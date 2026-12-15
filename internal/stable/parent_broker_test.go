@@ -601,3 +601,48 @@ func TestAdvertisedBrokerURLIsTheParentRelayEndpoint(t *testing.T) {
 		t.Fatalf("the terminator forwarded %d relay requests, want exactly 1", got)
 	}
 }
+
+// TestChildKeepsANamespacedParentAfterTheParentLeavesTheListing pins the
+// parent-key provenance: a child whose parent belongs to this branch names
+// the parent under this branch's key even after the parent stops being
+// claimed upward, so the root never mistakes it for a hub peer's ID.
+func TestChildKeepsANamespacedParentAfterTheParentLeavesTheListing(t *testing.T) {
+	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "parent-key"), MaxRuntimes: 2})
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+	localToken, _, err := sup.broker.EnsureRun("local-parent", "local-parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	childToken, _, err := sup.broker.EnsureRun("child", "child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubToken, _, err := sup.broker.EnsureRun("hub-child", "hub-child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sup.broker.SetRunActivity("child", childToken, broker.RunActivity{
+		ParentRunID: "local-parent", ParentLocal: true, Status: "running",
+	}) {
+		t.Fatal("child activity refused")
+	}
+	if !sup.broker.SetRunActivity("hub-child", hubToken, broker.RunActivity{
+		ParentRunID: "hub-peer", Status: "running",
+	}) {
+		t.Fatal("hub-child activity refused")
+	}
+	sup.broker.DeleteRun("local-parent")
+	_ = localToken
+
+	got := map[string]string{}
+	for _, claim := range sup.parentRunClaims() {
+		got[claim.RunID] = claim.ParentRunID
+	}
+	wantLocal := parentlink.ParentRunKey(sup.brokerIdentity, "local-parent")
+	if got["child"] != wantLocal {
+		t.Fatalf("child parent = %q, want %q after the parent left the listing", got["child"], wantLocal)
+	}
+	if got["hub-child"] != "hub-peer" {
+		t.Fatalf("hub-child parent = %q, want the hub's own key untouched", got["hub-child"])
+	}
+}

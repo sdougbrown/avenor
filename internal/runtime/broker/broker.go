@@ -105,6 +105,10 @@ type SessionInfo struct {
 	// seconds, as stamped by the broker that owns the run. LastSeen is presence;
 	// this is the run's own state change.
 	ActivityAt int64 `json:"activity_at,omitempty"`
+	// ParentLocal marks ParentRunID as a run of this broker's own branch.
+	// It stays internal: the parent broker receives the namespaced key in
+	// the claim instead.
+	ParentLocal bool `json:"-"`
 	// WorkingOn is the run's self-published blurb: what it is working on, in
 	// its own words. Empty when the run published none.
 	WorkingOn string `json:"working_on,omitempty"`
@@ -2279,6 +2283,7 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 			claim.Status = st.Info.Status
 			claim.PendingPermission = st.Info.PendingPermission
 			claim.ActivityAt = st.Info.ActivityAt
+			claim.ParentLocal = st.Info.ParentLocal
 		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
@@ -2426,6 +2431,7 @@ type RunActivity struct {
 	ParentRunID       string
 	Status            string
 	PendingPermission bool
+	ParentLocal       bool
 }
 
 func setRunActivityLocked(st *RunState, activity RunActivity) bool {
@@ -2438,13 +2444,15 @@ func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 		st.Info.SessionID != activity.SessionID ||
 		st.Info.ParentRunID != activity.ParentRunID ||
 		st.Info.Status != activity.Status ||
-		st.Info.PendingPermission != activity.PendingPermission
+		st.Info.PendingPermission != activity.PendingPermission ||
+		st.Info.ParentLocal != activity.ParentLocal
 	st.Info.Backend = activity.Backend
 	st.Info.Dir = activity.Dir
 	st.Info.SessionID = activity.SessionID
 	st.Info.ParentRunID = activity.ParentRunID
 	st.Info.Status = activity.Status
 	st.Info.PendingPermission = activity.PendingPermission
+	st.Info.ParentLocal = activity.ParentLocal
 	if st.Info.Status != previousStatus || st.Info.PendingPermission != previousPending {
 		st.Info.ActivityAt = time.Now().Unix()
 	}
@@ -2821,6 +2829,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Info.Status = claim.Status
 	st.Info.PendingPermission = claim.PendingPermission
 	st.Info.ActivityAt = claim.ActivityAt
+	st.Info.ParentLocal = claim.ParentLocal
 	st.Mu.Unlock()
 	return st.Token
 }
