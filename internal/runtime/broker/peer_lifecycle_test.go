@@ -70,6 +70,122 @@ func peerBroker(t *testing.T) *Broker {
 	return b
 }
 
+func TestNativeActivitySurvivesPlainHeartbeatAndReachesParentClaim(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "codex-thread"})
+	for _, status := range []string{"idle", "running", "idle", "ended", "running"} {
+		resp, body := peerPost(t, b, "/heartbeat", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": status, "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+		})
+		if resp != 200 {
+			t.Fatalf("activity: %d %v", resp, body)
+		}
+		peerPost(t, b, "/heartbeat", creds)
+		if got := sessionActivity(t, b, creds); !sameRow(got, status, "thread-1", "codex", "/work/repo") {
+			t.Fatalf("status %s: sessions show %+v", status, got)
+		}
+		claims := b.ParentRunClaims()
+		if len(claims) != 1 || !sameClaim(claims[0], status, "thread-1", "codex", "/work/repo") {
+			t.Fatalf("status %s: parent claim %+v", status, claims)
+		}
+	}
+}
+
+func TestHeartbeatRejectsInvalidActivityAndLeavesRosterUnchanged(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "codex-invalid"})
+	valid := map[string]any{
+		"run_id": creds["run_id"], "token": creds["token"],
+		"status": "running", "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+	}
+	if code, body := peerPost(t, b, "/heartbeat", valid); code != 200 {
+		t.Fatalf("valid heartbeat = %d %v", code, body)
+	}
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"unsupported status", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": "thinking", "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+		}},
+		{"invalid session id", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": "idle", "session_id": "../escape", "backend": "codex", "dir": "/work/repo",
+		}},
+		{"invalid backend", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": "idle", "session_id": "thread-1", "backend": "bad\nbackend", "dir": "/work/repo",
+		}},
+	}
+	for _, tc := range cases {
+		if code, body := peerPost(t, b, "/heartbeat", tc.body); code != http.StatusBadRequest {
+			t.Fatalf("%s heartbeat = %d %v, want 400", tc.name, code, body)
+		}
+		if got := sessionActivity(t, b, creds); !sameRow(got, "running", "thread-1", "codex", "/work/repo") {
+			t.Fatalf("%s changed the roster: %+v", tc.name, got)
+		}
+	}
+}
+
+func TestHeartbeatCannotOverrideSupervisedActivity(t *testing.T) {
+	b := peerBroker(t)
+	token, err := b.CreateRun("rt_1", "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.UpdateSessionInfo("rt_1", &SessionInfo{Status: "running"})
+	code, _ := peerPost(t, b, "/heartbeat", map[string]any{
+		"run_id": "rt_1", "token": token, "status": "ended", "backend": "claude", "session_id": "fake", "dir": "/tmp",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("supervised heartbeat status = %d, want %d", code, http.StatusForbidden)
+	}
+	if got := sessionActivity(t, b, map[string]any{"run_id": "rt_1", "token": token}); got.Status != "running" {
+		t.Fatalf("supervised run status = %q, want running", got.Status)
+	}
+	// A descendant record is adopted from a child branch and likewise refuses
+	// activity writes.
+	b.ownRun(messaging.ClaimedRun{Key: "desc", RunClaim: messaging.RunClaim{RunID: "desc", Label: "branch"}}, true)
+	descToken := b.GetRun("desc").Token
+	code, _ = peerPost(t, b, "/heartbeat", map[string]any{
+		"run_id": "desc", "token": descToken, "status": "idle", "backend": "codex", "session_id": "thread", "dir": "/tmp",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("descendant heartbeat status = %d, want %d", code, http.StatusForbidden)
+	}
+}
+
+func sessionActivity(t *testing.T, b *Broker, creds map[string]any) SessionInfo {
+	t.Helper()
+	code, list := peerGet(t, b, "/sessions", creds)
+	if code != 200 {
+		t.Fatalf("sessions status = %d", code)
+	}
+	for _, raw := range list["sessions"].([]any) {
+		row := raw.(map[string]any)
+		if row["run_id"] == creds["run_id"] {
+			info := SessionInfo{}
+			rawJSON, _ := json.Marshal(row)
+			if err := json.Unmarshal(rawJSON, &info); err != nil {
+				t.Fatal(err)
+			}
+			return info
+		}
+	}
+	t.Fatalf("session %v not in list", creds["run_id"])
+	return SessionInfo{}
+}
+
+func sameRow(info SessionInfo, status, sessionID, backend, dir string) bool {
+	return info.Status == status && info.SessionID == sessionID && info.Backend == backend && info.Dir == dir
+}
+
+func sameClaim(claim messaging.RunClaim, status, sessionID, backend, dir string) bool {
+	return claim.Status == status && claim.SessionID == sessionID && claim.Backend == backend && claim.Dir == dir
+}
+
 func TestPeerRetirementFencesIdentityAndHidesIt(t *testing.T) {
 	b := peerBroker(t)
 	credentials := map[string]any{"run_id": "pi-peer", "token": "secret", "peer": true}

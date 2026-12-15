@@ -5,6 +5,7 @@
 
 import {
   logLine,
+  publishActivity,
   readHookInput,
   readRecord,
   recordIsLive,
@@ -28,8 +29,11 @@ if (sessionID === "" || recordPathFor(process.env.AVENOR_HOME || undefined, sess
 }
 
 const before = readRecord(sessionID);
-if (before !== null && (await recordIsLive(before))) {
-  reuse(before);
+const activity = before !== null && before.provisioned === false && (prompted || source !== "compact")
+  ? { backend: "codex", session_id: before.session_id, dir: cwd, status: prompted ? "running" : "idle" }
+  : undefined;
+if (before !== null && (await recordIsLive(before, undefined, activity))) {
+  await reuse(before, "reused", activity !== undefined);
 }
 
 let outcome;
@@ -46,11 +50,14 @@ if (outcome === undefined) {
     process.stdout.write(JSON.stringify({}));
     process.exit(0);
   }
-  reuse(recorded);
+  await reuse(recorded);
 }
-reuse(outcome.record, outcome.reused ? "reused" : "registered");
+await reuse(outcome.record, outcome.reused ? "reused" : "registered");
 
-function reuse(record, how = "reused") {
+async function reuse(record, how = "reused", activityPublished = false) {
+  if (!activityPublished && (prompted || source !== "compact")) {
+    await publishActivity(record, prompted ? "running" : "idle", cwd);
+  }
   logLine(sessionID, "peer layer on (" + how + " run " + record.run_id + ", source " + source + ")");
   process.stdout.write(JSON.stringify(context(describe(record))));
   process.exit(0);

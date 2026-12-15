@@ -272,6 +272,9 @@ async function removePeerRecord(d, e) {
   // A /clear or a resume ends the conversation and the process goes on as the
   // same broker run under another session id, so its record stays bound.
   const goesOn = e.reason === "clear" || e.reason === "resume"
+  if (!goesOn) {
+    await publishActivity(d, "ended")
+  }
   if (peerRecordDir === "" || goesOn) {
     return ended
   }
@@ -385,6 +388,7 @@ async function startPeerLayer(d, e) {
     await logLayer(d, layer.reason)
     return { cwd: e.cwd }
   }
+  await publishActivity(d, "idle")
   runInboundLoop(d)
   return { cwd: e.cwd }
 }
@@ -685,17 +689,28 @@ async function appendInbound(d, text) {
  */
 async function turnTicked(d, e, delta) {
   const main = e.agentId === undefined
+  const wasBusy = busyTurns > 0
   busyTurns = busyTurns + (main ? delta : 0)
   if (busyTurns < 0) {
     busyTurns = 0
   }
+  if (wasBusy !== (busyTurns > 0)) {
+    await publishActivity(d, busyTurns > 0 ? "running" : "idle")
+  }
   return undefined
 }
 
-/**
- * The turn events pass through unchanged (their hooks rewrite nothing); the
- * main-loop axis only counts.
- */
+async function publishActivity(d, status) {
+  if (!layer.enabled || broker === null || provisionedRun) {
+    return
+  }
+  try {
+    const activity = { status, backend: "claude", session_id: await d.session.id(), dir: await d.session.root() }
+    await brokerPost(d, "/heartbeat", activity)
+  } catch (err) {
+    await logLayer(d, "activity update failed: " + errorText(err))
+  }
+}
 
 // --- the avenor message tool's peer actions, served by the peer layer ---
 

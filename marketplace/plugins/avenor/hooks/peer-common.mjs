@@ -276,13 +276,14 @@ function randomSuffix() {
 
 /** A record that still authenticates can be reused after resume, clear or
  * compaction. A heartbeat is the cheapest authenticated route. */
-export async function recordIsLive(record, fetchPost = postJSON) {
+export async function recordIsLive(record, fetchPost = postJSON, activity = undefined) {
   if (record === null || typeof record !== "object") return false;
   if (typeof record.broker_url !== "string" || record.broker_url === "") return false;
   if (typeof record.run_id !== "string" || record.run_id === "") return false;
   if (typeof record.run_token !== "string" || record.run_token === "") return false;
   try {
     const answer = await fetchPost(record.broker_url, "/heartbeat", {
+      ...(activity ?? {}),
       run_id: record.run_id,
       token: record.run_token,
     });
