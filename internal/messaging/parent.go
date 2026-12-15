@@ -41,11 +41,17 @@ type ParentLink interface {
 // every claim so a parent-level roster and search read a child-branch peer's
 // published work; an empty blurb with a zero stamp clears the adopted record's.
 type RunClaim struct {
-	RunID       string `json:"run_id"`
-	Label       string `json:"label,omitempty"`
-	Token       string `json:"token,omitempty"`
-	WorkingOn   string `json:"working_on,omitempty"`
-	WorkingOnAt int64  `json:"working_on_at,omitempty"`
+	RunID             string `json:"run_id"`
+	Label             string `json:"label,omitempty"`
+	Token             string `json:"token,omitempty"`
+	WorkingOn         string `json:"working_on,omitempty"`
+	WorkingOnAt       int64  `json:"working_on_at,omitempty"`
+	Backend           string `json:"backend,omitempty"`
+	Dir               string `json:"dir,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	ParentRunID       string `json:"parent_run_id,omitempty"`
+	Status            string `json:"status,omitempty"`
+	PendingPermission bool   `json:"pending_permission,omitempty"`
 }
 
 // DescendantRegistration is one child broker's claim on the runs it owns: where

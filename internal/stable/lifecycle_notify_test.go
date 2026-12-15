@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/events"
+	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/messaging/parentlink"
 	"github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
 
 type lifecyclePushProvider struct {
@@ -99,6 +102,91 @@ func pollPeerMessages(t *testing.T, brokerURL, runID, token string, want int, de
 		}
 	}
 	return collected
+}
+
+func TestParentRosterTracksChildActivity(t *testing.T) {
+	hub, link := startTestParentBroker(t)
+	socket := newStableSocketPath(t, "activity")
+	sup := newTestSupervisor(t, Config{
+		ControlSocket: socket, MaxRuntimes: 1,
+		BrokerParentURL: hub.URL(), BrokerParentToken: testLinkToken,
+	})
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+	finish := make(chan struct{})
+	sup.newProviderFunc = func(runtime.StartOptions, string) (runtime.Provider, error) {
+		return &lifecyclePushProvider{
+			stableFakeProvider: &stableFakeProvider{events: make(chan events.Event, 8)},
+			onPrompt: func(ctx context.Context, id string, ch chan events.Event) error {
+				ch <- events.Event{Event: "permission.request", SessionID: id, Fields: map[string]any{
+					"request_id": "perm-1",
+					"options":    []any{map[string]any{"optionId": "allow_once", "kind": "allow"}},
+				}}
+				select {
+				case <-finish:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				ch <- events.Event{Event: "session.end", SessionID: id, Fields: map[string]any{"stop_reason": "end_turn"}}
+				close(ch)
+				return nil
+			},
+		}, nil
+	}
+	dir := t.TempDir()
+	raw, err := json.Marshal(SpawnParams{Dir: dir, Prompt: "check", ParentRunID: "supervisor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := sup.Spawn(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := result.(SpawnResult)
+	branch := parentlink.BranchID(socket, testHost())
+	key := parentlink.ParentRunKey(branch, run.RuntimeID)
+	await := func(status string, pending bool) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		var row broker.SessionInfo
+		for {
+			list, err := link.Peers(ctx, messaging.PeersRequest{Target: key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, peer := range list.Peers {
+				if peer.RunID != key {
+					continue
+				}
+				row = broker.SessionInfo{}
+				if err := json.Unmarshal(peer.Session, &row); err != nil {
+					t.Fatal(err)
+				}
+				if row.Status == status && row.PendingPermission == pending {
+					if row.Dir != dir || row.SessionID != "ses_started" || row.ParentRunID != parentlink.ParentRunKey(branch, "supervisor") {
+						t.Fatalf("unexpected child identity: %+v", row)
+					}
+					return
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("want %s pending=%v for %s, got %+v", status, pending, key, row)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	await("running", true)
+	if err := sup.RuntimeAnswerChildPermission(run.AnswerToken, run.RuntimeID, "perm-1", "allow_once", ""); err != nil {
+		t.Fatal(err)
+	}
+	await("running", false)
+	close(finish)
+	await("idle", false)
+	if err := sup.RuntimeCancel(run.RuntimeID); err != nil {
+		t.Fatal(err)
+	}
+	await("ended", false)
 }
 
 func TestPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {

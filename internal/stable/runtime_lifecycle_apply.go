@@ -165,6 +165,9 @@ func (s *Supervisor) transactLifecycle(child *childRuntime, sig lifecycleSignal,
 	if sig.kind == signalAttemptPreparing {
 		child.notifiedTurnEnd = false
 	}
+	if s.parentLink != nil && (pre.runtimeStatus() != child.lc.runtimeStatus() || sig.kind == signalAttemptStarted) {
+		s.parentLink.RunChanged()
+	}
 	return cont, eff, nil
 }
 

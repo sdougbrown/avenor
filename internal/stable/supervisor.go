@@ -2587,7 +2587,34 @@ func (s *Supervisor) installParentLink() {
 // owns belongs to that branch's claim, not this one — not even in the window
 // where the child's claim moved on but the record has not been retired yet.
 func (s *Supervisor) parentRunClaims() []messaging.RunClaim {
-	return s.broker.ParentRunClaims()
+	claims := s.broker.ParentRunClaims()
+	local := make(map[string]string, len(claims))
+	for _, claim := range claims {
+		local[claim.RunID] = parentlink.ParentRunKey(s.brokerIdentity, claim.RunID)
+	}
+	for i := range claims {
+		claim := &claims[i]
+		s.controlMu.Lock()
+		child := s.runtimes[claim.RunID]
+		s.controlMu.Unlock()
+		if child == nil {
+			continue
+		}
+		child.mu.Lock()
+		if child.brokerToken != "" && child.brokerToken == claim.Token {
+			claim.Backend = child.effectiveBackend
+			claim.Dir = child.dir
+			claim.SessionID = child.session.SessionID
+			claim.Status = string(child.lc.runtimeStatus())
+			claim.PendingPermission = child.pendingPermission && !child.lc.isCompleted()
+			claim.ParentRunID = child.parentRunID
+			if key, ok := local[child.parentRunID]; ok {
+				claim.ParentRunID = key
+			}
+		}
+		child.mu.Unlock()
+	}
+	return claims
 }
 
 // supervisorRunLabel picks the display label the supervisor run registers
@@ -5982,6 +6009,9 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 		}
 		w.child.mu.Unlock()
 		if w.supervisor != nil {
+			if link := w.supervisor.parentLink; link != nil && (presentation.Event == "permission.request" || presentation.Event == "permission.response") {
+				link.RunChanged()
+			}
 			w.supervisor.notifyParentLifecycle(permNotice)
 			w.supervisor.notifyParentLifecycle(endNotice)
 		}
