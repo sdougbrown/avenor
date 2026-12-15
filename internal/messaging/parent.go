@@ -54,10 +54,9 @@ type RunClaim struct {
 	PendingPermission bool   `json:"pending_permission,omitempty"`
 	ActivityAt        int64  `json:"activity_at,omitempty"`
 	// ParentLocal marks ParentRunID as a run of this branch's own broker,
-	// even after that run leaves the live listing. The parent broker has no
-	// way to tell a local ID from a hub peer's once the claim is gone, so the
-	// branch namespaces it on every claim.
-	ParentLocal bool `json:"parent_local,omitempty"`
+	// even after that run leaves the live listing. The branch namespaces it
+	// before the claim goes on the wire; it is never sent.
+	ParentLocal bool `json:"-"`
 }
 
 // DescendantRegistration is one child broker's claim on the runs it owns: where

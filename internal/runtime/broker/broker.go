@@ -2829,7 +2829,6 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Info.Status = claim.Status
 	st.Info.PendingPermission = claim.PendingPermission
 	st.Info.ActivityAt = claim.ActivityAt
-	st.Info.ParentLocal = claim.ParentLocal
 	st.Mu.Unlock()
 	return st.Token
 }
