@@ -2674,7 +2674,7 @@ func (s *Supervisor) registerBrokerRun() (string, string) {
 // namespaces each local parent reference with this branch's identity, so the
 // parent can address a parent run it also holds. The child records the
 // parent's origin, so a parent that left the live listing keeps this branch's
-// key instead of looking like a hub peer's ID.
+// key. The root does not see a hub peer's ID.
 func (s *Supervisor) parentRunClaims() []messaging.RunClaim {
 	claims := s.broker.ParentRunClaims()
 	for i := range claims {
