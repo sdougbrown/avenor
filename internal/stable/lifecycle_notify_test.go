@@ -177,9 +177,7 @@ func TestParentRosterTracksChildActivity(t *testing.T) {
 		}
 	}
 	await("running", true)
-	if err := sup.RuntimeAnswerChildPermission(run.AnswerToken, run.RuntimeID, "perm-1", "allow_once", ""); err != nil {
-		t.Fatal(err)
-	}
+	answerLifecyclePermission(t, sup, run)
 	await("running", false)
 	close(finish)
 	await("idle", false)
@@ -187,6 +185,21 @@ func TestParentRosterTracksChildActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	await("ended", false)
+}
+
+func answerLifecyclePermission(t *testing.T, sup *Supervisor, res SpawnResult) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := sup.RuntimeAnswerChildPermission(res.AnswerToken, res.RuntimeID, "perm-1", "allow_once", "")
+		if err == nil {
+			return
+		}
+		if !strings.Contains(err.Error(), "owned by another resolver") || time.Now().After(deadline) {
+			t.Fatalf("RuntimeAnswerChildPermission: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func TestPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {
@@ -273,17 +286,7 @@ func TestPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {
 	// Wait for the permission resolver to be ready before answering (when a
 	// derived file handler owns the request, the push can arrive before the
 	// handler finishes writing its request file on disk).
-	answerDeadline := time.Now().Add(5 * time.Second)
-	for {
-		err := sup.RuntimeAnswerChildPermission(res.AnswerToken, res.RuntimeID, "perm-1", "allow_once", "")
-		if err == nil {
-			break
-		}
-		if !strings.Contains(err.Error(), "owned by another resolver") || time.Now().After(answerDeadline) {
-			t.Fatalf("RuntimeAnswerChildPermission: %v", err)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	answerLifecyclePermission(t, sup, res)
 	close(allowFinish)
 
 	second := pollPeerMessages(t, sup.brokerURL(), "agy-parent1", parentToken, 1, 5*time.Second)
