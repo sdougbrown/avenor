@@ -38,12 +38,13 @@ import (
 )
 
 const (
-	// itestWaitCap is the hang guard for the event- and state-driven
-	// waits in these files. The waits run on the run's own signal — turn
-	// settle, event arrival, status transition — so a slow-but-healthy
-	// settle under CI load just takes its time. The cap only detects a
-	// signal that never arrives, and does so with the per-wait Fatalf
-	// below, in a minute, instead of the package test timeout.
+	// itestWaitCap is the hang guard for the package's event- and
+	// state-driven waits. The waits run on the run's own signal — turn
+	// settle, event arrival, status transition, commit notification — so a
+	// slow-but-healthy settle under CI load just takes its time. The cap
+	// only detects a signal that never arrives, and does so with the
+	// per-wait Fatalf below, in a minute, instead of the package test
+	// timeout.
 	itestWaitCap = 60 * time.Second
 	// Decider limits as callers experience them.
 	itestDeciderCap = 3

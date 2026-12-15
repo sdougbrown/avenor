@@ -562,8 +562,9 @@ func (f *factoryE2E) newestActivation(t *testing.T, wf, nodeID string) *workflow
 // waitInstanceOn waits for cond to hold against a fresh snapshot of wf,
 // driven by the manager's change notifications: every committed workflow
 // transition wakes the subscriber, so the wait observes the transition as it
-// lands instead of polling. A single generous wall-clock bound backstops a
-// stalled pipeline with the goroutine dump on timeout.
+// lands instead of polling. The package hang guard (itestWaitCap) backstops a
+// stalled pipeline with the goroutine dump on timeout; a slow-but-healthy
+// settle under CI load is not a failure.
 func (f *factoryE2E) waitInstanceOn(t *testing.T, wf, what string, cond func(inst *workflow.WorkflowInstance) bool) {
 	t.Helper()
 	ch, cancel := f.mgr.SubscribeChanges()
@@ -572,7 +573,7 @@ func (f *factoryE2E) waitInstanceOn(t *testing.T, wf, what string, cond func(ins
 	if cond(&inst) {
 		return
 	}
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(itestWaitCap)
 	for {
 		select {
 		case <-ch:
@@ -582,7 +583,7 @@ func (f *factoryE2E) waitInstanceOn(t *testing.T, wf, what string, cond func(ins
 			}
 		case <-deadline:
 			logGoroutines(t)
-			t.Fatalf("timed out waiting for %s; observed %s", what, describeInstance(&inst, int32(f.provider.sessionCount())))
+			t.Fatalf("timed out waiting for %s after %s; observed %s", what, itestWaitCap, describeInstance(&inst, int32(f.provider.sessionCount())))
 		}
 	}
 }
@@ -983,7 +984,7 @@ func (f *factoryE2E) waitCursor(t *testing.T, wf, actID, gateID string) workflow
 	if cursor, ok := f.committedPollCursor(wf, actID, gateID); ok {
 		return cursor
 	}
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(itestWaitCap)
 	for {
 		select {
 		case <-ch:
@@ -995,7 +996,7 @@ func (f *factoryE2E) waitCursor(t *testing.T, wf, actID, gateID string) workflow
 			}
 		case <-deadline:
 			logGoroutines(t)
-			t.Fatalf("timed out waiting for poll cursor %s on %s", gateID, actID)
+			t.Fatalf("timed out waiting for poll cursor %s on %s after %s", gateID, actID, itestWaitCap)
 		}
 	}
 }
@@ -1454,7 +1455,7 @@ func TestFactoryWorkRecoveryOnFreshSupervisor(t *testing.T) {
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatalf("release gates: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(itestWaitCap)
 	for {
 		inst := f.instanceOn(t, f.wf)
 		act := activationFor(&inst, review.NodeID)
@@ -1462,7 +1463,8 @@ func TestFactoryWorkRecoveryOnFreshSupervisor(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for the recovered review to satisfy; observed %s", describeInstance(&inst, recoveredCalls.Load()))
+			logGoroutines(t)
+			t.Fatalf("timed out waiting for the recovered review to satisfy after %s; observed %s", itestWaitCap, describeInstance(&inst, recoveredCalls.Load()))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

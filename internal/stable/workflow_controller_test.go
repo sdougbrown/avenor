@@ -33,10 +33,12 @@ func createControllerParams(t *testing.T, id string, maxInflight int) json.RawMe
 }
 
 // waitForControllerLeader polls the store until the controller holds a lease
-// matching match, failing after a bounded deadline.
+// matching match. Leadership is an asynchronous fact the poll loop reaches, so
+// the package hang guard (itestWaitCap) is the cap, not a budget on a healthy
+// acquisition.
 func waitForControllerLeader(t *testing.T, store *workflowcontroller.ControllerStore, id string, match func(rec workflowcontroller.ControllerRecord) bool) workflowcontroller.ControllerRecord {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(itestWaitCap)
 	for {
 		rec, ok, err := store.Get(id)
 		if err != nil {
@@ -46,7 +48,7 @@ func waitForControllerLeader(t *testing.T, store *workflowcontroller.ControllerS
 			return rec
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for leader on controller %s; last record: %+v", id, rec)
+			t.Fatalf("timed out waiting for leader on controller %s after %s; last record: %+v", id, itestWaitCap, rec)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

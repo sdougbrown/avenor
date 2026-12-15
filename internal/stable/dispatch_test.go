@@ -227,12 +227,16 @@ func assertNotWithin(t *testing.T, what string, window time.Duration, cond func(
 	}
 }
 
+// waitFor polls cond until it holds. The condition is a state the supervisor
+// reaches through real asynchronous work, so the cap is the package's hang
+// guard (itestWaitCap), not a budget on a healthy settle.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(itestWaitCap)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			logGoroutines(t)
+			t.Fatalf("timed out waiting for %s after %s", what, itestWaitCap)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
