@@ -56,6 +56,18 @@ export const QUEUE_TIMEOUT_MS = 20000;
 
 const HOST = "codex";
 
+export async function publishActivity(record, status, cwd) {
+  if (record.provisioned !== false) return;
+  try {
+    const result = await postAuthed(record.broker_url, "/heartbeat", record, {
+      backend: HOST, session_id: record.session_id, dir: cwd, status,
+    }, 1500);
+    if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
+  } catch (err) {
+    logLine(record.session_id, "activity update failed: " + String(err));
+  }
+}
+
 export function peerRoot(home = avenorHome()) {
   return peerRootFor(HOST, home);
 }

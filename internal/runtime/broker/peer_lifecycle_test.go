@@ -70,6 +70,45 @@ func peerBroker(t *testing.T) *Broker {
 	return b
 }
 
+func TestNativeActivitySurvivesPlainHeartbeatAndReachesParentClaim(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "codex-thread"})
+	for _, status := range []string{"idle", "running", "idle", "ended", "running"} {
+		resp, body := peerPost(t, b, "/heartbeat", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": status, "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+		})
+		if resp != 200 {
+			t.Fatalf("activity: %d %v", resp, body)
+		}
+		peerPost(t, b, "/heartbeat", creds)
+		_, list := peerGet(t, b, "/sessions", creds)
+		row := list["sessions"].([]any)[0].(map[string]any)
+		if row["status"] != status || row["session_id"] != "thread-1" || row["backend"] != "codex" || row["dir"] != "/work/repo" {
+			t.Fatalf("expected %s, got %v", status, row)
+		}
+		claims := b.ParentRunClaims()
+		if len(claims) != 1 || claims[0].Status != status || claims[0].SessionID != "thread-1" || claims[0].Backend != "codex" || claims[0].Dir != "/work/repo" {
+			t.Fatalf("missing %s activity on parent claim", status)
+		}
+	}
+}
+
+func TestHeartbeatCannotOverrideSupervisedActivity(t *testing.T) {
+	b := peerBroker(t)
+	token, err := b.CreateRun("rt_1", "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.UpdateSessionInfo("rt_1", &SessionInfo{Status: "running"})
+	code, _ := peerPost(t, b, "/heartbeat", map[string]any{
+		"run_id": "rt_1", "token": token, "status": "ended", "backend": "claude", "session_id": "fake", "dir": "/tmp",
+	})
+	if code != http.StatusForbidden || b.sessions()[0].Status != "running" {
+		t.Fatalf("supervised activity override: %d", code)
+	}
+}
+
 func TestPeerRetirementFencesIdentityAndHidesIt(t *testing.T) {
 	b := peerBroker(t)
 	credentials := map[string]any{"run_id": "pi-peer", "token": "secret", "peer": true}

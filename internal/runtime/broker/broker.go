@@ -1026,28 +1026,59 @@ func (b *Broker) handleAttach(w http.ResponseWriter, r *http.Request) {
 
 func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		RunID string `json:"run_id"`
+		Token     string `json:"token"`
+		Backend   string `json:"backend"`
+		Dir       string `json:"dir"`
+		SessionID string `json:"session_id"`
+		Status    string `json:"status"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	st, ok := b.runs[body.RunID]
-	if !ok {
+	if body.Status != "" {
+		if (body.Status != "idle" && body.Status != "running" && body.Status != "ended") ||
+			!messaging.ValidSessionID(body.SessionID) || !messaging.ValidSessionID(body.Backend) ||
+			len(body.Dir) > 4096 || strings.ContainsAny(body.Dir, "\x00\r\n") {
+			http.Error(w, "invalid session activity", http.StatusBadRequest)
+			return
+		}
+	}
+	b.mu.RLock()
+	st, ok := b.runs[authenticatedCaller(r)]
+	if !ok || subtle.ConstantTimeCompare([]byte(body.Token), []byte(st.Token)) != 1 {
+		b.mu.RUnlock()
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if body.Status != "" && (st.owner != "" || st.descendant) {
+		b.mu.RUnlock()
+		http.Error(w, "only self-registered runs can publish activity", http.StatusForbidden)
 		return
 	}
 	st.Mu.Lock()
 	if code := st.peerUnavailableLocked(time.Now()); code != "" {
 		st.Mu.Unlock()
+		b.mu.RUnlock()
 		writePeerGone(w, code)
 		return
 	}
 	st.LastSeen = time.Now()
 	st.renewPeerLeaseLocked(time.Now())
+	if body.Status != "" {
+		if st.Info == nil {
+			st.Info = &SessionInfo{RunID: st.RunID}
+		}
+		st.Info.Backend = body.Backend
+		st.Info.Dir = body.Dir
+		st.Info.SessionID = body.SessionID
+		st.Info.Status = body.Status
+	}
 	st.Mu.Unlock()
+	b.mu.RUnlock()
+	if body.Status != "" {
+		b.runSetChanged()
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }

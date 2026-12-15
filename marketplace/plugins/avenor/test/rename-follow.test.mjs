@@ -65,6 +65,20 @@ async function fixture(tag, transcript, options = {}) {
   return { d, hooks, home, posts, published }
 }
 
+test("only the main Claude conversation changes the roster's activity", async () => {
+  const { d, hooks, posts } = await fixture("activity", null)
+  await hooks["turn.start"](d, {})
+  await hooks["turn.start"](d, { agentId: "nested" })
+  await hooks["turn.complete"](d, { agentId: "nested" })
+  await hooks["turn.complete"](d, {})
+  await hooks["session.end"](d, { sessionId: SESSION, reason: "exit" })
+  const beats = posts.filter(p => p.path === "/heartbeat").map(p => p.body)
+  assert.deepEqual(beats.map(b => b.status), ["idle", "running", "idle", "ended"])
+  assert.deepEqual(beats[0], {
+    run_id: "claude-abc123", token: "tok", session_id: SESSION, dir: ROOT, backend: "claude", status: "idle",
+  })
+})
+
 function title(name) {
   return JSON.stringify({ type: "custom-title", customTitle: name, sessionId: SESSION }) + "\n"
 }

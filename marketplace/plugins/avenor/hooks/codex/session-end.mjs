@@ -2,7 +2,7 @@
 // background poller is cancelled by Codex, so this hook owns no process; it
 // keeps the identity record so a later resume can reuse a still-live run.
 
-import { logLine, postAuthed, readHookInput, readRecord, peerDirFor } from "./common.mjs";
+import { logLine, postAuthed, publishActivity, readHookInput, readRecord, peerDirFor } from "./common.mjs";
 
 const input = await readHookInput();
 const sessionID = typeof input.session_id === "string" ? input.session_id : "";
@@ -12,6 +12,14 @@ if (peerDirFor(undefined, sessionID) === "") {
 }
 
 const record = readRecord(sessionID);
+const turnOnly = input.hook_event_name === "Stop";
+if (record !== null) {
+  await publishActivity(record, turnOnly ? "idle" : "ended", input.cwd || process.cwd());
+}
+if (turnOnly) {
+  process.stdout.write(JSON.stringify({}));
+  process.exit(0);
+}
 if (record !== null) {
   try {
     await postAuthed(record.broker_url, "/finish", record, {
