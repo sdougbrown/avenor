@@ -13,22 +13,24 @@ if (peerDirFor(undefined, sessionID) === "") {
 
 const record = readRecord(sessionID);
 const turnOnly = input.hook_event_name === "Stop";
-if (record !== null) {
-  await publishActivity(record, turnOnly ? "idle" : "ended", input.cwd || process.cwd());
-}
 if (turnOnly) {
+  if (record !== null) {
+    await publishActivity(record, "idle", input.cwd || process.cwd());
+  }
   process.stdout.write(JSON.stringify({}));
   process.exit(0);
 }
 if (record !== null) {
-  try {
-    await postAuthed(record.broker_url, "/finish", record, {
-      status: "ended",
-      summary: "codex session ended",
-    });
-  } catch (err) {
+  // Publish the ended state and finish the peer in parallel, so a slow
+  // heartbeat cannot consume the whole hook budget before /finish is sent.
+  const activity = publishActivity(record, "ended", input.cwd || process.cwd());
+  const finish = postAuthed(record.broker_url, "/finish", record, {
+    status: "ended",
+    summary: "codex session ended",
+  }).catch((err) => {
     logLine(sessionID, "finish failed: " + (err instanceof Error ? err.message : String(err)));
-  }
+  });
+  await Promise.allSettled([activity, finish]);
 }
 logLine(sessionID, "session ended");
 process.stdout.write(JSON.stringify({}));

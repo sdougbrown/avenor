@@ -92,6 +92,43 @@ func TestNativeActivitySurvivesPlainHeartbeatAndReachesParentClaim(t *testing.T)
 	}
 }
 
+func TestHeartbeatRejectsInvalidActivityAndLeavesRosterUnchanged(t *testing.T) {
+	b := peerBroker(t)
+	_, creds := peerPost(t, b, "/register", map[string]any{"run_id": "codex-invalid"})
+	valid := map[string]any{
+		"run_id": creds["run_id"], "token": creds["token"],
+		"status": "running", "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+	}
+	if code, body := peerPost(t, b, "/heartbeat", valid); code != 200 {
+		t.Fatalf("valid heartbeat = %d %v", code, body)
+	}
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{"unsupported status", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": "thinking", "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+		}},
+		{"invalid session id", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": "idle", "session_id": "../escape", "backend": "codex", "dir": "/work/repo",
+		}},
+		{"invalid backend", map[string]any{
+			"run_id": creds["run_id"], "token": creds["token"],
+			"status": "idle", "session_id": "thread-1", "backend": "bad\nbackend", "dir": "/work/repo",
+		}},
+	}
+	for _, tc := range cases {
+		if code, body := peerPost(t, b, "/heartbeat", tc.body); code != http.StatusBadRequest {
+			t.Fatalf("%s heartbeat = %d %v, want 400", tc.name, code, body)
+		}
+		if got := sessionActivity(t, b, creds); !sameRow(got, "running", "thread-1", "codex", "/work/repo") {
+			t.Fatalf("%s changed the roster: %+v", tc.name, got)
+		}
+	}
+}
+
 func TestHeartbeatCannotOverrideSupervisedActivity(t *testing.T) {
 	b := peerBroker(t)
 	token, err := b.CreateRun("rt_1", "worker")

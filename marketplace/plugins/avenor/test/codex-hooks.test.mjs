@@ -281,14 +281,13 @@ async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing =
 test("Codex reports turns without finishing the peer until SessionEnd", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-activity-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  let status = null;
-  let finishes = 0;
+  const observed = [];
   const broker = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
-    if (req.url === "/heartbeat") status = body.status;
-    if (req.url === "/finish") { finishes += 1; status = "finished"; }
+    if (req.url === "/heartbeat" && body.status !== undefined) observed.push(`heartbeat:${body.status}`);
+    if (req.url === "/finish") observed.push(`finish:${body.status}`);
     res.end("{}");
   });
   await new Promise(resolve => broker.listen(0, "127.0.0.1", resolve));
@@ -309,13 +308,81 @@ test("Codex reports turns without finishing the peer until SessionEnd", async (t
   };
 
   await runHook("SessionStart");
-  assert.deepEqual({ status, finishes }, { status: "idle", finishes: 0 });
+  assert.deepEqual(observed, ["heartbeat:idle"]);
   await runHook("UserPromptSubmit");
-  assert.deepEqual({ status, finishes }, { status: "running", finishes: 0 });
+  assert.deepEqual(observed, ["heartbeat:idle", "heartbeat:running"]);
   await runHook("Stop");
-  assert.deepEqual({ status, finishes }, { status: "idle", finishes: 0 });
+  assert.deepEqual(observed, ["heartbeat:idle", "heartbeat:running", "heartbeat:idle"]);
   await runHook("SessionEnd");
-  assert.deepEqual({ status, finishes }, { status: "finished", finishes: 1 });
+  assert.deepEqual(observed, [
+    "heartbeat:idle", "heartbeat:running", "heartbeat:idle",
+    "heartbeat:ended", "finish:ended",
+  ]);
+});
+
+test("Codex SessionEnd sends finish without waiting on a slow activity heartbeat", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-delayed-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  let releaseHeartbeat;
+  const heartbeatHeld = new Promise(resolve => { releaseHeartbeat = resolve; });
+  let finishSeen = false;
+  const broker = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    if (req.url === "/heartbeat" && JSON.parse(raw).status !== undefined) {
+      await heartbeatHeld;
+    }
+    if (req.url === "/finish") {
+      finishSeen = true;
+      releaseHeartbeat();
+    }
+    res.end("{}");
+  });
+  await new Promise(resolve => broker.listen(0, "127.0.0.1", resolve));
+  t.after(() => broker.close());
+  const session_id = "thread-delayed";
+  writeRecord({
+    session_id, broker_url: "http://127.0.0.1:" + broker.address().port,
+    run_id: "codex-delayed", run_token: "token", provisioned: false,
+  }, home);
+  const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/codex.json", import.meta.url)));
+  const script = hooks.SessionEnd[0].hooks[0].command.split("/").at(-1);
+  const child = spawn(process.execPath, [path.join(path.dirname(SESSION_START), script)], {
+    env: { ...process.env, AVENOR_HOME: home }, stdio: ["pipe", "ignore", "inherit"],
+  });
+  child.stdin.end(JSON.stringify({ session_id, hook_event_name: "SessionEnd", cwd: home }));
+  const timer = setTimeout(() => { releaseHeartbeat(); child.kill(); }, 5000);
+  const code = await new Promise(resolve => child.on("close", resolve));
+  clearTimeout(timer);
+  assert.equal(code, 0);
+  assert.equal(finishSeen, true, "finish must be sent even while activity is slow");
+});
+
+test("a provisioned Codex peer publishes no activity", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-provisioned-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const calls = [];
+  const broker = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    calls.push([req.url, JSON.parse(raw)]);
+    res.end("{}");
+  });
+  await new Promise(resolve => broker.listen(0, "127.0.0.1", resolve));
+  t.after(() => broker.close());
+  const session_id = "thread-provisioned";
+  writeRecord({
+    session_id, broker_url: "http://127.0.0.1:" + broker.address().port,
+    run_id: "rt_child", run_token: "token", provisioned: true,
+  }, home);
+  const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/codex.json", import.meta.url)));
+  const script = hooks.Stop[0].hooks[0].command.split("/").at(-1);
+  const child = spawn(process.execPath, [path.join(path.dirname(SESSION_START), script)], {
+    env: { ...process.env, AVENOR_HOME: home }, stdio: ["pipe", "ignore", "inherit"],
+  });
+  child.stdin.end(JSON.stringify({ session_id, hook_event_name: "Stop", cwd: home }));
+  assert.equal(await new Promise(resolve => child.on("close", resolve)), 0);
+  assert.deepEqual(calls, []);
 });
 
 function repo(name, branch) {
