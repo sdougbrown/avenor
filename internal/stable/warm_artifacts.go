@@ -108,6 +108,7 @@ func (s *Supervisor) admitWarmResume(child *childRuntime, p SpawnParams) (SpawnR
 			child.displayName = s.broker.DisplayName(child.id)
 		}
 	}
+	s.syncRunActivityLocked(child)
 	return result, true, nil
 }
 

@@ -511,10 +511,11 @@ function peerRecords(body: unknown): PeerRecord[] {
   return sessions.map(raw => {
     const session = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
     const record: PeerRecord = { run_id: typeof session.run_id === 'string' ? session.run_id : '' }
-    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir'] as const) {
+    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id'] as const) {
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }
+    if (session.pending_permission === true) record.pending_permission = true
     if (typeof session.working_on === 'string' && session.working_on) record.working_on = session.working_on
     if (typeof session.working_on_updated_at === 'number' && session.working_on_updated_at > 0) {
       record.working_on_updated_at = session.working_on_updated_at

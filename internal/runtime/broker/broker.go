@@ -90,14 +90,17 @@ type AskReply struct {
 
 // SessionInfo describes a registered run for peer discovery.
 type SessionInfo struct {
-	RunID    string `json:"run_id"`
-	Label    string `json:"label,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Backend  string `json:"backend,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Dir      string `json:"dir,omitempty"`
-	Status   string `json:"status,omitempty"`
-	LastSeen int64  `json:"last_seen"`
+	RunID             string `json:"run_id"`
+	Label             string `json:"label,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	Backend           string `json:"backend,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Dir               string `json:"dir,omitempty"`
+	Status            string `json:"status,omitempty"`
+	LastSeen          int64  `json:"last_seen"`
+	SessionID         string `json:"session_id,omitempty"`
+	ParentRunID       string `json:"parent_run_id,omitempty"`
+	PendingPermission bool   `json:"pending_permission,omitempty"`
 	// WorkingOn is the run's self-published blurb: what it is working on, in
 	// its own words. Empty when the run published none.
 	WorkingOn string `json:"working_on,omitempty"`
@@ -2173,23 +2176,26 @@ func (b *Broker) sessions() []SessionInfo {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
+	seam := b.parentLink
 	sessions := make([]SessionInfo, 0, len(b.runs))
 	for _, st := range b.runs {
+		// A descendant record is only a view of a registered child branch's
+		// run. Once the branch no longer owns its key — including the window
+		// between deregistration and record deletion — the row is gone.
+		if st.descendant && seam != nil && !seam.Owns(st.RunID) {
+			continue
+		}
 		st.Mu.Lock()
 		if st.peerUnavailableLocked(time.Now()) != "" {
 			st.Mu.Unlock()
 			continue
 		}
-		info := SessionInfo{RunID: st.RunID, Label: st.labelLocked()}
+		var info SessionInfo
 		if st.Info != nil {
-			info.Kind = st.Info.Kind
-			info.Backend = st.Info.Backend
-			info.Model = st.Info.Model
-			info.Dir = st.Info.Dir
-			info.Status = st.Info.Status
-			info.WorkingOn = st.Info.WorkingOn
-			info.WorkingOnAt = st.Info.WorkingOnAt
+			info = *st.Info
 		}
+		info.RunID = st.RunID
+		info.Label = st.labelLocked()
 		info.LastSeen = st.LastSeen.Unix()
 		st.Mu.Unlock()
 		sessions = append(sessions, info)
@@ -2244,6 +2250,12 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 		if st.Info != nil {
 			claim.WorkingOn = st.Info.WorkingOn
 			claim.WorkingOnAt = st.Info.WorkingOnAt
+			claim.Backend = st.Info.Backend
+			claim.Dir = st.Info.Dir
+			claim.SessionID = st.Info.SessionID
+			claim.ParentRunID = st.Info.ParentRunID
+			claim.Status = st.Info.Status
+			claim.PendingPermission = st.Info.PendingPermission
 		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
@@ -2379,6 +2391,52 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 		other = append(other, msg)
 	}
 	return agent, other
+}
+
+// RunActivity is a run's published roster activity: the fields a run's owner
+// reports about what it is doing right now. SetRunActivity is the one writer
+// for these fields, so a heartbeat, a supervised lifecycle transition and an
+// adopted claim all land in the same SessionInfo record.
+type RunActivity struct {
+	Backend           string
+	Dir               string
+	SessionID         string
+	ParentRunID       string
+	Status            string
+	PendingPermission bool
+}
+
+// SetRunActivity replaces the activity fields of runID when token authenticates
+// that run, and notifies the run observer when the record actually changed.
+func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool {
+	b.mu.RLock()
+	st := b.runs[runID]
+	if st == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(st.Token)) != 1 {
+		b.mu.RUnlock()
+		return false
+	}
+	st.Mu.Lock()
+	if st.Info == nil {
+		st.Info = &SessionInfo{RunID: st.RunID}
+	}
+	changed := st.Info.Backend != activity.Backend ||
+		st.Info.Dir != activity.Dir ||
+		st.Info.SessionID != activity.SessionID ||
+		st.Info.ParentRunID != activity.ParentRunID ||
+		st.Info.Status != activity.Status ||
+		st.Info.PendingPermission != activity.PendingPermission
+	st.Info.Backend = activity.Backend
+	st.Info.Dir = activity.Dir
+	st.Info.SessionID = activity.SessionID
+	st.Info.ParentRunID = activity.ParentRunID
+	st.Info.Status = activity.Status
+	st.Info.PendingPermission = activity.PendingPermission
+	st.Mu.Unlock()
+	b.mu.RUnlock()
+	if changed {
+		b.runSetChanged()
+	}
+	return true
 }
 
 // UpdateSessionInfo patches the metadata for a registered run field by field:
@@ -2687,6 +2745,12 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Mu.Lock()
 	st.Info.WorkingOn = claim.WorkingOn
 	st.Info.WorkingOnAt = claim.WorkingOnAt
+	st.Info.Backend = claim.Backend
+	st.Info.Dir = claim.Dir
+	st.Info.SessionID = claim.SessionID
+	st.Info.ParentRunID = claim.ParentRunID
+	st.Info.Status = claim.Status
+	st.Info.PendingPermission = claim.PendingPermission
 	st.Mu.Unlock()
 	return st.Token
 }
