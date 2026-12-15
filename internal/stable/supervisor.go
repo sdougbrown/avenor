@@ -2579,44 +2579,6 @@ func (s *Supervisor) installParentLink() {
 	}
 }
 
-// parentRunClaims reports the runs this branch owns, which is what it publishes
-// to its parent. The classification is the broker's coherent provenance-aware
-// snapshot: the run set, the credential and the adopted-record provenance are
-// read under one broker lock hold, and the link's ownership test stays as a
-// second filter for a claim the records alone cannot see. A run a child broker
-// owns belongs to that branch's claim, not this one — not even in the window
-// where the child's claim moved on but the record has not been retired yet.
-func (s *Supervisor) parentRunClaims() []messaging.RunClaim {
-	claims := s.broker.ParentRunClaims()
-	local := make(map[string]string, len(claims))
-	for _, claim := range claims {
-		local[claim.RunID] = parentlink.ParentRunKey(s.brokerIdentity, claim.RunID)
-	}
-	for i := range claims {
-		claim := &claims[i]
-		s.controlMu.Lock()
-		child := s.runtimes[claim.RunID]
-		s.controlMu.Unlock()
-		if child == nil {
-			continue
-		}
-		child.mu.Lock()
-		if child.brokerToken != "" && child.brokerToken == claim.Token {
-			claim.Backend = child.effectiveBackend
-			claim.Dir = child.dir
-			claim.SessionID = child.session.SessionID
-			claim.Status = string(child.lc.runtimeStatus())
-			claim.PendingPermission = child.pendingPermission && !child.lc.isCompleted()
-			claim.ParentRunID = child.parentRunID
-			if key, ok := local[child.parentRunID]; ok {
-				claim.ParentRunID = key
-			}
-		}
-		child.mu.Unlock()
-	}
-	return claims
-}
-
 // supervisorRunLabel picks the display label the supervisor run registers
 // under: the work-derived default for Config.WorkingDir (the process working
 // directory when unset), led by the machine's short hostname when the parent
@@ -2693,6 +2655,39 @@ func (s *Supervisor) registerBrokerRun() (string, string) {
 	return s.brokerRunID, token
 }
 
+// parentRunClaims publishes the broker's owned runs to the parent broker,
+// namespacing each local parent reference with this branch's identity so the
+// parent can address a parent run it also holds.
+func (s *Supervisor) parentRunClaims() []messaging.RunClaim {
+	claims := s.broker.ParentRunClaims()
+	local := make(map[string]string, len(claims))
+	for _, claim := range claims {
+		local[claim.RunID] = parentlink.ParentRunKey(s.brokerIdentity, claim.RunID)
+	}
+	for i := range claims {
+		if key, ok := local[claims[i].ParentRunID]; ok {
+			claims[i].ParentRunID = key
+		}
+	}
+	return claims
+}
+
+// syncRunActivityLocked publishes a child's current roster activity to the
+// broker record that owns it. The caller must hold child.mu.
+func (s *Supervisor) syncRunActivityLocked(child *childRuntime) {
+	if s.broker == nil || child.brokerToken == "" {
+		return
+	}
+	s.broker.SetRunActivity(child.id, child.brokerToken, broker.RunActivity{
+		Backend:           child.effectiveBackend,
+		Dir:               child.dir,
+		SessionID:         child.session.SessionID,
+		ParentRunID:       child.parentRunID,
+		Status:            string(child.lc.runtimeStatus()),
+		PendingPermission: child.pendingPermission && !child.lc.isCompleted(),
+	})
+}
+
 // ensureChildBrokerRun registers a child's broker run under its runtime ID and
 // captures the token so the child can poll for and reply to inbound asks. The
 // run may already exist (e.g. pre-registered for tasking), in which case EnsureRun
@@ -2716,16 +2711,16 @@ func (s *Supervisor) ensureChildBrokerRun(child *childRuntime) string {
 	}
 	child.mu.Lock()
 	child.brokerToken = token
-	backend, model, dir := child.effectiveBackend, child.effectiveModel, child.dir
+	model := child.effectiveModel
 	child.mu.Unlock()
 	// Metadata only: EnsureRun already recorded the launch label.
 	s.broker.UpdateSessionInfoIfToken(child.id, token, &broker.SessionInfo{
-		Kind:    "agent",
-		Backend: backend,
-		Model:   model,
-		Dir:     dir,
-		Status:  "running",
+		Kind:  "agent",
+		Model: model,
 	})
+	child.mu.Lock()
+	s.syncRunActivityLocked(child)
+	child.mu.Unlock()
 	return token
 }
 
@@ -4107,6 +4102,7 @@ func (s *Supervisor) adoptSessionAttempt(child *childRuntime, attempt *sessionAt
 		child.rosterEntry = attempt.identity.RosterEntry
 		child.launch = attempt.identity.Launch
 	}
+	s.syncRunActivityLocked(child)
 	child.mu.Unlock()
 	return true
 }
@@ -4243,6 +4239,7 @@ func (s *Supervisor) beginWorkflowAttempt(child *childRuntime, provider runtime.
 	child.rosterFile = identity.RosterFile
 	child.rosterEntry = identity.RosterEntry
 	child.launch = identity.Launch
+	s.syncRunActivityLocked(child)
 	child.mu.Unlock()
 	child.writeMu.Unlock()
 	if deferredStartErr != nil {
@@ -4265,6 +4262,7 @@ func (s *Supervisor) endWorkflowAttempt(child *childRuntime, provider runtime.Pr
 		// become invalid when it closes.
 		child.session = runtime.Session{SessionID: sessionID}
 	}
+	s.syncRunActivityLocked(child)
 	child.mu.Unlock()
 	if settledErr != nil {
 		s.reportLifecycleError(child, settledErr)
@@ -4292,6 +4290,7 @@ func (s *Supervisor) finalizeWorkflowChild(child *childRuntime, final workflowSe
 	child.rosterFile = final.Identity.RosterFile
 	child.rosterEntry = final.Identity.RosterEntry
 	child.launch = final.Identity.Launch
+	s.syncRunActivityLocked(child)
 	child.mu.Unlock()
 	if finErr != nil {
 		s.reportLifecycleError(child, finErr)
@@ -5211,12 +5210,6 @@ func (child *childRuntime) complete(s *Supervisor, boundary completionBoundary) 
 	child.doneOnce.Do(func() {
 		child.releaseTreeToken()
 		child.mu.Lock()
-		token := child.brokerToken
-		child.mu.Unlock()
-		if s.broker != nil && token != "" {
-			s.broker.UpdateSessionInfoIfToken(child.id, token, &broker.SessionInfo{Status: "ended"})
-		}
-		child.mu.Lock()
 		// The runtime cannot answer a request once it ends: a leftover pending
 		// flag or request would classify the terminal state as waiting for
 		// permission.
@@ -5232,6 +5225,7 @@ func (child *childRuntime) complete(s *Supervisor, boundary completionBoundary) 
 			// leave the capacity reader counting the ended runtime as active:
 			s.completePublicationFailSafe(child)
 		}
+		s.syncRunActivityLocked(child)
 		child.mu.Unlock()
 		if pubErr != nil {
 			s.reportLifecycleError(child, pubErr)
@@ -5327,6 +5321,7 @@ func (s *Supervisor) installChildProvider(child *childRuntime, provider runtime.
 	child.provider = provider
 	child.session = session
 	child.providerLifecycle = lifecycle
+	s.syncRunActivityLocked(child)
 	child.mu.Unlock()
 	child.writeMu.Unlock()
 	s.recordMessagingOutcome(child, session)
@@ -5496,6 +5491,7 @@ func (s *Supervisor) closeChildProvider(child *childRuntime, lifecycle *permissi
 		// become invalid when its connection closes.
 		child.session = runtime.Session{SessionID: sessionID}
 	}
+	s.syncRunActivityLocked(child)
 	child.mu.Unlock()
 	var waits []<-chan struct{}
 	if lifecycle.directAnswers > 0 {
@@ -5975,9 +5971,15 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 				w.child.permission["path_escapes_cwd"] = escapes
 			}
 			permNotice = capturePermissionNoticeLocked(w.child)
+			if w.supervisor != nil {
+				w.supervisor.syncRunActivityLocked(w.child)
+			}
 		case "permission.response":
 			w.child.pendingPermission = false
 			w.child.permission = nil
+			if w.supervisor != nil {
+				w.supervisor.syncRunActivityLocked(w.child)
+			}
 		case "session.end":
 			stopReason, _ := presentation.Fields["stop_reason"].(string)
 			// The adapter owns the session-end presentation (phase done and a
@@ -6009,9 +6011,6 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 		}
 		w.child.mu.Unlock()
 		if w.supervisor != nil {
-			if link := w.supervisor.parentLink; link != nil && (presentation.Event == "permission.request" || presentation.Event == "permission.response") {
-				link.RunChanged()
-			}
 			w.supervisor.notifyParentLifecycle(permNotice)
 			w.supervisor.notifyParentLifecycle(endNotice)
 		}

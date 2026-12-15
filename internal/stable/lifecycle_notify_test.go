@@ -146,10 +146,10 @@ func TestParentRosterTracksChildActivity(t *testing.T) {
 	key := parentlink.ParentRunKey(branch, run.RuntimeID)
 	await := func(status string, pending bool) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
 		var row broker.SessionInfo
-		for {
+		waitFor(t, "parent roster status "+status, func() bool {
+			ctx, cancel := context.WithTimeout(t.Context(), itestWaitCap)
+			defer cancel()
 			list, err := link.Peers(ctx, messaging.PeersRequest{Target: key})
 			if err != nil {
 				t.Fatal(err)
@@ -166,15 +166,11 @@ func TestParentRosterTracksChildActivity(t *testing.T) {
 					if row.Dir != dir || row.SessionID != "ses_started" || row.ParentRunID != parentlink.ParentRunKey(branch, "supervisor") {
 						t.Fatalf("unexpected child identity: %+v", row)
 					}
-					return
+					return true
 				}
 			}
-			select {
-			case <-ctx.Done():
-				t.Fatalf("want %s pending=%v for %s, got %+v", status, pending, key, row)
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
+			return false
+		})
 	}
 	await("running", true)
 	answerLifecyclePermission(t, sup, run)
@@ -189,7 +185,7 @@ func TestParentRosterTracksChildActivity(t *testing.T) {
 
 func answerLifecyclePermission(t *testing.T, sup *Supervisor, res SpawnResult) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(itestWaitCap)
 	for {
 		err := sup.RuntimeAnswerChildPermission(res.AnswerToken, res.RuntimeID, "perm-1", "allow_once", "")
 		if err == nil {

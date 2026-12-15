@@ -278,6 +278,7 @@ func (s *Supervisor) rotateWarmResumeTurn(child *childRuntime, p SpawnParams, re
 	child.exitCode = 0
 	child.phase, child.phaseLabel = runstate.Phase("working"), ""
 	child.warmResumePending = true
+	s.syncRunActivityLocked(child)
 	child.promptQueue = append(child.promptQueue, p.Prompt)
 	child.signalPrompt()
 	return SpawnResult{RunID: p.resume.runID, RuntimeID: child.id, Label: p.Label, SessionID: child.session.SessionID, OnEvent: reserved.onEvent, SentinelFile: reserved.sentinel}

@@ -2243,6 +2243,12 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 		if st.Info != nil {
 			claim.WorkingOn = st.Info.WorkingOn
 			claim.WorkingOnAt = st.Info.WorkingOnAt
+			claim.Backend = st.Info.Backend
+			claim.Dir = st.Info.Dir
+			claim.SessionID = st.Info.SessionID
+			claim.ParentRunID = st.Info.ParentRunID
+			claim.Status = st.Info.Status
+			claim.PendingPermission = st.Info.PendingPermission
 		}
 		st.Mu.Unlock()
 		candidates = append(candidates, claim)
@@ -2378,6 +2384,52 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 		other = append(other, msg)
 	}
 	return agent, other
+}
+
+// RunActivity is a run's published roster activity: the fields a run's owner
+// reports about what it is doing right now. SetRunActivity is the one writer
+// for these fields, so a heartbeat, a supervised lifecycle transition and an
+// adopted claim all land in the same SessionInfo record.
+type RunActivity struct {
+	Backend           string
+	Dir               string
+	SessionID         string
+	ParentRunID       string
+	Status            string
+	PendingPermission bool
+}
+
+// SetRunActivity replaces the activity fields of runID when token authenticates
+// that run, and notifies the run observer when the record actually changed.
+func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool {
+	b.mu.RLock()
+	st := b.runs[runID]
+	if st == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(st.Token)) != 1 {
+		b.mu.RUnlock()
+		return false
+	}
+	st.Mu.Lock()
+	if st.Info == nil {
+		st.Info = &SessionInfo{RunID: st.RunID}
+	}
+	changed := st.Info.Backend != activity.Backend ||
+		st.Info.Dir != activity.Dir ||
+		st.Info.SessionID != activity.SessionID ||
+		st.Info.ParentRunID != activity.ParentRunID ||
+		st.Info.Status != activity.Status ||
+		st.Info.PendingPermission != activity.PendingPermission
+	st.Info.Backend = activity.Backend
+	st.Info.Dir = activity.Dir
+	st.Info.SessionID = activity.SessionID
+	st.Info.ParentRunID = activity.ParentRunID
+	st.Info.Status = activity.Status
+	st.Info.PendingPermission = activity.PendingPermission
+	st.Mu.Unlock()
+	b.mu.RUnlock()
+	if changed {
+		b.runSetChanged()
+	}
+	return true
 }
 
 // UpdateSessionInfo patches the metadata for a registered run field by field:
