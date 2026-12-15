@@ -61,7 +61,7 @@ export async function publishActivity(record, status, cwd) {
   try {
     const result = await postAuthed(record.broker_url, "/heartbeat", record, {
       backend: HOST, session_id: record.session_id, dir: cwd, status,
-    }, 1500);
+    });
     if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
   } catch (err) {
     logLine(record.session_id, "activity update failed: " + String(err));

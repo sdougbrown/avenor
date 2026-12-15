@@ -281,12 +281,14 @@ async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing =
 test("Codex reports turns without finishing the peer until SessionEnd", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-activity-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const calls = [];
+  let status = null;
+  let finishes = 0;
   const broker = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
-    if (req.url === "/finish" || body.status) calls.push([req.url, body.status, body.session_id]);
+    if (req.url === "/heartbeat") status = body.status;
+    if (req.url === "/finish") { finishes += 1; status = "finished"; }
     res.end("{}");
   });
   await new Promise(resolve => broker.listen(0, "127.0.0.1", resolve));
@@ -297,19 +299,23 @@ test("Codex reports turns without finishing the peer until SessionEnd", async (t
     run_id: "codex-123", run_token: "token", provisioned: false,
   }, home);
   const { hooks } = JSON.parse(fs.readFileSync(new URL("../hooks/codex.json", import.meta.url)));
-  for (const hook_event_name of ["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"]) {
+  const runHook = async (hook_event_name) => {
     const script = hooks[hook_event_name][0].hooks[0].command.split("/").at(-1);
     const child = spawn(process.execPath, [path.join(path.dirname(SESSION_START), script)], {
       env: { ...process.env, AVENOR_HOME: home }, stdio: ["pipe", "ignore", "inherit"],
     });
     child.stdin.end(JSON.stringify({ session_id, hook_event_name, cwd: home }));
     assert.equal(await new Promise(resolve => child.on("close", resolve)), 0);
-  }
-  assert.deepEqual(calls, [
-    ["/heartbeat", "idle", session_id], ["/heartbeat", "running", session_id],
-    ["/heartbeat", "idle", session_id], ["/heartbeat", "ended", session_id],
-    ["/finish", "ended", undefined],
-  ]);
+  };
+
+  await runHook("SessionStart");
+  assert.deepEqual({ status, finishes }, { status: "idle", finishes: 0 });
+  await runHook("UserPromptSubmit");
+  assert.deepEqual({ status, finishes }, { status: "running", finishes: 0 });
+  await runHook("Stop");
+  assert.deepEqual({ status, finishes }, { status: "idle", finishes: 0 });
+  await runHook("SessionEnd");
+  assert.deepEqual({ status, finishes }, { status: "finished", finishes: 1 });
 });
 
 function repo(name, branch) {

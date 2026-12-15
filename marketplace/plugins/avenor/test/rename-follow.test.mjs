@@ -22,6 +22,7 @@ async function fixture(tag, transcript, options = {}) {
     await writeFile(join(dir, SESSION + ".jsonl"), transcript)
   }
   const posts = []
+  const activity = { status: null, body: null }
   const hooks = {}
   const env = { AVENOR_BROKER_URL: "http://broker.test", HOME: home, ...(options.env ?? {}) }
   const d = {
@@ -39,6 +40,11 @@ async function fixture(tag, transcript, options = {}) {
         const path = String(url).slice(env.AVENOR_BROKER_URL.length)
         if (init.method === "POST") {
           posts.push({ path, body: JSON.parse(init.body) })
+        }
+        if (path === "/heartbeat") {
+          activity.status = posts.at(-1).body.status
+          activity.body = posts.at(-1).body
+          return { status: 200, ok: true, headers: {}, text: "{}" }
         }
         if (path === "/register") {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ run_id: "claude-abc123", token: "tok" }) }
@@ -62,21 +68,28 @@ async function fixture(tag, transcript, options = {}) {
   await hooks["session.start"](d, { cwd: ROOT, isInteractive: true })
   await new Promise((resolve) => setImmediate(resolve))
   const published = () => posts.filter((p) => p.path === "/session_name").map((p) => p.body.name)
-  return { d, hooks, home, posts, published }
+  return { d, hooks, home, posts, published, activity }
 }
 
 test("only the main Claude conversation changes the roster's activity", async () => {
-  const { d, hooks, posts } = await fixture("activity", null)
-  await hooks["turn.start"](d, {})
+  const { d, hooks, activity } = await fixture("activity", null)
+  assert.equal(activity.status, "idle", "a session starts idle")
+  assert.equal(activity.body.session_id, SESSION)
+  assert.equal(activity.body.dir, ROOT)
+  assert.equal(activity.body.backend, "claude")
+
   await hooks["turn.start"](d, { agentId: "nested" })
   await hooks["turn.complete"](d, { agentId: "nested" })
+  assert.equal(activity.status, "idle", "a nested subagent turn leaves the roster idle")
+
+  await hooks["turn.start"](d, {})
+  assert.equal(activity.status, "running")
+  await hooks["turn.complete"](d, { agentId: "nested" })
+  assert.equal(activity.status, "running", "a nested completion does not end the main turn")
   await hooks["turn.complete"](d, {})
+  assert.equal(activity.status, "idle")
   await hooks["session.end"](d, { sessionId: SESSION, reason: "exit" })
-  const beats = posts.filter(p => p.path === "/heartbeat").map(p => p.body)
-  assert.deepEqual(beats.map(b => b.status), ["idle", "running", "idle", "ended"])
-  assert.deepEqual(beats[0], {
-    run_id: "claude-abc123", token: "tok", session_id: SESSION, dir: ROOT, backend: "claude", status: "idle",
-  })
+  assert.equal(activity.status, "ended")
 })
 
 function title(name) {

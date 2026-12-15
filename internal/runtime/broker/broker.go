@@ -1044,40 +1044,23 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	b.mu.RLock()
-	st, ok := b.runs[authenticatedCaller(r)]
-	if !ok || subtle.ConstantTimeCompare([]byte(body.Token), []byte(st.Token)) != 1 {
-		b.mu.RUnlock()
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if body.Status != "" && (st.owner != "" || st.descendant) {
-		b.mu.RUnlock()
-		http.Error(w, "only self-registered runs can publish activity", http.StatusForbidden)
-		return
-	}
-	st.Mu.Lock()
-	if code := st.peerUnavailableLocked(time.Now()); code != "" {
-		st.Mu.Unlock()
-		b.mu.RUnlock()
-		writePeerGone(w, code)
-		return
-	}
-	st.LastSeen = time.Now()
-	st.renewPeerLeaseLocked(time.Now())
+	var activity *RunActivity
 	if body.Status != "" {
-		if st.Info == nil {
-			st.Info = &SessionInfo{RunID: st.RunID}
+		activity = &RunActivity{
+			Backend: body.Backend, Dir: body.Dir, SessionID: body.SessionID, Status: body.Status,
 		}
-		st.Info.Backend = body.Backend
-		st.Info.Dir = body.Dir
-		st.Info.SessionID = body.SessionID
-		st.Info.Status = body.Status
 	}
-	st.Mu.Unlock()
-	b.mu.RUnlock()
-	if body.Status != "" {
-		b.runSetChanged()
+	code, peerCode := b.RecordHeartbeat(authenticatedCaller(r), body.Token, activity)
+	switch code {
+	case http.StatusUnauthorized:
+		http.Error(w, "unauthorized", code)
+		return
+	case http.StatusForbidden:
+		http.Error(w, "only self-registered runs can publish activity", code)
+		return
+	case http.StatusGone:
+		writePeerGone(w, peerCode)
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
@@ -2425,9 +2408,8 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 }
 
 // RunActivity is a run's published roster activity: the fields a run's owner
-// reports about what it is doing right now. SetRunActivity is the one writer
-// for these fields, so a heartbeat, a supervised lifecycle transition and an
-// adopted claim all land in the same SessionInfo record.
+// reports about what it is doing right now. SetRunActivity and RecordHeartbeat
+// are its two writers, both routed through setRunActivityLocked.
 type RunActivity struct {
 	Backend           string
 	Dir               string
@@ -2437,16 +2419,7 @@ type RunActivity struct {
 	PendingPermission bool
 }
 
-// SetRunActivity replaces the activity fields of runID when token authenticates
-// that run, and notifies the run observer when the record actually changed.
-func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool {
-	b.mu.RLock()
-	st := b.runs[runID]
-	if st == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(st.Token)) != 1 {
-		b.mu.RUnlock()
-		return false
-	}
-	st.Mu.Lock()
+func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 	if st.Info == nil {
 		st.Info = &SessionInfo{RunID: st.RunID}
 	}
@@ -2462,12 +2435,61 @@ func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool 
 	st.Info.ParentRunID = activity.ParentRunID
 	st.Info.Status = activity.Status
 	st.Info.PendingPermission = activity.PendingPermission
+	return changed
+}
+
+// SetRunActivity replaces the activity fields of runID when token authenticates
+// that run, and notifies the run observer when the record actually changed.
+func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool {
+	b.mu.RLock()
+	st := b.runs[runID]
+	if st == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(st.Token)) != 1 {
+		b.mu.RUnlock()
+		return false
+	}
+	st.Mu.Lock()
+	changed := setRunActivityLocked(st, activity)
 	st.Mu.Unlock()
 	b.mu.RUnlock()
 	if changed {
 		b.runSetChanged()
 	}
 	return true
+}
+
+// RecordHeartbeat renews runID's peer lease, records activity when it is
+// non-nil, and reports the HTTP outcome the /heartbeat handler should answer:
+// 200 ok, 401 unknown or mismatched credential, 403 activity from a supervised
+// or adopted run, or 410 with the peer-gone code.
+func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (status int, peerCode string) {
+	b.mu.RLock()
+	st := b.runs[runID]
+	if st == nil || token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(st.Token)) != 1 {
+		b.mu.RUnlock()
+		return http.StatusUnauthorized, ""
+	}
+	if activity != nil && (st.owner != "" || st.descendant) {
+		b.mu.RUnlock()
+		return http.StatusForbidden, ""
+	}
+	st.Mu.Lock()
+	if code := st.peerUnavailableLocked(time.Now()); code != "" {
+		st.Mu.Unlock()
+		b.mu.RUnlock()
+		return http.StatusGone, code
+	}
+	st.LastSeen = time.Now()
+	st.renewPeerLeaseLocked(time.Now())
+	changed := false
+	if activity != nil {
+		changed = setRunActivityLocked(st, *activity)
+	}
+	st.Mu.Unlock()
+	b.mu.RUnlock()
+	if changed {
+		b.runSetChanged()
+	}
+	return http.StatusOK, ""
 }
 
 // UpdateSessionInfo patches the metadata for a registered run field by field:

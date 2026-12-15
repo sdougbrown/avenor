@@ -706,7 +706,7 @@ async function publishActivity(d, status) {
   }
   try {
     const activity = { status, backend: "claude", session_id: await d.session.id(), dir: await d.session.root() }
-    await Promise.race([brokerPost(d, "/heartbeat", activity), d.clock.sleep(1500)])
+    await brokerPost(d, "/heartbeat", activity)
   } catch (err) {
     await logLayer(d, "activity update failed: " + errorText(err))
   }
