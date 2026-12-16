@@ -85,7 +85,7 @@
       "output": {"mode": "raw"}
     },
     "avenor_prompt": {
-      "description": "Send a prompt to a child run you spawned. mode selects how it meets the child's turn: steer delivers into the active turn before its next model call (starting the next turn when idle); follow-up (the default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next. Use runtime_id and the prompt_token from avenor_spawn; the supervisor holds the token to that one child.",
+      "description": "Send a prompt to a child run you spawned. mode sets when it runs: steer delivers into the active turn before the next model call, or starts the next turn when idle. follow-up (default) queues the next turn after the current one ends. interrupt stops the current turn and runs this prompt next. Use runtime_id and the prompt_token from avenor_spawn. The supervisor holds the token to that one child.",
       "command": {{json .PromptCommand}},
 {{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
 {{end}}      "inputSchema": {

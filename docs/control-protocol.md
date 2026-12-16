@@ -509,7 +509,7 @@ These are the same methods as above but applied to a specific child runtime inst
 - `result {"runtime_id":"rt_1"}` — complete terminal reply for one runtime; do not use the unscoped result method in stable mode.
 - `cancel {"runtime_id":"rt_1"}` — cancel one runtime. Requires ownership.
 - `prompt {"runtime_id":"rt_1","text":"Continue","mode":"follow-up"}` — send a prompt to one runtime in `steer`, `follow-up`, or `interrupt` mode. Requires ownership.
-- `prompt_child {"prompt_token":"<from the spawn result>","runtime_id":"rt_2","text":"Continue","mode":"follow-up"}` — send a prompt to a child this run spawned. No ownership is required; the `prompt_token` the spawn result reported (the same secret as `answer_token` and `cancel_token`) is the proof, so a run reaches only its own children and never itself or a sibling.
+- `prompt_child {"prompt_token":"<from the spawn result>","runtime_id":"rt_2","text":"Continue","mode":"follow-up"}` — send a prompt to a child this run spawned. No ownership is required. The `prompt_token` from the spawn result is the proof (the same secret as `answer_token` and `cancel_token`). A run reaches only its own children, never itself or a sibling.
 - `answer_permission {"runtime_id":"rt_1","request_id":"req_1","option_id":"allow","message":"optional write-in"}` — answer a permission for one runtime. `message` is optional unless the selected option requires it. Requires ownership.
 
 A `status` for a runtime this supervisor does not run answers `-32000` with the sentence it has always sent, plus the code and id that name the same absence:
