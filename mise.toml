@@ -63,7 +63,7 @@ run = "bun run build"
 
 [tasks.js-build]
 description = "Build all JS packages"
-depends = ["js-mcp-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
+depends = ["js-mcp-build", "js-peers-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
 
 [tasks.js-test]
 description = "Test all JS packages"
