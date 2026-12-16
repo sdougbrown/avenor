@@ -113,12 +113,24 @@ The `pi` key in `package.json` declares the extension entry point:
 ### Top-level peers on a central broker
 
 Two independently started sessions need separate inboxes to message each other.
-Set `AVENOR_BROKER_URL` before starting Pi to register this session on a central
-broker. Pi polls that broker over outbound HTTP(S); it needs no inbound port.
+Enroll this node once with `avenor broker enroll` (or run `avenor broker init` on
+the hub host). Pi then reads `broker_url` and `node_token` from the node client
+config. Alternatively, set `AVENOR_BROKER_URL` before starting Pi to register
+this session directly on a central broker. Pi polls that broker over outbound
+HTTP(S); it needs no inbound port.
 
 ```bash
+# using the node client config written by `avenor broker enroll` / `broker init`
+pi --name scout
+
+# or an explicit broker URL (plus AVENOR_NODE_TOKEN if the hub requires one)
 AVENOR_BROKER_URL=https://avenor-broker.home.douggo.com pi --name scout
 ```
+
+An explicit `AVENOR_BROKER_URL` takes precedence over the client config. Pi sends
+the config's `node_token` on `/register` only when the config's `broker_url`
+matches that resolved broker URL. See
+[Enrolling a node](../../docs/messaging.md#enrolling-a-node).
 
 The broker must support leased peer registrations. Pi refuses a broker that does
 not acknowledge that capability. Leave `AVENOR_RUN_ID` and
@@ -185,8 +197,9 @@ self-registrations retain their existing lifetime behavior.
 
 See the [top-level peer verification
 map](../../skills/verify-avenor/features/top-level-peers.md) for the independent
-session proof. This Pi–Claude integration covers part of #434; other harnesses
-and plain MCP client identities remain separate work.
+session proof. The OpenCode plugin and the Claude, Codex, and Antigravity plugin
+peer layers can join the same broker. Plain MCP (Model Context Protocol) client
+identities remain separate work.
 
 ### Tools
 

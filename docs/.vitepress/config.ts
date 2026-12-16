@@ -46,6 +46,7 @@ export default defineConfig({
         items: [
           { text: 'CLI Reference', link: '/cli' },
           { text: 'Backends', link: '/backends' },
+          { text: 'Broker & Enrollment', link: '/messaging#enrolling-a-node' },
         ],
       },
       {

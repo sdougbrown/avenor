@@ -49,6 +49,16 @@ claude plugin marketplace add sdougbrown/avenor@branch-name
 
 Either way, pass the repository root, not the `marketplace/` subdirectory — `.claude-plugin/marketplace.json` lives at the root and its `source` for the `avenor` plugin resolves relative to that.
 
+## Join a hub
+
+The plugin's hooks also make an interactive Claude Code session a top-level peer
+on a hub broker. Enroll the node once using `avenor broker enroll` (or create the
+hub with `avenor broker init` on the hub host). If `AVENOR_BROKER_URL` is unset,
+the hooks read `broker_url` and `node_token` from the node client config and
+register the session with the hub. Provisioned children keep the launch identity
+their supervisor gave them. See [Enrolling a node](messaging.md#enrolling-a-node)
+for the pairing flow.
+
 ## Verification
 
 List the installed plugins:
