@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,6 +69,70 @@ func validSession(id string) bool {
 	return true
 }
 
+// ReadFile validates one record path under host's peer directory. The MCP host
+// reader uses the same validation so both readers accept exactly one contract.
+func ReadFile(file, host string) (Record, string, error) {
+	clean := filepath.Clean(file)
+	if filepath.Base(clean) != "identity.json" {
+		return Record{}, "", fmt.Errorf("not a peer record")
+	}
+	dir := filepath.Dir(clean)
+	session := filepath.Base(dir)
+	if filepath.Base(filepath.Dir(dir)) != host || filepath.Base(filepath.Dir(filepath.Dir(dir))) != "peers" {
+		return Record{}, "", fmt.Errorf("not under the %s peer records", host)
+	}
+	info, err := os.Lstat(clean)
+	if err != nil {
+		return Record{}, "", err
+	}
+	if !info.Mode().IsRegular() {
+		return Record{}, "", fmt.Errorf("peer record is not a regular file")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return Record{}, "", fmt.Errorf("peer record is readable by other users")
+	}
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		return Record{}, "", err
+	}
+	var record Record
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return Record{}, "", fmt.Errorf("peer record is not valid JSON")
+	}
+	if record.Version != recordVersion {
+		return Record{}, "", fmt.Errorf("unsupported peer record version %d", record.Version)
+	}
+	if record.SessionID != session {
+		return Record{}, "", fmt.Errorf("peer record names session %q, not %q", record.SessionID, session)
+	}
+	if record.RunID == "" || record.RunToken == "" {
+		return Record{}, "", fmt.Errorf("peer record carries no run credential")
+	}
+	if err := validateBrokerURL(record.BrokerURL); err != nil {
+		return Record{}, "", err
+	}
+	return record, dir, nil
+}
+
+func validateBrokerURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("peer record carries no broker URL")
+	}
+	if parsed.Scheme == "http" && !loopbackHost(parsed.Hostname()) {
+		return fmt.Errorf("peer record carries a non-loopback plaintext broker URL")
+	}
+	return nil
+}
+
+func loopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // Read loads one session's peer record; absent or malformed records read as
 // not found so callers fall back to the local supervisor alone.
 func Read(host, sessionID string) (Record, bool) {
@@ -74,19 +140,8 @@ func Read(host, sessionID string) (Record, bool) {
 	if path == "" {
 		return Record{}, false
 	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-		return Record{}, false
-	}
-	raw, err := os.ReadFile(path)
+	record, _, err := ReadFile(path, host)
 	if err != nil {
-		return Record{}, false
-	}
-	var record Record
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return Record{}, false
-	}
-	if record.BrokerURL == "" || record.RunID == "" || record.RunToken == "" {
 		return Record{}, false
 	}
 	return record, true
@@ -130,6 +185,9 @@ func Remove(host, sessionID string) error {
 func Register(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID, label string) (Record, error) {
 	if cfg.BrokerURL == "" || cfg.NodeToken == "" {
 		return Record{}, fmt.Errorf("peer identity: node client config is incomplete")
+	}
+	if err := validateBrokerURL(cfg.BrokerURL); err != nil {
+		return Record{}, fmt.Errorf("peer identity: %w", err)
 	}
 	suffix, err := token.NewHex(3)
 	if err != nil {

@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -14,6 +11,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/childmessaging"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
+	"github.com/sdougbrown/avenor/internal/peeridentity"
 )
 
 // codexPeerFileArg is the hook-owned input property that binds one message or
@@ -85,60 +83,18 @@ func readCodexPeerRecord(file string) (*hostPeer, error) {
 
 // readPeerRecord reads one host's record under the same checks for every host.
 func readPeerRecord(file, host string) (*hostPeer, error) {
-	clean := filepath.Clean(file)
-	if filepath.Base(clean) != "identity.json" {
-		return nil, fmt.Errorf("not a peer record")
-	}
-	dir := filepath.Dir(clean)
-	session := filepath.Base(dir)
-	if filepath.Base(filepath.Dir(dir)) != host || filepath.Base(filepath.Dir(filepath.Dir(dir))) != "peers" {
-		return nil, fmt.Errorf("not under the %s peer records", host)
-	}
-	info, err := os.Lstat(clean)
+	record, dir, err := peeridentity.ReadFile(filepath.Clean(file), host)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("peer record is not a regular file")
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("peer record is readable by other users")
-	}
-	raw, err := os.ReadFile(clean)
-	if err != nil {
-		return nil, err
-	}
-	var record peerRecord
-	if err := json.Unmarshal(raw, &record); err != nil {
-		return nil, fmt.Errorf("peer record is not valid JSON")
-	}
-	if record.Version != peerRecordVersion {
-		return nil, fmt.Errorf("unsupported peer record version %d", record.Version)
-	}
-	if record.SessionID != session {
-		return nil, fmt.Errorf("peer record names session %q, not %q", record.SessionID, session)
-	}
-	if record.RunID == "" || record.RunToken == "" {
-		return nil, fmt.Errorf("peer record carries no run credential")
-	}
-	parsed, err := url.Parse(record.BrokerURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("peer record carries no broker URL")
-	}
-	// The record carries the run token, so a plaintext URL may reach only this
-	// host. A broker on another host must be named over https.
-	if parsed.Scheme == "http" && !loopbackHost(parsed.Hostname()) {
-		return nil, fmt.Errorf("peer record carries a non-loopback plaintext broker URL")
-	}
-	return &hostPeer{record: record, dir: dir}, nil
-}
-
-func loopbackHost(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return &hostPeer{record: peerRecord{
+		Version:   record.Version,
+		SessionID: record.SessionID,
+		BrokerURL: record.BrokerURL,
+		RunID:     record.RunID,
+		RunToken:  record.RunToken,
+		Label:     record.Label,
+	}, dir: dir}, nil
 }
 
 // brokerMessageProvider builds the shared broker-authenticated provider over one

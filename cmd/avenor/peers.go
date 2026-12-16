@@ -51,21 +51,13 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 	if identity.Peer == nil {
 		return executeLocalPeers(ctx, identity.Local, input)
 	}
-	hubOpts := childmessaging.Options{
-		BrokerURL: identity.Peer.BrokerURL,
-		Token:     identity.Peer.RunToken,
-		RunID:     identity.Peer.RunID,
-	}
+	hubOpts := hubOptions(identity.Peer)
 	action := fields["action"]
 	if action == "" {
 		action = "list"
 	}
 	if action == "last" && fields["target"] != "" {
-		opts, err := selectPeersIdentity(ctx, identity, fields["target"])
-		if err != nil {
-			return nil, err
-		}
-		return executeLocalPeers(ctx, opts, input)
+		return executeLocalPeers(ctx, selectTargetIdentity(ctx, identity, fields["target"]), input)
 	}
 	if action == "rename" || action == "update" {
 		var firstErr error
@@ -83,23 +75,14 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		}
 		return result, nil
 	}
-	localProvider, err := newPreparedProvider(ctx, identity.Local)
-	if err != nil {
-		return nil, fmt.Errorf("avenor peers: %w", err)
-	}
-	defer localProvider.Close()
-	hubProvider, err := newPreparedProvider(ctx, hubOpts)
-	if err != nil {
-		return nil, fmt.Errorf("avenor peers: %w", err)
-	}
-	defer hubProvider.Close()
-	localResult, localErr := router.ExecutePeers(ctx, localProvider, input)
-	if localErr != nil {
+	localResult, localErr := executePeersRaw(ctx, identity.Local, input)
+	hubResult, hubErr := executePeersRaw(ctx, hubOpts, input)
+	if localErr != nil && hubErr != nil {
 		return handlePeersFailure(localErr)
 	}
-	hubResult, hubErr := router.ExecutePeers(ctx, hubProvider, input)
-	if hubErr != nil {
-		return handlePeersFailure(hubErr)
+	if localErr != nil {
+		localResult = hubResult
+		hubResult = router.Result{}
 	}
 	localResult.Peers = append(localResult.Peers, hubResult.Peers...)
 	if hubResult.MatchedOn != nil {
@@ -122,32 +105,13 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 	return details, nil
 }
 
-func selectPeersIdentity(ctx context.Context, identity messageIdentity, target string) (childmessaging.Options, error) {
-	localMatches := false
-	if identity.HasLocal {
-		if p, err := newPreparedProvider(ctx, identity.Local); err == nil {
-			if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-				localMatches = true
-			}
-			_ = p.Close()
-		}
+func executePeersRaw(ctx context.Context, opts childmessaging.Options, input json.RawMessage) (router.Result, error) {
+	provider, err := newPreparedProvider(ctx, opts)
+	if err != nil {
+		return router.Result{}, fmt.Errorf("avenor peers: %w", err)
 	}
-	hubMatches := false
-	hub := childmessaging.Options{
-		BrokerURL: identity.Peer.BrokerURL,
-		Token:     identity.Peer.RunToken,
-		RunID:     identity.Peer.RunID,
-	}
-	if p, err := newPreparedProvider(ctx, hub); err == nil {
-		if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-			hubMatches = true
-		}
-		_ = p.Close()
-	}
-	if localMatches && !hubMatches {
-		return identity.Local, nil
-	}
-	return hub, nil
+	defer provider.Close()
+	return router.ExecutePeers(ctx, provider, input)
 }
 
 func newPreparedProvider(ctx context.Context, opts childmessaging.Options) (*childmessaging.MessageProvider, error) {

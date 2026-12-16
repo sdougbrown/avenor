@@ -145,11 +145,7 @@ func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, iden
 		}
 		return opts, dir, true, nil
 	}
-	hub := childmessaging.Options{
-		BrokerURL: identity.Peer.BrokerURL,
-		Token:     identity.Peer.RunToken,
-		RunID:     identity.Peer.RunID,
-	}
+	hub := hubOptions(identity.Peer)
 	if action == "reply" {
 		if identity.HasLocal {
 			localDir, err := localAskDir(asksDirFlag, identity.Local)
@@ -164,34 +160,48 @@ func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, iden
 		return hub, hubDir, true, nil
 	}
 	if action == "tell" || action == "ask" || action == "resume" {
-		localMatches := false
-		if identity.HasLocal && target != "" {
-			if p, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, identity.Local); err == nil {
-				if err := p.Prepare(ctx); err == nil {
-					if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-						localMatches = true
-					}
-				}
-				_ = p.Close()
-			}
-		}
-		hubMatches := false
-		if target != "" {
-			if p, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, hub); err == nil {
-				if err := p.Prepare(ctx); err == nil {
-					if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-						hubMatches = true
-					}
-				}
-				_ = p.Close()
-			}
-		}
-		if localMatches && !hubMatches {
-			return identity.Local, "", false, nil
-		}
-		return hub, "", false, nil
+		return selectTargetIdentity(ctx, identity, target), "", false, nil
 	}
 	return hub, "", false, nil
+}
+
+// hubOptions returns the child-provider options for a top-level peer record.
+func hubOptions(peer *peeridentity.Record) childmessaging.Options {
+	return childmessaging.Options{
+		BrokerURL: peer.BrokerURL,
+		Token:     peer.RunToken,
+		RunID:     peer.RunID,
+	}
+}
+
+// selectTargetIdentity is the one target-ownership probe shared by message and
+// peers: a unique local match without a hub match stays local; everything else
+// routes to the hub identity.
+func selectTargetIdentity(ctx context.Context, identity messageIdentity, target string) childmessaging.Options {
+	hub := hubOptions(identity.Peer)
+	if target == "" {
+		return hub
+	}
+	localMatches := false
+	if identity.HasLocal {
+		if p, err := newPreparedProvider(ctx, identity.Local); err == nil {
+			if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
+				localMatches = true
+			}
+			_ = p.Close()
+		}
+	}
+	hubMatches := false
+	if p, err := newPreparedProvider(ctx, hub); err == nil {
+		if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
+			hubMatches = true
+		}
+		_ = p.Close()
+	}
+	if localMatches && !hubMatches {
+		return identity.Local
+	}
+	return hub
 }
 
 func localAskDir(flag string, opts childmessaging.Options) (string, error) {

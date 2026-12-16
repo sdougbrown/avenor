@@ -100,6 +100,9 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 		if !requested || coords.host == "" || coords.session == "" {
 			return nil, usageErrorf("avenor feed broker: --top-level requires --bind-host and --bind-session (or their environment)")
 		}
+		if coords.host != "poo" {
+			return nil, usageErrorf("avenor feed broker: --top-level currently supports --bind-host poo only")
+		}
 		cfg, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath())
 		if err != nil {
 			return nil, fmt.Errorf("avenor feed broker: client config: %w", err)

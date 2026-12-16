@@ -85,6 +85,9 @@ func handleManifestFeed(ctx context.Context, inv clicontract.Invocation, stderr 
 	if inv.Bools["top-level"] && inv.Flags["bind-host"] == "" {
 		return nil, usageErrorf("avenor manifest feed: --top-level needs --bind-host")
 	}
+	if inv.Bools["top-level"] && inv.Flags["bind-host"] != "poo" {
+		return nil, usageErrorf("avenor manifest feed: --top-level currently supports --bind-host poo only")
+	}
 	if inv.Bools["parent-broker-env"] {
 		env[token.EnvBrokerParentURL] = "env?:" + token.EnvBrokerParentURL
 		env[token.EnvBrokerParentToken] = "env?:" + token.EnvBrokerParentToken

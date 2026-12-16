@@ -14,7 +14,7 @@ func TestRecordWriteReadAndRemove(t *testing.T) {
 	t.Setenv("AVENOR_HOME", t.TempDir())
 	record := Record{
 		SessionID: "poo-session",
-		BrokerURL: "http://hub.test:8787",
+		BrokerURL: "http://127.0.0.1:8787",
 		RunID:     "poo-abc123",
 		RunToken:  "run-token",
 		Label:     "poo-host",
