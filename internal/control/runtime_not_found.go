@@ -7,9 +7,8 @@ import (
 
 // ErrRuntimeNotFound is the absence of a runtime. The supervisor's HTTP adapter
 // returns it directly, and the status verb's typed answer reports it through
-// errors.Is. The result, wait_turn, prompt, interrupt_and_prompt and cancel
-// lookups return the sentence alone, because no client classifies those
-// failures.
+// errors.Is. The result, wait_turn, prompt and cancel lookups return the
+// sentence alone, because no client classifies those failures.
 var ErrRuntimeNotFound = errors.New("runtime not found")
 
 // CodeRuntimeNotFound is the structured code the status verb attaches when the

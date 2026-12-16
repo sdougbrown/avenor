@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test'
 import {
   KILL_TOOL_NAME,
+  PROMPT_TOOL_NAME,
   RESULT_TOOL_NAME,
   STATUS_TOOL_NAME,
   controlToolDefinitions,
@@ -26,6 +27,10 @@ function fakeControl() {
       calls.push({ tool: 'kill', args: request })
       return { killed: true, run_id: request.runId }
     },
+    async prompt(request) {
+      calls.push({ tool: 'prompt', args: request })
+      return { accepted: true, run_id: request.runId, runtime_id: 'rt-1', mode: request.mode ?? 'follow-up' }
+    },
   }
   return { control, calls }
 }
@@ -39,7 +44,7 @@ const byName = (name: string) => {
 describe('control tools', () => {
   it('publishes status, result, and kill with object output schemas', () => {
     const tools = controlToolDefinitions(fakeControl().control)
-    expect(tools.map((tool) => tool.name)).toEqual([STATUS_TOOL_NAME, RESULT_TOOL_NAME, KILL_TOOL_NAME])
+    expect(tools.map((tool) => tool.name)).toEqual([STATUS_TOOL_NAME, RESULT_TOOL_NAME, KILL_TOOL_NAME, PROMPT_TOOL_NAME])
     for (const tool of tools) {
       expect((tool.output.schema as { type?: string }).type).toBe('object')
     }
@@ -54,7 +59,7 @@ describe('control tools', () => {
   })
 
   it('publishes the snake_case contract: run_id and supervisor_id on every tool', () => {
-    for (const name of [STATUS_TOOL_NAME, RESULT_TOOL_NAME, KILL_TOOL_NAME]) {
+    for (const name of [STATUS_TOOL_NAME, RESULT_TOOL_NAME, KILL_TOOL_NAME, PROMPT_TOOL_NAME]) {
       const properties = (byName(name).parameters as { properties: Record<string, unknown> }).properties
       expect(properties).toHaveProperty('run_id')
       expect(properties).toHaveProperty('supervisor_id')
@@ -80,6 +85,9 @@ describe('control tools', () => {
       },
       async kill() {
         return { killed: true }
+      },
+      async prompt() {
+        return { accepted: true }
       },
     }
     const tools = controlToolDefinitions(control)
@@ -164,15 +172,21 @@ describe('control tools', () => {
         calls.push({ tool: 'kill', supervisorId: request.supervisorId })
         return { killed: true, run_id: request.runId }
       },
+      async prompt(request) {
+        calls.push({ tool: 'prompt', supervisorId: request.supervisorId })
+        return { accepted: true, run_id: request.runId, runtime_id: 'rt-1', mode: request.mode ?? 'follow-up' }
+      },
     }
     const tools = controlToolDefinitions(typedControl)
     await tools.find((tool) => tool.name === STATUS_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock-a' })
     await tools.find((tool) => tool.name === RESULT_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock-b' })
     await tools.find((tool) => tool.name === KILL_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock-c' })
+    await tools.find((tool) => tool.name === PROMPT_TOOL_NAME)!.execute({ run_id: 'run-1', prompt: 'continue', mode: 'steer', supervisor_id: '/tmp/sock-d' })
     expect(calls).toEqual([
       { tool: 'status', supervisorId: '/tmp/sock-a' },
       { tool: 'result', supervisorId: '/tmp/sock-b' },
       { tool: 'kill', supervisorId: '/tmp/sock-c' },
+      { tool: 'prompt', supervisorId: '/tmp/sock-d' },
     ])
   })
 
@@ -182,10 +196,12 @@ describe('control tools', () => {
     await tools.find((tool) => tool.name === STATUS_TOOL_NAME)!.execute({ run_id: 'run-1', view: 'lifecycle', supervisor_id: '/tmp/sock' })
     await tools.find((tool) => tool.name === RESULT_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock' })
     await tools.find((tool) => tool.name === KILL_TOOL_NAME)!.execute({ run_id: 'run-1', supervisor_id: '/tmp/sock' })
+    await tools.find((tool) => tool.name === PROMPT_TOOL_NAME)!.execute({ run_id: 'run-1', prompt: 'continue', mode: 'interrupt', supervisor_id: '/tmp/sock' })
     expect(calls).toEqual([
       { tool: 'status', args: { runId: 'run-1', view: 'lifecycle', supervisorId: '/tmp/sock' } },
       { tool: 'result', args: { runId: 'run-1', wait: false, supervisorId: '/tmp/sock' } },
       { tool: 'kill', args: { runId: 'run-1', supervisorId: '/tmp/sock' } },
+      { tool: 'prompt', args: { runId: 'run-1', prompt: 'continue', mode: 'interrupt', supervisorId: '/tmp/sock' } },
     ])
   })
 })

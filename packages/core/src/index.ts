@@ -1,4 +1,12 @@
-export { dial, RpcError, OwnerAuthError, ClosedSocketError, isClosedSocketError } from './client.js'
+export {
+  dial,
+  RpcError,
+  OwnerAuthError,
+  ClosedSocketError,
+  isClosedSocketError,
+  PROMPT_MODES,
+  parsePromptMode,
+} from './client.js'
 export {
   attachOwner,
   ForeignPeerError,
@@ -11,6 +19,7 @@ export type {
   Event,
   HistoryOptions,
   HistoryResult,
+  PromptMode,
   SpawnParams,
   SpawnResult,
   SubscribeOptions,
@@ -164,6 +173,8 @@ export { getSupervisorClient } from './tools/get-supervisor-client.js'
 export type { SupervisorClientOptions } from './tools/get-supervisor-client.js'
 export { killTool } from './tools/kill.js'
 export type { KillToolArgs, KillResult } from './tools/kill.js'
+export { promptTool, createPromptTool } from './tools/prompt.js'
+export type { PromptToolArgs, PromptResult } from './tools/prompt.js'
 export { brokerReceiveTool } from './tools/broker-receive.js'
 export type { BrokerReceiveArgs, InboundAsk, BrokerReceiveResult } from './tools/broker-receive.js'
 export { BrokerHttpError, createBrokerChildBroker, isInvalidNameRefusal, postBroker, publishHarnessName, publishLastTurn } from './broker-http.js'

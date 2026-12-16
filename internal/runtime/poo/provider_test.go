@@ -832,6 +832,43 @@ func TestPromptSteersAnActiveRun(t *testing.T) {
 	}
 }
 
+// TestSteerSendsToActiveRun proves the explicit steer path sends run/message
+// without waiting for the active turn to settle.
+func TestSteerSendsToActiveRun(t *testing.T) {
+	endpoint := newFakeEndpoint(t,
+		scriptedTurn{ToolCalls: []scriptedToolCall{{Name: "bash", Arguments: map[string]any{"command": "sleep 0.5"}}}},
+		scriptedTurn{Text: "done"},
+	)
+	fixture := newPooFixture(t, endpoint)
+	provider, session, log, _ := startProvider(t, fixture.startOptions(t))
+
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- provider.Prompt(context.Background(), session.SessionID, "first") }()
+	log.waitFor(t, "tool.call", 60*time.Second)
+
+	if err := provider.Steer(context.Background(), session.SessionID, "STEER-DIRECT"); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("Prompt: %v", err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the active prompt did not return")
+	}
+
+	steered := false
+	for _, text := range endpoint.promptTexts() {
+		if strings.Contains(text, "STEER-DIRECT") {
+			steered = true
+		}
+	}
+	if !steered {
+		t.Fatalf("the model never saw the steer text; requests were %#v", endpoint.promptTexts())
+	}
+}
+
 // permissionRelaySettings is the permission block a relay test runs under:
 // every side-effecting call is asked about, the wire asker is the whole chain,
 // and the chain's own budget is the timeout the test wants.

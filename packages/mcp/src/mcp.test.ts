@@ -19,6 +19,7 @@ import resultFixture from '../../../schemas/message_route.result.json'
 // Stub the core tools so the production registrations never dial a real
 // supervisor; the stubs record the args the registrations forward.
 const killCalls: Array<Record<string, unknown>> = []
+const promptCalls: Array<Record<string, unknown>> = []
 const workflowCalls: Array<Record<string, unknown>> = []
 const runWorkflowToolMock = mock(async (args: Record<string, unknown>) => {
   workflowCalls.push(args)
@@ -81,6 +82,7 @@ beforeEach(() => {
   providerCalls = 0
   providerDials.length = 0
   killCalls.length = 0
+  promptCalls.length = 0
   workflowCalls.length = 0
 })
 
@@ -121,6 +123,15 @@ mock.module('@dougbots/avenor-core', () => ({
     killCalls.push(args)
     return { killed: true }
   }),
+  promptTool: mock(async (args: Record<string, unknown>) => {
+    promptCalls.push(args)
+    return {
+      accepted: true,
+      run_id: args.runId,
+      runtime_id: 'rt-1',
+      mode: args.mode ?? 'follow-up',
+    }
+  }),
   shutdownTool: mock(async () => ({})),
   runWorkflowTool: runWorkflowToolMock,
   WorkflowToolError: RealWorkflowToolError,
@@ -141,6 +152,26 @@ describe('avenor MCP server', () => {
     })
     expect(kill).toMatchObject({ killed: true })
     expect(killCalls.at(-1)).toEqual({ runId: 'run-1', supervisorId: 'sup-1' })
+    await client.close()
+    await server.close()
+  })
+
+  it('forwards prompt mode and maps snake_case to camelCase', async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const client = new Client({ name: 'test-client', version: '0.1.0' })
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)])
+
+    const result = await client.callTool({
+      name: 'prompt',
+      arguments: { run_id: 'run-1', prompt: 'change course', mode: 'steer', supervisor_id: 'sup-1' },
+    })
+    expect(result).toMatchObject({ accepted: true, mode: 'steer' })
+    expect(promptCalls.at(-1)).toEqual({
+      runId: 'run-1',
+      prompt: 'change course',
+      mode: 'steer',
+      supervisorId: 'sup-1',
+    })
     await client.close()
     await server.close()
   })
@@ -370,6 +401,7 @@ describe('avenor MCP messaging tools', () => {
         'kill',
         'message',
         'peers',
+        'prompt',
         'result',
         'shutdown',
         'spawn',

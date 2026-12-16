@@ -7,7 +7,7 @@ description: Select an available backend, then delegate and supervise independen
 
 Use the Avenor MCP tools for spawning, inspecting, messaging, and answering permissions. Do not replace those calls with shell commands while the tools are available. The one exception is waiting: on a stdio MCP server, run `spawn`'s `await_command` in a background shell to wake when a run settles.
 
-These are the MCP server's tool names — `spawn`, `status`, `result`, `answer_permission`, `message`, `peers`, `events`, `kill`, `shutdown` and `workflow` — because that server registers them without a prefix. Agent extensions register the same tools with an `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on), and `avenor_inspect` exists only on Pi and OpenCode.
+These are the MCP server's tool names — `spawn`, `status`, `result`, `prompt`, `answer_permission`, `message`, `peers`, `events`, `kill`, `shutdown` and `workflow` — because that server registers them without a prefix. Agent extensions register the same tools with an `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on), and `avenor_inspect` exists only on Pi and OpenCode.
 
 ## Start a run
 
@@ -132,6 +132,7 @@ loop:
   tool.
 - On every host, use `events` only when you need raw event history, such
   as permission history or detailed timing.
+- Call `prompt` with `run_id`, `prompt`, and `mode` (`steer`, `follow-up`, or `interrupt`) to redirect an ongoing run: `steer` reaches the active turn before its next model call, `follow-up` queues the next turn, and `interrupt` stops the current turn and runs this prompt next.
 - Call `message` with `action: "resume"` when a `done` run needs more direction. It spawns a
   new session continuing from the prior one, and reports the new `run_id` and
   `label`. Supervise the resumed run through the same lifecycle: watch for

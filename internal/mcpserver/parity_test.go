@@ -30,6 +30,7 @@ var tsToolNames = []string{
 	"peers",
 	"events",
 	"kill",
+	"prompt",
 	"shutdown",
 	"workflow",
 }
@@ -127,6 +128,13 @@ func TestSchemaFieldParity(t *testing.T) {
 		allowed := []string{"run_id", "supervisor_id"}
 		required := []string{"run_id"}
 		assertFields(t, "killArgs", allowed, required)
+	})
+
+	t.Run("prompt", func(t *testing.T) {
+		// promptArgs — required: run_id, prompt; optional: mode, supervisor_id
+		allowed := []string{"run_id", "prompt", "mode", "supervisor_id"}
+		required := []string{"run_id", "prompt"}
+		assertFields(t, "promptArgs", allowed, required)
 	})
 
 	t.Run("shutdown", func(t *testing.T) {
@@ -359,6 +367,16 @@ func assertFields(t *testing.T, structName string, allowed, required []string) {
 		if a.RunID != "r" || a.OptionID != "o" || a.RequestID != "req" || a.SupervisorID != "s" || a.Message != "typed" {
 			t.Errorf("%s: fields not populated correctly", structName)
 		}
+	case "promptArgs":
+		data := map[string]any{"run_id": "r", "prompt": "go", "mode": "steer", "supervisor_id": "s"}
+		b, _ := json.Marshal(data)
+		var a promptArgs
+		if err := json.Unmarshal(b, &a); err != nil {
+			t.Fatalf("%s: unmarshal: %v", structName, err)
+		}
+		if a.RunID != "r" || a.Prompt != "go" || a.Mode != "steer" || a.SupervisorID != "s" {
+			t.Errorf("%s: fields not populated correctly", structName)
+		}
 	case "eventsArgs":
 		data := map[string]any{"run_id": "r", "types": []string{"a"}, "limit": float64(10), "supervisor_id": "s"}
 		b, _ := json.Marshal(data)
@@ -415,6 +433,8 @@ func assertSchemaTags(t *testing.T, structName string, allowed, required []strin
 		typ = reflect.TypeOf(resultArgs{})
 	case "permissionArgs":
 		typ = reflect.TypeOf(permissionArgs{})
+	case "promptArgs":
+		typ = reflect.TypeOf(promptArgs{})
 	case "eventsArgs":
 		typ = reflect.TypeOf(eventsArgs{})
 	case "killArgs":

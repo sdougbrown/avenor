@@ -276,7 +276,7 @@ func TestManifestCLIRegistryMessagingByDefault(t *testing.T) {
 func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	data := renderManifest(t, "cli-registry", "--bind-host", "poo", "--delegation")
 	registry := decodeRegistry(t, data)
-	want := []string{"avenor_answer_permission", "avenor_await", "avenor_cancel", "avenor_message", "avenor_peers", "avenor_result", "avenor_spawn", "avenor_status"}
+	want := []string{"avenor_answer_permission", "avenor_await", "avenor_cancel", "avenor_message", "avenor_peers", "avenor_prompt", "avenor_result", "avenor_spawn", "avenor_status"}
 	if names := sortedToolNames(registry); !reflect.DeepEqual(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}

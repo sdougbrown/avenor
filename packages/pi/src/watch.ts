@@ -19,6 +19,7 @@ import {
 import { isTerminalStatus } from '@dougbots/avenor-core'
 import type {
   InspectResult,
+  PromptMode,
   RunObserver,
   RunSnapshot,
   RunSnapshotView,
@@ -55,7 +56,7 @@ export interface WatchDeps {
     initialSnapshot?: InspectResult['snapshot'],
   ): Promise<RunObserver | null>
   cancelRun(run: WatchRunRef, runtimeId: string): Promise<void>
-  interruptAndPromptRun(run: WatchRunRef, runtimeId: string, text: string): Promise<void>
+  promptRun(run: WatchRunRef, runtimeId: string, text: string, mode: PromptMode): Promise<void>
   resumeRun(run: WatchRunRef, text: string): Promise<{ run_id: string; label: string }>
 }
 
@@ -452,7 +453,7 @@ export class RunInspectorOverlay implements Component, Focusable {
     const runtimeId = this.state.run.runtimeId ?? this.state.status?.runtime_id ?? this.state.snapshot.identity.runtime_id
     if (this.state.status && isPromptable(this.state.status, this.state.snapshot) && runtimeId) {
       this.runAction(async () => {
-        await this.deps.interruptAndPromptRun(this.state.run, runtimeId, text)
+        await this.deps.promptRun(this.state.run, runtimeId, text, 'interrupt')
         this.state = { ...this.state, actionMessage: clipText(`Interrupted and sent: ${text}`, ACTION_STATUS_CHARS) }
       }, 'interrupting and sending…')
       return

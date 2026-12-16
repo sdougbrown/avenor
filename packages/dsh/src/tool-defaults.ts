@@ -1,4 +1,4 @@
-import { Supervisor, killTool, resultTool, spawnTool, statusTool } from '@dougbots/avenor-core'
+import { Supervisor, killTool, promptTool, resultTool, spawnTool, statusTool } from '@dougbots/avenor-core'
 import type { CoreTools } from './provider.js'
 import type { ControlTools } from './control-tools.js'
 
@@ -9,6 +9,7 @@ import type { ControlTools } from './control-tools.js'
  */
 const passThroughResult = (request: Parameters<typeof resultTool>[0]) => resultTool(request)
 const passThroughKill = (request: Parameters<typeof killTool>[0]) => killTool(request)
+const passThroughPrompt = (request: Parameters<typeof promptTool>[0]) => promptTool(request)
 
 /**
  * Both injection seams' defaults live here, and the one convention they carry
@@ -18,6 +19,7 @@ export const defaultControlTools: ControlTools = {
   status: (request) => statusTool(request),
   result: passThroughResult,
   kill: passThroughKill,
+  prompt: passThroughPrompt,
 }
 
 export const defaultCoreTools: CoreTools = {

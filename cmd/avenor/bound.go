@@ -387,6 +387,80 @@ func handleBoundResult(ctx context.Context, inv clicontract.Invocation, _ io.Wri
 	return result, nil
 }
 
+// promptModeFlags are the shared delivery-mode options for prompt commands.
+func promptModeFlags() []clicontract.Flag {
+	return []clicontract.Flag{
+		{Name: "steer", Kind: clicontract.Bool, Usage: "deliver into the active turn before its next model call (starts the next turn when idle)"},
+		{Name: "follow-up", Kind: clicontract.Bool, Usage: "queue the prompt for the next turn after the current one ends (default)"},
+		{Name: "interrupt", Kind: clicontract.Bool, Usage: "stop the current turn and run this prompt next"},
+		{Name: "mode", Kind: clicontract.String, Usage: "delivery mode: steer, follow-up, or interrupt (manifest form; mutually exclusive with the mode flags)"},
+	}
+}
+
+// promptCommand declares the model-facing prompt: send one prompt to a child
+// this conversation or run spawned, in steer, follow-up, or interrupt mode.
+func promptCommand() *clicontract.Command {
+	flags := append(bindCoordinateFlags(),
+		parentRunFlag(),
+		clicontract.Flag{Name: "runtime", Kind: clicontract.String, Usage: "runtime id reported by spawn", Required: true},
+		clicontract.Flag{Name: "prompt", Kind: clicontract.String, Usage: "prompt text to send"},
+		clicontract.Flag{Name: "prompt-stdin", Kind: clicontract.Bool, Usage: "read the prompt text from stdin to EOF (mutually exclusive with --prompt)"},
+	)
+	flags = append(flags, promptModeFlags()...)
+	return &clicontract.Command{
+		Name:  "prompt",
+		Short: "send a prompt to a child this conversation spawned",
+		Flags: flags,
+		InputRules: append(nonEmptyRequiredRules("runtime"),
+			clicontract.EnabledOn("prompt", clicontract.Not(clicontract.Truthy("prompt-stdin")), "--prompt and --prompt-stdin are mutually exclusive"),
+		),
+		Handle: handleBoundPrompt,
+	}
+}
+
+func handleBoundPrompt(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (any, error) {
+	coords, err := boundCommandCoordinates(inv, "avenor prompt")
+	if err != nil {
+		return nil, err
+	}
+	prompt := inv.Flags["prompt"]
+	switch {
+	case inv.Supplied["prompt-stdin"] && inv.Bools["prompt-stdin"]:
+		text, err := readStdinText("prompt stdin", os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("avenor prompt: %w", err)
+		}
+		if err := validateText("prompt stdin", text); err != nil {
+			return nil, fmt.Errorf("avenor prompt: %w", err)
+		}
+		prompt = text
+	case prompt == "":
+		return nil, usageErrorf("avenor prompt: --prompt or --prompt-stdin is required")
+	default:
+		if err := validateText("--prompt", prompt); err != nil {
+			return nil, fmt.Errorf("avenor prompt: %w", err)
+		}
+	}
+	opts, err := promptOptionsFromInvocation(inv, "avenor prompt")
+	if err != nil {
+		return nil, err
+	}
+	c, boundRunID, err := attachBoundCommand(ctx, coords)
+	if err != nil {
+		return nil, fmt.Errorf("avenor prompt: %w", err)
+	}
+	defer c.Close()
+	proof := boundRunID
+	if coords.runScoped() {
+		proof = coords.parentRunID
+	}
+	runtimeID := inv.Flags["runtime"]
+	if err := c.PromptChild(proof, runtimeID, prompt, opts); err != nil {
+		return nil, fmt.Errorf("avenor prompt: %w", err)
+	}
+	return map[string]any{"accepted": true, "runtime_id": runtimeID, "mode": string(opts.Mode)}, nil
+}
+
 func cancelCommand() *clicontract.Command {
 	return &clicontract.Command{
 		Name:  "cancel",

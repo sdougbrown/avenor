@@ -81,6 +81,12 @@ export async function startExtensionHarness(options: {
     statusTool: mock(async () => ({ runs: [], count: 0 })),
     eventsTool: mock(async () => ({ events: [] })),
     answerPermissionTool: mock(async () => ({ ok: true })),
+    promptTool: mock(async (args: { runId: string; prompt: string; mode?: 'steer' | 'follow-up' | 'interrupt' }) => ({
+      accepted: true,
+      run_id: args.runId,
+      runtime_id: args.runId === 'run-1' ? 'rt-1' : `rt-${args.runId}`,
+      mode: args.mode ?? 'follow-up' as const,
+    })),
     messageTool: mock(async () => ({
       action: 'resume',
       outcome: 'resumed',

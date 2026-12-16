@@ -8,7 +8,7 @@ Avenor operates in three modes:
 
 1. **Single run** — `avenor run`. Start an agent, wait for it to finish.
 2. **Long-lived supervisor** — `avenor stable`. A process that lives for hours or days, spawning child agents on demand via the control plane.
-3. **Orchestration** — Combine `stable` + `control spawn/cancel/prompt` + `watch` to coordinate multi-phase workflows, permission handling, and real-time visibility.
+3. **Orchestration** — Combine `stable` + `control spawn/prompt/cancel` + `watch` to coordinate multi-phase workflows, permission handling, and real-time visibility.
 
 All modes produce NDJSON event streams on disk, which you query with `watch`. Permissions are answered via `answer` or the control plane. A bare `avenor` invocation prints the command list and exits 0.
 
@@ -552,8 +552,8 @@ avenor spawn --socket /run/avenor/conversation.sock --parent-run-id rt_01J9ZTFRO
 `$AVENOR_SOCKET`) and never reads `$AVENOR_PARENT_RUN_ID`. The supervisor
 checks that the parent is a live runtime before adopting it, so a retired run's
 id is refused. `--delegation` gives the spawned poo child its own
-`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and
-`avenor_answer_permission` entries; the entries that address the supervisor are
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_prompt`,
+`avenor_cancel` and `avenor_answer_permission` entries; the entries that address the supervisor are
 fixed to its socket and the child's own run id, and the answer entry derives the
 response file from the child's sentinel. It requires messaging. `--delegation=false` refuses delegation a selected roster entry
 declares. `--agent` and `--label` are shared with the conversation form.
@@ -600,6 +600,26 @@ A nested child uses `--socket` and `--parent-run-id` here too, the same
 run-scoped form as `status`. The result is `{"final_output": "…"}`. It is not a wait: call `status --wait
 turn_complete` first when the turn may still be running.
 
+## avenor prompt
+
+Send a prompt to a child this conversation or run spawned:
+
+```sh
+avenor prompt --runtime rt_01J9ZTFROM --prompt "continue with part 2"
+printf 'change course\n' | avenor prompt --runtime rt_01J9ZTFROM --prompt-stdin --steer
+avenor prompt --runtime rt_01J9ZTFROM --prompt "stop and refocus" --interrupt
+```
+
+`--steer` delivers into the child's active turn before its next model call
+(starting the next turn when idle); `--follow-up` queues the prompt for the
+next turn and is the default; `--interrupt` stops the current turn and runs
+this prompt next. `--mode=steer|follow-up|interrupt` is the manifest form, and
+is mutually exclusive with the three flags. `--prompt` and `--prompt-stdin`
+are mutually exclusive. A nested child uses `--socket` and `--parent-run-id`;
+a bound conversation uses `--bind-host` and `--bind-session`. The supervisor
+allows the prompt only for a child this run spawned: a run cannot prompt itself
+or a sibling.
+
 ## avenor manifest
 
 Print the canonical feed and CLI-registry manifests as JSON, the same templates
@@ -623,8 +643,8 @@ invoke.
 
 `--delegation` needs bind coordinates. With `--broker-env` the delegation
 entries have no supervisor to address — the broker environment reaches the feed
-broker, not the spawn, status, await, result, cancel and answer verbs — so
-`manifest cli-registry --broker-env --delegation` is refused.
+broker, not the spawn, status, await, result, prompt, cancel and answer verbs —
+so `manifest cli-registry --broker-env --delegation` is refused.
 
 `manifest feed` accepts `--parent-broker-env`, which adds
 `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
@@ -639,11 +659,12 @@ parent-broker references are inert there — nothing in that feed reads them. It
 is meant for a `--bind-host` attachment, where the feed's supervisor inherits
 them. `manifest cli-registry`
 emits `avenor_message` and `avenor_peers`. The `--delegation` flag adds
-`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and
-`avenor_answer_permission`. The spawn entry
-carries the `model` and `thinking` overrides, and the answer entry reaches the
-supervisor through its bind coordinates, reading the child's `answer_token` on
-stdin.
+`avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_prompt`,
+`avenor_cancel` and `avenor_answer_permission`. The spawn entry
+carries the `model` and `thinking` overrides, the prompt entry takes the prompt
+text on stdin and selects `steer`, `follow-up`, or `interrupt` with `mode`, and
+the answer entry reaches the supervisor through its bind coordinates, reading
+the child's `answer_token` on stdin.
 
 Load the feed manifest alongside the CLI registry. A session with the tools
 but not the feed still spawns children with a parent route, and their lifecycle
@@ -737,7 +758,7 @@ Spawn flags (all optional):
 | `--no-park` | End the run when its turn succeeds instead of parking it for follow-up prompts. Releases the backend immediately; a prompt queued before the run ended still runs as its next turn, and once it has ended it cannot be prompted, so a follow-up has to resume it in a new runtime, which keeps the opt-out (see [stable.md](stable.md#spawning-child-runtimes)) |
 | `--persist-sessions` | Persist the backend session (see [backends.md](backends.md#persisted-sessions-and-resume)) |
 | `--messaging` | Request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. |
-| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. The cancel and answer entries take the child's token from stdin and reach only a run this one spawned; the supervisor verifies each token. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
+| `--delegation` | Give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_prompt`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. The prompt entry reaches only a run this child spawned; the cancel and answer entries take the child's token from stdin and reach only a run this one spawned, and the supervisor verifies each token. Off by default, or the value the selected roster entry declares; `--delegation=false` overrides a delegating entry. Requires messaging and a supervisor control socket. |
 | `--timeout` | Overall session timeout (Go duration: `30s`, `5m`, etc.) |
 | `--max-retries` | Maximum retry attempts on transient failure |
 | `--launch-wrapper` | Opaque argv prefix placed in front of the backend process command; repeatable, each use adds one element (e.g. `--launch-wrapper nice --launch-wrapper -n --launch-wrapper 5`). Avenor does not interpret the wrapper — see [backends.md](backends.md#launch-wrapper) |
@@ -755,20 +776,23 @@ Cancel a running runtime. If no runtime-id given, cancels the only child or erro
 avenor control --socket /tmp/avenor.sock cancel rt-12345
 ```
 
-#### prompt `<text>` [runtime-id]
+#### prompt `<text>` [runtime-id] [--steer | --follow-up | --interrupt]
 
-Queue a follow-up prompt for the runtime. If no runtime-id given, targets the only child.
+Send a prompt to the runtime. If no runtime-id given, targets the only child.
+The delivery mode flags are mutually exclusive; `--follow-up` is the default.
+`--mode=steer|follow-up|interrupt` is accepted as the machine form.
+
+- `--steer` delivers into the active turn before the backend's next model call
+  (starting the next turn when the runtime is idle). Supported by `pi` and
+  `poo`; another backend refuses and asks for follow-up or interrupt.
+- `--follow-up` queues the prompt for the next turn after the current one ends.
+- `--interrupt` stops the current turn and runs this prompt next, discarding
+  earlier queued prompts.
 
 ```sh
 avenor control --socket /tmp/avenor.sock prompt "continue with part 2" rt-12345
-```
-
-#### interrupt-and-prompt `<text>` [runtime-id]
-
-Interrupt the current message generation and queue a new prompt.
-
-```sh
-avenor control --socket /tmp/avenor.sock interrupt-and-prompt "stop and refocus" rt-12345
+avenor control --socket /tmp/avenor.sock prompt "change course" rt-12345 --steer
+avenor control --socket /tmp/avenor.sock prompt "stop and refocus" rt-12345 --interrupt
 ```
 
 #### answer-child-permission
@@ -1204,8 +1228,8 @@ avenor run --prompt "phase 1 prompt" \
 sleep 2
 avenor control --socket /tmp/rt.sock status
 
-# Interrupt and send follow-up prompt
-avenor control --socket /tmp/rt.sock interrupt-and-prompt "phase 2 prompt"
+# Interrupt the current turn and send the next prompt
+avenor control --socket /tmp/rt.sock prompt "phase 2 prompt" --interrupt
 
 # Tail events
 avenor watch --follow /tmp/events.jsonl

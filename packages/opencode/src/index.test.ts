@@ -119,7 +119,7 @@ describe('setupAvenor', () => {
 
     expect(added.map((tool) => tool.name).sort()).toEqual([
       'avenor_answer_permission', 'avenor_events', 'avenor_inspect', 'avenor_kill',
-      'avenor_message', 'avenor_peers', 'avenor_result', 'avenor_shutdown',
+      'avenor_message', 'avenor_peers', 'avenor_prompt', 'avenor_result', 'avenor_shutdown',
       'avenor_spawn', 'avenor_status', 'avenor_workflow',
     ])
     const spawn = added.find((tool) => tool.name === 'avenor_spawn')!

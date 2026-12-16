@@ -45,6 +45,12 @@ const statusToolMock = mock(async (_args: ToolArgs): Promise<ToolOutput> => ({
 }))
 const eventsToolMock = mock(async () => ({ events: [] }))
 const answerPermissionToolMock = mock(async () => ({ ok: true }))
+const promptToolMock = mock(async (args: ToolArgs): Promise<ToolOutput> => ({
+  accepted: true,
+  run_id: args.runId,
+  runtime_id: 'rt-1',
+  mode: args.mode ?? 'follow-up',
+}))
 const runWorkflowToolMock = mock(async (args: Record<string, unknown>) => ({ action: args.action, value: {} }))
 let providerFactory: () => MessageProvider = () => makeProvider()
 // The default mock's client is one stable object, mirroring production: the
@@ -242,6 +248,7 @@ mock.module('@dougbots/avenor-core', () => ({
   statusTool: statusToolMock,
   eventsTool: eventsToolMock,
   answerPermissionTool: answerPermissionToolMock,
+  promptTool: promptToolMock,
   messageTool: realMessageTool,
   peersTool: realPeersTool,
   peersDetails,
@@ -386,6 +393,7 @@ beforeEach(() => {
   statusToolMock.mockClear()
   eventsToolMock.mockClear()
   answerPermissionToolMock.mockClear()
+  promptToolMock.mockClear()
   runWorkflowToolMock.mockClear()
   getSupervisorClientMock.mockClear()
   getSupervisorClientMock.mockImplementation(defaultSupervisorClient)
@@ -633,6 +641,7 @@ describe('AvenorPlugin', () => {
       'avenor_kill',
       'avenor_message',
       'avenor_peers',
+      'avenor_prompt',
       'avenor_result',
       'avenor_shutdown',
       'avenor_spawn',

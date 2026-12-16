@@ -17,6 +17,8 @@ import {
   answerPermissionTool,
   eventsTool,
   killTool,
+  promptTool,
+  parsePromptMode,
   shutdownTool,
   createHostMessageProvider,
   getSupervisorClient,
@@ -294,6 +296,23 @@ server.registerTool('workflow', {
   } catch (error) {
     return toolFailure(error)
   }
+})
+
+server.registerTool('prompt', {
+  description: 'Send a prompt to a run. mode selects how it meets the current turn: steer delivers into the active turn before its next model call (starting the next turn when idle); follow-up (default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next.',
+  inputSchema: {
+    run_id: z.string().min(1).describe('Run ID or label'),
+    prompt: z.string().min(1).describe('Prompt text to send'),
+    mode: z.enum(['steer', 'follow-up', 'interrupt']).optional().describe('Delivery mode (default follow-up)'),
+    supervisor_id: z.string().optional().describe('Supervisor ID for multi-supervisor mode'),
+  },
+}, async ({ run_id, prompt, mode, supervisor_id }) => {
+  return passthroughResult(promptTool({
+    runId: run_id,
+    prompt,
+    mode: parsePromptMode(mode),
+    supervisorId: supervisor_id,
+  }))
 })
 
 server.registerTool('kill', {

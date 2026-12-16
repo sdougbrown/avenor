@@ -145,6 +145,16 @@ met, when a current permission request appears, or when its timeout expires.
 - **`session.end` alone.** A permission-blocked run never reaches
   `session.end`. Check `pending_permission` separately.
 
+### Prompt a run
+
+Call `prompt` with `run_id`, `prompt`, and an optional `mode`
+(`steer`, `follow-up`, or `interrupt`) to send a prompt to an ongoing run:
+`steer` delivers into the active turn before its next model call, `follow-up`
+(default) queues the next turn after the current one ends, and `interrupt`
+stops the current turn and runs this prompt next. The Pi, OpenCode, and DSH
+plugins expose the same tool as `avenor_prompt`, and the delegation manifest
+exposes `avenor_prompt` to a nested poo child.
+
 ### Continue a run
 
 Call `message` with `action: "resume"` when a `done` run needs more direction.
@@ -266,7 +276,7 @@ For the full deployment walkthrough — service units, token generation, Tailsca
 
 ## Tools
 
-This server registers tool names **without** the `avenor_` prefix: `spawn`, `status`, `result`, `answer_permission`, `message`, `peers`, `events`, `kill`, `shutdown`, and `workflow`. An MCP client namespaces its own servers (Claude Code shows `spawn` as `mcp__avenor__spawn`), so the prefix would only repeat itself. The Pi extension and the OpenCode plugin register the same tools with the `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on). Every tool here is scoped to this MCP process's supervisor.
+This server registers tool names **without** the `avenor_` prefix: `spawn`, `status`, `result`, `prompt`, `answer_permission`, `message`, `peers`, `events`, `kill`, `shutdown`, and `workflow`. An MCP client namespaces its own servers (Claude Code shows `spawn` as `mcp__avenor__spawn`), so the prefix would only repeat itself. The Pi extension and the OpenCode plugin register the same tools with the `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on). Every tool here is scoped to this MCP process's supervisor.
 
 ### `spawn`
 
@@ -288,8 +298,8 @@ The supervisor `resume` operation also preserves the run's parking choice: the f
 - `model` — model override; independent of `agent` and `backend`, so a model can be named alone
 - `backend` — runtime backend (e.g., `"opencode-acp"`, `"codex-app-server"`, `"agy"`, `"pi"`, `"claude"`). Naming one avoids relying on a runtime default
 - `messaging` — request poo messaging on or off. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. True is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry.
-- `delegation` — give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. Off by default, or the value the selected roster entry declares; an explicit `true` or `false` here overrides it. Requires messaging and a supervisor control socket. The entries that address the supervisor are fixed to the child's own run as parent through a socket baked into their argv, so the model cannot choose another socket or parent run; `avenor_answer_permission` names the child's runtime and presents the caller's own run id, so the supervisor answers only a run the caller spawned.
-- `park` — whether a successful turn parks the run for a follow-up prompt. Omitted (or true) parks: the backend process stays alive until a prompt arrives or the supervisor's `--parked-timeout` reaps it. `false` ends the run when its turn succeeds and releases the backend immediately, so `prompt` and `interrupt_and_prompt` then report that the run has ended; a follow-up has to resume it in a new runtime (`message` with `action: "resume"`, which continues the session only when the backend persisted it). Loop, team, workflow, and permission-decider runs already end after their work and ignore the field. Only the Go MCP server publishes it; the pi and OpenCode spawn tools do not list the field. A resume carries the choice: the follow-up of a `park: false` run ends after its turn too.
+- `delegation` — give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_prompt`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. Off by default, or the value the selected roster entry declares; an explicit `true` or `false` here overrides it. Requires messaging and a supervisor control socket. The entries that address the supervisor are fixed to the child's own run as parent through a socket baked into their argv, so the model cannot choose another socket or parent run; `avenor_prompt` and `avenor_answer_permission` reach only runs the caller spawned.
+- `park` — whether a successful turn parks the run for a follow-up prompt. Omitted (or true) parks: the backend process stays alive until a prompt arrives or the supervisor's `--parked-timeout` reaps it. `false` ends the run when its turn succeeds and releases the backend immediately, so `prompt` in any mode then reports that the run has ended; a follow-up has to resume it in a new runtime (`message` with `action: "resume"`, which continues the session only when the backend persisted it). Loop, team, workflow, and permission-decider runs already end after their work and ignore the field. Only the Go MCP server publishes it; the pi and OpenCode spawn tools do not list the field. A resume carries the choice: the follow-up of a `park: false` run ends after its turn too.
 - `roster_file` — path to a roster map; pair it with `roster_entry` to select a whole loadout by key. Setting `roster_entry` turns on roster mode, which rejects `agent`, `model`, and `backend`
 - `roster_entry` — roster entry key; the selected entry supplies backend, agent, and model as one identity, and its optional `thinking` is only a default. Requires `roster_file`
 - `server_url` — server URL for opencode-http backend

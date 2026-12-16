@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/stable"
@@ -174,6 +175,9 @@ func (f *fakeIdempotentSupervisor) Cancel(runtimeID string) error { return nil }
 func (f *fakeIdempotentSupervisor) Close() error                  { return nil }
 func (f *fakeIdempotentSupervisor) Closed() bool                  { return false }
 func (f *fakeIdempotentSupervisor) AnswerPermission(runtimeID, requestID, optionID string) error {
+	return nil
+}
+func (f *fakeIdempotentSupervisor) PromptWithOptions(runtimeID, text string, opts control.PromptOptions) error {
 	return nil
 }
 func (f *fakeIdempotentSupervisor) WorkflowStatus(workflowID string) (map[string]any, error) {

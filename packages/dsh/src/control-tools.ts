@@ -1,11 +1,13 @@
 import type { ToolDefinitionLike } from './answer-tool.js'
 import { optionalString, renderTextOrDump, requiredString, toolOutputSchema } from './answer-tool.js'
-import type { StatusView } from '@dougbots/avenor-core'
+import { parsePromptMode, type PromptMode, type StatusView } from '@dougbots/avenor-core'
 import { defaultControlTools } from './tool-defaults.js'
 
 export const STATUS_TOOL_NAME = 'avenor_status'
 export const RESULT_TOOL_NAME = 'avenor_result'
 export const KILL_TOOL_NAME = 'avenor_kill'
+export const PROMPT_TOOL_NAME = 'avenor_prompt'
+export const promptModes = ['steer', 'follow-up', 'interrupt'] as const satisfies readonly PromptMode[]
 
 /**
  * A waiting result with no caller timeout would poll core forever; this is the
@@ -34,11 +36,19 @@ export interface KillRequest {
   readonly supervisorId?: string
 }
 
+export interface PromptRequest {
+  readonly runId: string
+  readonly prompt: string
+  readonly mode?: PromptMode
+  readonly supervisorId?: string
+}
+
 /** The control calls these tools make; injectable so tests need no broker. */
 export interface ControlTools {
   status(request: StatusRequest): Promise<unknown>
   result(request: ResultRequest): Promise<unknown>
   kill(request: KillRequest): Promise<unknown>
+  prompt(request: PromptRequest): Promise<unknown>
 }
 
 const controlDefaults = defaultControlTools
@@ -123,6 +133,30 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
       output: { schema: toolOutputSchema, render: (_args, value) => renderTextOrDump(value) },
       execute: async (args) => jsonSafe(await control.kill(parseKill(args))),
     },
+    {
+      name: PROMPT_TOOL_NAME,
+      description:
+        'Send a prompt to an ongoing Avenor run. mode selects how it meets the current turn: ' +
+        'steer delivers into the active turn before its next model call (starting the next turn ' +
+        'when idle), follow-up (the default) queues it for the next turn, and interrupt stops the ' +
+        'current turn and runs this prompt next.',
+      parameters: {
+        type: 'object',
+        properties: {
+          run_id: { type: 'string', description: 'Run id, label, or runtime id.' },
+          prompt: { type: 'string', description: 'Prompt text to send.' },
+          mode: {
+            type: 'string',
+            enum: [...promptModes],
+            description: 'Delivery mode (default follow-up).',
+          },
+          supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
+        },
+        required: ['run_id', 'prompt'],
+      },
+      output: { schema: toolOutputSchema, render: (_args, value) => renderTextOrDump(value) },
+      execute: async (args) => jsonSafe(await control.prompt(parsePrompt(args))),
+    },
   ]
 }
 
@@ -163,6 +197,21 @@ function parseKill(args: unknown): KillRequest {
   const supervisorId = optionalString(record, 'supervisor_id')
   return {
     runId: requiredString(record, 'run_id'),
+    ...(supervisorId === undefined ? {} : { supervisorId }),
+  }
+}
+
+function parsePrompt(args: unknown): PromptRequest {
+  const record = objectOf(args)
+  const supervisorId = optionalString(record, 'supervisor_id')
+  const mode = record.mode
+  if (mode !== undefined && !(promptModes as readonly string[]).includes(mode as string)) {
+    throw new Error(`mode must be ${promptModes.join(', ')}`)
+  }
+  return {
+    runId: requiredString(record, 'run_id'),
+    prompt: requiredString(record, 'prompt'),
+    ...(mode === undefined ? {} : { mode: parsePromptMode(mode) }),
     ...(supervisorId === undefined ? {} : { supervisorId }),
   }
 }

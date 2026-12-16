@@ -54,15 +54,19 @@ func (h *MessageHandler) RuntimeCancel(string) error { return nil }
 
 func (h *MessageHandler) RuntimeCancelChild(string, string) error { return nil }
 
-func (h *MessageHandler) RuntimePrompt(string, string, string) error { return nil }
+func (h *MessageHandler) RuntimePromptWithMode(string, string, control.PromptOptions) error {
+	return nil
+}
+
+func (h *MessageHandler) RuntimePromptChild(string, string, string, control.PromptOptions) error {
+	return nil
+}
 
 func (h *MessageHandler) RuntimeAnswerPermission(string, string, string, string) error { return nil }
 
 func (h *MessageHandler) RuntimeAnswerChildPermission(string, string, string, string, string) error {
 	return nil
 }
-
-func (h *MessageHandler) RuntimeInterruptAndPrompt(string, string, bool) error { return nil }
 
 func (h *MessageHandler) RuntimeSendToParent(string, string) error { return nil }
 

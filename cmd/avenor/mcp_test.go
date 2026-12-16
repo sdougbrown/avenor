@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/mcpserver"
 	"github.com/sdougbrown/avenor/internal/messaging"
 )
@@ -163,6 +164,9 @@ func (s *stubControlClient) Spawn(params map[string]any) (map[string]any, error)
 func (s *stubControlClient) SpawnMCP(params map[string]any) (map[string]any, error) { return nil, nil }
 func (s *stubControlClient) Shutdown(mode string) error                             { return nil }
 func (s *stubControlClient) Cancel(runtimeID string) error                          { return nil }
+func (s *stubControlClient) PromptWithOptions(runtimeID, text string, opts control.PromptOptions) error {
+	return nil
+}
 func (s *stubControlClient) Close() error                                           { return nil }
 func (s *stubControlClient) Closed() bool                                           { return false }
 func (s *stubControlClient) AnswerPermission(runtimeID, requestID, optionID string) error {

@@ -1,6 +1,6 @@
 # Control Protocol
 
-The control protocol lets you interact with an Avenor process from outside — query its state, cancel runs, send follow-up prompts, and answer permission requests. It lives over a Unix domain socket (or an HTTP adapter for rapid debugging) and speaks JSON-RPC 2.0.
+The control protocol lets you interact with an Avenor process from outside — query its state, cancel runs, send prompts, and answer permission requests. It lives over a Unix domain socket (or an HTTP adapter for rapid debugging) and speaks JSON-RPC 2.0.
 
 ## When You Need It
 
@@ -271,12 +271,14 @@ Cancels the run (equivalent to SIGINT). Writes `STOP_REASON=cancelled` to the se
 #### `prompt`
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"prompt","params":{"text":"Continue with the next step."}}
+{"jsonrpc":"2.0","id":1,"method":"prompt","params":{"text":"Continue with the next step.","mode":"follow-up"}}
 ```
 
-Queues a follow-up prompt. If the session is idle, starts immediately; otherwise starts after the current turn ends. Requires ownership.
+Sends a prompt in one of three modes. `mode` is `steer`, `follow-up` (the default when omitted), or `interrupt`. Requires ownership.
 
-The key distinction from `interrupt_and_prompt`: `prompt` never preempts an active turn. The queued text waits for the in-flight `provider.Prompt` to return (whether by `end_turn`, cancellation, or error) before dispatching. Use `interrupt_and_prompt` if you need to cut through the current turn immediately.
+- `steer` delivers into the active turn before the backend's next model call. When the run is idle or parked, there is no active turn, so it starts the next turn. Only backends that support steering (`pi`, `poo`) accept an active steer; another backend returns an error telling the caller to use follow-up or interrupt.
+- `follow-up` queues the prompt for the next turn. If the session is idle, it starts immediately; otherwise it waits for the in-flight `provider.Prompt` to return (whether by `end_turn`, cancellation, or error).
+- `interrupt` stops the in-flight turn and queues the prompt to run next. With `keep_queue: false` (the default) any previously queued prompts are discarded; with `keep_queue: true` the interrupt prompt runs first and older queued prompts follow.
 
 #### `answer_permission`
 
@@ -295,14 +297,6 @@ The option-only shape remains valid. For a write-in option, include `message`:
 `message` is optional unless the selected option has `requiresMessage: true`; those options reject an empty message. Messages must be valid UTF-8 and no larger than 64 KiB.
 
 Answers the currently pending permission request. Requires ownership. Returns error `-32001` if no permission request is pending or the `request_id` doesn't match the pending one.
-
-#### `interrupt_and_prompt`
-
-```json
-{"jsonrpc":"2.0","id":1,"method":"interrupt_and_prompt","params":{"text":"Stop and do this instead.","keep_queue":false}}
-```
-
-Interrupts the in-flight turn and queues a new prompt to run immediately after. If `keep_queue` is false, any previously queued prompts are discarded. If true, the interrupt prompt becomes the next-to-run item, and older queued prompts run after. Requires ownership.
 
 ### Stable Mode (requires `runtime_id` for scoped operations)
 
@@ -349,7 +343,7 @@ Params:
 - `auto_approve` (bool) — auto-resolve all permission requests. Overrides file handler if both are set.
 - `persist_sessions` (bool) — opt this run into a persisted backend session (pi: a session directory instead of `--no-session`, enabling post-hoc transcripts and cross-process resume). Omitted inherits the supervisor's `AVENOR_PI_SESSIONS` environment; explicit values force the choice for the run.
 - `messaging` (bool) — request poo messaging. Omitted defaults on for an ordinary spawn and off for workflow nodes, loop or team phases, and permission-decider runs. Explicit true is refused for loop and team spawns. A poo launch with it on receives the `avenor-inbox` feed and the `avenor_message` entry. The supervisor `resume` operation preserves it; a raw `spawn` with `session_id` uses the caller's `messaging` choice or its default instead. `avenor run --resume` treats it as off and may fail to resume a poo session created with messaging on if its recorded tools are unavailable.
-- `delegation` (bool) — give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. The entries that address it are fixed to the child's own run as parent, and the answer and cancel entries take the child's token from its spawn result. Off by default, or the value the selected roster entry declares; an explicit value overrides it. Requires messaging and a supervisor control socket. The supervisor `resume` operation preserves it. `spawn_mcp` accepts a live child runtime id as `parent_run_id` for this form, records the runtime-tree edge, and refuses a parent that is neither a live conversation binding nor a live runtime.
+- `delegation` (bool) — give a poo child its own `avenor_spawn`, `avenor_status`, `avenor_await`, `avenor_result`, `avenor_prompt`, `avenor_cancel` and `avenor_answer_permission` entries on this supervisor. The entries that address it are fixed to the child's own run as parent (so `avenor_prompt` reaches only its children), and the answer and cancel entries take the child's token from its spawn result. Off by default, or the value the selected roster entry declares; an explicit value overrides it. Requires messaging and a supervisor control socket. The supervisor `resume` operation preserves it. `spawn_mcp` accepts a live child runtime id as `parent_run_id` for this form, records the runtime-tree edge, and refuses a parent that is neither a live conversation binding nor a live runtime.
 - `park` (bool) — whether a successful turn parks the run for a follow-up prompt. Omitted parks: the backend process stays alive until a prompt arrives or the supervisor's `--parked-timeout` reaps it. `false` ends the run when its turn succeeds and releases the backend immediately; a prompt accepted before it ended still runs as its next turn, and a later `prompt` reports that the run has ended, so a follow-up has to resume it in a new runtime. Loop, team, workflow, and permission-decider runs already end after their work and ignore it.
 - `timeout` (string) — total run timeout as a Go duration (`30s`, `5m`, etc.).
 - `max_retries` (int) — max retries after transient backend errors.
@@ -514,8 +508,8 @@ These are the same methods as above but applied to a specific child runtime inst
 - `status {"runtime_id":"rt_1"}` — runtime-specific status (same shape as stable `list` entry).
 - `result {"runtime_id":"rt_1"}` — complete terminal reply for one runtime; do not use the unscoped result method in stable mode.
 - `cancel {"runtime_id":"rt_1"}` — cancel one runtime. Requires ownership.
-- `prompt {"runtime_id":"rt_1","text":"Continue"}` — send a prompt to one runtime. Requires ownership.
-- `interrupt_and_prompt {"runtime_id":"rt_1","text":"Stop and do this","keep_queue":false}` — interrupt and re-prompt. Requires ownership.
+- `prompt {"runtime_id":"rt_1","text":"Continue","mode":"follow-up"}` — send a prompt to one runtime in `steer`, `follow-up`, or `interrupt` mode. Requires ownership.
+- `prompt_child {"parent_run_id":"rt_1","runtime_id":"rt_2","text":"Continue","mode":"follow-up"}` — send a prompt to a child this run spawned. No ownership is required; the caller's own run identity is the proof, so a run reaches its own children and never itself or a sibling.
 - `answer_permission {"runtime_id":"rt_1","request_id":"req_1","option_id":"allow","message":"optional write-in"}` — answer a permission for one runtime. `message` is optional unless the selected option requires it. Requires ownership.
 
 A `status` for a runtime this supervisor does not run answers `-32000` with the sentence it has always sent, plus the code and id that name the same absence:
@@ -567,14 +561,14 @@ The control server is constructed with an immutable owner capability that the ow
 
 Fifteen methods require a connection's owner grant. A call from a connection without one fails with `-32010` (`permission_denied`) before the handler runs:
 
-`cancel`, `prompt`, `interrupt_and_prompt`, `answer_permission`, `spawn`, `spawn_mcp`, `shutdown`, `message_send`, `message_wait`, `message_reply`, `message_withdraw`, `resume`, `session_rename`, `session_last_set`, `message_bind`.
+`cancel`, `prompt`, `answer_permission`, `spawn`, `spawn_mcp`, `shutdown`, `message_send`, `message_wait`, `message_reply`, `message_withdraw`, `resume`, `session_rename`, `session_last_set`, `message_bind`.
 
 ### Ungated methods
 
-Twenty-eight method names are unauthenticated and stay that way. None of them consults the owner grant, so any client that can open the socket may call them:
+Twenty-nine method names are unauthenticated and stay that way. None of them consults the owner grant, so any client that can open the socket may call them:
 
 - Observation: `identity`, `result`, `status`, `subscribe`, `history`, `wait_turn`, `list`, `message_receive`, `message_peers`, `message_preflight`, `session_last`.
-- Runner plumbing: `send_to_parent`, `tree_budget`, `wait_for_capacity`.
+- Runner plumbing: `prompt_child`, `send_to_parent`, `tree_budget`, `wait_for_capacity`.
 - Workflow: `workflow.create`, `workflow.instantiate`, `workflow.status`, `workflow.inspect`, `workflow.wait`, `workflow.events`, `workflow.cancel`, `workflow.command`, `workflow.controller.create`, `workflow.controller.enable`, `workflow.controller.disable`, `workflow.controller.status`, `workflow.controller.list`, `workflow.ready`.
 
 The `workflow.*` family is scoped by workflow lease tokens where it is scoped at all (see [workflow.md](workflow.md)); those tokens are independent of the owner capability. `identity` returns this launch's per-attempt identity token, which is informational and grants nothing. Ungated access still exposes state: transcripts, tool input and output, permission details and inbound broker messages are readable by any connected client.

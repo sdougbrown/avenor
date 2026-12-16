@@ -14,6 +14,7 @@ import {
   formatResultOutput,
   formatShutdownOutput,
   formatKillOutput,
+  formatPromptOutput,
   formatStatusOutput,
   formatWorkflowControllerStatusOutput,
 } from './render.js'
@@ -40,11 +41,13 @@ import {
   isInvalidNameRefusal,
   observeRun,
   parseLifecycleNotice,
+  parsePromptMode,
   PEER_MESSAGE_NOTICE,
   peersTool,
   postBroker,
   publishHarnessName,
   publishLastTurn,
+  promptTool,
   resultTool,
   sanitize,
   takenLabelsFromListing,
@@ -2530,6 +2533,26 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         async execute(args, _context) {
           const result = await killTool({ runId: args.run_id, supervisorId: args.supervisor_id })
           return formatKillOutput(args, result)
+        },
+      }),
+
+      avenor_prompt: tool({
+        description:
+          'Send a prompt to a run. mode selects how it meets the current turn: steer delivers into the active turn before its next model call (starting the next turn when idle); follow-up (default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next.',
+        args: {
+          run_id: tool.schema.string().min(1).describe('Run ID or label'),
+          prompt: tool.schema.string().min(1).describe('Prompt text to send'),
+          mode: tool.schema.enum(['steer', 'follow-up', 'interrupt']).optional().describe('Delivery mode (default follow-up)'),
+          supervisor_id: tool.schema.string().optional().describe('Supervisor ID for multi-supervisor mode'),
+        },
+        async execute(args, _context) {
+          const result = await promptTool({
+            runId: args.run_id,
+            prompt: args.prompt,
+            mode: parsePromptMode(args.mode),
+            supervisorId: args.supervisor_id,
+          })
+          return formatPromptOutput(args, result)
         },
       }),
 

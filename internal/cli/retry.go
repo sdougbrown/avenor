@@ -83,7 +83,7 @@ func settledResultText(outcome attemptResult) string {
 // runSingleAttempt creates a fresh provider, starts or resumes a session,
 // sends the initial prompt, and runs a multi-turn event loop. When the
 // control server queues or interrupts a prompt, the loop restarts without
-// returning.
+// returning; an active-turn steer is delivered into the turn in flight.
 func runSingleAttempt(
 	ctx context.Context,
 	cfg attemptConfig,
@@ -150,8 +150,8 @@ func runSingleAttempt(
 	var accLabel string
 
 	for {
-		// Fresh event context per turn so interrupt_and_prompt cancels
-		// the subscription cleanly.
+		// Fresh event context per turn so an interrupting prompt cancels the
+		// subscription cleanly.
 		eventCtx, cancelEvents := context.WithCancel(ctx)
 		eventCh, err := provider.Events(eventCtx, session.SessionID)
 		if err != nil {
@@ -167,13 +167,20 @@ func runSingleAttempt(
 		}
 
 		// Use a background context for Prompt so it survives process-cancellation
-		// (interrupt_and_prompt must not kill the process).
+		// (an interrupting prompt must not kill the process).
 		providerTurn := providerLifecycle.NewTurn()
 		promptDone := make(chan error, 1)
 		go func() {
 			promptDone <- providerTurn.Prompt(context.Background(), session.SessionID, prompt)
 		}()
 
+		var steerHandler func(context.Context, string) error
+		if deps.controlServer != nil {
+			steerHandler = func(steerCtx context.Context, text string) error {
+				return providerTurn.Steer(steerCtx, session.SessionID, text)
+			}
+			deps.controlServer.SetSteerHandler(steerHandler)
+		}
 		result := WaitForSession(ctx, provider, SessionWaitConfig{
 			EventCh:                eventCh,
 			PromptDone:             promptDone,
@@ -201,6 +208,9 @@ func runSingleAttempt(
 			Stderr:        deps.stderr,
 			ProviderTurn:  providerTurn,
 		})
+		if deps.controlServer != nil {
+			deps.controlServer.ClearSteerHandler()
+		}
 		exitCode := result.ExitCode
 		stopReason := result.StopReason
 		cancelEvents()

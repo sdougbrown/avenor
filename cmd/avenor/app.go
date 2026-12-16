@@ -35,6 +35,7 @@ func app() *clicontract.App {
 			spawnCommand(),
 			statusCommand(),
 			resultCommand(),
+			promptCommand(),
 			cancelCommand(),
 			{
 				Name:  "probe",
@@ -419,21 +420,13 @@ func app() *clicontract.App {
 					},
 					{
 						Name:  "prompt",
-						Short: "queue one prompt for one runtime",
+						Short: "send one prompt to one runtime: steer, follow up, or interrupt",
 						Positionals: []clicontract.Positional{
 							{Name: "text", Required: true},
 							{Name: "runtime-id"},
 						},
+						Flags: promptModeFlags(),
 						Handle: handleControlPrompt,
-					},
-					{
-						Name:  "interrupt-and-prompt",
-						Short: "interrupt one runtime and queue a prompt",
-						Positionals: []clicontract.Positional{
-							{Name: "text", Required: true},
-							{Name: "runtime-id"},
-						},
-						Handle: handleControlInterruptAndPrompt,
 					},
 					{
 						Name:  "answer-permission",

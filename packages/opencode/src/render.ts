@@ -538,6 +538,33 @@ export function formatShutdownOutput(args: ShutdownArgs, result: { ok: boolean; 
   }
 }
 
+type PromptArgs = { run_id?: string; prompt?: string; mode?: string; supervisor_id?: string }
+
+export function formatPromptOutput(args: PromptArgs, result: {
+  accepted: boolean
+  run_id: string
+  runtime_id: string
+  mode: string
+}): RichToolResult {
+  const runId = stringValue(result.run_id) ?? scalar(args.run_id)
+  const mode = stringValue(result.mode) ?? scalar(args.mode) ?? 'follow-up'
+  const lines = [
+    `Prompt accepted (${mode}).`,
+    `Run: ${runId} (runtime ${scalar(result.runtime_id)})`,
+    ...(args.supervisor_id ? [`Supervisor: ${scalar(args.supervisor_id)}`] : []),
+  ]
+  return {
+    title: `${runId} — prompt sent (${mode})`,
+    output: lines.join('\n'),
+    metadata: {
+      ...result,
+      run_id: runId,
+      mode,
+      supervisor_id: args.supervisor_id,
+    },
+  }
+}
+
 export function formatKillOutput(args: { run_id?: string; supervisor_id?: string }, result: {
   killed: boolean
   run_id: string

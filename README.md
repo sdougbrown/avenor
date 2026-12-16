@@ -49,7 +49,7 @@ Avenor writes the request there; `avenor answer --option <id> <path>` writes the
 
 ## Control sockets
 
-Avenor can expose a Unix-domain control socket so another process can inspect status, tail live events, answer permissions, cancel work, and send follow-up prompts while a run is active:
+Avenor can expose a Unix-domain control socket so another process can inspect status, tail live events, answer permissions, cancel work, and send steered, follow-up, or interrupting prompts while a run is active:
 
 ```bash
 avenor run \

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sdougbrown/avenor/client"
+	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/spawnselection"
 	clicontract "github.com/sdougbrown/cli-contract"
@@ -130,26 +131,45 @@ func handleControlCancel(ctx context.Context, inv clicontract.Invocation, stderr
 	return nil, nil
 }
 
-// handleControlPrompt queues one prompt for one runtime.
-func handleControlPrompt(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
-	c, err := controlClient(inv, true)
+// promptOptionsFromInvocation resolves the mutually exclusive prompt-mode
+// flags (or the manifest-facing --mode value) into one PromptOptions.
+func promptOptionsFromInvocation(inv clicontract.Invocation, command string) (control.PromptOptions, error) {
+	chosen := ""
+	for _, flag := range []string{"steer", "follow-up", "interrupt"} {
+		if !inv.Supplied[flag] || !inv.Bools[flag] {
+			continue
+		}
+		if chosen != "" {
+			return control.PromptOptions{}, usageErrorf("%s: --%s and --%s are mutually exclusive", command, chosen, flag)
+		}
+		chosen = flag
+	}
+	if modeFlag := inv.Flags["mode"]; modeFlag != "" {
+		if chosen != "" {
+			return control.PromptOptions{}, usageErrorf("%s: --mode and --%s are mutually exclusive", command, chosen)
+		}
+		mode, err := control.ParsePromptMode(modeFlag)
+		if err != nil {
+			return control.PromptOptions{}, usageErrorf("%s: %v", command, err)
+		}
+		return control.PromptOptions{Mode: mode}, nil
+	}
+	if chosen == "" {
+		return control.PromptOptions{Mode: control.PromptModeFollowUp}, nil
+	}
+	mode, err := control.ParsePromptMode(chosen)
 	if err != nil {
-		return nil, err
+		return control.PromptOptions{}, usageErrorf("%s: %v", command, err)
 	}
-	defer c.Close()
-	rtID := ""
-	if len(inv.Args) >= 2 {
-		rtID = inv.Args[1]
-	}
-	if err := c.Prompt(rtID, inv.Args[0]); err != nil {
-		return nil, fmt.Errorf("avenor control: prompt: %w", err)
-	}
-	fmt.Println("prompt queued")
-	return nil, nil
+	return control.PromptOptions{Mode: mode}, nil
 }
 
-// handleControlInterruptAndPrompt interrupts and queues one prompt.
-func handleControlInterruptAndPrompt(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+// handleControlPrompt sends one prompt to one runtime in the selected mode.
+func handleControlPrompt(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+	opts, err := promptOptionsFromInvocation(inv, "avenor control prompt")
+	if err != nil {
+		return nil, err
+	}
 	c, err := controlClient(inv, true)
 	if err != nil {
 		return nil, err
@@ -159,10 +179,17 @@ func handleControlInterruptAndPrompt(ctx context.Context, inv clicontract.Invoca
 	if len(inv.Args) >= 2 {
 		rtID = inv.Args[1]
 	}
-	if err := c.InterruptAndPrompt(rtID, inv.Args[0], false); err != nil {
-		return nil, fmt.Errorf("avenor control: interrupt-and-prompt: %w", err)
+	if err := c.PromptWithOptions(rtID, inv.Args[0], opts); err != nil {
+		return nil, fmt.Errorf("avenor control: prompt: %w", err)
 	}
-	fmt.Println("interrupt queued")
+	switch opts.Mode {
+	case control.PromptModeSteer:
+		fmt.Println("prompt steered")
+	case control.PromptModeInterrupt:
+		fmt.Println("interrupt queued")
+	default:
+		fmt.Println("prompt queued")
+	}
 	return nil, nil
 }
 

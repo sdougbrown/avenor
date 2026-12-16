@@ -72,10 +72,12 @@ type fakeClient struct {
 	shutdownErr              error
 	cancelErr                error
 	answerPermissionErr      error
+	promptErr                error
 	shutdownFunc             func(mode string) error
 	spawnFunc                func(params map[string]any) (map[string]any, error)
 	spawnCapturedParams      map[string]any
 	answerPermissionCalls    []permissionCall
+	promptCaptured           []promptCall
 	cancelCalls              []string
 	closeCalls               int
 	closed                   bool
@@ -157,6 +159,12 @@ type permissionCall struct {
 	message   string
 }
 
+type promptCall struct {
+	runtimeID string
+	text      string
+	opts      control.PromptOptions
+}
+
 func (f *fakeClient) Status(runtimeID string) (map[string]any, error) {
 	f.statusCapturedRuntimeIDs = append(f.statusCapturedRuntimeIDs, runtimeID)
 	if f.statusFunc != nil {
@@ -203,6 +211,11 @@ func (f *fakeClient) Shutdown(mode string) error {
 func (f *fakeClient) Cancel(runtimeID string) error {
 	f.cancelCalls = append(f.cancelCalls, runtimeID)
 	return f.cancelErr
+}
+
+func (f *fakeClient) PromptWithOptions(runtimeID, text string, opts control.PromptOptions) error {
+	f.promptCaptured = append(f.promptCaptured, promptCall{runtimeID: runtimeID, text: text, opts: opts})
+	return f.promptErr
 }
 
 func (f *fakeClient) AnswerPermission(runtimeID, requestID, optionID string) error {
@@ -351,6 +364,9 @@ func (c *spawnCountingClient) SpawnMCP(params map[string]any) (map[string]any, e
 }
 func (c *spawnCountingClient) Shutdown(string) error { return nil }
 func (c *spawnCountingClient) Cancel(string) error   { return nil }
+func (c *spawnCountingClient) PromptWithOptions(string, string, control.PromptOptions) error {
+	return nil
+}
 func (c *spawnCountingClient) Close() error          { return nil }
 func (c *spawnCountingClient) Closed() bool          { return false }
 func (c *spawnCountingClient) MessageSendContext(ctx context.Context, req messaging.SendRequest) (messaging.SendResult, error) {
@@ -2629,6 +2645,53 @@ func TestAvenorKill(t *testing.T) {
 	m, _ := result.(map[string]any)
 	if m["killed"] != true || m["run_id"] != "run-1" || m["runtime_id"] != "rt_1" {
 		t.Errorf("unexpected kill result: %v", m)
+	}
+}
+
+func TestAvenorPrompt(t *testing.T) {
+	fake := &fakeClient{}
+	s, err := NewServer(Options{
+		Transport:     "stdio",
+		NoAutostart:   true,
+		ControlClient: fake,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.registry.Store(&RunInfo{
+		RunID:     "run-1",
+		Label:     "worker",
+		RuntimeID: "rt_1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, result, err := s.handleAvenorPrompt(context.Background(), nil, promptArgs{
+		RunID:  "worker",
+		Prompt: "change course",
+		Mode:   "steer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.promptCaptured) != 1 {
+		t.Fatalf("prompt calls = %d, want 1", len(fake.promptCaptured))
+	}
+	call := fake.promptCaptured[0]
+	if call.runtimeID != "rt_1" || call.text != "change course" || call.opts.Mode != control.PromptModeSteer {
+		t.Fatalf("prompt call = %+v, want rt_1:change course steer", call)
+	}
+	m, _ := result.(map[string]any)
+	if m["accepted"] != true || m["run_id"] != "worker" || m["runtime_id"] != "rt_1" || m["mode"] != "steer" {
+		t.Fatalf("unexpected prompt result: %v", m)
+	}
+
+	if _, _, err := s.handleAvenorPrompt(context.Background(), nil, promptArgs{
+		RunID:  "worker",
+		Prompt: "go",
+		Mode:   "bogus",
+	}); err == nil || !strings.Contains(err.Error(), "invalid prompt mode") {
+		t.Fatalf("invalid mode error = %v", err)
 	}
 }
 

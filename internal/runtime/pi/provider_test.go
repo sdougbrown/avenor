@@ -168,6 +168,43 @@ func TestEventsNotStarted(t *testing.T) {
 	}
 }
 
+func TestSteerSendsSteerCommand(t *testing.T) {
+	p := NewWithOptions(runtime.StartOptions{})
+	c, wOut, rIn := fakeClient()
+	defer c.Close()
+	p.client = c
+	p.sessions["ses-steer"] = struct{}{}
+
+	done := make(chan map[string]any, 1)
+	go func() {
+		cmd, err := readCommand(rIn)
+		if err != nil {
+			return
+		}
+		id, _ := cmd["id"].(string)
+		writeLine(wOut, map[string]any{
+			"type":    "response",
+			"command": "steer",
+			"success": true,
+			"id":      id,
+			"data":    map[string]any{"disposition": "queued"},
+		})
+		done <- cmd
+	}()
+
+	if err := p.Steer(context.Background(), "ses-steer", "turn left"); err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	select {
+	case cmd := <-done:
+		if cmd["type"] != "steer" || cmd["message"] != "turn left" {
+			t.Fatalf("command = %v, want steer turn left", cmd)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for steer command")
+	}
+}
+
 func TestCancelNoSession(t *testing.T) {
 	p := NewWithOptions(runtime.StartOptions{})
 	err := p.Cancel(context.Background(), "unknown")
