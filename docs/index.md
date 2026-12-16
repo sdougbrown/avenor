@@ -37,9 +37,9 @@ Or with Go: `go install github.com/sdougbrown/avenor/cmd/avenor@latest`
 
 Binaries for all platforms on [GitHub Releases](https://github.com/sdougbrown/avenor/releases/latest).
 
-## Joining a hub
+## Join a hub
 
-A hub broker lets top-level sessions on different machines message one another and lets local supervisors join the same peer view.
+A hub broker connects top-level sessions on different machines and includes local supervisors in the same peer view.
 
 On the hub host:
 
@@ -48,10 +48,10 @@ avenor broker init --addr 127.0.0.1:8787 --advertise-url https://hub.example.com
 avenor broker run
 ```
 
-On each other node, request pairing and accept the printed code on the hub with `avenor broker accept <CODE>`:
+On each additional node, request pairing. On the hub, accept the printed code with `avenor broker accept <CODE>`:
 
 ```bash
 avenor broker enroll --url https://hub.example.com
 ```
 
-Once enrolled, local supervisors and the Pi, OpenCode, Claude Code, Codex, and Antigravity integrations read the node client config automatically. See [Broker profiles](messaging.md#broker-profiles-and-node-client-config) and [Enrolling a node](messaging.md#enrolling-a-node).
+After enrollment, `avenor stable` and the Pi, OpenCode, Claude Code, Codex, and Antigravity integrations read the node client config automatically. See [Broker profiles](messaging.md#broker-profiles-and-node-client-config) and [Enrolling a node](messaging.md#enrolling-a-node).

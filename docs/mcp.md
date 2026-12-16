@@ -9,7 +9,7 @@ avenor mcp
 ```
 
 An autostarted supervisor uses the node client config as its default parent
-link, so an enrolled node's sessions can join its hub without extra flags. See
+link. An enrolled node's sessions can then join its hub without extra flags. See
 [Enrolling a node](messaging.md#enrolling-a-node) and
 [Linking a branch](messaging.md#linking-a-branch) for the addressability
 requirements.

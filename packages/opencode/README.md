@@ -39,7 +39,16 @@ Once registered, the plugin exposes these tools that your OpenCode agent can cal
 
 ## Top-level peers on a hub
 
-Enroll this node once with `avenor broker enroll` (or run `avenor broker init` on the hub host) and each top-level OpenCode session also registers a direct hub peer from the node client config. Unless the process carries provisioned child credentials, the plugin reads `broker_url` and `node_token` from the config, registers an `opencode-*` peer, writes its peer record under `$AVENOR_HOME/peers/opencode/<session>/identity.json`, and drains the hub inbox as prompts into the session. `avenor_message` and `avenor_peers` combine the local supervisor binding with the hub peer provider; execution and lifecycle tools stay on the local supervisor binding, and replies still work through the hub peer if the local bind fails. See [Enrolling a node](../../docs/messaging.md#enrolling-a-node).
+Enroll this node once with `avenor broker enroll` (or run `avenor broker init` on
+the hub host). Each top-level OpenCode session then also registers a direct hub
+peer from the node client config. Unless the process carries provisioned child
+credentials, the plugin reads `broker_url` and `node_token` from the config and
+registers an `opencode-*` peer. It writes the peer record under
+`$AVENOR_HOME/peers/opencode/<session>/identity.json` and drains the hub inbox as
+prompts into the session. `avenor_message` and `avenor_peers` combine the local
+supervisor binding with the hub peer provider. Execution and lifecycle tools stay
+on the local supervisor binding. If the local bind fails, replies still work
+through the hub peer. See [Enrolling a node](../../docs/messaging.md#enrolling-a-node).
 
 ## Behaviour
 
@@ -50,7 +59,14 @@ When a run is dispatched with `avenor_spawn`, the plugin:
 3. **Routes permissions** — when a sub-agent running under the `opencode-http` backend requests a permission, the plugin injects a re-prompt into the orchestrating session. The LLM can call `avenor_answer_permission` to respond; the normal permission dialog is also shown as a fallback.
 4. **Formats results** — OpenCode returns concise, bounded prose in its shared `output` for `avenor_status`, `avenor_result`, `avenor_answer_permission`, `avenor_message`, `avenor_peers`, `avenor_events`, `avenor_inspect`, and `avenor_shutdown`. Structured metadata stays in host/session state.
 5. **Publishes its own finished turn** — each conversation publishes its settled turns as its own bound run through the broker's peer last-message route, in per-conversation order, so a peer's `avenor_peers` `action: "last"` reads the conversation it names.
-6. **Receives messages** — a bound conversation runs one `avenor feed broker` consumer, authenticated as the conversation's own run, and each feed record arrives as a prompt marked as another session's words, one record at a time in arrival order. A top-level session with a node client config also drains its hub peer inbox. The native title publishes as the run's harness name, so peers see the conversation's own name; with no native title the conversation takes `opencode-<repo>` from its directory, with the same hostname and run-id-tail rule the Pi extension uses. See [messaging](../../docs/messaging.md#opencode-conversations).
+6. **Receives messages** — a bound conversation runs one `avenor feed broker`
+   consumer, authenticated as the conversation's own run. Each feed record
+   arrives as a prompt marked as another session's words, one record at a time
+   in arrival order. A top-level session with a node client config also drains
+   its hub peer inbox. The native title publishes as the run's harness name, so
+   peers see the conversation's own name. With no native title, the conversation
+   takes `opencode-<repo>` from its directory. It applies the same hostname and
+   run-id-tail rule the Pi extension uses. See [messaging](../../docs/messaging.md#opencode-conversations).
 
 MCP clients render their own results.
 

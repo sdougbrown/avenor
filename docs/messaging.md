@@ -150,11 +150,11 @@ conversation's own broker run:
   outranks it.
 
 A top-level OpenCode session can also register a direct hub peer from the node
-client config (see [Enrolling a node](#enrolling-a-node)) while keeping its
-local bound conversation for delegation. Unless the process carries provisioned
-child credentials, the plugin reads `client.json`, registers an `opencode-*`
-hub peer with `node_token`, writes its peer record under `<AVENOR_HOME or
-~/.avenor>/peers/opencode/<session>/identity.json`, and drains that hub inbox
+client config (see [Enrolling a node](#enrolling-a-node)). It keeps its local
+bound conversation for delegation. Unless the process carries provisioned child
+credentials, the plugin reads `client.json` and registers an `opencode-*` hub
+peer with `node_token`. It writes the peer record under `<AVENOR_HOME or
+~/.avenor>/peers/opencode/<session>/identity.json` and drains that hub inbox
 alongside the local conversation feed. `avenor_message` and `avenor_peers`
 combine the local conversation provider with the hub peer provider; execution
 and lifecycle tools stay on the local supervisor binding. If the local bind
@@ -419,9 +419,9 @@ generation follows one rule:
 
 ## Running a hub
 
-For a durable hub that nodes enroll against, use the broker profile workflow:
+For a durable hub that nodes enroll against, use the broker profile workflow.
 `avenor broker init` writes the hub profile and this machine's node client
-config, and `avenor broker run` starts this same supervisor with the broker,
+config. `avenor broker run` starts this same supervisor with the broker,
 enrollment routes, and observer credential wired. The manual `avenor stable`
 form below shows the underlying supervisor configuration; it does not serve
 enrollment routes. See [Broker profiles and node client config](#broker-profiles-and-node-client-config)
@@ -520,7 +520,7 @@ address and changes nothing about what the broker itself accepts.
 
 ### Broker profiles and node client config
 
-A hub deployment has two different mode-0600 files:
+A hub deployment has two mode-0600 files:
 
 - A **hub profile** on the hub host holds the bind address, control socket,
   link state file, and the admin and observer credentials. `avenor broker init`
@@ -545,15 +545,14 @@ avenor broker run
 ```
 
 `--addr` is the local broker bind address. `--advertise-url` is the URL remote
-nodes use to reach the hub (typically a TLS terminator in front of the loopback
-bind); include it whenever other machines enroll, because enrollment returns
-this URL to the client. Use an `https://` advertise URL for remote nodes:
-top-level peer records accept plaintext `http://` only for loopback addresses,
-so a node reaching a non-loopback `http://` hub cannot register a top-level hub
-peer. `avenor broker token --kind observer|admin|node` prints a credential
-without putting it in argv. `avenor broker run` is the service `ExecStart`; it
-starts the hub supervisor with the broker, enrollment routes, and observer
-credential wired.
+nodes use to reach the hub, typically a TLS terminator in front of the loopback
+bind. Include it whenever other machines enroll: enrollment returns this URL to
+the client. Use an `https://` advertise URL for remote nodes. Top-level peer
+records accept plaintext `http://` only for loopback addresses. A node reaching
+a non-loopback `http://` hub cannot register a top-level hub peer. `avenor
+broker token --kind observer|admin|node` prints a credential without putting it
+in argv. `avenor broker run` is the service `ExecStart`; it starts the hub
+supervisor with the broker, enrollment routes, and observer credential wired.
 
 Client config shape:
 
@@ -567,43 +566,47 @@ Client config shape:
 ```
 
 The hub host's local config uses the hub's local URL (`http://` plus its
-`--addr`) and a freshly issued node credential; use `--no-local-client` to skip
+`--addr`) and a freshly issued node credential. Use `--no-local-client` to skip
 writing it. On the hub host, `avenor broker enroll --local` rewrites the local
-node client config against the local hub profile without pairing and reuses a
+node client config against the local hub profile without pairing. It reuses a
 still-valid credential. Run it when the local config is missing, after
 `broker init --no-local-client`, or after changing the bind address.
 
-Where a client accepts both, an explicit flag wins over its environment
-variables, and either wins over the node client config. A process carrying a
-provisioned child identity (`AVENOR_RUN_ID` + `AVENOR_BROKER_TOKEN`, or
-`AVENOR_RUNTIME_ID`) never falls back to the node config.
+When a client accepts multiple configuration sources, an explicit flag wins
+over its environment variables, and environment variables win over the node
+client config. A process carrying a provisioned child identity (`AVENOR_RUN_ID`
++ `AVENOR_BROKER_TOKEN`, or `AVENOR_RUNTIME_ID`) never falls back to the node
+config.
 
-After enrollment, the config is picked up automatically by:
+The following components pick up the config automatically after enrollment:
 
-- **Local supervisors.** `avenor stable`, and supervisors autostarted by a
-  harness, use the client config as their default parent link to the hub when
-  no parent flags or `AVENOR_PARENT_BROKER_*` variables are set (see
-  [Linking a branch](#linking-a-branch) for the reachability requirements). A
-  supervisor whose own `--broker-addr`/advertised URL matches the client config
-  skips the fallback, so a hub started from its hub profile does not
-  parent-link to itself.
-- **Top-level harness peer layers.** The Pi extension, the OpenCode plugin, the
-  Claude Code, Codex, and Antigravity plugin hooks, and a poo feed launched with
-  `--top-level` read `broker_url` and `node_token` from the node client config
-  (where a harness also accepts explicit broker environment variables, those take
-  precedence). They send `node_token` on `/register`; a hub configured through
-  `broker init` requires it there, while a standalone broker keeps open
-  `/register`. Harnesses launched as provisioned children keep the run
+- **Local supervisors.** `avenor stable` and supervisors autostarted by a
+  harness use the client config as their default parent link to the hub. This
+  applies when no parent flags or `AVENOR_PARENT_BROKER_*` variables are set
+  (see [Linking a branch](#linking-a-branch) for reachability requirements). A
+  supervisor whose own `--broker-addr` or advertised URL matches the client
+  config skips the fallback. A hub started from its hub profile therefore does
+  not parent-link to itself.
+- **Top-level harness peer layers.** These components read `broker_url` and
+  `node_token` from the node client config:
+  - The Pi extension and the OpenCode plugin.
+  - The Claude Code, Codex, and Antigravity plugin hooks.
+  - A poo feed launched with `--top-level`.
+
+  Where a harness also accepts explicit broker environment variables, those
+  take precedence. These components send `node_token` on `/register`. A hub
+  configured through `broker init` requires it there; a standalone broker keeps
+  open `/register`. Harnesses launched as provisioned children keep the run
   credentials their supervisor gave them.
 
 ### Enrolling a node
 
 Enrollment replaces copying one shared `avenor parent-token` to all hosts. The
-hub must have been created with `avenor broker init` and be running from that
-profile with `avenor broker run`, so the enrollment routes are being served.
-The hub host is enrolled by `broker init`'s local client config (unless
-`--no-local-client` was used; then run `avenor broker enroll --local` on the hub
-host); pairing is for other nodes.
+hub must be created with `avenor broker init` and running from that profile with
+`avenor broker run`, so the enrollment routes are served. The hub host is
+enrolled by `broker init`'s local client config. If `--no-local-client` was
+used, run `avenor broker enroll --local` on the hub host. Pairing is for other
+nodes.
 
 On the client node, request pairing against the hub's advertised HTTPS URL:
 
@@ -622,9 +625,9 @@ avenor broker pending
 avenor broker accept ABCD-EFGH
 ```
 
-`pending` shows each pending code with its label and host. To accept several
-nodes in one pass, feed one code per line to `--batch`; it keeps reading until
-EOF (`Ctrl+D`) or interrupt (`Ctrl+C`) and prints ✓ or ✗ per line:
+`pending` shows each pending code with its label and host. Feed one code per line
+to `--batch` to accept several nodes in one pass. It keeps reading until EOF
+(`Ctrl+D`) or interrupt (`Ctrl+C`), and prints ✓ or ✗ per line:
 
 ```sh
 printf 'ABCD-EFGH\nWXYZ-2345\n' | avenor broker accept --batch
@@ -636,8 +639,8 @@ file, and returns it through the waiting enrollment poll. The client saves
 updates and restarts keep accepted credentials, so nodes do not need
 re-enrollment. Pending requests live in memory, expire after ten minutes, and
 are cleared by a hub restart; re-run `avenor broker enroll` if the hub restarts
-before accepting. The existing manual `avenor parent-token` setup and
-`AVENOR_PARENT_BROKER_TOKEN` environment path still work.
+before accepting. The manual `avenor parent-token` setup and
+`AVENOR_PARENT_BROKER_TOKEN` environment variable remain supported.
 
 `POST /broker/enroll/request` is unauthenticated (bounded pending queue and TTL)
 and returns `{request_id, code, poll_token, expires_at}`. `POST

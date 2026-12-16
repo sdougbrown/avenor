@@ -29,19 +29,24 @@ agy plugin install /absolute/path/to/avenor/marketplace/plugins/avenor
 }
 ```
 
-3. Enroll this node once with `avenor broker enroll` (or, on the hub host, `avenor broker init`) so the hooks read `broker_url` and `node_token` from the node client config, or start a new Antigravity session with `AVENOR_BROKER_URL` pointing at your `avenor stable` supervisor's broker (and optionally `AVENOR_LABEL` for a display name):
+3. Enroll this node once with `avenor broker enroll` (or `avenor broker init` on
+   the hub host). The hooks then read `broker_url` and `node_token` from the node
+   client config. Alternatively, start a new Antigravity session with
+   `AVENOR_BROKER_URL` pointing at your `avenor stable` supervisor's broker (and
+   optionally `AVENOR_LABEL` for a display name):
 
 ```bash
 AVENOR_BROKER_URL=http://127.0.0.1:8787 AVENOR_LABEL=agy-main agy
 ```
 
 When both an explicit `AVENOR_BROKER_URL` and a node client config exist, the
-explicit URL wins; the config's `node_token` is sent only when it names the same
-broker. See [Enrolling a node](messaging.md#enrolling-a-node).
+explicit URL wins. The config's `node_token` is sent only when the config's
+`broker_url` names the same scheme, host, and port as the session's resolved
+broker URL. See [Enrolling a node](messaging.md#enrolling-a-node).
 
 ## How the peer layer works
 
-- **Register (`SessionStart` / `PreInvocation`)**: `hooks/agy/session-start.mjs` resolves `broker_url` and `node_token` from the node client config when no explicit broker environment is set, registers the conversation on the broker (or attaches with a one-shot `AVENOR_RUN_ID` + `AVENOR_BROKER_TOKEN` pair), and writes a mode-0600 record under `$AVENOR_HOME/peers/agy/<conversationId>/identity.json`. Unnamed self-registered sessions take the default label `agy-<repo>`.
+- **Register (`SessionStart` / `PreInvocation`)**: `hooks/agy/session-start.mjs` resolves `broker_url` and `node_token` from the node client config when no explicit broker environment is set. It registers the conversation on the broker, or attaches with a one-shot `AVENOR_RUN_ID` + `AVENOR_BROKER_TOKEN` pair. It writes a mode-0600 record under `$AVENOR_HOME/peers/agy/<conversationId>/identity.json`. Unnamed self-registered sessions take the default label `agy-<repo>`.
 - **Bind outbound tools (`PreToolUse`)**: `hooks/agy/pre-tool-use.mjs` intercepts `call_mcp_tool` (for `ServerName: "avenor"`, `ToolName: "message" | "peers" | "spawn"`) as well as direct MCP tool names, refuses any model-supplied peer binding argument, and injects `agy_peer_file` via `overwrite` so `message` (non-`resume`), `peers`, and `spawn` speak as this conversation's broker run. When a spawned child's supervisor can reach this broker peer, child lifecycle transitions (`waiting (pending_permission)`, `done`, `failed`, `timeout`, `killed`) push into the conversation's inbox automatically.
 - **Push inbound messages (`sidecars/peer-poller`)**: `hooks/agy/sidecar.mjs` runs as an Antigravity-managed sidecar, discovers active conversations owned by the running Language Server (`agy agentapi get-conversation-metadata`), long-polls `POST /poll-control`, records inbound asks for `message(action="reply")`, and pushes each framed message directly into the conversation with `agy agentapi send-message` — waking an idle conversation automatically and queueing into an active turn.
 
