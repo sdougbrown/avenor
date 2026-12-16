@@ -2287,6 +2287,41 @@ func TestPromptMissingTextReturnsError(t *testing.T) {
 	}
 }
 
+func TestPromptChildDispatchForwardsOptions(t *testing.T) {
+	state := NewState("run_1", "", 0)
+	s, _ := NewTestServer(state)
+	mock := &mockStableHandler{}
+	s.SetStableHandler(mock)
+	path := testSocketPath(t)
+	if err := s.Start(path); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	c := mustDial(t, path)
+	defer c.Close()
+	params, _ := json.Marshal(map[string]any{
+		"prompt_token": "tok_child",
+		"runtime_id":   "rt_child",
+		"text":         "continue",
+		"mode":         "steer",
+		"keep_queue":   true,
+		"request_id":   "req_42",
+	})
+	_ = writeReq(t, c, Request{JSONRPC: "2.0", ID: 1, Method: "prompt_child", Params: params})
+	r := readResp(t, c)
+	if r.Error != nil {
+		t.Fatalf("prompt_child error: %+v", r.Error)
+	}
+	call := mock.promptChild
+	if call.promptToken != "tok_child" || call.runtimeID != "rt_child" || call.text != "continue" {
+		t.Fatalf("prompt_child call = %+v", call)
+	}
+	if call.opts.Mode != PromptModeSteer || !call.opts.KeepQueue || call.opts.RequestID != "req_42" {
+		t.Fatalf("prompt_child options = %+v", call.opts)
+	}
+}
+
 func TestDequeuePromptOrder(t *testing.T) {
 	state := NewState("run_1", "", 0)
 	s, _ := NewTestServer(state)
@@ -2349,6 +2384,7 @@ type mockStableHandler struct {
 
 	childAnswer    childAnswerCall
 	childAnswerErr error
+	promptChild    promptChildCall
 
 	cancelCalls []cancelCall
 	cancelErr   error
@@ -2431,8 +2467,16 @@ func (m *mockStableHandler) RuntimePromptWithMode(runtimeID, text string, opts P
 	return nil
 }
 
-func (m *mockStableHandler) RuntimePromptChild(parentRunID, runtimeID, text string, opts PromptOptions) error {
+func (m *mockStableHandler) RuntimePromptChild(promptToken, runtimeID, text string, opts PromptOptions) error {
+	m.promptChild = promptChildCall{promptToken: promptToken, runtimeID: runtimeID, text: text, opts: opts}
 	return nil
+}
+
+type promptChildCall struct {
+	promptToken string
+	runtimeID   string
+	text        string
+	opts        PromptOptions
 }
 
 func (m *mockStableHandler) RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error {

@@ -883,6 +883,9 @@ func (c *Client) PromptChild(promptToken, runtimeID, text string, opts control.P
 	if opts.KeepQueue {
 		params["keep_queue"] = true
 	}
+	if opts.RequestID != "" {
+		params["request_id"] = opts.RequestID
+	}
 	return c.Call("prompt_child", params, nil)
 }
 

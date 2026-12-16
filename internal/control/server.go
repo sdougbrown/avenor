@@ -1780,6 +1780,7 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 			Text        string `json:"text"`
 			Mode        string `json:"mode"`
 			KeepQueue   bool   `json:"keep_queue"`
+			RequestID   string `json:"request_id"`
 		}
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -1793,7 +1794,7 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		if err != nil {
 			return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
 		}
-		err = s.stableHandler.RuntimePromptChild(p.PromptToken, p.RuntimeID, p.Text, PromptOptions{Mode: mode, KeepQueue: p.KeepQueue})
+		err = s.stableHandler.RuntimePromptChild(p.PromptToken, p.RuntimeID, p.Text, PromptOptions{Mode: mode, KeepQueue: p.KeepQueue, RequestID: p.RequestID})
 		if err == nil {
 			return success(req.ID, map[string]any{"accepted": true})
 		}
