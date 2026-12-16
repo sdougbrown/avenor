@@ -150,6 +150,19 @@ func (p *Provider) RestoreAsk(id, _ string) {
 	_ = os.Rename(claimed, recordPath(p.Dir, id, recordAnswerable))
 }
 
+// Pending reports whether an unclaimed or claimed ask record exists for id.
+func Pending(dir, id string) bool {
+	if dir == "" || !validID(id) {
+		return false
+	}
+	for _, suffix := range recordSuffixes {
+		if _, err := os.Stat(recordPath(dir, id, suffix)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // BrokerKey hashes a normalized broker URL and run ID for local identity files.
 func BrokerKey(brokerURL, runID string) (string, error) {
 	// The transport takes only a root URL, so the key accepts exactly

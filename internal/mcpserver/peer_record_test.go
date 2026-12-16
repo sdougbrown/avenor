@@ -15,6 +15,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/localhttp"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
+	"github.com/sdougbrown/avenor/internal/peeridentity"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
 
@@ -31,7 +32,7 @@ func writeHostPeerRecord(t *testing.T, host, brokerURL, runID, token string) str
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	raw, err := json.Marshal(peerRecord{
+	raw, err := json.Marshal(peeridentity.Record{
 		Version:   1,
 		SessionID: testCodexSession,
 		BrokerURL: brokerURL,
@@ -66,7 +67,7 @@ func TestReadCodexPeerRecordRejectsUnsafeShapes(t *testing.T) {
 	if err := os.MkdirAll(sessionMismatch, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	raw, _ := json.Marshal(peerRecord{
+	raw, _ := json.Marshal(peeridentity.Record{
 		Version: 1, SessionID: testCodexSession, BrokerURL: "http://127.0.0.1:9",
 		RunID: "rt", RunToken: "tok",
 	})

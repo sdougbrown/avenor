@@ -34,19 +34,10 @@ func peersCommand() *clicontract.Command {
 }
 
 func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (any, error) {
-	attachment, err := messageAttachment(ctx, inv, "avenor peers")
+	identity, err := messageAttachment(ctx, inv, "avenor peers")
 	if err != nil {
 		return nil, err
 	}
-	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, attachment)
-	if err != nil {
-		return nil, fmt.Errorf("avenor peers: %w", err)
-	}
-	defer provider.Close()
-	if err := provider.Prepare(ctx); err != nil {
-		return nil, fmt.Errorf("avenor peers: %w", err)
-	}
-
 	fields := map[string]string{}
 	for _, flag := range peersInputFlags {
 		if inv.Supplied[flag.Name] {
@@ -57,12 +48,115 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 	if err != nil {
 		return nil, err
 	}
+	if identity.Peer == nil {
+		return executeLocalPeers(ctx, identity.Local, nil, input)
+	}
+	hubOpts := hubOptions(identity.Peer)
+	action := fields["action"]
+	if action == "" {
+		action = "list"
+	}
+	if action == "last" && fields["target"] != "" {
+		opts, prepared := selectTargetProvider(ctx, identity, fields["target"])
+		return executeLocalPeers(ctx, opts, prepared, input)
+	}
+	if action == "rename" || action == "update" {
+		var firstErr error
+		var result map[string]any
+		for _, opts := range []childmessaging.Options{identity.Local, hubOpts} {
+			out, err := executePeersResult(ctx, opts, input)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			result = out
+		}
+		if firstErr != nil {
+			return nil, fmt.Errorf("avenor peers: one identity failed: %w", firstErr)
+		}
+		return result, nil
+	}
+	localResult, localErr := executePeersRaw(ctx, identity.Local, input)
+	hubResult, hubErr := executePeersRaw(ctx, hubOpts, input)
+	if localErr != nil && hubErr != nil {
+		return handlePeersFailure(localErr)
+	}
+	if localErr != nil {
+		localResult = hubResult
+		hubResult = router.Result{}
+	}
+	localResult.Peers = mergePeerRecords(localResult.Peers, hubResult.Peers)
+	if hubResult.MatchedOn != nil {
+		if localResult.MatchedOn == nil {
+			localResult.MatchedOn = map[string]string{}
+		}
+		for key, value := range hubResult.MatchedOn {
+			localResult.MatchedOn[key] = value
+		}
+	}
+	if hubResult.Outcome == messaging.OutcomeLost {
+		localResult.Outcome = hubResult.Outcome
+		localResult.Text = hubResult.Text
+	}
+	details := router.PeersDetails(localResult)
+	if localResult.Outcome == messaging.OutcomeLost {
+		details["outcome"] = localResult.Outcome
+		details["message"] = localResult.Text
+	}
+	return details, nil
+}
+
+func mergePeerRecords(local, hub []messaging.PeerRecord) []messaging.PeerRecord {
+	seen := make(map[string]struct{}, len(local)+len(hub))
+	merged := make([]messaging.PeerRecord, 0, len(local)+len(hub))
+	for _, row := range append(append([]messaging.PeerRecord(nil), local...), hub...) {
+		if row.RunID != "" {
+			if _, ok := seen[row.RunID]; ok {
+				continue
+			}
+			seen[row.RunID] = struct{}{}
+		}
+		merged = append(merged, row)
+	}
+	return merged
+}
+
+func executePeersRaw(ctx context.Context, opts childmessaging.Options, input json.RawMessage) (router.Result, error) {
+	provider, err := newPreparedProvider(ctx, opts)
+	if err != nil {
+		return router.Result{}, fmt.Errorf("avenor peers: %w", err)
+	}
+	defer provider.Close()
+	return router.ExecutePeers(ctx, provider, input)
+}
+
+func newPreparedProvider(ctx context.Context, opts childmessaging.Options) (*childmessaging.MessageProvider, error) {
+	p, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.Prepare(ctx); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+func executeLocalPeers(ctx context.Context, opts childmessaging.Options, prepared *childmessaging.MessageProvider, input json.RawMessage) (any, error) {
+	provider := prepared
+	if provider == nil {
+		var err error
+		provider, err = newPreparedProvider(ctx, opts)
+		if err != nil {
+			return nil, fmt.Errorf("avenor peers: %w", err)
+		}
+	}
+	defer provider.Close()
 	result, err := router.ExecutePeers(ctx, provider, input)
 	if err != nil {
-		if object, _, ok := router.ToolFailure(err); ok {
-			return failureResult(object), nil
-		}
-		return nil, fmt.Errorf("avenor peers: %w", err)
+		return handlePeersFailure(err)
 	}
 	details := router.PeersDetails(result)
 	if result.Outcome == messaging.OutcomeLost {
@@ -70,4 +164,31 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		details["message"] = result.Text
 	}
 	return details, nil
+}
+
+func executePeersResult(ctx context.Context, opts childmessaging.Options, input json.RawMessage) (map[string]any, error) {
+	provider, err := newPreparedProvider(ctx, opts)
+	if err != nil {
+		return nil, fmt.Errorf("avenor peers: %w", err)
+	}
+	defer provider.Close()
+	result, err := router.ExecutePeers(ctx, provider, input)
+	if err != nil {
+		return nil, handlePeersError(err)
+	}
+	return router.PeersDetails(result), nil
+}
+
+func handlePeersFailure(err error) (any, error) {
+	if object, _, ok := router.ToolFailure(err); ok {
+		return failureResult(object), nil
+	}
+	return nil, fmt.Errorf("avenor peers: %w", err)
+}
+
+func handlePeersError(err error) error {
+	if _, _, ok := router.ToolFailure(err); ok {
+		return err
+	}
+	return fmt.Errorf("avenor peers: %w", err)
 }
