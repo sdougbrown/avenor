@@ -86,7 +86,7 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		localResult = hubResult
 		hubResult = router.Result{}
 	}
-	localResult.Peers = append(localResult.Peers, hubResult.Peers...)
+	localResult.Peers = mergePeerRecords(localResult.Peers, hubResult.Peers)
 	if hubResult.MatchedOn != nil {
 		if localResult.MatchedOn == nil {
 			localResult.MatchedOn = map[string]string{}
@@ -105,6 +105,21 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		details["message"] = localResult.Text
 	}
 	return details, nil
+}
+
+func mergePeerRecords(local, hub []messaging.PeerRecord) []messaging.PeerRecord {
+	seen := make(map[string]struct{}, len(local)+len(hub))
+	merged := make([]messaging.PeerRecord, 0, len(local)+len(hub))
+	for _, row := range append(append([]messaging.PeerRecord(nil), local...), hub...) {
+		if row.RunID != "" {
+			if _, ok := seen[row.RunID]; ok {
+				continue
+			}
+			seen[row.RunID] = struct{}{}
+		}
+		merged = append(merged, row)
+	}
+	return merged
 }
 
 func executePeersRaw(ctx context.Context, opts childmessaging.Options, input json.RawMessage) (router.Result, error) {
