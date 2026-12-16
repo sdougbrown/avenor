@@ -64,14 +64,16 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		var result map[string]any
 		for _, opts := range []childmessaging.Options{identity.Local, hubOpts} {
 			out, err := executePeersResult(ctx, opts, input)
-			if err != nil && firstErr == nil {
-				firstErr = err
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
 				continue
 			}
 			result = out
 		}
-		if result == nil && firstErr != nil {
-			return nil, firstErr
+		if firstErr != nil {
+			return nil, fmt.Errorf("avenor peers: one identity failed: %w", firstErr)
 		}
 		return result, nil
 	}
