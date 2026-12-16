@@ -994,8 +994,11 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       console.error(`[avenor] top-level feed ${peer.env.runId} failed to start:`, error instanceof Error ? error.message : error)
       if (topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
     })
-    child.on('exit', () => {
-      if (topLevelPeers.get(sessionId) === peer && peer.feed === child) peer.feed = undefined
+    child.on('exit', (code) => {
+      if (topLevelPeers.get(sessionId) === peer && peer.feed === child) {
+        console.error(`[avenor] top-level feed ${peer.env.runId} exited (code ${code}); dropping peer so the next call re-registers`)
+        stopTopLevelPeer(sessionId)
+      }
     })
   }
 
@@ -1315,12 +1318,14 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       await bindConversation(sessionId)
       localProvider = conversationProviders.get(sessionId)
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
       if (!topLevelClientConfig) {
         throw new ToolError(
           'refused',
-          `the conversation's broker binding is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+          `the conversation's broker binding is unavailable: ${message}`,
         )
       }
+      console.error(`[avenor] conversation bind failed for session ${sessionId}; continuing with top-level peer: ${message}`)
     }
     const topLevel = await ensureTopLevelPeer(sessionId)
     if (topLevel && localProvider) {
