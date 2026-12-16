@@ -2538,7 +2538,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
       avenor_prompt: tool({
         description:
-          'Send a prompt to a run. mode selects how it meets the current turn: steer delivers into the active turn before its next model call (starting the next turn when idle); follow-up (default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next.',
+          'Send a prompt to a run. mode sets when it runs: steer delivers into the active turn before the next model call, or starts the next turn when idle. follow-up (default) queues the next turn after the current one ends. interrupt stops the current turn and runs this prompt next.',
         args: {
           run_id: tool.schema.string().min(1).describe('Run ID or label'),
           prompt: tool.schema.string().min(1).describe('Prompt text to send'),

@@ -136,10 +136,10 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
     {
       name: PROMPT_TOOL_NAME,
       description:
-        'Send a prompt to an ongoing Avenor run. mode selects how it meets the current turn: ' +
-        'steer delivers into the active turn before its next model call (starting the next turn ' +
-        'when idle), follow-up (the default) queues it for the next turn, and interrupt stops the ' +
-        'current turn and runs this prompt next.',
+        'Send a prompt to an ongoing Avenor run. mode sets when it runs: ' +
+        'steer delivers into the active turn before the next model call, or starts the next turn ' +
+        'when idle. follow-up (default) queues the next turn after the current one ends. ' +
+        'interrupt stops the current turn and runs this prompt next.',
       parameters: {
         type: 'object',
         properties: {

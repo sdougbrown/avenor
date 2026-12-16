@@ -169,9 +169,9 @@ A nested loop or team inside one CLI run shares the CLI run ID. `AVENOR_KIND` na
 
 `—` means not verified; `✗` means not supported, `⚠ ` means experimental.
 
-Mid-turn steering sends a prompt into an active turn before the backend's next
-model call: Pi uses the RPC `steer` command and Poo uses `run/message` with
-`mode: "steer"`. Other backends do not support steering an active turn; a
+Mid-turn steering injects a prompt into an active turn before the backend's next
+model call. Pi uses the RPC `steer` command. Poo uses `run/message` with
+`mode: "steer"`. Other backends do not support steering an active turn. A
 `prompt` in `steer` mode against one refuses and asks for `follow-up` or
 `interrupt`.
 

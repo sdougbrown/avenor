@@ -37,13 +37,13 @@ type Entry struct {
 	// the choice for the entry's runs unless the spawn sets its own.
 	PersistSessions *bool `json:"persist_sessions,omitempty"`
 	// Delegation gives runs of this entry their own nested delegation tools
-	// where the backend supports them (poo: avenor_spawn, avenor_status,
+	// where the backend supports them. Poo offers avenor_spawn, avenor_status,
 	// avenor_await, avenor_result, avenor_prompt, avenor_cancel and
-	// avenor_answer_permission on the supervisor that runs them). Nil
-	// leaves the choice to each run's spawn, which keeps it off; true and
-	// false force the choice for the entry's runs unless the spawn sets its
-	// own. Only poo can honor it, so true on any other backend is rejected
-	// when the entry is validated.
+	// avenor_answer_permission on the supervisor that runs them. Nil leaves
+	// the choice to each run's spawn, which keeps it off. True and false force
+	// the choice for the entry's runs unless the spawn sets its own. Only poo
+	// can honor it, so true on any other backend is rejected when the entry is
+	// validated.
 	Delegation *bool `json:"delegation,omitempty"`
 }
 

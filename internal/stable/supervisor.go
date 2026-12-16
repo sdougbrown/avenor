@@ -187,7 +187,7 @@ type SpawnParams struct {
 	// avenor_answer_permission tools on this supervisor, addressed as the
 	// child's own run. It requires messaging and is off by default, so a leaf
 	// child never receives a way to spawn. Nil leaves the choice to the
-	// selected roster entry and then to that default; true and false force it,
+	// selected roster entry and then to that default. True and false force it,
 	// so an explicit refusal overrides a delegating entry.
 	Delegation *bool  `json:"delegation,omitempty"`
 	ServerURL  string `json:"server_url,omitempty"`
@@ -6596,9 +6596,9 @@ func (s *Supervisor) RuntimePrompt(rtID, text, requestID string) error {
 	})
 }
 
-// RuntimePromptWithMode delivers a prompt to one runtime in the selected mode:
-// steer into the active turn, follow-up into the queue for the next turn, or
-// interrupt to stop the current turn and run this prompt next.
+// RuntimePromptWithMode delivers a prompt to one runtime in the selected mode.
+// Steer goes into the active turn, follow-up queues the next turn, and interrupt
+// stops the current turn and runs this prompt next.
 func (s *Supervisor) RuntimePromptWithMode(rtID, text string, opts control.PromptOptions) error {
 	if opts.RequestID != "" {
 		s.controlMu.Lock()
@@ -6717,8 +6717,8 @@ func (s *Supervisor) steerRuntimePrompt(rt *childRuntime, text string) error {
 }
 
 // RuntimePromptChild prompts a runtime the caller's run spawned. The caller's
-// run identity comes from its manifest, not from a model argument, so a run
-// reaches its own children and neither itself nor a sibling.
+// run identity comes from its manifest, not from a model argument. A run
+// reaches only its own children, never itself or a sibling.
 func (s *Supervisor) RuntimePromptChild(parentRunID, rtID, text string, opts control.PromptOptions) error {
 	if parentRunID == "" {
 		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)

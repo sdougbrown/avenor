@@ -1763,8 +1763,8 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		return success(req.ID, map[string]any{"accepted": true})
 	case "prompt_child":
 		// The proof is the caller's run identity baked into its manifest, not
-		// owner authority: an orchestrator prompts the children it spawned, not
-		// itself or a sibling.
+		// owner authority. An orchestrator prompts only the children it spawned,
+		// never itself or a sibling.
 		if s.stableHandler == nil {
 			return failure(req.ID, -32601, "method not found", nil)
 		}

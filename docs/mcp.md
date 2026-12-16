@@ -147,13 +147,12 @@ met, when a current permission request appears, or when its timeout expires.
 
 ### Prompt a run
 
-Call `prompt` with `run_id`, `prompt`, and an optional `mode`
-(`steer`, `follow-up`, or `interrupt`) to send a prompt to an ongoing run:
-`steer` delivers into the active turn before its next model call, `follow-up`
-(default) queues the next turn after the current one ends, and `interrupt`
-stops the current turn and runs this prompt next. The Pi, OpenCode, and DSH
-plugins expose the same tool as `avenor_prompt`, and the delegation manifest
-exposes `avenor_prompt` to a nested poo child.
+Call `prompt` with `run_id`, `prompt`, and an optional `mode` to prompt an ongoing
+run. `steer` delivers into the active turn before its next model call.
+`follow-up` (default) queues the next turn after the current one ends.
+`interrupt` stops the current turn and runs this prompt next. The Pi, OpenCode,
+and DeepSeek Harness plugins expose the same tool as `avenor_prompt`. The
+delegation manifest exposes `avenor_prompt` to a nested poo child.
 
 ### Continue a run
 

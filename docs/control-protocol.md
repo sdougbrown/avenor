@@ -274,11 +274,11 @@ Cancels the run (equivalent to SIGINT). Writes `STOP_REASON=cancelled` to the se
 {"jsonrpc":"2.0","id":1,"method":"prompt","params":{"text":"Continue with the next step.","mode":"follow-up"}}
 ```
 
-Sends a prompt in one of three modes. `mode` is `steer`, `follow-up` (the default when omitted), or `interrupt`. Requires ownership.
+Sends a prompt in one of three modes. Requires ownership. `mode` accepts `steer`, `follow-up` (the default when omitted), or `interrupt`.
 
-- `steer` delivers into the active turn before the backend's next model call. When the run is idle or parked, there is no active turn, so it starts the next turn. Only backends that support steering (`pi`, `poo`) accept an active steer; another backend returns an error telling the caller to use follow-up or interrupt.
-- `follow-up` queues the prompt for the next turn. If the session is idle, it starts immediately; otherwise it waits for the in-flight `provider.Prompt` to return (whether by `end_turn`, cancellation, or error).
-- `interrupt` stops the in-flight turn and queues the prompt to run next. With `keep_queue: false` (the default) any previously queued prompts are discarded; with `keep_queue: true` the interrupt prompt runs first and older queued prompts follow.
+- `steer` delivers into the active turn before the backend's next model call. If the run is idle or parked, it starts the next turn instead. Only backends that support steering (`pi`, `poo`) accept an active steer. Any other backend returns an error telling the caller to use follow-up or interrupt.
+- `follow-up` queues the prompt for the next turn. An idle session starts immediately. Otherwise the prompt waits for the in-flight `provider.Prompt` to return by `end_turn`, cancellation, or error.
+- `interrupt` stops the in-flight turn and queues the prompt to run next. `keep_queue: false` (the default) discards previously queued prompts. With `keep_queue: true`, the interrupt prompt runs first and older queued prompts follow.
 
 #### `answer_permission`
 
