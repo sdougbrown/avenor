@@ -41,6 +41,8 @@ type Broker struct {
 	Out io.Writer
 	// Log receives diagnostics without message text.
 	Log io.Writer
+	// AfterLock runs once this consumer holds its lock, before polling starts.
+	AfterLock func(context.Context) error
 }
 
 // Run consumes messages until shutdown, parent loss, or an unrecoverable write.
@@ -102,6 +104,12 @@ func (b Broker) run(ctx context.Context, parent int, parentPID func() int) int {
 		return 0
 	}
 	defer unlock()
+	if b.AfterLock != nil {
+		if err := b.AfterLock(ctx); err != nil {
+			fmt.Fprintln(b.Log, "feed broker:", err)
+			return 1
+		}
+	}
 	alive := func() bool { return parentPID() == parent }
 	err = Consume(ctx, ConsumerConfig{
 		Surface:          messaging.SurfaceFeed,

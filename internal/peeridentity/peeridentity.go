@@ -179,6 +179,26 @@ func Remove(host, sessionID string) error {
 	return err
 }
 
+// RemoveIfRun deletes the stored record only when it still names runID.
+func RemoveIfRun(host, sessionID, runID string) error {
+	path := Path(host, sessionID)
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var stored Record
+	if err := json.Unmarshal(raw, &stored); err != nil || stored.RunID != runID {
+		return nil
+	}
+	return Remove(host, sessionID)
+}
+
 // Register registers a top-level peer on the node's hub using its client
 // config and returns the minted record. The caller owns retiring it and
 // removing the stored record.
@@ -202,7 +222,9 @@ func Register(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID
 	if err != nil {
 		return Record{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.BrokerURL+"/register", bytes.NewReader(body))
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.BrokerURL+"/register", bytes.NewReader(body))
 	if err != nil {
 		return Record{}, err
 	}
@@ -253,7 +275,9 @@ func rename(ctx context.Context, record Record, label string) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, record.BrokerURL+"/rename", bytes.NewReader(body))
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, record.BrokerURL+"/rename", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -276,7 +300,9 @@ func Retire(ctx context.Context, record Record) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{"run_id": record.RunID, "token": record.RunToken})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, record.BrokerURL+"/retire", bytes.NewReader(body))
+	retireCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(retireCtx, http.MethodPost, record.BrokerURL+"/retire", bytes.NewReader(body))
 	if err != nil {
 		return
 	}

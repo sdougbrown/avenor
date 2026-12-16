@@ -95,8 +95,10 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	out := io.Writer(os.Stdout)
-	var hubRecord *peeridentity.Record
-	if inv.Bools["top-level"] {
+	topLevel := inv.Bools["top-level"]
+	var topCfg brokeradmin.ClientConfig
+	label := ""
+	if topLevel {
 		if !requested || coords.host == "" || coords.session == "" {
 			return nil, usageErrorf("avenor feed broker: --top-level requires --bind-host and --bind-session (or their environment)")
 		}
@@ -110,48 +112,59 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 		if !ok {
 			return nil, usageErrorf("avenor feed broker: --top-level needs a node client config; run `avenor broker enroll` first")
 		}
-		label := orDefault(os.Getenv("AVENOR_LABEL"), os.Getenv("AVENOR_SESSION_NAME"))
+		topCfg = cfg
+		label = orDefault(os.Getenv("AVENOR_LABEL"), os.Getenv("AVENOR_SESSION_NAME"))
 		if label == "" {
 			label = coords.host + "-session"
 		}
-		record, err := peeridentity.Register(ctx, cfg, coords.host, coords.session, label)
-		if err != nil {
-			return nil, fmt.Errorf("avenor feed broker: %w", err)
-		}
-		if err := peeridentity.Write(coords.host, record); err != nil {
-			peeridentity.Retire(ctx, record)
-			return nil, fmt.Errorf("avenor feed broker: write top-level peer record: %w", err)
-		}
-		hubRecord = &record
-		defer func() {
-			retireCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			peeridentity.Retire(retireCtx, *hubRecord)
-			cancel()
-			_ = peeridentity.Remove(coords.host, coords.session)
-		}()
 		out = &lockedWriter{w: os.Stdout}
 	}
 	// A bound poo conversation that handed over its observer socket publishes
 	// its activity to that run while the inbox runs.
-	if socket := os.Getenv(envPooObserveSocket); socket != "" && requested && coords.host == "poo" && coords.session != "" {
+	socket := os.Getenv(envPooObserveSocket)
+	if socket != "" && requested && coords.host == "poo" && coords.session != "" {
 		go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: brokerURL, RunID: runID, Token: token, Log: stderr}.Run(ctx)
 	}
 	hubCtx, cancelHub := context.WithCancel(ctx)
 	defer cancelHub()
+	var hubRecord *peeridentity.Record
 	var hubDone chan int
-	if hubRecord != nil {
-		hubDone = make(chan int, 1)
-		if socket := os.Getenv(envPooObserveSocket); socket != "" {
-			go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: hubRecord.BrokerURL, RunID: hubRecord.RunID, Token: hubRecord.RunToken, Log: stderr}.Run(hubCtx)
-		}
-		go func() {
-			hubDone <- feed.Broker{RunID: hubRecord.RunID, Token: hubRecord.RunToken, BrokerURL: hubRecord.BrokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, Out: out, Log: stderr}.Run(hubCtx)
-		}()
+	local := feed.Broker{
+		RunID: runID, Token: token, BrokerURL: brokerURL,
+		Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"],
+		LockDir: lockDir, AsksDir: inv.Flags["asks-dir"], Out: out, Log: stderr,
 	}
-	code := feed.Broker{RunID: runID, Token: token, BrokerURL: brokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, AsksDir: inv.Flags["asks-dir"], Out: out, Log: stderr}.Run(ctx)
+	if topLevel {
+		local.AfterLock = func(lockCtx context.Context) error {
+			record, err := peeridentity.Register(lockCtx, topCfg, coords.host, coords.session, label)
+			if err != nil {
+				return err
+			}
+			if err := peeridentity.Write(coords.host, record); err != nil {
+				peeridentity.Retire(lockCtx, record)
+				return fmt.Errorf("write top-level peer record: %w", err)
+			}
+			hubRecord = &record
+			hubDone = make(chan int, 1)
+			if socket != "" {
+				go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: record.BrokerURL, RunID: record.RunID, Token: record.RunToken, Log: stderr}.Run(hubCtx)
+			}
+			go func() {
+				hubDone <- feed.Broker{RunID: record.RunID, Token: record.RunToken, BrokerURL: record.BrokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, Out: out, Log: stderr}.Run(hubCtx)
+			}()
+			return nil
+		}
+	}
+	code := local.Run(ctx)
 	if hubDone != nil {
 		cancelHub()
 		<-hubDone
+	}
+	if hubRecord != nil {
+		retireCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		peeridentity.Retire(retireCtx, *hubRecord)
+		cancel()
+		_ = peeridentity.RemoveIfRun(coords.host, coords.session, hubRecord.RunID)
 	}
 	return exitCode(code), nil
 }
