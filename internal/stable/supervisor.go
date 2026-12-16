@@ -6722,17 +6722,13 @@ func (s *Supervisor) steerRuntimePrompt(rt *childRuntime, text string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	steerCtx, cancel := context.WithTimeout(ctx, steerHandoffTimeout)
+	steerCtx, cancel := context.WithTimeout(ctx, control.SteerHandoffTimeout)
 	defer cancel()
 	if err := turn.Steer(steerCtx, sessionID, text); err != nil {
 		return fmt.Errorf("steer runtime %q: %w", rt.id, err)
 	}
 	return nil
 }
-
-// steerHandoffTimeout bounds how long a steer prompt blocks on the backend
-// handoff.
-const steerHandoffTimeout = 30 * time.Second
 
 // RuntimePromptChild prompts a runtime the caller's run spawned. The proof is
 // the prompt token the spawn result carried. That token reaches the spawner

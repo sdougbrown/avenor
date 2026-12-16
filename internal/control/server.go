@@ -38,9 +38,9 @@ const subscriberFlushTimeout = 250 * time.Millisecond
 // written before the run is cancelled anyway.
 const cancelAckTimeout = time.Second
 
-// steerHandoffTimeout bounds how long a steer prompt may block on the backend
-// handoff, so a hung provider cannot wedge the connection's dispatch loop.
-const steerHandoffTimeout = 30 * time.Second
+// SteerHandoffTimeout bounds the backend handoff for a steer prompt so a stuck
+// provider cannot hold the control server or the stable supervisor.
+const SteerHandoffTimeout = 30 * time.Second
 
 const maxSendToParentMessageBytes = 64 * 1024
 
@@ -1119,7 +1119,7 @@ func (s *ControlServer) steerActivePrompt(ctx context.Context, text string) (boo
 	if fn == nil {
 		return false, nil
 	}
-	steerCtx, cancel := context.WithTimeout(ctx, steerHandoffTimeout)
+	steerCtx, cancel := context.WithTimeout(ctx, SteerHandoffTimeout)
 	defer cancel()
 	if err := fn(steerCtx, text); err != nil {
 		return false, err
