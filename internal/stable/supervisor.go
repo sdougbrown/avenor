@@ -905,7 +905,7 @@ type Supervisor struct {
 	runtimeActivityAt atomic.Int64
 	childQuestionSeq  int
 	pendingQuestions  map[string]pendingChildQuestion // child runtime ID -> pending question
-	handledQuestions  map[string]handledChildQuestion // child runtime ID -> latest handled request
+	handledQuestions  map[string]handledChildQuestion // child runtime ID -> latest reserved or handled request
 	// childQuestionTimeout is the deadline for a parent to answer a child's
 	// question before the child is prompted to continue on its own.
 	childQuestionTimeout          time.Duration
@@ -6603,16 +6603,33 @@ func (s *Supervisor) RuntimePrompt(rtID, text, requestID string) error {
 // RuntimePromptWithMode delivers a prompt to one runtime in the selected mode.
 // Steer goes into the active turn, follow-up queues the next turn, and interrupt
 // stops the current turn and runs this prompt next.
+//
+// With a RequestID, the call reserves the request before delivery. A duplicate
+// returns nil. On failure, the call releases the reservation so a retry can run.
 func (s *Supervisor) RuntimePromptWithMode(rtID, text string, opts control.PromptOptions) error {
 	if opts.RequestID != "" {
 		s.controlMu.Lock()
 		if handled, ok := s.handledQuestions[rtID]; ok && handled.requestID == opts.RequestID {
+			// The reservation covers an in-flight delivery, so a duplicate returns nil.
 			s.controlMu.Unlock()
 			return nil
 		}
+		s.handledQuestions[rtID] = handledChildQuestion{requestID: opts.RequestID, at: time.Now()}
 		s.controlMu.Unlock()
 	}
 
+	err := s.deliverRuntimePrompt(rtID, text, opts)
+	if err != nil && opts.RequestID != "" {
+		s.controlMu.Lock()
+		if handled, ok := s.handledQuestions[rtID]; ok && handled.requestID == opts.RequestID {
+			delete(s.handledQuestions, rtID)
+		}
+		s.controlMu.Unlock()
+	}
+	return err
+}
+
+func (s *Supervisor) deliverRuntimePrompt(rtID, text string, opts control.PromptOptions) error {
 	s.clearPendingChildQuestion(rtID, opts.RequestID)
 
 	mode, err := control.ParsePromptMode(string(opts.Mode))
@@ -6627,21 +6644,12 @@ func (s *Supervisor) RuntimePromptWithMode(rtID, text string, opts control.Promp
 	}
 	switch mode {
 	case control.PromptModeSteer:
-		err = s.steerRuntimePrompt(rt, text)
+		return s.steerRuntimePrompt(rt, text)
 	case control.PromptModeInterrupt:
-		err = s.queueInterruptPrompt(rt, text, opts.KeepQueue)
+		return s.queueInterruptPrompt(rt, text, opts.KeepQueue)
 	default:
-		err = s.queueRuntimePrompt(rt, text)
+		return s.queueRuntimePrompt(rt, text)
 	}
-	if err != nil {
-		return err
-	}
-	if opts.RequestID != "" {
-		s.controlMu.Lock()
-		s.handledQuestions[rtID] = handledChildQuestion{requestID: opts.RequestID, at: time.Now()}
-		s.controlMu.Unlock()
-	}
-	return nil
 }
 
 func (s *Supervisor) queueRuntimePrompt(rt *childRuntime, text string) error {

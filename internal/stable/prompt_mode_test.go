@@ -3,6 +3,7 @@ package stable
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sdougbrown/avenor/internal/control"
@@ -136,6 +137,113 @@ func TestRuntimePromptChildScopesToSpawnedChildren(t *testing.T) {
 		if err := sup.RuntimePromptChild(presented, child.id, "hijack", control.PromptOptions{}); err == nil || !strings.Contains(err.Error(), "did not spawn") {
 			t.Fatalf("prompt with %q error = %v, want refused", presented, err)
 		}
+	}
+}
+
+type gatedSteerProvider struct {
+	stableFakeProvider
+	entered chan string
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (p *gatedSteerProvider) Steer(_ context.Context, _, prompt string) error {
+	p.calls.Add(1)
+	p.entered <- prompt
+	<-p.release
+	return nil
+}
+
+func TestRuntimePromptDuplicateRequestIDDeliveredOnceConcurrently(t *testing.T) {
+	t.Parallel()
+	sup := newTestSupervisor(t, Config{
+		ControlSocket: "/tmp/test-prompt-race.sock",
+		MaxRuntimes:   1,
+	})
+	provider := &gatedSteerProvider{
+		entered: make(chan string, 2),
+		release: make(chan struct{}),
+	}
+	child := &childRuntime{
+		id:               "rt_race",
+		done:             make(chan struct{}),
+		promptCh:         make(chan struct{}, 1),
+		provider:         provider,
+		effectiveBackend: "pi",
+		session:          runtime.Session{SessionID: "ses_race"},
+	}
+	registerSyntheticChild(t, sup, child, testLifecycleOptions{exec: execRunning, attempts: 1, class: directAttemptClass})
+	finishUnrunChildAtCleanup(t, sup, child)
+	child.writeMu.Lock()
+	lifecycle := newPermissionProviderLifecycle(child, provider, "ses_race")
+	child.mu.Lock()
+	child.providerLifecycle = lifecycle
+	child.mu.Unlock()
+	child.writeMu.Unlock()
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- sup.RuntimePromptWithMode(child.id, "first", control.PromptOptions{
+			Mode:      control.PromptModeSteer,
+			RequestID: "cq_race",
+		})
+	}()
+	if got := <-provider.entered; got != "first" {
+		t.Fatalf("first steer = %q, want first", got)
+	}
+
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- sup.RuntimePromptWithMode(child.id, "duplicate", control.PromptOptions{
+			Mode:      control.PromptModeSteer,
+			RequestID: "cq_race",
+		})
+	}()
+	select {
+	case err := <-secondDone:
+		if err != nil {
+			t.Fatalf("duplicate RuntimePromptWithMode: %v", err)
+		}
+	case got := <-provider.entered:
+		close(provider.release)
+		t.Fatalf("duplicate prompt reached steer provider while first was in flight: %q", got)
+	}
+	close(provider.release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first RuntimePromptWithMode: %v", err)
+	}
+	if calls := provider.calls.Load(); calls != 1 {
+		t.Fatalf("steer provider calls = %d, want 1", calls)
+	}
+}
+
+func TestRuntimePromptRequestIDUnmarkedAfterFailure(t *testing.T) {
+	t.Parallel()
+	sup := newTestSupervisor(t, Config{
+		ControlSocket: "/tmp/test-prompt-retry.sock",
+		MaxRuntimes:   1,
+	})
+	child := &childRuntime{
+		id:       "rt_retry",
+		done:     make(chan struct{}),
+		promptCh: make(chan struct{}, 1),
+	}
+	registerSyntheticChild(t, sup, child, testLifecycleOptions{exec: execIdle, class: directAttemptClass})
+	finishUnrunChildAtCleanup(t, sup, child)
+
+	if err := sup.RuntimePromptWithMode(child.id, "bad", control.PromptOptions{
+		Mode:      "bogus",
+		RequestID: "cq_retry",
+	}); err == nil {
+		t.Fatal("invalid mode succeeded, want error")
+	}
+	if err := sup.RuntimePromptWithMode(child.id, "carry on", control.PromptOptions{
+		RequestID: "cq_retry",
+	}); err != nil {
+		t.Fatalf("retry RuntimePromptWithMode: %v", err)
+	}
+	if queued := sup.DequeuePromptForTest(child); queued != "carry on" {
+		t.Fatalf("queued prompt = %q, want carry on", queued)
 	}
 }
 
