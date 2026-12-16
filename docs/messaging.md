@@ -541,9 +541,10 @@ hooks send `node_token` on `/register`; a hub configured through `broker init`
 requires it there, while a standalone broker keeps open `/register`. Local
 `avenor stable` supervisors also read the node client config as their default
 parent link (flags and `AVENOR_PARENT_BROKER_*` still win), so a conversation
-supervisor joins the node's hub without copied env pairs. The hub service
-itself comes from its server profile and does not adopt the client config as a
-parent.
+supervisor joins the node's hub without copied env pairs. A supervisor whose
+own `--broker-addr`/advertised URL matches the client config skips that
+fallback, so it cannot parent-link to itself; the hub service also comes from
+its server profile and does not adopt the client config as a parent.
 
 ### Enrolling a node
 

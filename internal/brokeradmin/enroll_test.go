@@ -194,6 +194,47 @@ func TestEnrollmentPairingFlow(t *testing.T) {
 	}
 }
 
+func TestEnrollmentPendingCapIgnoresAcceptedRequests(t *testing.T) {
+	links, err := OpenLinkStore(filepath.Join(t.TempDir(), "links.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enroll, err := NewEnrollment(EnrollmentOptions{
+		Links:      links,
+		AdminToken: "admin-secret",
+		MaxPending: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, bearer string, body any) (int, map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		rec := httptest.NewRecorder()
+		enroll.ServeHTTP(rec, req)
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode %s: %v (%s)", path, err, rec.Body.String())
+		}
+		return rec.Code, out
+	}
+	status, first := post("/broker/enroll/request", "", map[string]any{"label": "node-a", "host": "a"})
+	if status != http.StatusOK {
+		t.Fatalf("first request = %d %v", status, first)
+	}
+	if status, _ := post("/broker/enroll/accept", "admin-secret", map[string]any{"code": first["code"]}); status != http.StatusOK {
+		t.Fatalf("accept = %d", status)
+	}
+	status, second := post("/broker/enroll/request", "", map[string]any{"label": "node-b", "host": "b"})
+	if status != http.StatusOK {
+		t.Fatalf("request after accepted node hit pending cap: %d %v", status, second)
+	}
+}
+
 func TestEnrollmentRequestExpires(t *testing.T) {
 	links, err := OpenLinkStore(filepath.Join(t.TempDir(), "links.json"))
 	if err != nil {

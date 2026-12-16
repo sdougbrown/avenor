@@ -269,6 +269,37 @@ func TestRunStableFallsBackToNodeClientConfig(t *testing.T) {
 	}
 }
 
+func TestRunStableSkipsClientConfigNamingOwnBroker(t *testing.T) {
+	dir := stableTestEnv(t)
+	clientPath := filepath.Join(dir, "client.json")
+	if err := brokeradmin.SaveClient(clientPath, brokeradmin.ClientConfig{
+		Schema:    brokeradmin.ClientSchema,
+		BrokerURL: "http://127.0.0.1:18899",
+		NodeToken: "node-token",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(brokeradmin.EnvClientConfig, clientPath)
+	socketPath := filepath.Join(dir, strings.Repeat("s", 200))
+
+	var captured *stable.Config
+	orig := newSupervisorFn
+	newSupervisorFn = func(cfg stable.Config) *stable.Supervisor {
+		c := cfg
+		captured = &c
+		return orig(cfg)
+	}
+	t.Cleanup(func() { newSupervisorFn = orig })
+
+	_ = runDeclared([]string{"stable", "--control-socket", socketPath, "--broker-addr", "127.0.0.1:18899"}, &bytes.Buffer{}, &bytes.Buffer{})
+	if captured == nil {
+		t.Fatal("config was not captured")
+	}
+	if captured.BrokerParentURL != "" || captured.BrokerParentToken != "" {
+		t.Fatalf("self-hosting supervisor parent = (%q, %q), want no self-parent link", captured.BrokerParentURL, captured.BrokerParentToken)
+	}
+}
+
 func TestBrokerAcceptBatch(t *testing.T) {
 	dir := t.TempDir()
 	linksPath := filepath.Join(dir, "links.json")

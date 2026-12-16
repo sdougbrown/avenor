@@ -56,6 +56,16 @@ func (c ClientConfig) Validate() error {
 	return nil
 }
 
+// SameBrokerURL reports whether two broker URLs name the same canonical base.
+func SameBrokerURL(a, b string) bool {
+	ca, err := messaging.ParseBrokerURL(a)
+	if err != nil || ca == "" {
+		return false
+	}
+	cb, err := messaging.ParseBrokerURL(b)
+	return err == nil && cb != "" && ca == cb
+}
+
 // LoadClient reads and validates a node client config, refusing a file readable
 // by group or other because it carries the node credential.
 func LoadClient(path string) (ClientConfig, error) {

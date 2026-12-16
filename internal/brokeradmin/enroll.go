@@ -140,7 +140,13 @@ func (e *Enrollment) handleRequest(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.pruneLocked(now)
-	if len(e.byID) >= e.maxPending {
+	pending := 0
+	for _, req := range e.byID {
+		if !req.Accepted {
+			pending++
+		}
+	}
+	if pending >= e.maxPending {
 		writeEnrollError(w, http.StatusTooManyRequests, "too_many_requests", "too many pending enrollment requests")
 		return
 	}

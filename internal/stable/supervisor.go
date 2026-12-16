@@ -179,6 +179,15 @@ type Config struct {
 // well within one TTL window.
 const DefaultLeaseSweepInterval = workflow.DefaultLeaseTTL / 3
 
+// Supervisor flag defaults shared by `avenor stable` and the broker profile
+// runner so the two paths cannot drift.
+const (
+	DefaultMaxRuntimes         = 16
+	DefaultIdempotencyCapacity = 1024
+	DefaultShutdownTimeout     = 10 * time.Second
+	DefaultParkedTimeout       = 30 * time.Minute
+)
+
 type SpawnParams struct {
 	Prompt       string `json:"prompt,omitempty"`
 	PromptFile   string `json:"prompt_file,omitempty"`

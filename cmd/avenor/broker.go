@@ -192,7 +192,7 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 	}
 	maxRuntimes := cfg.MaxRuntimes
 	if maxRuntimes <= 0 {
-		maxRuntimes = 16
+		maxRuntimes = stable.DefaultMaxRuntimes
 	}
 	maxTreeBudget := cfg.MaxTreeBudget
 	if maxTreeBudget <= 0 {
@@ -203,10 +203,10 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 		TombstoneFile:              tombstoneFile,
 		MaxRuntimes:                maxRuntimes,
 		MaxTreeBudget:              maxTreeBudget,
-		IdempotencyCapacity:        1024,
+		IdempotencyCapacity:        stable.DefaultIdempotencyCapacity,
 		TreeBudgetFile:             treeBudgetFile,
-		ShutdownTimeout:            10 * time.Second,
-		ParkedRuntimeTimeout:       30 * time.Minute,
+		ShutdownTimeout:            stable.DefaultShutdownTimeout,
+		ParkedRuntimeTimeout:       stable.DefaultParkedTimeout,
 		WorkflowLeaseSweepInterval: stable.DefaultLeaseSweepInterval,
 		MCPLaunchWrapperPolicy:     mcpPolicy,
 		BrokerAddr:                 cfg.Addr,

@@ -50,8 +50,24 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 		if client, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath()); err != nil {
 			fmt.Fprintf(stderr, "avenor stable: ignoring client config: %v\n", err)
 		} else if ok {
-			parentURL = client.BrokerURL
-			credential = client.NodeToken
+			selfURLs := make([]string, 0, 2)
+			if brokerAddr := strings.TrimSpace(inv.Flags["broker-addr"]); brokerAddr != "" {
+				selfURLs = append(selfURLs, "http://"+brokerAddr)
+			}
+			if advertiseURL != "" {
+				selfURLs = append(selfURLs, advertiseURL)
+			}
+			self := false
+			for _, candidate := range selfURLs {
+				if brokeradmin.SameBrokerURL(client.BrokerURL, candidate) {
+					self = true
+					break
+				}
+			}
+			if !self {
+				parentURL = client.BrokerURL
+				credential = client.NodeToken
+			}
 		}
 	}
 	if parentURL != "" && credential == "" {
