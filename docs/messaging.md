@@ -498,6 +498,102 @@ exposed beyond that network needs a channel that supplies both confidentiality
 and admission control; `--broker-advertise-url` names that channel's public
 address and changes nothing about what the broker itself accepts.
 
+### Broker profiles and node client config
+
+A long-lived hub uses a mode-0600 server profile; every node uses a separate
+mode-0600 **client config** so plugins, feeds, and autostarted supervisors do
+not need broker environment variables:
+
+```sh
+avenor broker init --addr 127.0.0.1:8787 \
+  --advertise-url https://hub.example.com
+avenor broker run
+```
+
+`avenor broker init` writes a hub profile at `$AVENOR_BROKER_CONFIG`, else
+`~/.config/avenor/broker.json`, containing the bind address, control socket,
+link store, admin token and observer token. By default it also writes the local
+node client config at `$AVENOR_CLIENT_CONFIG`, else `~/.config/avenor/client.json`
+(`--no-local-client` skips it), with the hub's local URL and a freshly issued
+node credential. `avenor broker run` starts the supervisor from the hub profile
+with the broker, enrollment routes and observer credential wired; use it as the
+service `ExecStart`. `avenor broker token --kind observer|admin|node` prints a
+credential without putting it in argv.
+
+Client config shape:
+
+```json
+{
+  "schema": "avenor.client.v1",
+  "broker_url": "http://127.0.0.1:8787",
+  "node_token": "<node credential>",
+  "label": "grace"
+}
+```
+
+`avenor broker enroll --local` rewrites the local node client config against
+the local hub profile without pairing; it reuses a still-valid credential.
+Every client resolves broker settings with the precedence flags → explicit
+environment variables → node client config. A process carrying a provisioned
+child identity (`AVENOR_RUN_ID` + `AVENOR_BROKER_TOKEN`, or
+`AVENOR_RUNTIME_ID`) never falls back to the node config. Plugins and command
+hooks send `node_token` on `/register`; a hub configured through `broker init`
+requires it there, while a standalone broker keeps open `/register`. Local
+`avenor stable` supervisors also read the node client config as their default
+parent link (flags and `AVENOR_PARENT_BROKER_*` still win), so a conversation
+supervisor joins the node's hub without copied env pairs. A supervisor whose
+own `--broker-addr`/advertised URL matches the client config skips that
+fallback, so it cannot parent-link to itself; the hub service also comes from
+its server profile and does not adopt the client config as a parent.
+
+### Enrolling a node
+
+Enrollment replaces copying one shared `avenor parent-token` to all hosts. On
+the hub, `avenor broker init` must have run once. On a client node, request
+pairing against the hub's broker URL:
+
+```sh
+avenor broker enroll --url http://hub.example.com:8787
+```
+
+The command sends a pairing request and prints a short code. On the hub, an
+operator lists pending requests and accepts that code:
+
+```sh
+avenor broker pending
+avenor broker accept ABCD-EFGH
+# or, to migrate a batch one code per line, Ctrl+D to finish:
+avenor broker accept --batch
+```
+
+Acceptance issues one node credential, persists it in the hub's link state
+file, and returns it through the waiting enrollment poll. The client saves
+`broker_url` and `node_token` into its node client config; any top-level harness
+started normally on that node then self-registers as a peer with it, and local
+supervisors use it to join the hub. Pending requests expire after ten minutes
+and accepted credentials survive hub restarts, so updates do not require
+re-enrollment. The existing manual `avenor parent-token` setup and
+`AVENOR_PARENT_BROKER_TOKEN` environment path still work.
+
+`POST /broker/enroll/request` is unauthenticated (bounded pending queue and TTL)
+and returns `{request_id, code, poll_token, expires_at}`. `POST
+/broker/enroll/status` with the request id and poll token reports `pending` or
+`accepted` with `{broker_url, node_token}`. The hub-only routes `POST
+/broker/enroll/accept` and `GET /broker/enroll/pending` require `Authorization:
+Bearer <admin_token>`.
+
+### Read-only observer
+
+A hub profile also generates an observer credential. It authenticates
+`GET /sessions` and `GET /last_message` with `Authorization: Bearer
+<observer_token>`, and nothing else. The broker does not create a run record
+for it: the observer never appears in the peer listing, holds no peer lease,
+counts toward capacity, or becomes a message target. Its listing uses an empty
+caller identity, so it sees all local runs and adopted branch runs the same way
+the hub's supervisor does, and last-turn reads relay to the branch that owns the
+target. A UI or overview process can poll those two routes on the side without
+being part of brokering; writes still require the owning run's credential.
+
 ## Linking a branch
 
 A child branch joins a parent's broker with one shared credential. Mint it

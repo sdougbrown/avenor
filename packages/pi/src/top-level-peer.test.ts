@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test'
-import { createTopLevelPeerEnv, registerTopLevelPeer } from './subagent-broker.js'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createTopLevelPeerEnv, readClientConfig, registerTopLevelPeer } from './subagent-broker.js'
 
 test('registration retries retain a chosen identity and never accept changed credentials', async () => {
   const env = createTopLevelPeerEnv('https://broker.test')
@@ -19,6 +22,31 @@ test('registration retries retain a chosen identity and never accept changed cre
 test('broker URL refuses embedded credentials and query strings', () => {
   expect(() => createTopLevelPeerEnv('https://secret@broker.test')).toThrow()
   expect(() => createTopLevelPeerEnv('https://broker.test?token=secret')).toThrow()
+})
+
+test('node client config supplies the top-level broker URL and registration credential', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-client-'))
+  try {
+    const dir = path.join(home, '.config', 'avenor')
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    fs.writeFileSync(path.join(dir, 'client.json'), JSON.stringify({
+      schema: 'avenor.client.v1', broker_url: 'http://hub.test:8787', node_token: 'node-tok',
+    }), { mode: 0o600 })
+    const cfg = readClientConfig({ HOME: home })
+    expect(cfg?.broker_url).toBe('http://hub.test:8787')
+    expect(cfg?.node_token).toBe('node-tok')
+
+    const env = createTopLevelPeerEnv(cfg!.broker_url, cfg!.node_token)
+    const bodies: unknown[] = []
+    const fetchImpl = (async (_url: unknown, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      return Response.json({ run_id: env.runId, token: env.token, peer: true })
+    }) as typeof fetch
+    await registerTopLevelPeer(env, fetchImpl)
+    expect(bodies[0]).toMatchObject({ peer: true, node_token: 'node-tok', run_id: env.runId })
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })
 
 test('a connected central broker that never answers cannot hang local target resolution', async () => {

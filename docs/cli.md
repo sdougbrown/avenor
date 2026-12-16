@@ -319,6 +319,7 @@ avenor stable --control-socket /tmp/avenor.sock
 | `--broker-advertise-url` | `$AVENOR_BROKER_ADVERTISE_URL` | `http://` or `https://` URL other hosts reach this broker on, used for the `<socket>.broker.url` record and for registration with the parent broker. Empty advertises the bound address; a non-empty flag overrides the environment. Set it when a TLS terminator or NAT publishes the broker under another host, port or scheme; children and in-process transports on this host keep the bound address. The value must be an absolute `http://`/`https://` root URL naming a host, with no credentials, query or fragment (one trailing slash is accepted), or startup exits 1. A value also requires a concrete `--broker-addr`; paired with the empty (ephemeral) bind, startup exits 1 because the published URL would hide the actually bound port |
 | `--broker-parent-url` | `$AVENOR_PARENT_BROKER_URL` | `http://` address of the parent broker to join; a non-empty flag overrides the environment. The credential comes from the `AVENOR_PARENT_BROKER_TOKEN` environment variable (required whenever the effective URL is non-empty); a credential without a URL runs this broker as the tree's parent broker |
 | `--broker-parent-token` | (none) | Explicit parent-link credential overriding `AVENOR_PARENT_BROKER_TOKEN`; prefer the env var, since argv is world-readable via `/proc/<pid>/cmdline` |
+| `--broker-observer-token` | `$AVENOR_BROKER_OBSERVER_TOKEN` | Read-only observer credential authorizing `GET /sessions` and `GET /last_message` without a run identity; prefer the environment or a broker profile |
 
 ### Example
 
@@ -1139,6 +1140,36 @@ avenor watch /tmp/probe.jsonl
 ```
 
 See [backends.md](backends.md) for more on backend discovery.
+
+## avenor broker
+
+Manage a hub broker profile, node client config, and enrollment:
+
+```sh
+avenor broker init --addr 127.0.0.1:8787 --advertise-url https://hub.example.com
+avenor broker run
+avenor broker enroll --local
+avenor broker enroll --url http://hub.example.com:8787
+avenor broker pending
+avenor broker accept ABCD-EFGH
+avenor broker accept --batch
+avenor broker token --kind observer
+```
+
+Subcommands read `--config` for the hub profile (default `$AVENOR_BROKER_CONFIG`,
+else `~/.config/avenor/broker.json`) and `--client-config` for the node client
+config (default `$AVENOR_CLIENT_CONFIG`, else `~/.config/avenor/client.json`);
+both are mode 0600. `init` writes a hub profile and, by default, a local node
+client config with a fresh node credential (`--no-local-client` skips it); it
+refuses to overwrite without `--force`. `run` starts the supervisor from the
+hub profile with the broker, enrollment routes, node-token verification and
+observer credential wired. `enroll --local` writes/reuses the local client
+config; `enroll --url` requests pairing, waits for acceptance, and saves the
+node credential. `accept` accepts one code, or with `--batch` reads codes one
+per line from stdin until EOF (`Ctrl+D`) or interrupt (`Ctrl+C`), printing ✓ or
+✗ per line. `pending` lists pending requests. `token --kind
+observer|admin|node` prints one credential. See [Broker profiles](messaging.md#broker-profiles-and-node-client-config)
+and [Enrolling a node](messaging.md#enrolling-a-node).
 
 ## avenor parent-token
 

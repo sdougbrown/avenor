@@ -8,6 +8,7 @@ state named in each file is the acceptance bar for that feature.
 |---|---|---|
 | Single run | [single-run.md](single-run.md) | `avenor run` → events + sentinel |
 | Supervisor + control plane | [stable-control.md](stable-control.md) | `avenor stable` + `avenor control` |
+| Broker profiles, enrollment, observer | [broker-profiles.md](broker-profiles.md) | `avenor broker init/run/enroll/accept/pending/token` + `/broker/enroll/*` + observer roster reads |
 | Event stream reader | [watch.md](watch.md) | `avenor watch` |
 | Permission answering | [permissions.md](permissions.md) | `avenor answer` + permission handler files |
 | Broker messages | [broker-messaging.md](broker-messaging.md) | spawned child ↔ supervisor ask/reply over the broker; the child-ask leg does not pass with the installed extension — [messaging.md](messaging.md#the-bound-generation) step 3 is the recipe that does |

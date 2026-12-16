@@ -24,6 +24,15 @@ const EnvBrokerParentURL = "AVENOR_PARENT_BROKER_URL"
 // terminator or NAT publishes it under, without command-line changes.
 const EnvBrokerAdvertiseURL = "AVENOR_BROKER_ADVERTISE_URL"
 
+// EnvBrokerObserverToken carries the read-only observer credential to
+// `avenor stable` when no flag supplies it.
+const EnvBrokerObserverToken = "AVENOR_BROKER_OBSERVER_TOKEN"
+
+// EnvNodeToken is the cross-language environment name carrying the node
+// enrollment credential to harness clients when they do not read the node
+// client config.
+const EnvNodeToken = "AVENOR_NODE_TOKEN"
+
 // EnvControlIdentityToken carries the supervisor ownership credential through
 // the nested supervisor's inherited readiness pipe. It is defined here so the
 // MCP spawn path and the control server that reads it back agree on the name.

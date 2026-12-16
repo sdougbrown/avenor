@@ -23,6 +23,7 @@ import {
   postAuthed,
   postJSON,
   processAlive,
+  readClientConfig,
   readHookInput,
   readRecordFor,
   recordIsLive,
@@ -88,6 +89,7 @@ export function logLine(conversationID, text, home = avenorHome()) {
 export function identityPlan(env) {
   return identityPlanFor(env, {
     runtimeDisabledReason: "this Antigravity session belongs to an avenor-launched run; its launcher owns the peer identity",
+    clientConfig: readClientConfig(env),
   });
 }
 

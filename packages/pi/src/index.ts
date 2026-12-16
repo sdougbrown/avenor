@@ -8,6 +8,7 @@ import {
   BrokerHttpError,
   createBrokerChildBroker,
   createTopLevelPeerEnv,
+  readClientConfig,
   registerTopLevelPeer,
   formatInboundAskBody,
   inboundAskDisplay,
@@ -859,8 +860,31 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     // acting as a top-level host.
     const subAgentEnv = options.subAgentEnv !== undefined ? options.subAgentEnv : readSubAgentEnv()
     const isSubAgentBrokerMode = subAgentEnv !== null
+    const hasChildBrokerEnv = Boolean(process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN || process.env.AVENOR_RUNTIME_ID)
+    const clientConfig = options.subAgentEnv !== undefined || hasChildBrokerEnv ? null : readClientConfig(process.env)
     const topLevelBrokerUrl = options.topLevelBrokerUrl !== undefined ? options.topLevelBrokerUrl
-      : options.subAgentEnv !== undefined ? null : process.env.AVENOR_BROKER_URL || null
+      : options.subAgentEnv !== undefined ? null
+        : process.env.AVENOR_BROKER_URL || clientConfig?.broker_url || null
+    const sameBrokerURL = (a: string | null, b: string) => {
+      if (typeof a !== 'string') return false
+      try {
+        const ua = new URL(a)
+        const ub = new URL(b)
+        if (ua.protocol !== ub.protocol) return false
+        const norm = (u: URL) => {
+          let host = u.hostname.toLowerCase()
+          if (host === 'localhost' || host === '::1' || host === '[::1]' || host === '127.0.0.1') host = '127.0.0.1'
+          let port = u.port
+          if (port === '') port = u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : ''
+          return host + ':' + port
+        }
+        return norm(ua) === norm(ub)
+      } catch {
+        return false
+      }
+    }
+    const topLevelNodeToken = process.env.AVENOR_NODE_TOKEN
+      || (clientConfig !== null && sameBrokerURL(topLevelBrokerUrl, clientConfig.broker_url) ? clientConfig.node_token : '')
     let topLevelEnv: SubAgentEnv | null = null
     let centralSessionAbort: AbortController | null = null
     let centralTurnWrites: Promise<void> = Promise.resolve()
@@ -2571,7 +2595,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           if (options.topLevelBrokerUrl === undefined && (process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN)) {
             throw new Error('incomplete broker credentials; provide run ID and token together for child mode')
           }
-          topLevelEnv ??= createTopLevelPeerEnv(topLevelBrokerUrl)
+          topLevelEnv ??= createTopLevelPeerEnv(topLevelBrokerUrl, topLevelNodeToken || undefined)
           if (!centralProvider) {
             centralTurnWrites = Promise.resolve()
             centralTurnSequence = 0

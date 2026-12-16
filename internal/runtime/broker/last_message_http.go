@@ -8,7 +8,7 @@ import (
 func (b *Broker) routeLastMessage(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		b.withAuth(b.handleLastMessage)(w, r)
+		b.withReadAuth(b.handleLastMessage)(w, r)
 	case http.MethodPost:
 		// A publish admits a turn into the peer's record, so the peer may not be
 		// tombstoned underneath it; the read side admits nothing and takes no lock.

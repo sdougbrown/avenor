@@ -40,6 +40,40 @@ export function avenorHome() {
     : path.join(os.homedir(), ".avenor");
 }
 
+/**
+ * The node client config written by `avenor broker init` / `enroll`. A
+ * caller-supplied env object without a home directory reads nothing, so pure
+ * tests never pick up the operator's real config.
+ */
+export function clientConfigPath(env = process.env) {
+  if (typeof env.AVENOR_CLIENT_CONFIG === "string" && env.AVENOR_CLIENT_CONFIG !== "") return env.AVENOR_CLIENT_CONFIG;
+  const home = typeof env.HOME === "string" ? env.HOME : "";
+  if (home === "") return "";
+  const base = typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.startsWith("/")
+    ? env.XDG_CONFIG_HOME
+    : path.join(home, ".config");
+  return path.join(base, "avenor", "client.json");
+}
+
+export function readClientConfig(env = process.env) {
+  const file = clientConfigPath(env);
+  if (file === "") return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (parsed === null || typeof parsed !== "object") return null;
+    const brokerURL = typeof parsed.broker_url === "string" ? parsed.broker_url : "";
+    const nodeToken = typeof parsed.node_token === "string" ? parsed.node_token : "";
+    if (brokerURL === "" || nodeToken === "") return null;
+    return {
+      broker_url: brokerURL,
+      node_token: nodeToken,
+      label: typeof parsed.label === "string" ? parsed.label : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function peerRootFor(host, home = avenorHome()) {
   return path.join(home, "peers", host);
 }
@@ -102,17 +136,36 @@ export function logLineFor(host, sessionID, text, home = avenorHome()) {
  * run id or nothing self-registers, and a launcher-owned runtime keeps its
  * identity with the launcher rather than minting a duplicate.
  */
-export function identityPlanFor(env, { runtimeDisabledReason } = {}) {
+function sameBrokerURL(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    if (ua.protocol !== ub.protocol) return false;
+    const norm = (u) => {
+      let host = u.hostname.toLowerCase();
+      if (host === "localhost" || host === "::1" || host === "[::1]" || host === "127.0.0.1") host = "127.0.0.1";
+      let port = u.port;
+      if (port === "") port = u.protocol === "https:" ? "443" : u.protocol === "http:" ? "80" : "";
+      return host + ":" + port;
+    };
+    return norm(ua) === norm(ub);
+  } catch {
+    return false;
+  }
+}
+
+export function identityPlanFor(env, { runtimeDisabledReason, clientConfig } = {}) {
   const url = typeof env.AVENOR_BROKER_URL === "string" ? env.AVENOR_BROKER_URL : "";
   const runID = typeof env.AVENOR_RUN_ID === "string" ? env.AVENOR_RUN_ID : "";
   const token = typeof env.AVENOR_BROKER_TOKEN === "string" ? env.AVENOR_BROKER_TOKEN : "";
   const launchLabel = typeof env.AVENOR_LABEL === "string" && env.AVENOR_LABEL !== ""
     ? env.AVENOR_LABEL
     : typeof env.AVENOR_SESSION_NAME === "string" ? env.AVENOR_SESSION_NAME : "";
-  if (url === "") {
-    return { kind: "disabled", reason: "no avenor broker is configured: set AVENOR_BROKER_URL" };
-  }
   if (runID !== "" && token !== "") {
+    if (url === "") {
+      return { kind: "disabled", reason: "no avenor broker is configured: set AVENOR_BROKER_URL" };
+    }
     return { kind: "attach", url, runID, token, label: launchLabel, provisioned: true };
   }
   if (runID === "" && typeof env.AVENOR_RUNTIME_ID === "string" && env.AVENOR_RUNTIME_ID !== "") {
@@ -121,7 +174,21 @@ export function identityPlanFor(env, { runtimeDisabledReason } = {}) {
       reason: runtimeDisabledReason || "this session belongs to an avenor-launched run; its launcher owns the peer identity",
     };
   }
-  return { kind: "register", url, runID, label: launchLabel, provisioned: false };
+  let resolvedURL = url;
+  let nodeToken = typeof env.AVENOR_NODE_TOKEN === "string" ? env.AVENOR_NODE_TOKEN : "";
+  const partialIdentity = runID !== "" || token !== "";
+  if (resolvedURL === "" && !partialIdentity && clientConfig !== null && clientConfig !== undefined) {
+    resolvedURL = typeof clientConfig.broker_url === "string" ? clientConfig.broker_url : "";
+  }
+  if (nodeToken === "" && !partialIdentity && clientConfig !== null && clientConfig !== undefined &&
+      sameBrokerURL(resolvedURL, clientConfig.broker_url) &&
+      typeof clientConfig.node_token === "string") {
+    nodeToken = clientConfig.node_token;
+  }
+  if (resolvedURL === "") {
+    return { kind: "disabled", reason: "no avenor broker is configured: set AVENOR_BROKER_URL or run `avenor broker enroll`" };
+  }
+  return { kind: "register", url: resolvedURL, runID, label: launchLabel, nodeToken, provisioned: false };
 }
 
 export async function postJSON(url, route, body, timeoutMs = 10000, signal = undefined) {
@@ -249,7 +316,10 @@ export async function registerOrAttachFor(host, plan, fetchPost = postJSON) {
   let runID = plan.runID;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (runID === "") runID = host + "-" + randomSuffix();
-    const answer = await fetchPost(plan.url, "/register", { run_id: runID });
+    const answer = await fetchPost(plan.url, "/register", {
+      run_id: runID,
+      ...(plan.nodeToken ? { node_token: plan.nodeToken } : {}),
+    });
     if (answer.ok) {
       const token = answer.body !== null && typeof answer.body.token === "string" ? answer.body.token : "";
       if (token === "") throw new BrokerRefusal("the broker minted no run token for " + runID);
@@ -324,7 +394,7 @@ export async function registerAndWriteFor(host, sessionID, {
   const existing = readRecordFor(host, sessionID, home);
   if (existing !== null && (await recordIsLive(existing))) return { record: existing, reused: true };
 
-  const plan = identityPlanFor(env, { runtimeDisabledReason });
+  const plan = identityPlanFor(env, { runtimeDisabledReason, clientConfig: readClientConfig(env) });
   if (plan.kind === "disabled") throw new Error(plan.reason);
   if (existing !== null && existing.provisioned === true) {
     throw new Error("the provisioned run " + existing.run_id + " already has its inbound consumer; restart the launcher");
