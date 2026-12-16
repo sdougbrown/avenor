@@ -627,11 +627,17 @@ entries have no supervisor to address — the broker environment reaches the fee
 broker, not the spawn, status, await, result, cancel and answer verbs — so
 `manifest cli-registry --broker-env --delegation` is refused.
 
-`manifest feed` accepts `--parent-broker-env`, which adds
+`manifest feed` accepts `--top-level` alongside `--bind-host`, which emits
+`avenor feed broker --top-level` and forwards `AVENOR_CLIENT_CONFIG` as an
+optional environment reference. The feed keeps its local bound supervisor for
+delegation and child lifecycle traffic while also registering the session as a
+top-level peer on the hub from the node client config; `avenor message` and
+`avenor peers` then route between the local supervisor and the hub peer record.
+`manifest feed` also accepts the legacy `--parent-broker-env`, which adds
 `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` for a top-level
-session joining an outer broker. These optional environment references require
-poo v0.17.0 or later. Export both before starting the host session to publish
-its inbox to the parent; without them the feed stays local.
+session joining an outer broker as a branch. These optional environment
+references require poo v0.17.0 or later. Export both before starting the host
+session to publish its inbox to the parent; without them the feed stays local.
 The session and peers registered directly on the parent can discover one
 another. The parent broker keeps sibling branches private from each other.
 `manifest feed` also accepts `--lock-dir`/`--asks-dir` to replace the

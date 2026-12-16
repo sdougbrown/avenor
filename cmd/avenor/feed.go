@@ -10,9 +10,13 @@ import (
 	"time"
 
 	"github.com/sdougbrown/avenor/client"
+	"sync"
+
 	"github.com/sdougbrown/avenor/internal/appdir"
+	"github.com/sdougbrown/avenor/internal/brokeradmin"
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/peeridentity"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/supervisor"
 	"github.com/sdougbrown/cli-contract"
@@ -30,6 +34,7 @@ func feedCommand() *clicontract.Command {
 			clicontract.Flag{Name: "request-timeout", Kind: clicontract.Duration, Usage: "maximum poll duration", Default: 15 * time.Second},
 			clicontract.Flag{Name: "lock-dir", Kind: clicontract.String, Usage: "feed lock directory"},
 			clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory"},
+			clicontract.Flag{Name: "top-level", Kind: clicontract.Bool, Usage: "with bind coordinates, also register this session as a top-level peer on the node's hub using the client config and drain that inbox"},
 		), Handle: handleFeedBroker,
 	}, {
 		Name:   "status",
@@ -89,12 +94,74 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	out := io.Writer(os.Stdout)
+	var hubRecord *peeridentity.Record
+	if inv.Bools["top-level"] {
+		if !requested || coords.host == "" || coords.session == "" {
+			return nil, usageErrorf("avenor feed broker: --top-level requires --bind-host and --bind-session (or their environment)")
+		}
+		cfg, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath())
+		if err != nil {
+			return nil, fmt.Errorf("avenor feed broker: client config: %w", err)
+		}
+		if !ok {
+			return nil, usageErrorf("avenor feed broker: --top-level needs a node client config; run `avenor broker enroll` first")
+		}
+		label := orDefault(os.Getenv("AVENOR_LABEL"), os.Getenv("AVENOR_SESSION_NAME"))
+		if label == "" {
+			label = coords.host + "-session"
+		}
+		record, err := peeridentity.Register(ctx, cfg, coords.host, coords.session, label)
+		if err != nil {
+			return nil, fmt.Errorf("avenor feed broker: %w", err)
+		}
+		if err := peeridentity.Write(coords.host, record); err != nil {
+			peeridentity.Retire(ctx, record)
+			return nil, fmt.Errorf("avenor feed broker: write top-level peer record: %w", err)
+		}
+		hubRecord = &record
+		defer func() {
+			peeridentity.Retire(context.Background(), *hubRecord)
+			_ = peeridentity.Remove(coords.host, coords.session)
+		}()
+		out = &lockedWriter{w: os.Stdout}
+	}
 	// A bound poo conversation that handed over its observer socket publishes
 	// its activity to that run while the inbox runs.
 	if socket := os.Getenv(envPooObserveSocket); socket != "" && requested && coords.host == "poo" && coords.session != "" {
 		go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: brokerURL, RunID: runID, Token: token, Log: stderr}.Run(ctx)
 	}
-	return exitCode((feed.Broker{RunID: runID, Token: token, BrokerURL: brokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, AsksDir: inv.Flags["asks-dir"], Out: os.Stdout, Log: stderr}).Run(ctx)), nil
+	hubCtx, cancelHub := context.WithCancel(ctx)
+	defer cancelHub()
+	var hubDone chan int
+	if hubRecord != nil {
+		hubDone = make(chan int, 1)
+		if socket := os.Getenv(envPooObserveSocket); socket != "" {
+			go feed.PooActivity{Socket: socket, SessionID: coords.session, BrokerURL: hubRecord.BrokerURL, RunID: hubRecord.RunID, Token: hubRecord.RunToken, Log: stderr}.Run(hubCtx)
+		}
+		go func() {
+			hubDone <- feed.Broker{RunID: hubRecord.RunID, Token: hubRecord.RunToken, BrokerURL: hubRecord.BrokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, Out: out, Log: stderr}.Run(hubCtx)
+		}()
+	}
+	code := feed.Broker{RunID: runID, Token: token, BrokerURL: brokerURL, Limit: inv.Ints["limit"], RequestTimeout: inv.Durations["request-timeout"], LockDir: lockDir, AsksDir: inv.Flags["asks-dir"], Out: out, Log: stderr}.Run(ctx)
+	if hubDone != nil {
+		cancelHub()
+		<-hubDone
+	}
+	return exitCode(code), nil
+}
+
+// lockedWriter serializes NDJSON records from two feed consumers writing one
+// session's push stream.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.w.Write(p)
 }
 
 // feedStatusSource adapts a control client to the status feed's source.

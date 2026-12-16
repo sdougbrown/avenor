@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/childsurface"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
+	"github.com/sdougbrown/avenor/internal/peeridentity"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	clicontract "github.com/sdougbrown/cli-contract"
 )
@@ -80,22 +81,20 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 		return nil, err
 	}
 	// The command is the reply path of the broker feed, so it routes as the feed
-	// surface.
-	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, attachment)
+	// surface. A top-level poo session has a hub peer record alongside its local
+	// supervisor binding; choose the identity the action targets.
+	opts, claimDir, useClaim, err := selectMessageIdentity(ctx, inv, attachment, inv.Flags["action"], inv.Flags["target"], inv.Flags["reply-to"], inv.Flags["asks-dir"])
+	if err != nil {
+		return nil, fmt.Errorf("avenor message: %w", err)
+	}
+	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, opts)
 	if err != nil {
 		return nil, fmt.Errorf("avenor message: %w", err)
 	}
 	defer provider.Close()
 	var routed childsurface.Provider = provider
-	if inv.Flags["action"] == "reply" {
-		dir := inv.Flags["asks-dir"]
-		if dir == "" {
-			dir, err = askclaim.DefaultDir(appdir.StateHome(), attachment.BrokerURL, attachment.RunID)
-			if err != nil {
-				return nil, fmt.Errorf("avenor message: %w", err)
-			}
-		}
-		routed = &askclaim.Provider{MessageProvider: provider, Dir: dir}
+	if useClaim {
+		routed = &askclaim.Provider{MessageProvider: provider, Dir: claimDir}
 	}
 	rt, err := childsurface.Router(ctx, routed)
 	if err != nil {
@@ -119,28 +118,120 @@ func messageAttachmentFlags() []clicontract.Flag {
 	)
 }
 
-func messageAttachment(ctx context.Context, inv clicontract.Invocation, command string) (childmessaging.Options, error) {
+type messageIdentity struct {
+	Local     childmessaging.Options
+	HasLocal  bool
+	Peer      *peeridentity.Record
+	Coords    boundCoordinates
+	Requested bool
+}
+
+// selectMessageIdentity picks the local supervisor or top-level hub peer that
+// owns the requested action's target, falling back to the local binding when no
+// hub peer record exists.
+func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, identity messageIdentity, action, target, replyTo, asksDirFlag string) (childmessaging.Options, string, bool, error) {
+	if identity.Peer == nil {
+		opts := identity.Local
+		if action != "reply" {
+			return opts, "", false, nil
+		}
+		dir := asksDirFlag
+		if dir == "" {
+			var err error
+			dir, err = askclaim.DefaultDir(appdir.StateHome(), opts.BrokerURL, opts.RunID)
+			if err != nil {
+				return childmessaging.Options{}, "", false, err
+			}
+		}
+		return opts, dir, true, nil
+	}
+	hub := childmessaging.Options{
+		BrokerURL: identity.Peer.BrokerURL,
+		Token:     identity.Peer.RunToken,
+		RunID:     identity.Peer.RunID,
+	}
+	if action == "reply" {
+		if identity.HasLocal {
+			localDir, err := localAskDir(asksDirFlag, identity.Local)
+			if err == nil && askclaim.Pending(localDir, replyTo) {
+				return identity.Local, localDir, true, nil
+			}
+		}
+		hubDir, err := askclaim.DefaultDir(appdir.StateHome(), hub.BrokerURL, hub.RunID)
+		if err != nil {
+			return childmessaging.Options{}, "", false, err
+		}
+		return hub, hubDir, true, nil
+	}
+	if action == "tell" || action == "ask" || action == "resume" {
+		localMatches := false
+		if identity.HasLocal && target != "" {
+			if p, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, identity.Local); err == nil {
+				if err := p.Prepare(ctx); err == nil {
+					if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
+						localMatches = true
+					}
+				}
+				_ = p.Close()
+			}
+		}
+		hubMatches := false
+		if target != "" {
+			if p, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, hub); err == nil {
+				if err := p.Prepare(ctx); err == nil {
+					if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
+						hubMatches = true
+					}
+				}
+				_ = p.Close()
+			}
+		}
+		if localMatches && !hubMatches {
+			return identity.Local, "", false, nil
+		}
+		return hub, "", false, nil
+	}
+	return hub, "", false, nil
+}
+
+func localAskDir(flag string, opts childmessaging.Options) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	return askclaim.DefaultDir(appdir.StateHome(), opts.BrokerURL, opts.RunID)
+}
+
+func messageAttachment(ctx context.Context, inv clicontract.Invocation, command string) (messageIdentity, error) {
 	coords, requested, err := boundOptionalCoordinates(inv, command, "broker-url", "token", "run-id")
 	if err != nil {
-		return childmessaging.Options{}, err
+		return messageIdentity{}, err
 	}
+	identity := messageIdentity{Coords: coords, Requested: requested}
 	if requested {
 		c, bound, err := attachBoundRead(ctx, coords)
 		if err != nil {
-			return childmessaging.Options{}, fmt.Errorf("%s: %w", command, err)
+			return messageIdentity{}, fmt.Errorf("%s: %w", command, err)
 		}
 		defer c.Close()
-		return childmessaging.Options{BrokerURL: bound.BrokerURL, Token: bound.RunToken, RunID: bound.RunID}, nil
+		identity.Local = childmessaging.Options{BrokerURL: bound.BrokerURL, Token: bound.RunToken, RunID: bound.RunID}
+		identity.HasLocal = true
+		if coords.host != "" && coords.session != "" {
+			if peer, ok := peeridentity.Read(coords.host, coords.session); ok {
+				identity.Peer = &peer
+			}
+		}
+		return identity, nil
 	}
-	attachment := childmessaging.Options{
+	identity.Local = childmessaging.Options{
 		BrokerURL: orDefault(inv.Flags["broker-url"], os.Getenv(runtime.EnvBrokerURL)),
 		Token:     orDefault(inv.Flags["token"], os.Getenv(runtime.EnvBrokerToken)),
 		RunID:     orDefault(inv.Flags["run-id"], os.Getenv(runtime.EnvBrokerRunID)),
 	}
-	if attachment.BrokerURL == "" || attachment.Token == "" || attachment.RunID == "" {
-		return childmessaging.Options{}, usageErrorf("%s: --broker-url, --token and --run-id (or their environment variables) are required", command)
+	if identity.Local.BrokerURL == "" || identity.Local.Token == "" || identity.Local.RunID == "" {
+		return messageIdentity{}, usageErrorf("%s: --broker-url, --token and --run-id (or their environment variables) are required", command)
 	}
-	return attachment, nil
+	identity.HasLocal = true
+	return identity, nil
 }
 
 // messageStdinLimit bounds a --message-stdin read at 1 MiB of raw input for

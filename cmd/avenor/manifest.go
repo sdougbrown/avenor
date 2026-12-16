@@ -36,6 +36,7 @@ func manifestCommand() *clicontract.Command {
 				Short: "print the feed manifest",
 				Flags: append(manifestAttachmentFlags(),
 					clicontract.Flag{Name: "parent-broker-env", Kind: clicontract.Bool, Usage: "add AVENOR_PARENT_BROKER_URL and AVENOR_PARENT_BROKER_TOKEN to the feed's environment for a top-level session joining an outer broker"},
+					clicontract.Flag{Name: "top-level", Kind: clicontract.Bool, Usage: "with --bind-host, register the feed as a top-level peer on the node's hub using its client config while keeping the local bound supervisor for delegation"},
 					clicontract.Flag{Name: "lock-dir", Kind: clicontract.String, Usage: "feed lock directory; omitted uses avenor feed broker's default"},
 					clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "inbound ask claim directory; omitted uses avenor feed broker's default"},
 					clicontract.Flag{Name: "observe", Kind: clicontract.Bool, Usage: "with --bind-host poo, ask poo for its observer socket so the feed publishes the session's activity to its bound run; needs a poo that resolves session:observe_socket"},
@@ -78,12 +79,24 @@ func handleManifestFeed(ctx context.Context, inv clicontract.Invocation, stderr 
 		}
 		env[envPooObserveSocket] = observeSocketReference
 	}
+	if inv.Bools["parent-broker-env"] && inv.Bools["top-level"] {
+		return nil, usageErrorf("avenor manifest feed: --parent-broker-env and --top-level are mutually exclusive")
+	}
+	if inv.Bools["top-level"] && inv.Flags["bind-host"] == "" {
+		return nil, usageErrorf("avenor manifest feed: --top-level needs --bind-host")
+	}
 	if inv.Bools["parent-broker-env"] {
 		env[token.EnvBrokerParentURL] = "env?:" + token.EnvBrokerParentURL
 		env[token.EnvBrokerParentToken] = "env?:" + token.EnvBrokerParentToken
 	}
+	if inv.Bools["top-level"] {
+		env["AVENOR_CLIENT_CONFIG"] = "env?:AVENOR_CLIENT_CONFIG"
+	}
 	command := []string{manifestExecutable(inv), "feed", "broker"}
 	command = appendManifestFlag(command, socketFlag)
+	if inv.Bools["top-level"] {
+		command = append(command, "--top-level")
+	}
 	command = appendManifestFlag(command, flagValue("lock-dir", inv.Flags["lock-dir"]))
 	command = appendManifestFlag(command, flagValue("asks-dir", inv.Flags["asks-dir"]))
 	feed, err := manifest.RenderFeed(manifest.Spec{FeedCommand: command, FeedEnv: env})

@@ -161,6 +161,22 @@ func TestManifestFeedCarriesAttachmentAndParentBroker(t *testing.T) {
 	}
 }
 
+func TestManifestFeedTopLevelAddsPeerModeAndClientConfig(t *testing.T) {
+	data := renderManifest(t, "feed", "--bind-host", "poo", "--top-level")
+	feed := decodeFeed(t, data)
+	entry := feed.Feeds["avenor-inbox"]
+	wantCommand := []string{"avenor", "feed", "broker", "--top-level"}
+	if !reflect.DeepEqual(entry.Command, wantCommand) {
+		t.Fatalf("feed command = %v, want %v", entry.Command, wantCommand)
+	}
+	if entry.Env["AVENOR_CLIENT_CONFIG"] != "env?:AVENOR_CLIENT_CONFIG" {
+		t.Fatalf("client config env = %q", entry.Env["AVENOR_CLIENT_CONFIG"])
+	}
+	if _, ok := entry.Env["AVENOR_PARENT_BROKER_URL"]; ok {
+		t.Fatal("top-level feed also carried the legacy parent broker env")
+	}
+}
+
 func TestManifestFeedBrokerEnvironment(t *testing.T) {
 	feed := decodeFeed(t, renderManifest(t, "feed", "--broker-env"))
 	entry := feed.Feeds["avenor-inbox"]
