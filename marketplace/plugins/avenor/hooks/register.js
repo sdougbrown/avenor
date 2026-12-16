@@ -426,13 +426,20 @@ async function gateOnVersion(d) {
 }
 
 async function selfRegister(d) {
-  const brokerURL = await envBrokerURL(d)
-  if (brokerURL === "") {
-    disableLayer("no avenor broker is configured: set AVENOR_BROKER_URL")
-    return false
-  }
+  let brokerURL = await envBrokerURL(d)
   const envRunID = await envRunId(d)
   const envToken = await envBrokerToken(d)
+  const runtimeID = await envRuntimeId(d)
+  const clientConfig = await readClientConfig(d)
+  let nodeToken = await envNodeToken(d)
+  if (brokerURL === "" && envRunID === "" && envToken === "" && runtimeID === "" && clientConfig !== null) {
+    brokerURL = clientConfig.broker_url
+    if (nodeToken === "") nodeToken = clientConfig.node_token
+  }
+  if (brokerURL === "") {
+    disableLayer("no avenor broker is configured: set AVENOR_BROKER_URL or run `avenor broker enroll`")
+    return false
+  }
   // A run id and a credential together are a provisioned identity: whoever
   // spawned this session already holds the run, and the record is the broker's.
   // The credential is this launch's, good for one attach handshake, so joining
@@ -444,7 +451,7 @@ async function selfRegister(d) {
   try {
     const registered = provisioned
       ? await attachRun(d, brokerURL, envRunID, envToken)
-      : await registerRun(d, brokerURL, envRunID)
+      : await registerRun(d, brokerURL, envRunID, nodeToken)
     if (registered === null) {
       return false
     }
@@ -585,14 +592,15 @@ async function attachRun(d, url, runID, credential) {
  * holds a stale record the session cannot authenticate against. Null reports a
  * disable-with-reason the caller logs.
  */
-async function registerRun(d, url, envRunID) {
+async function registerRun(d, url, envRunID, nodeToken) {
   let runID = envRunID
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!runID) {
       runID = "claude-" + randomHex(3)
     }
     try {
-      const answer = await postJSON(d, url, "/register", { run_id: runID })
+      const body = nodeToken !== "" ? { run_id: runID, node_token: nodeToken } : { run_id: runID }
+      const answer = await postJSON(d, url, "/register", body)
       const mintedToken = answer === null || typeof answer !== "object" ? "" : answer.token
       const mintedRunID = answer !== null && typeof answer === "object" &&
         typeof answer.run_id === "string" && answer.run_id !== "" ? answer.run_id : runID
@@ -1171,6 +1179,72 @@ async function envBrokerToken(d) {
     return ""
   }
   return typeof value === "string" ? value : ""
+}
+
+async function envRuntimeId(d) {
+  let value
+  try {
+    value = await d.env.get("AVENOR_RUNTIME_ID")
+  } catch (err) {
+    return ""
+  }
+  return typeof value === "string" ? value : ""
+}
+
+async function envNodeToken(d) {
+  let value
+  try {
+    value = await d.env.get("AVENOR_NODE_TOKEN")
+  } catch (err) {
+    return ""
+  }
+  return typeof value === "string" ? value : ""
+}
+
+async function envClientConfigPath(d) {
+  let explicit = ""
+  try {
+    explicit = await d.env.get("AVENOR_CLIENT_CONFIG")
+  } catch (err) {
+    explicit = ""
+  }
+  if (typeof explicit === "string" && explicit !== "") return explicit
+  let home = ""
+  try {
+    home = await d.env.get("HOME")
+  } catch (err) {
+    home = ""
+  }
+  if (typeof home !== "string" || home === "") return ""
+  let xdg = ""
+  try {
+    xdg = await d.env.get("XDG_CONFIG_HOME")
+  } catch (err) {
+    xdg = ""
+  }
+  const base = typeof xdg === "string" && xdg.startsWith("/") ? xdg : home + "/.config"
+  return base + "/avenor/client.json"
+}
+
+async function readClientConfig(d) {
+  const file = await envClientConfigPath(d)
+  if (file === "") return null
+  let raw = ""
+  try {
+    raw = String(await d.fs.read(file))
+  } catch (err) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== "object") return null
+    const brokerURL = typeof parsed.broker_url === "string" ? parsed.broker_url : ""
+    const nodeToken = typeof parsed.node_token === "string" ? parsed.node_token : ""
+    if (brokerURL === "" || nodeToken === "") return null
+    return { broker_url: brokerURL, node_token: nodeToken }
+  } catch (err) {
+    return null
+  }
 }
 
 async function envSessionName(d) {

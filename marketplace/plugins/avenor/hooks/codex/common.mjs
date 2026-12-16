@@ -25,6 +25,7 @@ import {
   postAuthed,
   postJSON,
   processAlive,
+  readClientConfig,
   readHookInput,
   readRecordFor,
   recordIsLive,
@@ -115,6 +116,7 @@ export function logLine(sessionID, text, home = avenorHome()) {
 export function identityPlan(env) {
   return identityPlanFor(env, {
     runtimeDisabledReason: "this Codex session belongs to an avenor-launched run; its launcher owns the peer identity (see #486 step 5)",
+    clientConfig: readClientConfig(env),
   });
 }
 

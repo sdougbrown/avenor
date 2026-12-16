@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sdougbrown/avenor/internal/admission"
+	"github.com/sdougbrown/avenor/internal/brokeradmin"
 	"github.com/sdougbrown/avenor/internal/stable"
 	"github.com/sdougbrown/avenor/internal/token"
 	"github.com/sdougbrown/cli-contract"
@@ -40,6 +41,18 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	advertiseURL := inv.Flags["broker-advertise-url"]
 	if advertiseURL == "" {
 		advertiseURL = os.Getenv(token.EnvBrokerAdvertiseURL)
+	}
+	observerToken := inv.Flags["broker-observer-token"]
+	if observerToken == "" {
+		observerToken = os.Getenv(token.EnvBrokerObserverToken)
+	}
+	if parentURL == "" && credential == "" {
+		if client, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath()); err != nil {
+			return nil, fmt.Errorf("avenor stable: client config: %w", err)
+		} else if ok {
+			parentURL = client.BrokerURL
+			credential = client.NodeToken
+		}
 	}
 	if parentURL != "" && credential == "" {
 		return nil, usageErrorf("avenor stable: %s or --broker-parent-token must be set when %s or --broker-parent-url supplies a parent broker URL",
@@ -83,14 +96,21 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 		BrokerParentToken:          credential,
 		BrokerAddr:                 inv.Flags["broker-addr"],
 		BrokerAdvertiseURL:         advertiseURL,
+		BrokerObserverToken:        observerToken,
 	})
+	return runSupervisor(sup, treeBudgetFile), nil
+}
+
+// runSupervisor propagates the tree budget path when this process roots the
+// tree and runs the supervisor to shutdown.
+func runSupervisor(sup *stable.Supervisor, treeBudgetFile string) exitCode {
 	if treeBudgetFile == "" {
 		// Root: propagate the tree budget path to descendant processes.
 		if p := sup.TreeBudgetPath(); p != "" {
 			os.Setenv(admission.EnvTreeBudget, p)
 		}
 	}
-	return exitCode(sup.Run()), nil
+	return exitCode(sup.Run())
 }
 
 // orDefault substitutes the fallback when the flag value is the zero value:

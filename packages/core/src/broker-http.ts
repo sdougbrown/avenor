@@ -19,6 +19,8 @@ export interface SubAgentEnv {
   brokerUrl: string
   runId: string
   token: string
+  /** Node enrollment credential for top-level peer registration, when the hub requires one. */
+  nodeToken?: string
 }
 
 /** A broker HTTP response error, so callers can classify by status instead of

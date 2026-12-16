@@ -8,6 +8,7 @@ import {
   BrokerHttpError,
   createBrokerChildBroker,
   createTopLevelPeerEnv,
+  readClientConfig,
   registerTopLevelPeer,
   formatInboundAskBody,
   inboundAskDisplay,
@@ -855,8 +856,14 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     // acting as a top-level host.
     const subAgentEnv = options.subAgentEnv !== undefined ? options.subAgentEnv : readSubAgentEnv()
     const isSubAgentBrokerMode = subAgentEnv !== null
+    const hasChildBrokerEnv = Boolean(process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN || process.env.AVENOR_RUNTIME_ID)
+    const clientConfig = options.subAgentEnv !== undefined || hasChildBrokerEnv ? null : readClientConfig(process.env)
     const topLevelBrokerUrl = options.topLevelBrokerUrl !== undefined ? options.topLevelBrokerUrl
-      : options.subAgentEnv !== undefined ? null : process.env.AVENOR_BROKER_URL || null
+      : options.subAgentEnv !== undefined ? null
+        : process.env.AVENOR_BROKER_URL || clientConfig?.broker_url || null
+    const topLevelNodeToken = options.topLevelBrokerUrl !== undefined ? ''
+      : process.env.AVENOR_NODE_TOKEN
+        || (clientConfig !== null && topLevelBrokerUrl === clientConfig.broker_url ? clientConfig.node_token : '')
     let topLevelEnv: SubAgentEnv | null = null
     let centralSessionAbort: AbortController | null = null
     let centralTurnWrites: Promise<void> = Promise.resolve()
@@ -2567,7 +2574,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           if (options.topLevelBrokerUrl === undefined && (process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN)) {
             throw new Error('incomplete broker credentials; provide run ID and token together for child mode')
           }
-          topLevelEnv ??= createTopLevelPeerEnv(topLevelBrokerUrl)
+          topLevelEnv ??= createTopLevelPeerEnv(topLevelBrokerUrl, topLevelNodeToken || undefined)
           if (!centralProvider) {
             centralTurnWrites = Promise.resolve()
             centralTurnSequence = 0

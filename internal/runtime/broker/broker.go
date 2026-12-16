@@ -415,6 +415,24 @@ type Broker struct {
 	// uses for a run that has no queue here. nil leaves the broker standalone.
 	parentLink      messaging.ParentLink
 	parentLinkToken string
+	// parentLinkVerify authorizes parent-link credentials beyond the single
+	// static token above, so an enrolled link store can issue one credential per
+	// branch without rotating the broker.
+	parentLinkVerify func(token string) bool
+
+	// observerToken is a read-only credential for the roster and last-turn read
+	// routes. It authenticates no run, so an observer never appears in the
+	// roster, holds a peer lease, or becomes a message target.
+	observerToken string
+
+	// nodeTokenVerify authorizes top-level peer self-registration on the
+	// broker's /register route when a hub requires node enrollment. Nil keeps
+	// the route open for standalone/local brokers.
+	nodeTokenVerify func(token string) bool
+
+	// extraRoutes are host-installed routes served by the broker's HTTP router
+	// (for example enrollment endpoints). They are registered before Start.
+	extraRoutes []brokerRoute
 
 	// runObserver is notified after the broker's set of owned runs changes, so
 	// a host that publishes its runs to another broker re-publishes from here.
@@ -563,6 +581,46 @@ func (b *Broker) SetParentLinkToken(token string) {
 	b.parentLinkToken = token
 }
 
+// SetParentLinkVerifier installs an additional parent-link credential check. A
+// token accepted by either the static credential or the verifier authorizes the
+// parent routes, so a hub can enroll branches with per-branch credentials.
+func (b *Broker) SetParentLinkVerifier(fn func(string) bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.parentLinkVerify = fn
+}
+
+// SetObserverToken sets the read-only observer credential. It authorizes GET
+// /sessions and GET /last_message only; it is not a run credential and creates
+// no roster record or peer lease.
+func (b *Broker) SetObserverToken(token string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.observerToken = token
+}
+
+// SetNodeTokenVerifier requires a valid node enrollment credential on POST
+// /register. A nil verifier leaves /register open, which is the standalone
+// broker behavior.
+func (b *Broker) SetNodeTokenVerifier(fn func(string) bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nodeTokenVerify = fn
+}
+
+// Handle registers an additional route on the broker's HTTP router. It must be
+// called before Start.
+func (b *Broker) Handle(pattern string, handler http.Handler) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.extraRoutes = append(b.extraRoutes, brokerRoute{pattern: pattern, handler: handler})
+}
+
+type brokerRoute struct {
+	pattern string
+	handler http.Handler
+}
+
 // InstallParentLink installs everything a parent broker serves its parent-link
 // routes with: the descendant registry those routes write, the bearer credential
 // they require, and the callback that re-publishes this broker's owned runs when
@@ -696,7 +754,7 @@ func (b *Broker) StartOn(addr string) error {
 	router.HandleFunc("/send", b.withMethod("POST", b.withAuth(b.withPeerAdmission(b.handleSend))))
 	router.HandleFunc("/wait_reply", b.withMethod("POST", b.withAuth(b.handleWaitReply)))
 	router.HandleFunc("/cancel_message", b.withMethod("POST", b.withAuth(b.handleCancelMessage)))
-	router.HandleFunc("/sessions", b.withMethod("GET", b.withAuth(b.handleSessions)))
+	router.HandleFunc("/sessions", b.withMethod("GET", b.withReadAuth(b.handleSessions)))
 	router.HandleFunc("/rename", b.withMethod("POST", b.withAuth(b.handleRename)))
 	router.HandleFunc("/working_on", b.withMethod("POST", b.withAuth(b.handleWorkingOn)))
 	router.HandleFunc("/session_name", b.withMethod("POST", b.withAuth(b.handleSessionName)))
@@ -706,6 +764,12 @@ func (b *Broker) StartOn(addr string) error {
 	router.HandleFunc("/parent/register", b.withMethod("POST", b.handleParentRegister))
 	router.HandleFunc("/parent/deregister", b.withMethod("POST", b.handleParentDeregister))
 	router.HandleFunc("/relay", b.withMethod("POST", b.withAuth(b.handleRelay)))
+	b.mu.RLock()
+	extraRoutes := append([]brokerRoute(nil), b.extraRoutes...)
+	b.mu.RUnlock()
+	for _, route := range extraRoutes {
+		router.Handle(route.pattern, route.handler)
+	}
 
 	b.server = &http.Server{
 		Handler:      router,
@@ -789,6 +853,21 @@ func bearerAuthorized(r *http.Request, expected string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(auth[len(prefix):])), []byte(expected)) == 1
+}
+
+// withReadAuth allows the configured read-only observer bearer token on the
+// roster and last-turn read routes, and otherwise falls through to run auth.
+func (b *Broker) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b.mu.RLock()
+		observer := b.observerToken
+		b.mu.RUnlock()
+		if observer != "" && bearerAuthorized(r, observer) {
+			next(w, r)
+			return
+		}
+		b.withAuth(next)(w, r)
+	}
 }
 
 func (b *Broker) withAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -888,9 +967,10 @@ func (b *Broker) handleHealth(w http.ResponseWriter, r *http.Request) {
 // minted only in process and never returned by this open route.
 func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		RunID string `json:"run_id"`
-		Token string `json:"token"`
-		Peer  bool   `json:"peer"`
+		RunID     string `json:"run_id"`
+		Token     string `json:"token"`
+		Peer      bool   `json:"peer"`
+		NodeToken string `json:"node_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -899,6 +979,21 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if body.RunID == "" {
 		http.Error(w, "missing run_id", http.StatusBadRequest)
 		return
+	}
+	b.mu.RLock()
+	verifyNode := b.nodeTokenVerify
+	b.mu.RUnlock()
+	if verifyNode != nil {
+		presented := strings.TrimSpace(body.NodeToken)
+		if presented == "" {
+			if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+				presented = strings.TrimSpace(auth[len("Bearer "):])
+			}
+		}
+		if presented == "" || !verifyNode(presented) {
+			writeCodedError(w, http.StatusUnauthorized, "node enrollment credential required", "auth-rejected")
+			return
+		}
 	}
 
 	b.mu.Lock()
@@ -1733,13 +1828,30 @@ func incompletePeerListing(unreadable int) string {
 // --- parent link ---
 
 // parentLinkAuthorized reports whether a parent-link request may act. A broker
-// without a parent-link token accepts the loopback caller, the same trust the
-// broker's run registration already runs on.
-func parentLinkAuthorized(r *http.Request, token string) bool {
-	if token == "" {
+// with neither a static parent-link credential nor an installed verifier serves
+// no parent routes.
+func (b *Broker) parentLinkAuthorized(r *http.Request) bool {
+	b.mu.RLock()
+	link := b.parentLink
+	token := b.parentLinkToken
+	verify := b.parentLinkVerify
+	b.mu.RUnlock()
+	if link == nil {
 		return false
 	}
-	return bearerAuthorized(r, token)
+	auth := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(auth, prefix) {
+		return false
+	}
+	presented := strings.TrimSpace(auth[len(prefix):])
+	if presented == "" {
+		return false
+	}
+	if token != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1 {
+		return true
+	}
+	return verify != nil && verify(presented)
 }
 
 // handleParentRegister adopts one child broker's claim on the runs it owns. The
@@ -1748,12 +1860,12 @@ func parentLinkAuthorized(r *http.Request, token string) bool {
 // that admitted it. A registration replaces the child's previous claim, so the
 // runs it stopped owning are retired with it.
 func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
-	link, token := b.parentSeam()
+	link, _ := b.parentSeam()
 	if link == nil {
 		writeCodedError(w, http.StatusNotFound, "this broker has no parent link", "unsupported-operation")
 		return
 	}
-	if !parentLinkAuthorized(r, token) {
+	if !b.parentLinkAuthorized(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -1846,12 +1958,12 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 // replacement that re-registered while the deregistration was in flight keeps
 // its claims and records.
 func (b *Broker) handleParentDeregister(w http.ResponseWriter, r *http.Request) {
-	link, token := b.parentSeam()
+	link, _ := b.parentSeam()
 	if link == nil {
 		writeCodedError(w, http.StatusNotFound, "this broker has no parent link", "unsupported-operation")
 		return
 	}
-	if !parentLinkAuthorized(r, token) {
+	if !b.parentLinkAuthorized(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}

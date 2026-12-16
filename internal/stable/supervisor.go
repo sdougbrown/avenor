@@ -23,6 +23,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/admission"
 	"github.com/sdougbrown/avenor/internal/appdir"
 	"github.com/sdougbrown/avenor/internal/backendlaunch"
+	"github.com/sdougbrown/avenor/internal/brokeradmin"
 	"github.com/sdougbrown/avenor/internal/cli"
 	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/diagnote"
@@ -151,6 +152,16 @@ type Config struct {
 	// the bound address. Empty advertises the bound address. A value that is not
 	// a reachable http or https base URL fails startup.
 	BrokerAdvertiseURL string
+
+	// BrokerObserverToken enables read-only GET /sessions and GET /last_message
+	// with a bearer credential that is not a run. It creates no peer record.
+	BrokerObserverToken string
+
+	// BrokerAdminToken and BrokerLinkStatePath enable the hub's enrollment
+	// endpoints and persist the per-branch link credentials accepted on the
+	// parent routes. Both are set together by `avenor broker run`.
+	BrokerAdminToken    string
+	BrokerLinkStatePath string
 
 	// WorkingDir is the directory the supervisor derives its default display
 	// label from when it registers its own run. Empty uses the process
@@ -954,8 +965,12 @@ type Supervisor struct {
 	// parentLink is the broker hierarchy this supervisor participates in, nil
 	// when no parent broker is configured. parentLinkStop cancels its
 	// re-registration loop on shutdown, before the claim is retracted.
-	parentLink                   *parentlink.Messenger
-	parentLinkStop               context.CancelFunc
+	parentLink     *parentlink.Messenger
+	parentLinkStop context.CancelFunc
+	// brokerLinkVerify authorizes enrolled branch credentials on parent routes;
+	// brokerHub installs the parent link even before any branch enrolls.
+	brokerLinkVerify             func(string) bool
+	brokerHub                    bool
 	brokerRunID                  string
 	brokerToken                  string
 	brokerRunMu                  sync.Mutex
@@ -1047,6 +1062,21 @@ func NewSupervisor(cfg Config) *Supervisor {
 	// a standalone broker.
 	if _, err := messaging.ParseBrokerURL(cfg.BrokerParentURL); err != nil && sup.brokerURLErr == nil {
 		sup.brokerURLErr = fmt.Errorf("broker parent URL: %w", err)
+	}
+	if cfg.BrokerObserverToken != "" {
+		sup.broker.SetObserverToken(cfg.BrokerObserverToken)
+	}
+	if cfg.BrokerAdminToken != "" || cfg.BrokerLinkStatePath != "" {
+		var err error
+		sup.brokerLinkVerify, err = sup.configureBrokerEnrollment(cfg.BrokerAdminToken, cfg.BrokerLinkStatePath)
+		if err != nil && sup.brokerURLErr == nil {
+			sup.brokerURLErr = err
+		}
+		if sup.brokerLinkVerify != nil {
+			sup.broker.SetParentLinkVerifier(sup.brokerLinkVerify)
+			sup.broker.SetNodeTokenVerifier(sup.brokerLinkVerify)
+		}
+		sup.brokerHub = true
 	}
 	if sup.startBroker(cfg.BrokerAddr) {
 		sup.messageBinds = make(map[messageBindKey]string)
@@ -2541,12 +2571,38 @@ func (s *Supervisor) ephemeralAdvertiseRefusal() string {
 	return fmt.Sprintf("--broker-advertise-url %s requires a concrete --broker-addr bind; the ephemeral bind publishes a URL that hides the actually bound port", s.brokerAdvertisedURL)
 }
 
+// configureBrokerEnrollment installs the hub's enrollment routes and returns
+// the verifier for the branch credentials they persist. It must run before the
+// broker starts so the routes are on its router from the first request.
+func (s *Supervisor) configureBrokerEnrollment(adminToken, statePath string) (func(string) bool, error) {
+	if adminToken == "" {
+		return nil, fmt.Errorf("broker enrollment requires an admin token")
+	}
+	if statePath == "" {
+		return nil, fmt.Errorf("broker enrollment requires a link state path")
+	}
+	links, err := brokeradmin.OpenLinkStore(statePath)
+	if err != nil {
+		return nil, err
+	}
+	enroll, err := brokeradmin.NewEnrollment(brokeradmin.EnrollmentOptions{
+		Links:      links,
+		AdminToken: adminToken,
+		BrokerURL:  func() string { return s.externalBrokerURL() },
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.broker.Handle("/broker/enroll/", enroll)
+	return links.Verify, nil
+}
+
 // installParentLink wires this broker to its parent broker when the supervisor
 // is configured with one. With neither a parent URL nor a parent token the
 // broker keeps its standalone behavior exactly: no link, no relay sink, and no
 // parent routes served.
 func (s *Supervisor) installParentLink() {
-	if s.config.BrokerParentURL == "" && s.config.BrokerParentToken == "" {
+	if s.config.BrokerParentURL == "" && s.config.BrokerParentToken == "" && !s.brokerHub {
 		return
 	}
 	if s.config.BrokerParentURL != "" && s.config.BrokerParentToken == "" {
