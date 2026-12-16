@@ -10,7 +10,7 @@ import {
 } from './control-tools.js'
 import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
 import { toolOutputSchema } from './answer-tool.js'
-import type { StatusView } from '@dougbots/avenor-core'
+import { PROMPT_MODES, type StatusView } from '@dougbots/avenor-core'
 
 function fakeControl() {
   const calls: Array<{ tool: string; args: unknown }> = []
@@ -119,6 +119,20 @@ describe('control tools', () => {
   it('rejects an unknown status view', async () => {
     const tool = byName(STATUS_TOOL_NAME)
     await expect(tool.execute({ view: 'verbose' })).rejects.toThrow('view must be lifecycle or full')
+  })
+
+  it('pins the prompt mode enum to core and normalizes empty mode', async () => {
+    const { control, calls } = fakeControl()
+    const tool = controlToolDefinitions(control).find((entry) => entry.name === PROMPT_TOOL_NAME)!
+    const parameters = tool.parameters as unknown as { properties: { mode: { enum: string[] } } }
+    expect(parameters.properties.mode.enum).toEqual([...PROMPT_MODES])
+    await tool.execute({ run_id: 'run-1', prompt: 'continue', mode: '' })
+    expect(calls).toEqual([{
+      tool: 'prompt',
+      args: { runId: 'run-1', prompt: 'continue', mode: 'follow-up' },
+    }])
+    await expect(tool.execute({ run_id: 'run-1', prompt: 'continue', mode: 'bogus' }))
+      .rejects.toThrow('invalid prompt mode')
   })
 
   it('reads a finished run without waiting by default', async () => {

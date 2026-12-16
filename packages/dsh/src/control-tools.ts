@@ -1,13 +1,12 @@
 import type { ToolDefinitionLike } from './answer-tool.js'
 import { optionalString, renderTextOrDump, requiredString, toolOutputSchema } from './answer-tool.js'
-import { parsePromptMode, type PromptMode, type StatusView } from '@dougbots/avenor-core'
+import { PROMPT_MODES, parsePromptMode, type PromptMode, type StatusView } from '@dougbots/avenor-core'
 import { defaultControlTools } from './tool-defaults.js'
 
 export const STATUS_TOOL_NAME = 'avenor_status'
 export const RESULT_TOOL_NAME = 'avenor_result'
 export const KILL_TOOL_NAME = 'avenor_kill'
 export const PROMPT_TOOL_NAME = 'avenor_prompt'
-export const promptModes = ['steer', 'follow-up', 'interrupt'] as const satisfies readonly PromptMode[]
 
 /**
  * A waiting result with no caller timeout would poll core forever; this is the
@@ -147,7 +146,7 @@ export function controlToolDefinitions(control: ControlTools = controlDefaults):
           prompt: { type: 'string', description: 'Prompt text to send.' },
           mode: {
             type: 'string',
-            enum: [...promptModes],
+            enum: [...PROMPT_MODES],
             description: 'Delivery mode (default follow-up).',
           },
           supervisor_id: { type: 'string', description: 'Reuse an existing supervisor by socket path' },
@@ -205,9 +204,6 @@ function parsePrompt(args: unknown): PromptRequest {
   const record = objectOf(args)
   const supervisorId = optionalString(record, 'supervisor_id')
   const mode = record.mode
-  if (mode !== undefined && !(promptModes as readonly string[]).includes(mode as string)) {
-    throw new Error(`mode must be ${promptModes.join(', ')}`)
-  }
   return {
     runId: requiredString(record, 'run_id'),
     prompt: requiredString(record, 'prompt'),
