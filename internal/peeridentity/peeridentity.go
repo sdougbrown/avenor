@@ -257,7 +257,7 @@ func Register(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID
 		RunID:     answer.RunID,
 		RunToken:  answer.Token,
 		Label:     label,
-		CreatedAt: time.Now().Unix(),
+		CreatedAt: time.Now().UnixMilli(),
 	}
 	if label != "" {
 		_ = rename(ctx, record, label)

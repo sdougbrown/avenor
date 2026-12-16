@@ -49,7 +49,7 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		return nil, err
 	}
 	if identity.Peer == nil {
-		return executeLocalPeers(ctx, identity.Local, input)
+		return executeLocalPeers(ctx, identity.Local, nil, input)
 	}
 	hubOpts := hubOptions(identity.Peer)
 	action := fields["action"]
@@ -57,7 +57,8 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		action = "list"
 	}
 	if action == "last" && fields["target"] != "" {
-		return executeLocalPeers(ctx, selectTargetIdentity(ctx, identity, fields["target"]), input)
+		opts, prepared := selectTargetProvider(ctx, identity, fields["target"])
+		return executeLocalPeers(ctx, opts, prepared, input)
 	}
 	if action == "rename" || action == "update" {
 		var firstErr error
@@ -143,10 +144,14 @@ func newPreparedProvider(ctx context.Context, opts childmessaging.Options) (*chi
 	return p, nil
 }
 
-func executeLocalPeers(ctx context.Context, opts childmessaging.Options, input json.RawMessage) (any, error) {
-	provider, err := newPreparedProvider(ctx, opts)
-	if err != nil {
-		return nil, fmt.Errorf("avenor peers: %w", err)
+func executeLocalPeers(ctx context.Context, opts childmessaging.Options, prepared *childmessaging.MessageProvider, input json.RawMessage) (any, error) {
+	provider := prepared
+	if provider == nil {
+		var err error
+		provider, err = newPreparedProvider(ctx, opts)
+		if err != nil {
+			return nil, fmt.Errorf("avenor peers: %w", err)
+		}
 	}
 	defer provider.Close()
 	result, err := router.ExecutePeers(ctx, provider, input)

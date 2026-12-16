@@ -83,15 +83,15 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	// The command is the reply path of the broker feed, so it routes as the feed
 	// surface. A top-level poo session has a hub peer record alongside its local
 	// supervisor binding; choose the identity the action targets.
-	opts, claimDir, useClaim, err := selectMessageIdentity(ctx, inv, attachment, inv.Flags["action"], inv.Flags["target"], inv.Flags["reply-to"], inv.Flags["asks-dir"])
+	opts, prepared, claimDir, useClaim, err := selectMessageIdentity(ctx, inv, attachment, inv.Flags["action"], inv.Flags["target"], inv.Flags["reply-to"], inv.Flags["asks-dir"])
 	if err != nil {
 		return nil, fmt.Errorf("avenor message: %w", err)
 	}
 	action := inv.Flags["action"]
-	result, runErr := executeMessageRouter(ctx, opts, raw, claimDir, useClaim)
+	result, runErr := executeMessageRouter(ctx, opts, prepared, raw, claimDir, useClaim)
 	if action == "withdraw" && attachment.Peer != nil && attachment.HasLocal {
 		if runErr != nil || result.Outcome == messaging.OutcomeEdgeAbsent {
-			localResult, localErr := executeMessageRouter(ctx, attachment.Local, raw, "", false)
+			localResult, localErr := executeMessageRouter(ctx, attachment.Local, nil, raw, "", false)
 			if localErr == nil && localResult.Outcome != messaging.OutcomeEdgeAbsent {
 				result, runErr = localResult, nil
 			} else if runErr != nil {
@@ -108,10 +108,14 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	return result.Output(), nil
 }
 
-func executeMessageRouter(ctx context.Context, opts childmessaging.Options, raw []byte, claimDir string, useClaim bool) (router.Result, error) {
-	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, opts)
-	if err != nil {
-		return router.Result{}, err
+func executeMessageRouter(ctx context.Context, opts childmessaging.Options, prepared *childmessaging.MessageProvider, raw []byte, claimDir string, useClaim bool) (router.Result, error) {
+	provider := prepared
+	if provider == nil {
+		var err error
+		provider, err = newPreparedProvider(ctx, opts)
+		if err != nil {
+			return router.Result{}, err
+		}
 	}
 	defer provider.Close()
 	var routed childsurface.Provider = provider
@@ -144,40 +148,41 @@ type messageIdentity struct {
 // selectMessageIdentity picks the local supervisor or top-level hub peer that
 // owns the requested action's target, falling back to the local binding when no
 // hub peer record exists.
-func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, identity messageIdentity, action, target, replyTo, asksDirFlag string) (childmessaging.Options, string, bool, error) {
+func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, identity messageIdentity, action, target, replyTo, asksDirFlag string) (childmessaging.Options, *childmessaging.MessageProvider, string, bool, error) {
 	if identity.Peer == nil {
 		opts := identity.Local
 		if action != "reply" {
-			return opts, "", false, nil
+			return opts, nil, "", false, nil
 		}
 		dir := asksDirFlag
 		if dir == "" {
 			var err error
 			dir, err = askclaim.DefaultDir(appdir.StateHome(), opts.BrokerURL, opts.RunID)
 			if err != nil {
-				return childmessaging.Options{}, "", false, err
+				return childmessaging.Options{}, nil, "", false, err
 			}
 		}
-		return opts, dir, true, nil
+		return opts, nil, dir, true, nil
 	}
 	hub := hubOptions(identity.Peer)
 	if action == "reply" {
 		if identity.HasLocal {
 			localDir, err := localAskDir(asksDirFlag, identity.Local)
 			if err == nil && askclaim.Pending(localDir, replyTo) {
-				return identity.Local, localDir, true, nil
+				return identity.Local, nil, localDir, true, nil
 			}
 		}
 		hubDir, err := askclaim.DefaultDir(appdir.StateHome(), hub.BrokerURL, hub.RunID)
 		if err != nil {
-			return childmessaging.Options{}, "", false, err
+			return childmessaging.Options{}, nil, "", false, err
 		}
-		return hub, hubDir, true, nil
+		return hub, nil, hubDir, true, nil
 	}
 	if action == "tell" || action == "ask" || action == "resume" {
-		return selectTargetIdentity(ctx, identity, target), "", false, nil
+		opts, prepared := selectTargetProvider(ctx, identity, target)
+		return opts, prepared, "", false, nil
 	}
-	return hub, "", false, nil
+	return hub, nil, "", false, nil
 }
 
 // hubOptions returns the child-provider options for a top-level peer record.
@@ -189,34 +194,47 @@ func hubOptions(peer *peeridentity.Record) childmessaging.Options {
 	}
 }
 
-// selectTargetIdentity is the one target-ownership probe shared by message and
+// selectTargetProvider is the one target-ownership probe shared by message and
 // peers: a unique local match without a hub match stays local; everything else
-// routes to the hub identity.
-func selectTargetIdentity(ctx context.Context, identity messageIdentity, target string) childmessaging.Options {
+// routes to the hub identity. It returns the prepared winning provider so the
+// caller does not preflight and resolve a second time.
+func selectTargetProvider(ctx context.Context, identity messageIdentity, target string) (childmessaging.Options, *childmessaging.MessageProvider) {
 	hub := hubOptions(identity.Peer)
 	if target == "" {
-		return hub
+		p, _ := newPreparedProvider(ctx, hub)
+		return hub, p
 	}
-	localMatches := false
+	var localP *childmessaging.MessageProvider
 	if identity.HasLocal {
-		if p, err := newPreparedProvider(ctx, identity.Local); err == nil {
-			if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-				localMatches = true
-			}
-			_ = p.Close()
+		localP, _ = newPreparedProvider(ctx, identity.Local)
+	}
+	hubP, _ := newPreparedProvider(ctx, hub)
+	localMatches := false
+	if localP != nil {
+		if res, err := localP.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
+			localMatches = true
 		}
 	}
 	hubMatches := false
-	if p, err := newPreparedProvider(ctx, hub); err == nil {
-		if res, err := p.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
+	if hubP != nil {
+		if res, err := hubP.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
 			hubMatches = true
 		}
-		_ = p.Close()
 	}
 	if localMatches && !hubMatches {
-		return identity.Local
+		if hubP != nil {
+			_ = hubP.Close()
+		}
+		return identity.Local, localP
 	}
-	return hub
+	if localP != nil {
+		_ = localP.Close()
+	}
+	if hubP == nil {
+		p, _ := newPreparedProvider(ctx, hub)
+		return hub, p
+	}
+	return hub, hubP
 }
 
 func localAskDir(flag string, opts childmessaging.Options) (string, error) {
