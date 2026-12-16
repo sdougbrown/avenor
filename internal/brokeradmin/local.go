@@ -16,7 +16,7 @@ func EnsureLocalClient(links *LinkStore, clientPath, brokerURL, label, host stri
 		return ClientConfig{}, false, fmt.Errorf("local enrollment needs the hub link store")
 	}
 	if existing, ok, err := LoadClientOptional(clientPath); err == nil && ok {
-		if existing.BrokerURL == brokerURL && links.Verify(existing.NodeToken) {
+		if SameBrokerURL(existing.BrokerURL, brokerURL) && links.Verify(existing.NodeToken) {
 			return existing, true, nil
 		}
 	}
