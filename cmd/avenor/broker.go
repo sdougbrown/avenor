@@ -82,9 +82,13 @@ func brokerInitCommand() *clicontract.Command {
 
 func handleBrokerInit(_ context.Context, inv clicontract.Invocation, _ io.Writer) (any, error) {
 	path := brokerConfigPath(inv)
+	linkStateFile := brokeradmin.DefaultLinkStateFile()
 	if _, err := os.Stat(path); err == nil {
 		if !inv.Bools["force"] {
 			return nil, fmt.Errorf("broker config %s already exists; pass --force to overwrite it", path)
+		}
+		if existing, loadErr := brokeradmin.Load(path); loadErr == nil && existing.LinkStateFile != "" {
+			linkStateFile = existing.LinkStateFile
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("stat broker config %s: %w", path, err)
@@ -124,7 +128,7 @@ func handleBrokerInit(_ context.Context, inv clicontract.Invocation, _ io.Writer
 		AdvertiseURL:  advertiseURL,
 		AdminToken:    adminToken,
 		ObserverToken: observerToken,
-		LinkStateFile: brokeradmin.DefaultLinkStateFile(),
+		LinkStateFile: linkStateFile,
 		MaxRuntimes:   inv.Ints["max-runtimes"],
 		MaxTreeBudget: inv.Ints["max-tree-budget"],
 	}

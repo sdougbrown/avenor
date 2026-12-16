@@ -48,7 +48,7 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	}
 	if parentURL == "" && credential == "" {
 		if client, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath()); err != nil {
-			return nil, fmt.Errorf("avenor stable: client config: %w", err)
+			fmt.Fprintf(stderr, "avenor stable: ignoring client config: %v\n", err)
 		} else if ok {
 			parentURL = client.BrokerURL
 			credential = client.NodeToken
