@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sdougbrown/avenor/internal/peeridentity"
 )
 
 func writeTestPeerRecord(t *testing.T, host, sessionID, runID string) string {
@@ -17,8 +18,8 @@ func writeTestPeerRecord(t *testing.T, host, sessionID, runID string) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "identity.json")
-	raw, err := json.Marshal(peerRecord{
-		Version:   peerRecordVersion,
+	raw, err := json.Marshal(peeridentity.Record{
+		Version:   1,
 		SessionID: sessionID,
 		BrokerURL: "http://127.0.0.1:8787",
 		RunID:     runID,

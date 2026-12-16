@@ -51,24 +51,9 @@ var peerHosts = []struct {
 	{"agy", agyPeerFileArg, "Antigravity", true},
 }
 
-// peerRecordVersion is the only record shape this reader understands.
-const peerRecordVersion = 1
-
-// peerRecord is the identity a host's session-start hook writes for one
-// session, in the shape both the Codex and Claude writers emit: the broker run
-// the session acts as, its own credential, and the broker that minted it.
-type peerRecord struct {
-	Version   int    `json:"version"`
-	SessionID string `json:"session_id"`
-	BrokerURL string `json:"broker_url"`
-	RunID     string `json:"run_id"`
-	RunToken  string `json:"run_token"`
-	Label     string `json:"label"`
-}
-
 // hostPeer is one validated record plus the directory its poller owns.
 type hostPeer struct {
-	record peerRecord
+	record peeridentity.Record
 	dir    string
 }
 
@@ -87,14 +72,7 @@ func readPeerRecord(file, host string) (*hostPeer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &hostPeer{record: peerRecord{
-		Version:   record.Version,
-		SessionID: record.SessionID,
-		BrokerURL: record.BrokerURL,
-		RunID:     record.RunID,
-		RunToken:  record.RunToken,
-		Label:     record.Label,
-	}, dir: dir}, nil
+	return &hostPeer{record: record, dir: dir}, nil
 }
 
 // brokerMessageProvider builds the shared broker-authenticated provider over one
