@@ -921,7 +921,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   function peerRecordPath(sessionId: string): string {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId)) return ''
-    return path.join(os.homedir(), '.avenor', 'peers', 'opencode', sessionId, 'identity.json')
+    const home = process.env.AVENOR_HOME || path.join(os.homedir(), '.avenor')
+    return path.join(home, 'peers', 'opencode', sessionId, 'identity.json')
   }
 
   function writeTopLevelPeerRecord(sessionId: string, env: SubAgentEnv): string {
@@ -989,6 +990,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       reader.pause()
       void drain().finally(() => { if (queue.length === 0) reader.resume() })
     })
+    child.on('error', error => {
+      console.error(`[avenor] top-level feed ${peer.env.runId} failed to start:`, error instanceof Error ? error.message : error)
+      if (topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
+    })
     child.on('exit', () => {
       if (topLevelPeers.get(sessionId) === peer && peer.feed === child) peer.feed = undefined
     })
@@ -1003,6 +1008,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (peer.recordPath) {
       try { fs.rmSync(peer.recordPath, { force: true }) } catch {}
     }
+    void postBroker(peer.env, '/retire', {}, fetch, AbortSignal.timeout(5000)).catch(() => {})
   }
 
   async function ensureTopLevelPeer(sessionId: string): Promise<TopLevelPeer | null> {
@@ -1142,6 +1148,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     bindInFlight.delete(sessionId)
     conversationBindings.delete(sessionId)
     conversationProviders.delete(sessionId)
+    combinedConversationProviders.delete(sessionId)
     conversationTurns.delete(sessionId)
     publishedTitles.delete(sessionId)
     refusedTitles.delete(sessionId)
@@ -1173,6 +1180,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     for (const sessionId of [...topLevelPeers.keys()]) stopTopLevelPeer(sessionId)
     conversationBindings.clear()
     conversationProviders.clear()
+    combinedConversationProviders.clear()
     bindInFlight.clear()
     conversationTurns.clear()
     publishedTitles.clear()
@@ -1258,6 +1266,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       }
       conversationBindings.set(sessionId, binding)
       conversationProviders.set(sessionId, buildConversationProvider(binding))
+      combinedConversationProviders.delete(sessionId)
       if (options.peerRecoveryIntervalMs !== undefined && !enrolledSessions.has(sessionId)) {
         enrolledSessions.set(sessionId, { idleSince: now() })
       }
@@ -1383,7 +1392,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   function childEnv(delivery: { brokerUrl: string; runId: string; token: string }): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = {}
     for (const [key, value] of Object.entries(process.env)) {
-      if (key.startsWith('AVENOR_')) continue
+      if (key.startsWith('AVENOR_') && key !== 'AVENOR_HOME') continue
       env[key] = value
     }
     env.AVENOR_BROKER_URL = delivery.brokerUrl
