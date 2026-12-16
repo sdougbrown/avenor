@@ -98,9 +98,14 @@ Start a new Codex task after installation. MCP tools and the orchestration skill
 ## Peer layer
 
 The plugin also ships `hooks/codex.json`, which makes an interactive Codex
-session a broker peer of an `avenor stable` supervisor: the session registers
-its own run, `message` and `peers` act as that run, and inbound peer messages
-arrive as Codex-queued turns. Set `AVENOR_BROKER_URL` in the session's
-environment (and optionally `AVENOR_LABEL` for its display name), then approve
-the plugin's hooks when Codex asks. The full drive, proof state and limits are in
+session a broker peer: the session registers its own run, `message` and `peers`
+act as that run, and inbound peer messages arrive as Codex-queued turns. Either
+run `avenor broker enroll` once on this machine (or `avenor broker init` on the
+hub host) so the hooks read the node client config, or set `AVENOR_BROKER_URL`
+in the session's environment (and optionally `AVENOR_LABEL` for its display
+name); when a node client config exists, the hooks send its `node_token` on
+registration. Then approve the plugin's hooks when Codex asks. Provisioned
+children keep their launch identity instead of registering through the client
+config. See [Enrolling a node](messaging.md#enrolling-a-node) for the pairing
+flow. The full drive, proof state and limits are in
 `skills/verify-avenor/features/codex-peers.md`.

@@ -1155,7 +1155,7 @@ Manage a hub broker profile, node client config, and enrollment:
 avenor broker init --addr 127.0.0.1:8787 --advertise-url https://hub.example.com
 avenor broker run
 avenor broker enroll --local
-avenor broker enroll --url http://hub.example.com:8787
+avenor broker enroll --url https://hub.example.com
 avenor broker pending
 avenor broker accept ABCD-EFGH
 avenor broker accept --batch
@@ -1163,18 +1163,24 @@ avenor broker token --kind observer
 ```
 
 Subcommands read `--config` for the hub profile (default `$AVENOR_BROKER_CONFIG`,
-else `~/.config/avenor/broker.json`) and `--client-config` for the node client
-config (default `$AVENOR_CLIENT_CONFIG`, else `~/.config/avenor/client.json`);
-both are mode 0600. `init` writes a hub profile and, by default, a local node
-client config with a fresh node credential (`--no-local-client` skips it); it
-refuses to overwrite without `--force`. `run` starts the supervisor from the
-hub profile with the broker, enrollment routes, node-token verification and
-observer credential wired. `enroll --local` writes/reuses the local client
-config; `enroll --url` requests pairing, waits for acceptance, and saves the
-node credential. `accept` accepts one code, or with `--batch` reads codes one
-per line from stdin until EOF (`Ctrl+D`) or interrupt (`Ctrl+C`), printing ✓ or
-✗ per line. `pending` lists pending requests. `token --kind
-observer|admin|node` prints one credential. See [Broker profiles](messaging.md#broker-profiles-and-node-client-config)
+else `$XDG_CONFIG_HOME/avenor/broker.json`, defaulting to
+`~/.config/avenor/broker.json`) and `--client-config` for the node client config
+(default `$AVENOR_CLIENT_CONFIG`, else `$XDG_CONFIG_HOME/avenor/client.json`,
+defaulting to `~/.config/avenor/client.json`); both are mode 0600. `init` writes
+a hub profile and, by default, a local node client config with a fresh node
+credential (`--no-local-client` skips it); it refuses to overwrite without
+`--force`. `run` starts the supervisor from the hub profile with the broker,
+enrollment routes, node-token verification and observer credential wired; the
+hub must be running from that profile before a node pairs against it. `enroll
+--local` writes/reuses the local client config against the local hub profile
+(useful after `init --no-local-client` or a bind change); `enroll --url`
+requests pairing, waits for acceptance (`--timeout`, default 5m), and saves the
+hub URL and node credential; `--label` defaults to the hostname. Remote
+enrollment should use the hub's advertised `https://` URL. `accept` accepts one
+code, or with `--batch` reads codes one per line from stdin until EOF (`Ctrl+D`)
+or interrupt (`Ctrl+C`), printing ✓ or ✗ per line. `pending` lists pending
+requests. `token --kind observer|admin|node` prints one credential (`node` reads
+the node client config). See [Broker profiles](messaging.md#broker-profiles-and-node-client-config)
 and [Enrolling a node](messaging.md#enrolling-a-node).
 
 ## avenor parent-token

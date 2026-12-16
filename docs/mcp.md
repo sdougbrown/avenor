@@ -8,6 +8,12 @@ It's built into the Go binary—no Node, Bun, npm, or separate package needed.
 avenor mcp
 ```
 
+An autostarted supervisor uses the node client config as its default parent
+link, so an enrolled node's sessions can join its hub without extra flags. See
+[Enrolling a node](messaging.md#enrolling-a-node) and
+[Linking a branch](messaging.md#linking-a-branch) for the addressability
+requirements.
+
 ## Transports
 
 ### stdio
