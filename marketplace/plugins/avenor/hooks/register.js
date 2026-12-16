@@ -432,9 +432,13 @@ async function selfRegister(d) {
   const runtimeID = await envRuntimeId(d)
   const clientConfig = await readClientConfig(d)
   let nodeToken = await envNodeToken(d)
-  if (brokerURL === "" && envRunID === "" && envToken === "" && runtimeID === "" && clientConfig !== null) {
+  const childIdentity = envRunID !== "" || envToken !== "" || runtimeID !== ""
+  if (brokerURL === "" && !childIdentity && clientConfig !== null) {
     brokerURL = clientConfig.broker_url
-    if (nodeToken === "") nodeToken = clientConfig.node_token
+  }
+  if (nodeToken === "" && !childIdentity && clientConfig !== null &&
+      sameBrokerURL(brokerURL, clientConfig.broker_url)) {
+    nodeToken = clientConfig.node_token
   }
   if (brokerURL === "") {
     disableLayer("no avenor broker is configured: set AVENOR_BROKER_URL or run `avenor broker enroll`")
@@ -1199,6 +1203,25 @@ async function envNodeToken(d) {
     return ""
   }
   return typeof value === "string" ? value : ""
+}
+
+function sameBrokerURL(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false
+  try {
+    const ua = new URL(a)
+    const ub = new URL(b)
+    if (ua.protocol !== ub.protocol) return false
+    const norm = (u) => {
+      let host = u.hostname.toLowerCase()
+      if (host === "localhost" || host === "::1" || host === "[::1]" || host === "127.0.0.1") host = "127.0.0.1"
+      let port = u.port
+      if (port === "") port = u.protocol === "https:" ? "443" : u.protocol === "http:" ? "80" : ""
+      return host + ":" + port
+    }
+    return norm(ua) === norm(ub)
+  } catch {
+    return false
+  }
 }
 
 async function envClientConfigPath(d) {

@@ -136,6 +136,25 @@ export function logLineFor(host, sessionID, text, home = avenorHome()) {
  * run id or nothing self-registers, and a launcher-owned runtime keeps its
  * identity with the launcher rather than minting a duplicate.
  */
+function sameBrokerURL(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    if (ua.protocol !== ub.protocol) return false;
+    const norm = (u) => {
+      let host = u.hostname.toLowerCase();
+      if (host === "localhost" || host === "::1" || host === "[::1]" || host === "127.0.0.1") host = "127.0.0.1";
+      let port = u.port;
+      if (port === "") port = u.protocol === "https:" ? "443" : u.protocol === "http:" ? "80" : "";
+      return host + ":" + port;
+    };
+    return norm(ua) === norm(ub);
+  } catch {
+    return false;
+  }
+}
+
 export function identityPlanFor(env, { runtimeDisabledReason, clientConfig } = {}) {
   const url = typeof env.AVENOR_BROKER_URL === "string" ? env.AVENOR_BROKER_URL : "";
   const runID = typeof env.AVENOR_RUN_ID === "string" ? env.AVENOR_RUN_ID : "";
@@ -160,7 +179,11 @@ export function identityPlanFor(env, { runtimeDisabledReason, clientConfig } = {
   const partialIdentity = runID !== "" || token !== "";
   if (resolvedURL === "" && !partialIdentity && clientConfig !== null && clientConfig !== undefined) {
     resolvedURL = typeof clientConfig.broker_url === "string" ? clientConfig.broker_url : "";
-    if (nodeToken === "") nodeToken = typeof clientConfig.node_token === "string" ? clientConfig.node_token : "";
+  }
+  if (nodeToken === "" && !partialIdentity && clientConfig !== null && clientConfig !== undefined &&
+      sameBrokerURL(resolvedURL, clientConfig.broker_url) &&
+      typeof clientConfig.node_token === "string") {
+    nodeToken = clientConfig.node_token;
   }
   if (resolvedURL === "") {
     return { kind: "disabled", reason: "no avenor broker is configured: set AVENOR_BROKER_URL or run `avenor broker enroll`" };

@@ -75,30 +75,19 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 			token.EnvBrokerParentToken, token.EnvBrokerParentURL)
 	}
 
-	// A nested supervisor inherits its parent's tree budget via the environment.
-	// A root supervisor (no inherited budget) creates one in Avenor-owned
-	// runtime state and propagates it to descendants so the whole tree shares
-	// capacity.
-	treeBudgetFile := os.Getenv(admission.EnvTreeBudget)
-
-	tombstoneFile := controlSocket + ".dead"
-	if err := os.Remove(tombstoneFile); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("avenor stable: remove stale tombstone: %w", err)
-	}
-
-	mcpPolicy, _, err := resolveMCPLaunchWrapperPolicy(inv.Flags["mcp-launch-wrapper-policy"])
+	startup, err := prepareSupervisorStartup(controlSocket, inv.Flags["mcp-launch-wrapper-policy"])
 	if err != nil {
-		return nil, fmt.Errorf("avenor stable: mcp launch wrapper policy: %w", err)
+		return nil, fmt.Errorf("avenor stable: %w", err)
 	}
 
 	sup := newSupervisorFn(stable.Config{
 		ControlSocket:              controlSocket,
-		TombstoneFile:              tombstoneFile,
+		TombstoneFile:              startup.TombstoneFile,
 		HTTPDebug:                  inv.Flags["http-debug"],
 		MaxRuntimes:                inv.Ints["max-runtimes"],
 		MaxTreeBudget:              inv.Ints["max-tree-budget"],
 		IdempotencyCapacity:        idempotencyCapacity,
-		TreeBudgetFile:             treeBudgetFile,
+		TreeBudgetFile:             startup.TreeBudgetFile,
 		IdleTimeout:                inv.Durations["idle-timeout"],
 		ShutdownTimeout:            inv.Durations["shutdown-timeout"],
 		ParkedRuntimeTimeout:       inv.Durations["parked-timeout"],
@@ -107,14 +96,40 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 		WorkflowRoot:               inv.Flags["workflow-root"],
 		WorkflowAdapterDir:         inv.Flags["workflow-adapter-dir"],
 		WorkflowControllerDir:      inv.Flags["workflow-controller-dir"],
-		MCPLaunchWrapperPolicy:     mcpPolicy,
+		MCPLaunchWrapperPolicy:     startup.MCPLaunchWrapperPolicy,
 		BrokerParentURL:            parentURL,
 		BrokerParentToken:          credential,
 		BrokerAddr:                 inv.Flags["broker-addr"],
 		BrokerAdvertiseURL:         advertiseURL,
 		BrokerObserverToken:        observerToken,
 	})
-	return runSupervisor(sup, treeBudgetFile), nil
+	return runSupervisor(sup, startup.TreeBudgetFile), nil
+}
+
+type supervisorStartup struct {
+	TreeBudgetFile         string
+	TombstoneFile          string
+	MCPLaunchWrapperPolicy *stable.MCPLaunchWrapperPolicy
+}
+
+// prepareSupervisorStartup performs the process-level scaffolding shared by
+// `avenor stable` and `avenor broker run`: inherit the tree budget, clear a
+// stale tombstone, and load the MCP launch-wrapper policy.
+func prepareSupervisorStartup(controlSocket, mcpPolicyFlag string) (supervisorStartup, error) {
+	treeBudgetFile := os.Getenv(admission.EnvTreeBudget)
+	tombstoneFile := controlSocket + ".dead"
+	if err := os.Remove(tombstoneFile); err != nil && !os.IsNotExist(err) {
+		return supervisorStartup{}, fmt.Errorf("remove stale tombstone: %w", err)
+	}
+	mcpPolicy, _, err := resolveMCPLaunchWrapperPolicy(mcpPolicyFlag)
+	if err != nil {
+		return supervisorStartup{}, fmt.Errorf("mcp launch wrapper policy: %w", err)
+	}
+	return supervisorStartup{
+		TreeBudgetFile:         treeBudgetFile,
+		TombstoneFile:          tombstoneFile,
+		MCPLaunchWrapperPolicy: mcpPolicy,
+	}, nil
 }
 
 // runSupervisor propagates the tree budget path when this process roots the

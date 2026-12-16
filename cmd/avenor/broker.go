@@ -181,14 +181,9 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 	if err != nil {
 		return nil, fmt.Errorf("avenor broker run: %w", err)
 	}
-	treeBudgetFile := os.Getenv(admission.EnvTreeBudget)
-	tombstoneFile := cfg.ControlSocket + ".dead"
-	if err := os.Remove(tombstoneFile); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("avenor broker run: remove stale tombstone: %w", err)
-	}
-	mcpPolicy, _, err := resolveMCPLaunchWrapperPolicy("")
+	startup, err := prepareSupervisorStartup(cfg.ControlSocket, "")
 	if err != nil {
-		return nil, fmt.Errorf("avenor broker run: mcp launch wrapper policy: %w", err)
+		return nil, fmt.Errorf("avenor broker run: %w", err)
 	}
 	maxRuntimes := cfg.MaxRuntimes
 	if maxRuntimes <= 0 {
@@ -200,15 +195,15 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 	}
 	supCfg := stable.Config{
 		ControlSocket:              cfg.ControlSocket,
-		TombstoneFile:              tombstoneFile,
+		TombstoneFile:              startup.TombstoneFile,
 		MaxRuntimes:                maxRuntimes,
 		MaxTreeBudget:              maxTreeBudget,
 		IdempotencyCapacity:        stable.DefaultIdempotencyCapacity,
-		TreeBudgetFile:             treeBudgetFile,
+		TreeBudgetFile:             startup.TreeBudgetFile,
 		ShutdownTimeout:            stable.DefaultShutdownTimeout,
 		ParkedRuntimeTimeout:       stable.DefaultParkedTimeout,
 		WorkflowLeaseSweepInterval: stable.DefaultLeaseSweepInterval,
-		MCPLaunchWrapperPolicy:     mcpPolicy,
+		MCPLaunchWrapperPolicy:     startup.MCPLaunchWrapperPolicy,
 		BrokerAddr:                 cfg.Addr,
 		BrokerAdvertiseURL:         cfg.AdvertiseURL,
 		BrokerObserverToken:        cfg.ObserverToken,
@@ -217,7 +212,7 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 		Stderr:                     stderr,
 	}
 	sup := newSupervisorFn(supCfg)
-	return runSupervisor(sup, treeBudgetFile), nil
+	return runSupervisor(sup, startup.TreeBudgetFile), nil
 }
 
 func brokerEnrollCommand() *clicontract.Command {

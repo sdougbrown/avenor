@@ -861,8 +861,26 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     const topLevelBrokerUrl = options.topLevelBrokerUrl !== undefined ? options.topLevelBrokerUrl
       : options.subAgentEnv !== undefined ? null
         : process.env.AVENOR_BROKER_URL || clientConfig?.broker_url || null
+    const sameBrokerURL = (a: string | null, b: string) => {
+      if (typeof a !== 'string') return false
+      try {
+        const ua = new URL(a)
+        const ub = new URL(b)
+        if (ua.protocol !== ub.protocol) return false
+        const norm = (u: URL) => {
+          let host = u.hostname.toLowerCase()
+          if (host === 'localhost' || host === '::1' || host === '[::1]' || host === '127.0.0.1') host = '127.0.0.1'
+          let port = u.port
+          if (port === '') port = u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : ''
+          return host + ':' + port
+        }
+        return norm(ua) === norm(ub)
+      } catch {
+        return false
+      }
+    }
     const topLevelNodeToken = process.env.AVENOR_NODE_TOKEN
-      || (clientConfig !== null && topLevelBrokerUrl === clientConfig.broker_url ? clientConfig.node_token : '')
+      || (clientConfig !== null && sameBrokerURL(topLevelBrokerUrl, clientConfig.broker_url) ? clientConfig.node_token : '')
     let topLevelEnv: SubAgentEnv | null = null
     let centralSessionAbort: AbortController | null = null
     let centralTurnWrites: Promise<void> = Promise.resolve()

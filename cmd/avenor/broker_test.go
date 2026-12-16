@@ -15,6 +15,7 @@ import (
 )
 
 func TestBrokerInitAndToken(t *testing.T) {
+	stableTestEnv(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "broker.json")
 	clientPath := filepath.Join(dir, "client.json")

@@ -50,6 +50,15 @@ test('identityPlanFor: falls back to node config only without child identity env
   const envURL = identityPlanFor({ AVENOR_BROKER_URL: 'http://other:2', AVENOR_NODE_TOKEN: 'env-tok' }, { clientConfig })
   assert.equal(envURL.url, 'http://other:2')
   assert.equal(envURL.nodeToken, 'env-tok')
+
+  const sameURL = identityPlanFor({ AVENOR_BROKER_URL: 'http://hub:8787/' }, { clientConfig })
+  assert.equal(sameURL.url, 'http://hub:8787/')
+  assert.equal(sameURL.nodeToken, 'node-tok')
+
+  const aliasURL = identityPlanFor({ AVENOR_BROKER_URL: 'http://127.0.0.1:8787' }, {
+    clientConfig: { broker_url: 'http://localhost:8787', node_token: 'local-tok' },
+  })
+  assert.equal(aliasURL.nodeToken, 'local-tok')
 })
 
 test('registerOrAttachFor: sends node_token on self-registration', async () => {
