@@ -1033,7 +1033,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
         const toplevel = await readGitToplevel(dir).catch(() => '')
         const hostname = brokerIsLocal(env.brokerUrl, '') ? '' : (options.hostname ?? osHostname)()
-        const label = defaultHostLabel({ host: 'opencode', hostname, brokerUrl: env.brokerUrl, dir, toplevel, runId: env.runId, taken: null })
+        const taken = await takenSessionLabels(sessionId, env.runId)
+        const label = defaultHostLabel({ host: 'opencode', hostname, brokerUrl: env.brokerUrl, dir, toplevel, runId: env.runId, taken })
         if (label) {
           await postBroker(env, '/rename', { name: label, default: true }, fetch, AbortSignal.timeout(5000))
             .catch(() => {})
