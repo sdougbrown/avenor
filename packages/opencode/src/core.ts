@@ -913,6 +913,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   const topLevelPeers = new Map<string, TopLevelPeer>()
   const topLevelPeerInFlight = new Map<string, Promise<TopLevelPeer | null>>()
   const combinedConversationProviders = new Map<string, MessageProvider>()
+  const topLevelPeerDirs = new Map<string, string>()
   const topLevelClientConfig: TopLevelClientConfig | null = options.nodeClientConfig !== undefined
     ? options.nodeClientConfig
     : process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN || process.env.AVENOR_RUNTIME_ID
@@ -925,7 +926,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     return path.join(home, 'peers', 'opencode', sessionId, 'identity.json')
   }
 
-  function writeTopLevelPeerRecord(sessionId: string, env: SubAgentEnv): string {
+  function writeTopLevelPeerRecord(sessionId: string, env: SubAgentEnv, label: string): string {
     const file = peerRecordPath(sessionId)
     if (!file) return ''
     try {
@@ -937,7 +938,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         broker_url: env.brokerUrl,
         run_id: env.runId,
         run_token: env.token,
-        label: '',
+        label,
         provisioned: false,
         created_at: Date.now(),
       }, null, 2) + '\n', { mode: 0o600 })
@@ -1009,8 +1010,12 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     combinedConversationProviders.delete(sessionId)
     if (peer.feed) peer.feed.kill()
     if (peer.recordPath) {
-      try { fs.rmSync(peer.recordPath, { force: true }) } catch {}
+      try {
+        const stored = JSON.parse(fs.readFileSync(peer.recordPath, 'utf8')) as { run_id?: unknown }
+        if (stored.run_id === peer.env.runId) fs.rmSync(peer.recordPath, { force: true })
+      } catch {}
     }
+    topLevelPeerDirs.delete(sessionId)
     void postBroker(peer.env, '/retire', {}, fetch, AbortSignal.timeout(5000)).catch(() => {})
   }
 
@@ -1025,13 +1030,21 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         const env = createTopLevelPeerEnv(topLevelClientConfig.broker_url, topLevelClientConfig.node_token, 'opencode')
         await registerTopLevelPeer(env)
         if (disposed) return null
+        const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
+        const toplevel = await readGitToplevel(dir).catch(() => '')
+        const hostname = brokerIsLocal(env.brokerUrl, '') ? '' : (options.hostname ?? osHostname)()
+        const label = defaultHostLabel({ host: 'opencode', hostname, brokerUrl: env.brokerUrl, dir, toplevel, runId: env.runId, taken: null })
+        if (label) {
+          await postBroker(env, '/rename', { name: label, default: true }, fetch, AbortSignal.timeout(5000))
+            .catch(() => {})
+        }
         const provider = createChildMessageProvider({
           surface: 'opencode',
           runId: env.runId,
           broker: createBrokerChildBroker(env),
         })
         const peer: TopLevelPeer = { env, provider }
-        peer.recordPath = writeTopLevelPeerRecord(sessionId, env)
+        peer.recordPath = writeTopLevelPeerRecord(sessionId, env, label)
         topLevelPeers.set(sessionId, peer)
         startTopLevelFeed(sessionId, peer)
         return peer
@@ -1180,7 +1193,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       feed.child.kill()
       feed.settle()
     }
-    for (const sessionId of [...topLevelPeers.keys()]) stopTopLevelPeer(sessionId)
     conversationBindings.clear()
     conversationProviders.clear()
     combinedConversationProviders.clear()
@@ -2803,6 +2815,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     dispose() {
       disposed = true
       stopPeerRecovery()
+      for (const sessionId of [...topLevelPeers.keys()]) stopTopLevelPeer(sessionId)
     },
     panelSnapshot,
     // Handlers the V2 adapter registers through its own domains. The hooks
