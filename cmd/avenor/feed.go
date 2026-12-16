@@ -124,7 +124,9 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 		}
 		hubRecord = &record
 		defer func() {
-			peeridentity.Retire(context.Background(), *hubRecord)
+			retireCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			peeridentity.Retire(retireCtx, *hubRecord)
+			cancel()
 			_ = peeridentity.Remove(coords.host, coords.session)
 		}()
 		out = &lockedWriter{w: os.Stdout}

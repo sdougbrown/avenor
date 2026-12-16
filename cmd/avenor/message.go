@@ -87,9 +87,31 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	if err != nil {
 		return nil, fmt.Errorf("avenor message: %w", err)
 	}
+	action := inv.Flags["action"]
+	result, runErr := executeMessageRouter(ctx, opts, raw, claimDir, useClaim)
+	if action == "withdraw" && attachment.Peer != nil && attachment.HasLocal {
+		if runErr != nil || result.Outcome == messaging.OutcomeEdgeAbsent {
+			localResult, localErr := executeMessageRouter(ctx, attachment.Local, raw, "", false)
+			if localErr == nil && localResult.Outcome != messaging.OutcomeEdgeAbsent {
+				result, runErr = localResult, nil
+			} else if runErr != nil {
+				runErr = localErr
+			}
+		}
+	}
+	if runErr != nil {
+		if object, _, ok := router.ToolFailure(runErr); ok {
+			return failureResult(object), nil
+		}
+		return nil, fmt.Errorf("avenor message: %w", runErr)
+	}
+	return result.Output(), nil
+}
+
+func executeMessageRouter(ctx context.Context, opts childmessaging.Options, raw []byte, claimDir string, useClaim bool) (router.Result, error) {
 	provider, err := childmessaging.NewMessageProvider(messaging.SurfaceFeed, opts)
 	if err != nil {
-		return nil, fmt.Errorf("avenor message: %w", err)
+		return router.Result{}, err
 	}
 	defer provider.Close()
 	var routed childsurface.Provider = provider
@@ -98,16 +120,9 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	}
 	rt, err := childsurface.Router(ctx, routed)
 	if err != nil {
-		return nil, fmt.Errorf("avenor message: %w", err)
+		return router.Result{}, err
 	}
-	result, err := rt.Execute(ctx, raw)
-	if err != nil {
-		if object, _, ok := router.ToolFailure(err); ok {
-			return failureResult(object), nil
-		}
-		return nil, fmt.Errorf("avenor message: %w", err)
-	}
-	return result.Output(), nil
+	return rt.Execute(ctx, raw)
 }
 
 func messageAttachmentFlags() []clicontract.Flag {
