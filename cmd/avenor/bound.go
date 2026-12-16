@@ -405,11 +405,13 @@ func promptCommand() *clicontract.Command {
 		clicontract.Flag{Name: "runtime", Kind: clicontract.String, Usage: "runtime id reported by spawn", Required: true},
 		clicontract.Flag{Name: "prompt", Kind: clicontract.String, Usage: "prompt text to send"},
 		clicontract.Flag{Name: "prompt-stdin", Kind: clicontract.Bool, Usage: "read the prompt text from stdin to EOF (mutually exclusive with --prompt)"},
+		clicontract.Flag{Name: "prompt-token", Kind: clicontract.String, Usage: "the prompt_token avenor spawn reported for this child; read it from stdin with --prompt-token-stdin to keep it off argv"},
+		clicontract.Flag{Name: "prompt-token-stdin", Kind: clicontract.Bool, Usage: "read the prompt token from stdin to EOF"},
 	)
 	flags = append(flags, promptModeFlags()...)
 	return &clicontract.Command{
 		Name:  "prompt",
-		Short: "send a prompt to a child this conversation spawned",
+		Short: "send a prompt to a child this conversation or run spawned",
 		Flags: flags,
 		InputRules: append(nonEmptyRequiredRules("runtime"),
 			clicontract.EnabledOn("prompt", clicontract.Not(clicontract.Truthy("prompt-stdin")), "--prompt and --prompt-stdin are mutually exclusive"),
@@ -445,17 +447,27 @@ func handleBoundPrompt(ctx context.Context, inv clicontract.Invocation, _ io.Wri
 	if err != nil {
 		return nil, err
 	}
-	c, boundRunID, err := attachBoundCommand(ctx, coords)
+	promptToken := inv.Flags["prompt-token"]
+	if inv.Bools["prompt-token-stdin"] {
+		if promptToken != "" {
+			return nil, usageErrorf("avenor prompt: --prompt-token and --prompt-token-stdin are mutually exclusive")
+		}
+		text, err := readStdinText("prompt token stdin", os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("avenor prompt: %w", err)
+		}
+		promptToken = strings.TrimSpace(text)
+	}
+	if promptToken == "" {
+		return nil, usageErrorf("avenor prompt: --prompt-token or --prompt-token-stdin is required")
+	}
+	c, _, err := attachBoundCommand(ctx, coords)
 	if err != nil {
 		return nil, fmt.Errorf("avenor prompt: %w", err)
 	}
 	defer c.Close()
-	proof := boundRunID
-	if coords.runScoped() {
-		proof = coords.parentRunID
-	}
 	runtimeID := inv.Flags["runtime"]
-	if err := c.PromptChild(proof, runtimeID, prompt, opts); err != nil {
+	if err := c.PromptChild(promptToken, runtimeID, prompt, opts); err != nil {
 		return nil, fmt.Errorf("avenor prompt: %w", err)
 	}
 	return map[string]any{"accepted": true, "runtime_id": runtimeID, "mode": string(opts.Mode)}, nil

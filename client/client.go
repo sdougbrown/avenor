@@ -869,13 +869,13 @@ func (c *Client) PromptWithOptions(runtimeID, text string, opts control.PromptOp
 	return c.Call("prompt", params, nil)
 }
 
-// PromptChild sends a prompt to a child the caller's run spawned. parentRunID
-// is the run's own identity baked into its manifest.
-func (c *Client) PromptChild(parentRunID, runtimeID, text string, opts control.PromptOptions) error {
+// PromptChild sends a prompt to a child the caller's run spawned. promptToken
+// is the credential the child's spawn result carried.
+func (c *Client) PromptChild(promptToken, runtimeID, text string, opts control.PromptOptions) error {
 	params := map[string]any{
-		"parent_run_id": parentRunID,
-		"runtime_id":    runtimeID,
-		"text":          text,
+		"prompt_token": promptToken,
+		"runtime_id":   runtimeID,
+		"text":         text,
 	}
 	if opts.Mode != "" && opts.Mode != control.PromptModeFollowUp {
 		params["mode"] = string(opts.Mode)

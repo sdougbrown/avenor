@@ -184,7 +184,7 @@ func handleControlPrompt(ctx context.Context, inv clicontract.Invocation, stderr
 	}
 	switch opts.Mode {
 	case control.PromptModeSteer:
-		fmt.Println("prompt steered")
+		fmt.Println("prompt sent")
 	case control.PromptModeInterrupt:
 		fmt.Println("interrupt queued")
 	default:

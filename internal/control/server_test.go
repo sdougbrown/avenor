@@ -2241,7 +2241,7 @@ func TestPromptRejectedForNonOwner(t *testing.T) {
 	}
 }
 
-func TestInterruptAndPromptRejectedForNonOwner(t *testing.T) {
+func TestPromptInterruptModeRejectedForNonOwner(t *testing.T) {
 	state := NewState("run_1", "", 0)
 	s, cap := NewTestServer(state)
 	path := testSocketPath(t)

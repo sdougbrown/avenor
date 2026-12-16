@@ -474,7 +474,7 @@ func TestDelegationManifests(t *testing.T) {
 		// appears in argv and a sibling never holds one.
 		{"avenor_cancel", map[string]any{"runtime": "rt_child", "cancel_token": "tok_child"}, []string{"cancel", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--cancel-token-stdin", "--runtime=rt_child"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
-		{"avenor_prompt", map[string]any{"runtime": "rt_child", "prompt": "change course", "mode": "steer"}, []string{"prompt", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--mode=steer", "--prompt-stdin", "--runtime=rt_child"}},
+		{"avenor_prompt", map[string]any{"runtime": "rt_child", "prompt": "change course", "mode": "steer", "prompt_token": "tok_child"}, []string{"prompt", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--mode=steer", "--prompt=change course", "--prompt-token-stdin", "--runtime=rt_child"}},
 		// The answer entry carries the caller's own run as its parent and the
 		// child's token on stdin: the supervisor holds the answer to the token,
 		// so the token never appears in argv and a sibling never holds one.
@@ -491,13 +491,13 @@ func TestDelegationManifests(t *testing.T) {
 	}
 
 	promptPlan, err := catalog.Plan("avenor_prompt", map[string]any{
-		"runtime": "rt_child", "prompt": "change course", "mode": "interrupt",
+		"runtime": "rt_child", "prompt": "change course", "mode": "interrupt", "prompt_token": "tok_child",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if promptPlan.Stdin == nil || *promptPlan.Stdin != "change course" {
-		t.Fatalf("the prompt text does not ride stdin: %v", promptPlan.Stdin)
+	if promptPlan.Stdin == nil || *promptPlan.Stdin != "tok_child" {
+		t.Fatalf("the prompt token does not ride stdin: %v", promptPlan.Stdin)
 	}
 
 	answerPlan, err := catalog.Plan("avenor_answer_permission", map[string]any{

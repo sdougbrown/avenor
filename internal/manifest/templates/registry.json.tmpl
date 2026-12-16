@@ -85,7 +85,7 @@
       "output": {"mode": "raw"}
     },
     "avenor_prompt": {
-      "description": "Send a prompt to a child run you spawned. mode selects how it meets the child's turn: steer delivers into the active turn before its next model call (starting the next turn when idle); follow-up (the default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next. Use runtime_id from avenor_spawn.",
+      "description": "Send a prompt to a child run you spawned. mode selects how it meets the child's turn: steer delivers into the active turn before its next model call (starting the next turn when idle); follow-up (the default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next. Use runtime_id and the prompt_token from avenor_spawn; the supervisor holds the token to that one child.",
       "command": {{json .PromptCommand}},
 {{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
 {{end}}      "inputSchema": {
@@ -93,15 +93,17 @@
         "properties": {
           "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."},
           "prompt": {"type": "string", "description": "Prompt text to send to the child."},
-          "mode": {"type": "string", "enum": ["steer", "follow-up", "interrupt"], "description": "How the prompt meets the child's current turn: steer, follow-up (default), or interrupt."}
+          "mode": {"type": "string", "enum": ["steer", "follow-up", "interrupt"], "description": "How the prompt meets the child's current turn: steer, follow-up (default), or interrupt."},
+          "prompt_token": {"type": "string", "description": "The prompt_token avenor_spawn reported for this child. It rides stdin, so it stays out of argv and process listings."}
         },
-        "required": ["runtime", "prompt"],
+        "required": ["runtime", "prompt", "prompt_token"],
         "additionalProperties": false
       },
       "bindings": [
         {"property": "runtime", "style": "equals", "flag": "--runtime"},
         {"property": "mode", "style": "equals", "flag": "--mode"},
-        {"property": "prompt", "style": "stdin", "flag": "--prompt-stdin"}
+        {"property": "prompt", "style": "equals", "flag": "--prompt"},
+        {"property": "prompt_token", "style": "stdin", "flag": "--prompt-token-stdin"}
       ],
       "output": {"mode": "raw"}
     },

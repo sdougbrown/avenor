@@ -434,8 +434,11 @@ func (p *Provider) Steer(ctx context.Context, sessionID, prompt string) error {
 		return errors.New("no active run to steer")
 	}
 	st.setActiveRun(runID)
-	_, err = p.steer(ctx, c, st, runID, prompt, 0)
-	return err
+	if _, err = p.steer(ctx, c, st, runID, prompt, 0); err != nil {
+		st.setActiveRun("")
+		return err
+	}
+	return nil
 }
 
 func (p *Provider) Prompt(ctx context.Context, sessionID string, prompt string) error {

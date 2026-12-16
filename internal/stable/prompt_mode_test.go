@@ -119,20 +119,23 @@ func TestRuntimePromptChildScopesToSpawnedChildren(t *testing.T) {
 		id:          "rt_child",
 		parentID:    "rt_parent",
 		parentRunID: "rt_parent",
+		answerToken: "prompt_tok",
 		done:        make(chan struct{}),
 		promptCh:    make(chan struct{}, 1),
 	}
 	registerSyntheticChild(t, sup, child, testLifecycleOptions{exec: execIdle, class: directAttemptClass})
 	finishUnrunChildAtCleanup(t, sup, child)
 
-	if err := sup.RuntimePromptChild("rt_parent", child.id, "carry on", control.PromptOptions{}); err != nil {
+	if err := sup.RuntimePromptChild("prompt_tok", child.id, "carry on", control.PromptOptions{}); err != nil {
 		t.Fatalf("RuntimePromptChild: %v", err)
 	}
 	if queued := sup.DequeuePromptForTest(child); queued != "carry on" {
 		t.Fatalf("queued prompt = %q, want carry on", queued)
 	}
-	if err := sup.RuntimePromptChild("rt_sibling", child.id, "hijack", control.PromptOptions{}); err == nil || !strings.Contains(err.Error(), "did not spawn") {
-		t.Fatalf("wrong-parent prompt error = %v, want refused", err)
+	for _, presented := range []string{"rt_parent", "rt_sibling", ""} {
+		if err := sup.RuntimePromptChild(presented, child.id, "hijack", control.PromptOptions{}); err == nil || !strings.Contains(err.Error(), "did not spawn") {
+			t.Fatalf("prompt with %q error = %v, want refused", presented, err)
+		}
 	}
 }
 

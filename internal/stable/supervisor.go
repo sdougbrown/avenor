@@ -364,7 +364,10 @@ type SpawnResult struct {
 	// CancelToken is the credential for cancelling this run: the same minted
 	// secret, so the run that spawned it holds the only proof the supervisor
 	// accepts and a sibling holding the parent run id cannot cancel it.
-	CancelToken      string `json:"cancel_token,omitempty"`
+	CancelToken string `json:"cancel_token,omitempty"`
+	// PromptToken is the credential for prompting this run: the same minted
+	// secret, so only the spawner can steer, queue, or interrupt the child.
+	PromptToken      string `json:"prompt_token,omitempty"`
 	Agent            string `json:"agent,omitempty"`
 	AgentProfile     string `json:"agent_profile,omitempty"`
 	Model            string `json:"model,omitempty"`
@@ -2479,6 +2482,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		ParentWarning:    parentWarning,
 		AnswerToken:      answerToken,
 		CancelToken:      answerToken,
+		PromptToken:      answerToken,
 		Agent:            params.Agent,
 		AgentProfile:     params.AgentProfile,
 		Model:            params.Model,
@@ -6606,7 +6610,6 @@ func (s *Supervisor) RuntimePromptWithMode(rtID, text string, opts control.Promp
 			s.controlMu.Unlock()
 			return nil
 		}
-		s.handledQuestions[rtID] = handledChildQuestion{requestID: opts.RequestID, at: time.Now()}
 		s.controlMu.Unlock()
 	}
 
@@ -6624,12 +6627,21 @@ func (s *Supervisor) RuntimePromptWithMode(rtID, text string, opts control.Promp
 	}
 	switch mode {
 	case control.PromptModeSteer:
-		return s.steerRuntimePrompt(rt, text)
+		err = s.steerRuntimePrompt(rt, text)
 	case control.PromptModeInterrupt:
-		return s.queueInterruptPrompt(rt, text, opts.KeepQueue)
+		err = s.queueInterruptPrompt(rt, text, opts.KeepQueue)
 	default:
-		return s.queueRuntimePrompt(rt, text)
+		err = s.queueRuntimePrompt(rt, text)
 	}
+	if err != nil {
+		return err
+	}
+	if opts.RequestID != "" {
+		s.controlMu.Lock()
+		s.handledQuestions[rtID] = handledChildQuestion{requestID: opts.RequestID, at: time.Now()}
+		s.controlMu.Unlock()
+	}
+	return nil
 }
 
 func (s *Supervisor) queueRuntimePrompt(rt *childRuntime, text string) error {
@@ -6710,17 +6722,23 @@ func (s *Supervisor) steerRuntimePrompt(rt *childRuntime, text string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := turn.Steer(ctx, sessionID, text); err != nil {
+	steerCtx, cancel := context.WithTimeout(ctx, steerHandoffTimeout)
+	defer cancel()
+	if err := turn.Steer(steerCtx, sessionID, text); err != nil {
 		return fmt.Errorf("steer runtime %q: %w", rt.id, err)
 	}
 	return nil
 }
 
-// RuntimePromptChild prompts a runtime the caller's run spawned. The caller's
-// run identity comes from its manifest, not from a model argument. A run
-// reaches only its own children, never itself or a sibling.
-func (s *Supervisor) RuntimePromptChild(parentRunID, rtID, text string, opts control.PromptOptions) error {
-	if parentRunID == "" {
+// steerHandoffTimeout bounds how long a steer prompt blocks on the backend
+// handoff.
+const steerHandoffTimeout = 30 * time.Second
+
+// RuntimePromptChild prompts a runtime the caller's run spawned. The proof is
+// the prompt token the spawn result carried. That token reaches the spawner
+// alone, so a run prompts only its own children, never itself or a sibling.
+func (s *Supervisor) RuntimePromptChild(promptToken, rtID, text string, opts control.PromptOptions) error {
+	if promptToken == "" {
 		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
 	}
 	s.controlMu.Lock()
@@ -6730,10 +6748,9 @@ func (s *Supervisor) RuntimePromptChild(parentRunID, rtID, text string, opts con
 		return &control.RuntimeNotFoundError{RuntimeID: rtID}
 	}
 	rt.mu.Lock()
-	parentID := rt.parentID
-	parentRun := rt.parentRunID
+	expected := rt.answerToken
 	rt.mu.Unlock()
-	if parentID != parentRunID && parentRun != parentRunID {
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(promptToken)) != 1 {
 		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
 	}
 	return s.RuntimePromptWithMode(rtID, text, opts)

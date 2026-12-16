@@ -38,6 +38,10 @@ const subscriberFlushTimeout = 250 * time.Millisecond
 // written before the run is cancelled anyway.
 const cancelAckTimeout = time.Second
 
+// steerHandoffTimeout bounds how long a steer prompt may block on the backend
+// handoff, so a hung provider cannot wedge the connection's dispatch loop.
+const steerHandoffTimeout = 30 * time.Second
+
 const maxSendToParentMessageBytes = 64 * 1024
 
 var dialControlSocket = net.DialTimeout
@@ -135,7 +139,7 @@ type StableHandler interface {
 	RuntimeCancel(runtimeID string) error
 	RuntimeCancelChild(cancelToken, runtimeID string) error
 	RuntimePromptWithMode(runtimeID, text string, opts PromptOptions) error
-	RuntimePromptChild(parentRunID, runtimeID, text string, opts PromptOptions) error
+	RuntimePromptChild(promptToken, runtimeID, text string, opts PromptOptions) error
 	RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error
 	RuntimeAnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error
 	RuntimeSendToParent(runtimeID, message string) error
@@ -1115,7 +1119,9 @@ func (s *ControlServer) steerActivePrompt(ctx context.Context, text string) (boo
 	if fn == nil {
 		return false, nil
 	}
-	if err := fn(ctx, text); err != nil {
+	steerCtx, cancel := context.WithTimeout(ctx, steerHandoffTimeout)
+	defer cancel()
+	if err := fn(steerCtx, text); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -1762,14 +1768,14 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		}
 		return success(req.ID, map[string]any{"accepted": true})
 	case "prompt_child":
-		// The proof is the caller's run identity baked into its manifest, not
-		// owner authority. An orchestrator prompts only the children it spawned,
+		// The proof is the prompt token the spawn result carried, not owner
+		// authority. An orchestrator prompts only the children it spawned,
 		// never itself or a sibling.
 		if s.stableHandler == nil {
 			return failure(req.ID, -32601, "method not found", nil)
 		}
 		var p struct {
-			ParentRunID string `json:"parent_run_id"`
+			PromptToken string `json:"prompt_token"`
 			RuntimeID   string `json:"runtime_id"`
 			Text        string `json:"text"`
 			Mode        string `json:"mode"`
@@ -1780,14 +1786,14 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 				return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
 			}
 		}
-		if p.ParentRunID == "" || p.RuntimeID == "" || p.Text == "" {
-			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"parent_run_id", "runtime_id", "text"}})
+		if p.PromptToken == "" || p.RuntimeID == "" || p.Text == "" {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"prompt_token", "runtime_id", "text"}})
 		}
 		mode, err := ParsePromptMode(p.Mode)
 		if err != nil {
 			return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
 		}
-		err = s.stableHandler.RuntimePromptChild(p.ParentRunID, p.RuntimeID, p.Text, PromptOptions{Mode: mode, KeepQueue: p.KeepQueue})
+		err = s.stableHandler.RuntimePromptChild(p.PromptToken, p.RuntimeID, p.Text, PromptOptions{Mode: mode, KeepQueue: p.KeepQueue})
 		if err == nil {
 			return success(req.ID, map[string]any{"accepted": true})
 		}
