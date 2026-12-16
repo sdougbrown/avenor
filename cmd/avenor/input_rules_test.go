@@ -97,6 +97,9 @@ func TestCommandInputRulesMatchParsing(t *testing.T) {
 		{"spawn empty file", "control spawn", []string{"--prompt=hello", "--prompt-file="}, map[string]any{"prompt": "hello", "prompt-file": ""}, true},
 		{"spawn prompt alone", "control spawn", []string{"--prompt=hello"}, map[string]any{"prompt": "hello"}, true},
 		{"spawn file alone", "control spawn", []string{"--prompt-file=prompt.txt"}, map[string]any{"prompt-file": "prompt.txt"}, true},
+		{"prompt both stdin", "prompt", []string{"--runtime=rt_child", "--prompt-stdin", "--prompt-token-stdin"}, map[string]any{"runtime": "rt_child", "prompt-stdin": true, "prompt-token-stdin": true}, false},
+		{"prompt stdin with token flag", "prompt", []string{"--runtime=rt_child", "--prompt-stdin", "--prompt-token=tok"}, map[string]any{"runtime": "rt_child", "prompt-stdin": true, "prompt-token": "tok"}, true},
+		{"prompt token stdin with prompt flag", "prompt", []string{"--runtime=rt_child", "--prompt=hello", "--prompt-token-stdin"}, map[string]any{"runtime": "rt_child", "prompt": "hello", "prompt-token-stdin": true}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := strings.Fields(tc.command)
@@ -196,6 +199,14 @@ func TestWorkflowRequiredFlagsRejectEmptyInSchemaAndParser(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPromptStdinFlagsAreMutuallyExclusive(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runDeclared([]string{"prompt", "--runtime=rt_child", "--prompt-stdin", "--prompt-token-stdin"}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "--prompt-stdin and --prompt-token-stdin are mutually exclusive") {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
 	}
 }
 

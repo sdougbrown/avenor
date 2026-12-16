@@ -415,6 +415,7 @@ func promptCommand() *clicontract.Command {
 		Flags: flags,
 		InputRules: append(nonEmptyRequiredRules("runtime"),
 			clicontract.EnabledOn("prompt", clicontract.Not(clicontract.Truthy("prompt-stdin")), "--prompt and --prompt-stdin are mutually exclusive"),
+			clicontract.EnabledOn("prompt-stdin", clicontract.Not(clicontract.Truthy("prompt-token-stdin")), "--prompt-stdin and --prompt-token-stdin are mutually exclusive"),
 		),
 		Handle: handleBoundPrompt,
 	}
