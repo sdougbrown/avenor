@@ -861,9 +861,8 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     const topLevelBrokerUrl = options.topLevelBrokerUrl !== undefined ? options.topLevelBrokerUrl
       : options.subAgentEnv !== undefined ? null
         : process.env.AVENOR_BROKER_URL || clientConfig?.broker_url || null
-    const topLevelNodeToken = options.topLevelBrokerUrl !== undefined ? ''
-      : process.env.AVENOR_NODE_TOKEN
-        || (clientConfig !== null && topLevelBrokerUrl === clientConfig.broker_url ? clientConfig.node_token : '')
+    const topLevelNodeToken = process.env.AVENOR_NODE_TOKEN
+      || (clientConfig !== null && topLevelBrokerUrl === clientConfig.broker_url ? clientConfig.node_token : '')
     let topLevelEnv: SubAgentEnv | null = null
     let centralSessionAbort: AbortController | null = null
     let centralTurnWrites: Promise<void> = Promise.resolve()

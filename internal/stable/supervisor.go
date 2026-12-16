@@ -967,7 +967,7 @@ type Supervisor struct {
 	// re-registration loop on shutdown, before the claim is retracted.
 	parentLink     *parentlink.Messenger
 	parentLinkStop context.CancelFunc
-	// brokerLinkVerify authorizes enrolled branch credentials on parent routes;
+	// brokerLinkVerify authorizes enrolled node credentials on parent routes;
 	// brokerHub installs the parent link even before any branch enrolls.
 	brokerLinkVerify             func(string) bool
 	brokerHub                    bool
@@ -1072,11 +1072,11 @@ func NewSupervisor(cfg Config) *Supervisor {
 		if err != nil && sup.brokerURLErr == nil {
 			sup.brokerURLErr = err
 		}
-		if sup.brokerLinkVerify != nil {
+		if err == nil {
 			sup.broker.SetParentLinkVerifier(sup.brokerLinkVerify)
 			sup.broker.SetNodeTokenVerifier(sup.brokerLinkVerify)
+			sup.brokerHub = true
 		}
-		sup.brokerHub = true
 	}
 	if sup.startBroker(cfg.BrokerAddr) {
 		sup.messageBinds = make(map[messageBindKey]string)
@@ -2572,7 +2572,7 @@ func (s *Supervisor) ephemeralAdvertiseRefusal() string {
 }
 
 // configureBrokerEnrollment installs the hub's enrollment routes and returns
-// the verifier for the branch credentials they persist. It must run before the
+// the verifier for the node credentials they persist. It must run before the
 // broker starts so the routes are on its router from the first request.
 func (s *Supervisor) configureBrokerEnrollment(adminToken, statePath string) (func(string) bool, error) {
 	if adminToken == "" {

@@ -13,7 +13,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/admission"
@@ -135,20 +134,20 @@ func handleBrokerInit(_ context.Context, inv clicontract.Invocation, _ io.Writer
 	if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
 		return nil, fmt.Errorf("avenor broker init: create control socket directory: %w", err)
 	}
+	if err := brokeradmin.Save(path, cfg); err != nil {
+		return nil, fmt.Errorf("avenor broker init: %w", err)
+	}
 	clientPath := ""
 	if !inv.Bools["no-local-client"] {
 		links, err := brokeradmin.OpenLinkStore(cfg.LinkStateFile)
 		if err != nil {
 			return nil, fmt.Errorf("avenor broker init: %w", err)
 		}
-		label, host := localNodeLabel(inv.Flags["label"], nil)
+		label, host := localNodeLabel(inv.Flags["label"])
 		clientPath = brokerClientConfigPath(inv)
 		if _, _, err := brokeradmin.EnsureLocalClient(links, clientPath, "http://"+cfg.Addr, label, host, time.Now()); err != nil {
 			return nil, fmt.Errorf("avenor broker init: local client: %w", err)
 		}
-	}
-	if err := brokeradmin.Save(path, cfg); err != nil {
-		return nil, fmt.Errorf("avenor broker init: %w", err)
 	}
 	result := map[string]any{
 		"config":          path,
@@ -250,7 +249,7 @@ func handleBrokerEnroll(ctx context.Context, inv clicontract.Invocation, stderr 
 	if hubURL == "" {
 		return nil, usageErrorf("avenor broker enroll: --url is required")
 	}
-	label, host := localNodeLabel(inv.Flags["label"], nil)
+	label, host := localNodeLabel(inv.Flags["label"])
 	client := &http.Client{Timeout: 10 * time.Second}
 	var requested struct {
 		RequestID string `json:"request_id"`
@@ -346,7 +345,7 @@ func enrollLocal(inv clicontract.Invocation, clientPath string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("avenor broker enroll --local: %w", err)
 	}
-	label, host := localNodeLabel(inv.Flags["label"], nil)
+	label, host := localNodeLabel(inv.Flags["label"])
 	clientCfg, reused, err := brokeradmin.EnsureLocalClient(links, clientPath, "http://"+cfg.Addr, label, host, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("avenor broker enroll --local: %w", err)
@@ -398,7 +397,7 @@ func handleBrokerAccept(ctx context.Context, inv clicontract.Invocation, stderr 
 
 func acceptBatch(ctx context.Context, cfg brokeradmin.Config, hubURL string, stderr io.Writer) (any, error) {
 	fmt.Fprintln(stderr, "Enter pairing codes, one per line. Ctrl+D finishes, Ctrl+C exits.")
-	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	lines := make(chan string)
 	scanErr := make(chan error, 1)
@@ -523,11 +522,8 @@ func handleBrokerToken(_ context.Context, inv clicontract.Invocation, _ io.Write
 	return rawOutput([]byte(value + "\n")), nil
 }
 
-func localNodeLabel(explicit string, hostOverride *string) (string, string) {
+func localNodeLabel(explicit string) (string, string) {
 	host, _ := os.Hostname()
-	if hostOverride != nil && *hostOverride != "" {
-		host = *hostOverride
-	}
 	label := strings.TrimSpace(explicit)
 	if label == "" {
 		if host == "" {

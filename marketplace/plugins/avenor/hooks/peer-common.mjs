@@ -157,7 +157,8 @@ export function identityPlanFor(env, { runtimeDisabledReason, clientConfig } = {
   }
   let resolvedURL = url;
   let nodeToken = typeof env.AVENOR_NODE_TOKEN === "string" ? env.AVENOR_NODE_TOKEN : "";
-  if (resolvedURL === "" && clientConfig !== null && clientConfig !== undefined) {
+  const partialIdentity = runID !== "" || token !== "";
+  if (resolvedURL === "" && !partialIdentity && clientConfig !== null && clientConfig !== undefined) {
     resolvedURL = typeof clientConfig.broker_url === "string" ? clientConfig.broker_url : "";
     if (nodeToken === "") nodeToken = typeof clientConfig.node_token === "string" ? clientConfig.node_token : "";
   }

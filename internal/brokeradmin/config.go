@@ -1,6 +1,6 @@
 // Package brokeradmin holds the operator configuration for a long-lived broker:
 // the hub/branch profile written by `avenor broker init` and `avenor broker
-// enroll`, the persistent store of enrolled branch credentials, and the pairing
+// enroll`, the persistent store of enrolled node credentials, and the pairing
 // flow a branch uses to join a hub.
 package brokeradmin
 

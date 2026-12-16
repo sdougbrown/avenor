@@ -27,7 +27,7 @@ const (
 type EnrollmentOptions struct {
 	Links      *LinkStore
 	AdminToken string
-	// BrokerURL reports the public URL a branch should use to reach this hub.
+	// BrokerURL reports the public URL an enrolled node should use to reach this hub.
 	BrokerURL  func() string
 	Now        func() time.Time
 	RequestTTL time.Duration
@@ -48,7 +48,7 @@ type pendingRequest struct {
 }
 
 // Enrollment serves the hub-side pairing routes. Requests and accepted results
-// live in memory; the issued branch credentials are persisted in the LinkStore.
+// live in memory; the issued node credentials are persisted in the LinkStore.
 type Enrollment struct {
 	links      *LinkStore
 	adminToken string
