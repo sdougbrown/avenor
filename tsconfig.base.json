@@ -2,7 +2,8 @@
   "compilerOptions": {
     "paths": {
       "@dougbots/avenor-core": ["./packages/core/src/index.ts"],
-      "@dougbots/avenor-core/*": ["./packages/core/src/*"]
+      "@dougbots/avenor-core/*": ["./packages/core/src/*"],
+      "@dougbots/avenor-peers": ["./packages/peers/src/index.ts"]
     }
   }
 }

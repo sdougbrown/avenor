@@ -13,7 +13,7 @@
     },
     "packages/board": {
       "name": "@dougbots/avenor-board",
-      "version": "0.30.0",
+      "version": "0.31.2",
       "devDependencies": {
         "@types/bun": "^1.3.12",
         "solid-js": "^1.9.0",
@@ -24,7 +24,7 @@
     },
     "packages/core": {
       "name": "@dougbots/avenor-core",
-      "version": "0.30.0",
+      "version": "0.31.2",
       "dependencies": {
         "@umpire/core": "1.0.1",
         "@umpire/json": "1.0.0",
@@ -39,7 +39,7 @@
     },
     "packages/dsh": {
       "name": "@dougbots/avenor-dsh",
-      "version": "0.30.0",
+      "version": "0.31.2",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
       },
@@ -52,7 +52,7 @@
     },
     "packages/escalation-bridge": {
       "name": "@dougbots/avenor-escalation-bridge",
-      "version": "0.30.0",
+      "version": "0.31.2",
       "bin": {
         "avenor-escalation-bridge": "./dist/cli.js",
       },
@@ -68,7 +68,7 @@
     },
     "packages/mcp": {
       "name": "@dougbots/avenor-mcp",
-      "version": "0.30.0",
+      "version": "0.31.2",
       "bin": {
         "avenor-mcp": "./dist/index.js",
       },
@@ -88,9 +88,10 @@
     },
     "packages/opencode": {
       "name": "@dougbots/avenor-opencode",
-      "version": "0.30.6",
+      "version": "0.31.2",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
+        "@dougbots/avenor-peers": "workspace:*",
         "@opentui/solid": "0.7.0",
         "solid-js": "1.9.12",
       },
@@ -110,11 +111,25 @@
         "@opencode-ai/plugin": "1.15.3",
       },
     },
-    "packages/pi": {
-      "name": "@dougbots/avenor-pi",
-      "version": "0.30.0",
+    "packages/peers": {
+      "name": "@dougbots/avenor-peers",
+      "version": "0.31.2",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.3.12",
+        "@types/node": "^25.8.0",
+        "tsdown": "^0.22.0",
+        "typescript": "^6.0.3",
+      },
+    },
+    "packages/pi": {
+      "name": "@dougbots/avenor-pi",
+      "version": "0.31.2",
+      "dependencies": {
+        "@dougbots/avenor-core": "workspace:*",
+        "@dougbots/avenor-peers": "workspace:*",
       },
       "devDependencies": {
         "@earendil-works/pi-coding-agent": "^1.4.0",
@@ -303,6 +318,8 @@
     "@dougbots/avenor-mcp": ["@dougbots/avenor-mcp@workspace:packages/mcp"],
 
     "@dougbots/avenor-opencode": ["@dougbots/avenor-opencode@workspace:packages/opencode"],
+
+    "@dougbots/avenor-peers": ["@dougbots/avenor-peers@workspace:packages/peers"],
 
     "@dougbots/avenor-pi": ["@dougbots/avenor-pi@workspace:packages/pi"],
 
@@ -1573,6 +1590,8 @@
     "@dougbots/avenor-opencode/solid-js": ["solid-js@1.9.12", "", { "dependencies": { "csstype": "^3.1.0", "seroval": "~1.5.0", "seroval-plugins": "~1.5.0" } }, "sha512-QzKaSJq2/iDrWR1As6MHZQ8fQkdOBf8GReYb7L5iKwMGceg7HxDcaOHk0at66tNgn9U2U7dXo8ZZpLIAmGMzgw=="],
 
     "@dougbots/avenor-opencode/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@dougbots/avenor-peers/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@dougbots/avenor-pi/typescript": ["typescript@6.0.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
