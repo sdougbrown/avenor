@@ -30,10 +30,10 @@ test('node client config supplies the top-level broker URL and registration cred
     const dir = path.join(home, '.config', 'avenor')
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     fs.writeFileSync(path.join(dir, 'client.json'), JSON.stringify({
-      schema: 'avenor.client.v1', broker_url: 'http://hub.test:8787', node_token: 'node-tok',
+      schema: 'avenor.client.v1', broker_url: 'https://hub.test:8787', node_token: 'node-tok',
     }), { mode: 0o600 })
     const cfg = readClientConfig({ HOME: home })
-    expect(cfg?.broker_url).toBe('http://hub.test:8787')
+    expect(cfg?.broker_url).toBe('https://hub.test:8787')
     expect(cfg?.node_token).toBe('node-tok')
 
     const env = createTopLevelPeerEnv(cfg!.broker_url, cfg!.node_token)

@@ -16,15 +16,23 @@ run = "bun run build"
 [tasks.js-opencode-build]
 description = "Build @dougbots/avenor-opencode"
 dir = "packages/opencode"
-depends = ["js-core-build"]
+depends = ["js-core-build", "js-peers-build"]
 sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
 outputs = ["dist/index.js"]
 run = "bun run build"
 
+[tasks.js-peers-build]
+description = "Build @dougbots/avenor-peers"
+dir = "packages/peers"
+depends = ["js-core-build"]
+sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
+run = "bun run build"
+outputs = ["dist/index.js"]
+
 [tasks.js-pi-build]
 description = "Build @dougbots/avenor-pi"
 dir = "packages/pi"
-depends = ["js-core-build"]
+depends = ["js-core-build", "js-peers-build"]
 sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
 outputs = ["dist/index.js"]
 run = "bun run build"
@@ -55,7 +63,7 @@ run = "bun run build"
 
 [tasks.js-build]
 description = "Build all JS packages"
-depends = ["js-mcp-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
+depends = ["js-mcp-build", "js-peers-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
 
 [tasks.js-test]
 description = "Test all JS packages"
@@ -65,13 +73,14 @@ depends = ["js-build"]
 # under runner load. bunfig [test] timeout is not honored on bun 1.4.2.
 # The plugin's offline suites run under node:test; the glob leaves out
 # preflight.mjs, which needs a live broker.
-run = "for p in core mcp opencode pi dsh escalation-bridge board; do (cd \"packages/$p\" && bun test --timeout 30000) || exit 1; done; node --test marketplace/plugins/avenor/test/*.test.mjs"
+run = "for p in core peers mcp opencode pi dsh escalation-bridge board; do (cd \"packages/$p\" && bun test --timeout 30000) || exit 1; done; node --test marketplace/plugins/avenor/test/*.test.mjs"
 
 [tasks.js-typecheck]
 description = "Typecheck all JS packages with tsc --noEmit"
 depends = ["js-core-build"]
 run = [
   "cd packages/core && bun run typecheck",
+  "cd packages/peers && bun run typecheck",
   "cd packages/escalation-bridge && bun run typecheck",
   "cd packages/mcp && bun run typecheck",
   "cd packages/opencode && bun run typecheck",

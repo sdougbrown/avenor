@@ -3139,6 +3139,92 @@ describe('AvenorPlugin', () => {
     expect(output.metadata).toMatchObject({ outcome: 'not-sent', message_id: 'a-1' })
   })
 
+  it('uses a top-level hub peer when the conversation bind fails', async () => {
+    messageBindMock.mockRejectedValue(new Error('bind unavailable'))
+    providerFactory = () => makeProvider({
+      state: async () => ({ live: true, resumable: false, status: 'running' }),
+    })
+    const calls: Array<{ env: Record<string, unknown>; path: string; body: Record<string, unknown> }> = []
+    postBrokerMock.mockImplementation(async (env: Record<string, unknown>, path: string, body: Record<string, unknown>) => {
+      calls.push({ env, path, body })
+      if (path === '/register') return { ok: true, peer: true, run_id: env.runId, token: env.token } as any
+      return { ok: true }
+    })
+    const core = createAvenorCore(
+      {
+        promptAsync: async () => {},
+        getMessage: async () => undefined,
+        getSessionTitle: async () => undefined,
+      },
+      { ...coreOptions, nodeClientConfig: { broker_url: 'http://127.0.0.1:8787', node_token: 'node-tok' } },
+    )
+    const output = await (core.tool!.avenor_message as any).execute(
+      { action: 'tell', target: 'rt-1', message: 'hello' },
+      toolContext('fallback-session'),
+    )
+    expect(output.metadata).toMatchObject({ outcome: 'sent' })
+    const register = calls.find(call => call.path === '/register')
+    expect(register?.body).toMatchObject({ peer: true, node_token: 'node-tok' })
+    expect(childProviderOptions.some(options => options.surface === 'opencode' && String(options.runId).startsWith('opencode-'))).toBe(true)
+    expect(childBrokerEnvs.some(env => env.brokerUrl === 'http://127.0.0.1:8787' && env.nodeToken === 'node-tok')).toBe(true)
+
+    runCommandMock.mockResolvedValueOnce({
+      code: 0,
+      stdout: JSON.stringify({ action: 'reply', outcome: 'replied', message_id: 'a-1' }),
+      stderr: '',
+    })
+    await (core.tool!.avenor_message as any).execute(
+      { action: 'reply', reply_to: 'a-1', message: 'pong' },
+      toolContext('fallback-session'),
+    )
+    const [replyArgv, replyEnv] = runCommandMock.mock.calls[0] as unknown as [string[], NodeJS.ProcessEnv]
+    expect(replyArgv).not.toContain('--bind-host=opencode')
+    expect(replyEnv.AVENOR_BROKER_URL).toBe('http://127.0.0.1:8787')
+    expect(replyEnv.AVENOR_RUN_ID).toBe(String(register?.env.runId))
+    expect(replyEnv.AVENOR_BROKER_TOKEN).toBe(String(register?.env.token))
+    core.dispose()
+  })
+
+  it('delivers a burst of top-level feed lines and resumes the stream', async () => {
+    const pending: Array<{ text: string; resolve: () => void }> = []
+    postBrokerMock.mockImplementation(async (env: Record<string, unknown>, path: string) => {
+      if (path === '/register') return { ok: true, peer: true, run_id: env.runId, token: env.token } as any
+      return { ok: true }
+    })
+    const core = createAvenorCore(
+      {
+        promptAsync: (_sessionId, text) => new Promise<void>(resolve => pending.push({ text, resolve })),
+        getMessage: async () => undefined,
+        getSessionTitle: async () => undefined,
+      },
+      { ...coreOptions, nodeClientConfig: { broker_url: 'http://127.0.0.1:8787', node_token: 'node-tok' } },
+    )
+    await (core.tool!.avenor_peers as any).execute({ action: 'list' }, toolContext('feed-session'))
+    await waitFor(
+      () => spawnProcessMock.mock.calls.some(([, env]) => String(env.AVENOR_RUN_ID ?? '').startsWith('opencode-')),
+      'the top-level feed to start',
+    )
+    const index = spawnProcessMock.mock.calls.findIndex(([, env]) => String(env.AVENOR_RUN_ID ?? '').startsWith('opencode-'))
+    const child = spawnProcessMock.mock.results[index]?.value as any
+    for (const id of ['m-1', 'm-2', 'm-3']) {
+      child.stdout.emit('data', Buffer.from(JSON.stringify({ text: `body ${id}`, from: 'peer', id }) + '\n'))
+    }
+    await waitFor(() => pending.length === 1, 'the first top-level prompt')
+    pending.shift()!.resolve()
+    await waitFor(() => pending.length === 1, 'the second top-level prompt')
+    pending.shift()!.resolve()
+    await waitFor(() => pending.length === 1, 'the third top-level prompt')
+    pending.shift()!.resolve()
+    await flush()
+    expect(child.stdout.isPaused()).toBe(false)
+
+    child.stdout.emit('data', Buffer.from(JSON.stringify({ text: 'after burst', from: 'peer', id: 'm-4' }) + '\n'))
+    await waitFor(() => pending.length === 1, 'the post-burst top-level prompt')
+    expect(pending[0]?.text).toContain('m-4')
+    pending.shift()!.resolve()
+    core.dispose()
+  })
+
   it('never lets a stale feed\'s late prompt failure stop its replacement', async () => {
     // The delivery guard lives in the core, so the test drives createAvenorCore
     // with a host whose promptAsync rejects, the way every adapter reports a

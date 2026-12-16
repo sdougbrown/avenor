@@ -36,7 +36,8 @@
     "dev": "tsdown --watch"
   },
   "dependencies": {
-    "@dougbots/avenor-core": "workspace:*"
+    "@dougbots/avenor-core": "workspace:*",
+    "@dougbots/avenor-peers": "workspace:*"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=1.4.0",
