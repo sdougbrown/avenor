@@ -976,20 +976,38 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             await host.promptAsync(sessionId, formatAgentMessage('agent', from, text, id))
           } catch (error) {
             console.error(`[avenor] top-level prompt failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
-            break
+            if (topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
+            return
           }
         }
       } finally {
         draining = false
-        if (queue.length > 0 && !reader) void drain()
-        else if (queue.length > 0) reader?.resume()
+        if (topLevelPeers.get(sessionId) === peer) {
+          if (queue.length > 0) void drain()
+          else {
+            try { reader?.resume() } catch {}
+          }
+        }
       }
     }
     reader?.on('line', (line) => {
       if (topLevelPeers.get(sessionId) !== peer) return
       queue.push(line)
       reader.pause()
-      void drain().finally(() => { if (queue.length === 0) reader.resume() })
+      void drain()
+    })
+    let stderrPending = ''
+    let terminalDiagnostic = false
+    child.stderr?.on('data', chunk => {
+      stderrPending += String(chunk)
+      const lines = stderrPending.split('\n')
+      stderrPending = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        console.error(`[avenor] top-level feed ${peer.env.runId}: ${line}`)
+        if (line.startsWith('feed broker: terminal')) terminalDiagnostic = true
+      }
+      if (terminalDiagnostic && topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
     })
     child.on('error', error => {
       console.error(`[avenor] top-level feed ${peer.env.runId} failed to start:`, error instanceof Error ? error.message : error)
@@ -1435,9 +1453,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     supervisorId?: string,
   ): Promise<ProviderResult> {
     const delivery = conversationDelivery(sessionId)
-    if (!delivery) {
-      // conversationToolProvider already bound this session for any call that
-      // reaches here, so this is a race with a reset, not a missing bind.
+    const peer = topLevelPeers.get(sessionId)
+    if (!delivery && !peer) {
       throw new ToolError('refused', "the conversation's broker binding is unavailable")
     }
     // A call that arrived already cancelled starts no process and sends
@@ -1451,15 +1468,31 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       'message',
       '--action=reply',
       `--reply-to=${String(args.reply_to ?? '')}`,
-      `--bind-host=opencode`,
-      `--bind-session=${sessionId}`,
-      ...(supervisorId ? [`--socket=${supervisorId}`] : []),
+      ...(delivery ? [
+        `--bind-host=opencode`,
+        `--bind-session=${sessionId}`,
+        ...(supervisorId ? [`--socket=${supervisorId}`] : []),
+      ] : []),
       // The text itself never appears here: the CLI reads it from the child's
       // stdin, which keeps it out of argv for every local process to read.
       '--message-stdin',
     ]
     const text = typeof args.message === 'string' ? args.message : ''
-    const { code, stdout } = await runAvenorCommand(argv, childEnv(delivery), signal, text)
+    let replyEnv: NodeJS.ProcessEnv
+    if (delivery) replyEnv = childEnv(delivery)
+    else if (peer) {
+      replyEnv = {}
+      for (const [key, value] of Object.entries(process.env)) {
+        if (key.startsWith('AVENOR_')) continue
+        replyEnv[key] = value
+      }
+      replyEnv.AVENOR_BROKER_URL = peer.env.brokerUrl
+      replyEnv.AVENOR_RUN_ID = peer.env.runId
+      replyEnv.AVENOR_BROKER_TOKEN = peer.env.token
+    } else {
+      throw new ToolError('refused', "the conversation's broker binding is unavailable")
+    }
+    const { code, stdout } = await runAvenorCommand(argv, replyEnv, signal, text)
     let parsed: Record<string, unknown> = {}
     try { parsed = JSON.parse(stdout) as Record<string, unknown> } catch { parsed = {} }
     if (code === null) {
@@ -2213,6 +2246,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * label proceed here.
    */
   const onSessionAppeared = async (sessionID: string, directory?: string, executing = false): Promise<void> => {
+    if (directory) topLevelPeerDirs.set(sessionID, directory)
     if (!disposed && executing && options.peerRecoveryIntervalMs !== undefined) {
       const enrollment = enrolledSessions.get(sessionID)
       if (enrollment) enrollment.idleSince = undefined
@@ -2222,8 +2256,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       await bindConversation(sessionID, {
         reanswer: executing && enrolledSessions.get(sessionID)?.parkedAtEpoch === bindEpoch,
       })
+      void ensureTopLevelPeer(sessionID)
     } catch (error) {
       console.error(`[avenor] conversation bind failed for session ${sessionID}:`, error instanceof Error ? error.message : error)
+      void ensureTopLevelPeer(sessionID)
       return
     }
     if (directory === undefined || typeof sessionTitles.get(sessionID) === 'string') return

@@ -65,3 +65,10 @@ test('combinePeerProviders merges listings without duplicating identical provide
   expect(result.peers).toHaveLength(2)
   expect(result.peers.map(peer => peer.label)).toEqual(['local', 'hub'])
 })
+
+test('createTopLevelPeerEnv rejects plaintext http to non-loopback hosts', () => {
+  expect(() => createTopLevelPeerEnv('http://broker.example', 'tok')).toThrow(/plaintext http/)
+  expect(() => createTopLevelPeerEnv('https://broker.example', 'tok')).not.toThrow()
+  expect(() => createTopLevelPeerEnv('http://127.0.0.1:8787', 'tok')).not.toThrow()
+  expect(() => createTopLevelPeerEnv('http://[::1]:8787', 'tok')).not.toThrow()
+})

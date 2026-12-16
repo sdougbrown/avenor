@@ -48,11 +48,22 @@ export function readClientConfig(env: NodeJS.ProcessEnv = process.env): TopLevel
   }
 }
 
+function loopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  if (host === 'localhost') return true
+  if (host === '::1' || host === '[::1]') return true
+  const octets = host.split('.')
+  return octets.length === 4 && octets.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255) && octets[0] === '127'
+}
+
 /** A top-level session keeps this pair in memory for its entire lifetime. */
 export function createTopLevelPeerEnv(brokerUrl: string, nodeToken?: string, host = 'pi'): SubAgentEnv {
   const url = new URL(brokerUrl)
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error(`the broker URL must be an HTTP(S) URL without credentials, query, or fragment: ${brokerUrl}`)
+  }
+  if (url.protocol === 'http:' && !loopbackHost(url.hostname)) {
+    throw new Error(`a plaintext http broker URL may reach only this host: ${brokerUrl}`)
   }
   return {
     brokerUrl: url.href.replace(/\/$/, ''),
