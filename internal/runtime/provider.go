@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,17 @@ type Provider interface {
 	Events(ctx context.Context, sessionID string) (<-chan events.Event, error)
 	AnswerPermission(ctx context.Context, sessionID string, requestID string, response PermissionResponse) error
 	Capabilities(ctx context.Context) (Capabilities, error)
+}
+
+// ErrSteerUnsupported reports that a backend cannot inject a prompt into an
+// active turn. Callers can use follow-up or interrupt instead.
+var ErrSteerUnsupported = errors.New("this backend does not support steering an active turn; use follow-up or interrupt")
+
+// Steerer is implemented by providers that can deliver a prompt into the
+// session's active turn without waiting for that turn to end. The message is
+// delivered before the backend's next model call.
+type Steerer interface {
+	Steer(ctx context.Context, sessionID string, prompt string) error
 }
 
 // UnpromptedRuns identifies providers that can start runs without a prompt.

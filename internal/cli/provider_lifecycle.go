@@ -116,6 +116,19 @@ func (t *ProviderTurn) Prompt(ctx context.Context, sessionID, prompt string) err
 	return t.lifecycle.provider.Prompt(ctx, sessionID, prompt)
 }
 
+// Steer admits one provider steer call into close coordination.
+func (t *ProviderTurn) Steer(ctx context.Context, sessionID, prompt string) error {
+	if t == nil || t.lifecycle == nil || !t.lifecycle.beginCall() {
+		return errProviderLifecycleClosing
+	}
+	defer t.lifecycle.finishCall()
+	steerer, ok := t.lifecycle.provider.(runtime.Steerer)
+	if !ok {
+		return runtime.ErrSteerUnsupported
+	}
+	return steerer.Steer(ctx, sessionID, prompt)
+}
+
 // AnswerPermission admits one provider answer call into close coordination.
 func (t *ProviderTurn) AnswerPermission(ctx context.Context, sessionID, requestID string, response runtime.PermissionResponse) error {
 	if t == nil || t.lifecycle == nil || !t.lifecycle.beginCall() {

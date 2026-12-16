@@ -979,14 +979,14 @@ describe('Avenor Pi extension', () => {
       return { run_id: 'run-1', label: 'demo', status: 'running', runtime_id: 'rt-1' }
     })
     const resultToolMock = mock(async (_args: { runId?: string }) => ({ run_id: 'run-1', label: 'demo', status: 'done', ready: true, output: 'hello world' }))
-    const singletonInterruptAndPrompt = mock(async () => {})
+    const singletonPrompt = mock(async () => {})
     const singletonCancel = mock(async () => {})
-    const ownerInterruptAndPrompt = mock(async () => {})
+    const ownerPrompt = mock(async () => {})
     const ownerClose = mock(() => {})
-    const dialInterruptAndPrompt = mock(async () => {})
-    const singletonClient = { close() {}, cancel: singletonCancel, interruptAndPrompt: singletonInterruptAndPrompt, events() { throw new Error('unused') } }
-    const ownerClient = { close: ownerClose, cancel: async () => {}, interruptAndPrompt: ownerInterruptAndPrompt, events() { throw new Error('unused') } }
-    const dialClient = { close() {}, cancel: async () => {}, interruptAndPrompt: dialInterruptAndPrompt, events() { throw new Error('unused') } }
+    const dialPrompt = mock(async () => {})
+    const singletonClient = { close() {}, cancel: singletonCancel, prompt: singletonPrompt, events() { throw new Error('unused') } }
+    const ownerClient = { close: ownerClose, cancel: async () => {}, prompt: ownerPrompt, events() { throw new Error('unused') } }
+    const dialClient = { close() {}, cancel: async () => {}, prompt: dialPrompt, events() { throw new Error('unused') } }
     const attachOwnerMock = mock(async () => ownerClient)
 
     const spawnToolMock = mock(async (args: { supervisorId?: string; label?: string }) => ({
@@ -1005,6 +1005,12 @@ describe('Avenor Pi extension', () => {
       statusTool: statusToolMock,
       eventsTool: mock(async () => ({ events: [] })),
       answerPermissionTool: mock(async () => ({ ok: true })),
+      promptTool: mock(async (args: { runId: string; prompt: string; mode?: 'steer' | 'follow-up' | 'interrupt' }) => ({
+        accepted: true,
+        run_id: args.runId,
+        runtime_id: 'rt-1',
+        mode: args.mode ?? 'follow-up' as const,
+      })),
       messageTool: mock(async () => ({ outcome: 'sent', messageId: 'm-1', text: 'sent' })),
       inspectTool: mock(async (args: { runId?: string } = {}) => {
         const result = makeInspectResult({ status: 'running' })
@@ -1036,6 +1042,7 @@ describe('Avenor Pi extension', () => {
     expect(Object.keys(registeredTools)).toContain('avenor_result')
     expect(Object.keys(registeredTools)).toContain('avenor_inspect')
     expect(Object.keys(registeredTools)).toContain('avenor_answer_permission')
+    expect(Object.keys(registeredTools)).toContain('avenor_prompt')
     expect(Object.keys(registeredTools)).toContain('avenor_message')
     expect(Object.keys(registeredTools)).toContain('avenor_peers')
     expect(Object.keys(registeredTools)).toContain('avenor_workflow')
@@ -1181,8 +1188,8 @@ describe('Avenor Pi extension', () => {
       overlay.dispose()
     }
 
-    await runWatchAction('run-1', singletonInterruptAndPrompt, overlay => overlay.submit('continue'))
-    expect(singletonInterruptAndPrompt).toHaveBeenCalledWith('rt-1', 'continue')
+    await runWatchAction('run-1', singletonPrompt, overlay => overlay.submit('continue'))
+    expect(singletonPrompt).toHaveBeenCalledWith('rt-1', 'continue', 'interrupt')
     await runWatchAction('run-1', singletonCancel, overlay => overlay.handleInput('\u0003'))
     expect(singletonCancel).toHaveBeenCalledWith('rt-1')
 
@@ -1198,14 +1205,14 @@ describe('Avenor Pi extension', () => {
     let resolveOwnerClose!: () => void
     const ownerClosed = new Promise<void>(resolve => { resolveOwnerClose = resolve })
     ownerClose.mockImplementation(() => { resolveOwnerClose() })
-    await runWatchAction('run-external', ownerInterruptAndPrompt, overlay => overlay.submit('continue'))
+    await runWatchAction('run-external', ownerPrompt, overlay => overlay.submit('continue'))
     await ownerClosed
     // A watch mutation on another process's supervisor goes through the owner
     // attach, never the credential-free dial.
     expect(attachOwnerMock).toHaveBeenCalledWith('/tmp/external.sock')
-    expect(ownerInterruptAndPrompt).toHaveBeenCalledWith('rt-1', 'continue')
+    expect(ownerPrompt).toHaveBeenCalledWith('rt-1', 'continue', 'interrupt')
     expect(ownerClose).toHaveBeenCalledTimes(1)
-    expect(dialInterruptAndPrompt).not.toHaveBeenCalled()
+    expect(dialPrompt).not.toHaveBeenCalled()
 
     await registeredTools.avenor_spawn.execute(
       'tool-wait',
@@ -1312,6 +1319,12 @@ describe('Avenor Pi extension', () => {
       resultTool: mock(async () => resultPayload),
       inspectTool: mock(async () => inspectResult),
       answerPermissionTool: mock(async () => permissionPayload),
+      promptTool: mock(async (args: { runId: string; prompt: string; mode?: 'steer' | 'follow-up' | 'interrupt' }) => ({
+        accepted: true,
+        run_id: args.runId,
+        runtime_id: 'rt-status',
+        mode: args.mode ?? 'follow-up' as const,
+      })),
       messageTool: mock(async () => messagePayload),
       hostProviderFor: mock(async () => makeMessageProvider()),
       eventsTool: mock(async () => eventsPayload),
@@ -1323,8 +1336,8 @@ describe('Avenor Pi extension', () => {
       brokerReceiveTool: mock(async () => ({ asks: [] })),
       runWorkflowTool: mock(async (args: unknown) => ({ action: 'status', value: {} } as WorkflowResult)),
       observeRun: mock(() => null),
-      dial: mock(async () => ({ close() {}, cancel: async () => {}, interruptAndPrompt: async () => {}, events() { throw new Error('unused') } })) as unknown as ExtensionDeps['dial'],
-      attachOwner: mock(async () => ({ close() {}, cancel: async () => {}, interruptAndPrompt: async () => {}, events() { throw new Error('unused') } })) as unknown as ExtensionDeps['attachOwner'],
+      dial: mock(async () => ({ close() {}, cancel: async () => {}, prompt: async () => {}, events() { throw new Error('unused') } })) as unknown as ExtensionDeps['dial'],
+      attachOwner: mock(async () => ({ close() {}, cancel: async () => {}, prompt: async () => {}, events() { throw new Error('unused') } })) as unknown as ExtensionDeps['attachOwner'],
       Supervisor: class {} as any,
     }, { subAgentEnv: null })(mockPi as any)
 

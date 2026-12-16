@@ -39,13 +39,13 @@ func (h *gatedHandler) RuntimeCancelChild(string, string) error {
 	return nil
 }
 
-func (h *gatedHandler) RuntimePrompt(_, _, _ string) error {
-	h.record("prompt")
+func (h *gatedHandler) RuntimePromptWithMode(_, _ string, opts control.PromptOptions) error {
+	h.record("prompt:" + string(opts.Mode))
 	return nil
 }
 
-func (h *gatedHandler) RuntimeInterruptAndPrompt(_, _ string, _ bool) error {
-	h.record("interrupt-and-prompt")
+func (h *gatedHandler) RuntimePromptChild(_, _, _ string, opts control.PromptOptions) error {
+	h.record("prompt-child:" + string(opts.Mode))
 	return nil
 }
 
@@ -110,8 +110,9 @@ func TestControlCommandsAttachAsOwner(t *testing.T) {
 	}{
 		{"spawn", []string{"spawn", "--prompt", "work"}, "spawn"},
 		{"cancel", []string{"cancel", "rt_1"}, "cancel"},
-		{"prompt", []string{"prompt", "hello", "rt_1"}, "prompt"},
-		{"interrupt-and-prompt", []string{"interrupt-and-prompt", "hello", "rt_1"}, "interrupt-and-prompt"},
+		{"prompt", []string{"prompt", "hello", "rt_1"}, "prompt:follow-up"},
+		{"prompt steer", []string{"prompt", "hello", "rt_1", "--steer"}, "prompt:steer"},
+		{"prompt interrupt", []string{"prompt", "hello", "rt_1", "--interrupt"}, "prompt:interrupt"},
 		{"answer-permission", []string{"answer-permission", "req_1", "allow", "rt_1"}, "answer-permission"},
 		{"shutdown", []string{"shutdown"}, "shutdown"},
 	}

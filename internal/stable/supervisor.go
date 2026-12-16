@@ -183,10 +183,11 @@ type SpawnParams struct {
 	PersistSessions *bool `json:"persist_sessions,omitempty"`
 	Messaging       *bool `json:"messaging,omitempty"`
 	// Delegation gives a poo child its own avenor_spawn, avenor_status,
-	// avenor_await and avenor_result tools on this supervisor, addressed as the
+	// avenor_await, avenor_result, avenor_prompt, avenor_cancel and
+	// avenor_answer_permission tools on this supervisor, addressed as the
 	// child's own run. It requires messaging and is off by default, so a leaf
 	// child never receives a way to spawn. Nil leaves the choice to the
-	// selected roster entry and then to that default; true and false force it,
+	// selected roster entry and then to that default. True and false force it,
 	// so an explicit refusal overrides a delegating entry.
 	Delegation *bool  `json:"delegation,omitempty"`
 	ServerURL  string `json:"server_url,omitempty"`
@@ -363,7 +364,10 @@ type SpawnResult struct {
 	// CancelToken is the credential for cancelling this run: the same minted
 	// secret, so the run that spawned it holds the only proof the supervisor
 	// accepts and a sibling holding the parent run id cannot cancel it.
-	CancelToken      string `json:"cancel_token,omitempty"`
+	CancelToken string `json:"cancel_token,omitempty"`
+	// PromptToken is the credential for prompting this run: the same minted
+	// secret, so only the spawner can steer, queue, or interrupt the child.
+	PromptToken      string `json:"prompt_token,omitempty"`
 	Agent            string `json:"agent,omitempty"`
 	AgentProfile     string `json:"agent_profile,omitempty"`
 	Model            string `json:"model,omitempty"`
@@ -901,7 +905,7 @@ type Supervisor struct {
 	runtimeActivityAt atomic.Int64
 	childQuestionSeq  int
 	pendingQuestions  map[string]pendingChildQuestion // child runtime ID -> pending question
-	handledQuestions  map[string]handledChildQuestion // child runtime ID -> latest handled request
+	handledQuestions  map[string]handledChildQuestion // child runtime ID -> latest reserved or handled request
 	// childQuestionTimeout is the deadline for a parent to answer a child's
 	// question before the child is prompted to continue on its own.
 	childQuestionTimeout          time.Duration
@@ -2478,6 +2482,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		ParentWarning:    parentWarning,
 		AnswerToken:      answerToken,
 		CancelToken:      answerToken,
+		PromptToken:      answerToken,
 		Agent:            params.Agent,
 		AgentProfile:     params.AgentProfile,
 		Model:            params.Model,
@@ -6589,33 +6594,170 @@ func (s *Supervisor) RuntimeCancelChild(cancelToken, rtID string) error {
 }
 
 func (s *Supervisor) RuntimePrompt(rtID, text, requestID string) error {
-	if requestID != "" {
+	return s.RuntimePromptWithMode(rtID, text, control.PromptOptions{
+		Mode:      control.PromptModeFollowUp,
+		RequestID: requestID,
+	})
+}
+
+// RuntimePromptWithMode delivers a prompt to one runtime in the selected mode.
+// Steer goes into the active turn, follow-up queues the next turn, and interrupt
+// stops the current turn and runs this prompt next.
+//
+// With a RequestID, the call reserves the request before delivery. A duplicate
+// returns nil. On failure, the call releases the reservation so a retry can run.
+func (s *Supervisor) RuntimePromptWithMode(rtID, text string, opts control.PromptOptions) error {
+	if opts.RequestID != "" {
 		s.controlMu.Lock()
-		if handled, ok := s.handledQuestions[rtID]; ok && handled.requestID == requestID {
+		if handled, ok := s.handledQuestions[rtID]; ok && handled.requestID == opts.RequestID {
+			// The reservation covers an in-flight delivery, so a duplicate returns nil.
 			s.controlMu.Unlock()
 			return nil
 		}
-		s.handledQuestions[rtID] = handledChildQuestion{requestID: requestID, at: time.Now()}
+		s.handledQuestions[rtID] = handledChildQuestion{requestID: opts.RequestID, at: time.Now()}
 		s.controlMu.Unlock()
 	}
 
-	s.clearPendingChildQuestion(rtID, requestID)
+	err := s.deliverRuntimePrompt(rtID, text, opts)
+	if err != nil && opts.RequestID != "" {
+		s.controlMu.Lock()
+		if handled, ok := s.handledQuestions[rtID]; ok && handled.requestID == opts.RequestID {
+			delete(s.handledQuestions, rtID)
+		}
+		s.controlMu.Unlock()
+	}
+	return err
+}
 
+func (s *Supervisor) deliverRuntimePrompt(rtID, text string, opts control.PromptOptions) error {
+	s.clearPendingChildQuestion(rtID, opts.RequestID)
+
+	mode, err := control.ParsePromptMode(string(opts.Mode))
+	if err != nil {
+		return err
+	}
 	s.controlMu.Lock()
 	rt := s.runtimes[rtID]
 	s.controlMu.Unlock()
 	if rt == nil {
 		return fmt.Errorf("runtime %q not found", rtID)
 	}
+	switch mode {
+	case control.PromptModeSteer:
+		return s.steerRuntimePrompt(rt, text)
+	case control.PromptModeInterrupt:
+		return s.queueInterruptPrompt(rt, text, opts.KeepQueue)
+	default:
+		return s.queueRuntimePrompt(rt, text)
+	}
+}
+
+func (s *Supervisor) queueRuntimePrompt(rt *childRuntime, text string) error {
 	rt.mu.Lock()
 	if rt.lc.isCompleted() {
 		rt.mu.Unlock()
-		return fmt.Errorf("runtime %q has ended", rtID)
+		return fmt.Errorf("runtime %q has ended", rt.id)
 	}
 	rt.promptQueue = append(rt.promptQueue, text)
 	rt.mu.Unlock()
 	rt.signalPrompt()
 	return nil
+}
+
+func (s *Supervisor) queueInterruptPrompt(rt *childRuntime, text string, keepQueue bool) error {
+	rt.mu.Lock()
+	if rt.lc.isCompleted() {
+		rt.mu.Unlock()
+		return fmt.Errorf("runtime %q has ended", rt.id)
+	}
+	if !keepQueue {
+		rt.promptQueue = nil
+	}
+	// Prepend the interrupt prompt to the front of the queue so it runs next.
+	rt.promptQueue = append([]string{text}, rt.promptQueue...)
+	interruptFn := rt.interruptFn
+	rt.mu.Unlock()
+	rt.signalPrompt()
+	if interruptFn != nil {
+		interruptFn()
+	}
+	return nil
+}
+
+func (s *Supervisor) steerRuntimePrompt(rt *childRuntime, text string) error {
+	rt.writeMu.Lock()
+	rt.mu.Lock()
+	if rt.lc.isCompleted() {
+		rt.mu.Unlock()
+		rt.writeMu.Unlock()
+		return fmt.Errorf("runtime %q has ended", rt.id)
+	}
+	if !rt.lc.isActive() || rt.provider == nil {
+		// No turn is in flight: steering an idle runtime starts its next turn.
+		rt.promptQueue = append(rt.promptQueue, text)
+		rt.mu.Unlock()
+		rt.writeMu.Unlock()
+		rt.signalPrompt()
+		return nil
+	}
+	provider := rt.provider
+	if _, ok := provider.(runtime.Steerer); !ok {
+		backend := rt.effectiveBackend
+		if backend == "" {
+			backend = rt.backend
+		}
+		rt.mu.Unlock()
+		rt.writeMu.Unlock()
+		return fmt.Errorf("steer runtime %q: backend %q: %w", rt.id, backend, runtime.ErrSteerUnsupported)
+	}
+	lifecycle := rt.providerLifecycle
+	if lifecycle == nil || lifecycle.provider != provider {
+		lifecycle = newPermissionProviderLifecycle(rt, provider, rt.session.SessionID)
+		lifecycle.closing = rt.lc.isShuttingDown()
+		if lifecycle.closing {
+			lifecycle.cancelAnswers()
+		}
+		rt.providerLifecycle = lifecycle
+	}
+	turn := lifecycle.turn
+	sessionID := rt.session.SessionID
+	ctx := lifecycle.answerCtx
+	rt.mu.Unlock()
+	rt.writeMu.Unlock()
+	if turn == nil || sessionID == "" {
+		return fmt.Errorf("steer runtime %q: no active turn", rt.id)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	steerCtx, cancel := context.WithTimeout(ctx, control.SteerHandoffTimeout)
+	defer cancel()
+	if err := turn.Steer(steerCtx, sessionID, text); err != nil {
+		return fmt.Errorf("steer runtime %q: %w", rt.id, err)
+	}
+	return nil
+}
+
+// RuntimePromptChild prompts a runtime the caller's run spawned. The proof is
+// the prompt token the spawn result carried. That token reaches the spawner
+// alone, so a run prompts only its own children, never itself or a sibling.
+func (s *Supervisor) RuntimePromptChild(promptToken, rtID, text string, opts control.PromptOptions) error {
+	if promptToken == "" {
+		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
+	}
+	s.controlMu.Lock()
+	rt := s.runtimes[rtID]
+	s.controlMu.Unlock()
+	if rt == nil {
+		return &control.RuntimeNotFoundError{RuntimeID: rtID}
+	}
+	rt.mu.Lock()
+	expected := rt.answerToken
+	rt.mu.Unlock()
+	if expected == "" || subtle.ConstantTimeCompare([]byte(expected), []byte(promptToken)) != 1 {
+		return fmt.Errorf("%w: runtime %q", control.ErrNotASpawnedChild, rtID)
+	}
+	return s.RuntimePromptWithMode(rtID, text, opts)
 }
 
 func (s *Supervisor) clearPendingChildQuestion(childID, requestID string) {
@@ -6687,32 +6829,6 @@ func (s *Supervisor) RuntimeAnswerChildPermission(answerToken, rtID, requestID, 
 		return errors.New("answer child permission: the runtime publishes no request file, so the request id its event named is required")
 	}
 	return s.RuntimeAnswerPermission(rtID, requestID, optionID, message)
-}
-
-func (s *Supervisor) RuntimeInterruptAndPrompt(rtID, text string, keepQueue bool) error {
-	s.controlMu.Lock()
-	rt := s.runtimes[rtID]
-	s.controlMu.Unlock()
-	if rt == nil {
-		return fmt.Errorf("runtime %q not found", rtID)
-	}
-	rt.mu.Lock()
-	if rt.lc.isCompleted() {
-		rt.mu.Unlock()
-		return fmt.Errorf("runtime %q has ended", rtID)
-	}
-	if !keepQueue {
-		rt.promptQueue = nil
-	}
-	// Prepend the interrupt prompt to the front of the queue so it runs next.
-	rt.promptQueue = append([]string{text}, rt.promptQueue...)
-	interruptFn := rt.interruptFn
-	rt.mu.Unlock()
-	rt.signalPrompt()
-	if interruptFn != nil {
-		interruptFn()
-	}
-	return nil
 }
 
 func (s *Supervisor) RuntimeSendToParent(rtID, message string) error {

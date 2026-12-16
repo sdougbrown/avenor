@@ -45,6 +45,18 @@ export interface HistoryResult<TEvent = Event> {
 
 export type { ThinkingLevel }
 
+export type PromptMode = 'steer' | 'follow-up' | 'interrupt'
+
+export const PROMPT_MODES: readonly PromptMode[] = ['steer', 'follow-up', 'interrupt']
+
+export function parsePromptMode(value: unknown): PromptMode {
+  if (value === undefined || value === null || value === '') return 'follow-up'
+  if (typeof value === 'string' && (PROMPT_MODES as readonly string[]).includes(value)) {
+    return value as PromptMode
+  }
+  throw new Error(`invalid prompt mode ${JSON.stringify(value)}: want steer, follow-up, or interrupt`)
+}
+
 export interface SpawnParams {
   agent?: string
   prompt_file?: string
@@ -751,16 +763,11 @@ export class Client {
     await this.call('answer_permission', params)
   }
 
-  async prompt(runtimeId: string, text: string): Promise<void> {
-    await this.call('prompt', { runtime_id: runtimeId, text })
-  }
-
-  async interruptAndPrompt(runtimeId: string, text: string, keepQueue = false): Promise<void> {
-    await this.call('interrupt_and_prompt', {
-      runtime_id: runtimeId,
-      text,
-      keep_queue: keepQueue,
-    })
+  async prompt(runtimeId: string, text: string, mode: PromptMode = 'follow-up', keepQueue = false): Promise<void> {
+    const params: Record<string, unknown> = { runtime_id: runtimeId, text }
+    if (mode !== 'follow-up') params.mode = mode
+    if (keepQueue) params.keep_queue = true
+    await this.call('prompt', params)
   }
 
   async cancel(runtimeId?: string): Promise<void> {

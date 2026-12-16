@@ -93,7 +93,10 @@ func NewWithOptions(opts runtime.StartOptions) *Provider {
 	}
 }
 
-var _ runtime.Provider = (*Provider)(nil)
+var (
+	_ runtime.Provider = (*Provider)(nil)
+	_ runtime.Steerer  = (*Provider)(nil)
+)
 
 // WakesUnprompted reports that an inbox message can start a run while idle.
 func (p *Provider) WakesUnprompted() bool { return true }
@@ -407,6 +410,35 @@ func (p *Provider) discardProcess(c *client) {
 	}
 	p.mu.Unlock()
 	_ = c.shutdown()
+}
+
+// Steer sends a steering message to the session's active run without waiting
+// for that run to settle.
+func (p *Provider) Steer(ctx context.Context, sessionID, prompt string) error {
+	st, err := p.session(sessionID)
+	if err != nil {
+		return err
+	}
+	c, err := p.getClient()
+	if err != nil {
+		return err
+	}
+	runID := st.activeRunID()
+	if runID == "" {
+		runID, err = p.currentRunID(ctx, c, sessionID)
+		if err != nil {
+			return err
+		}
+	}
+	if runID == "" {
+		return errors.New("no active run to steer")
+	}
+	st.setActiveRun(runID)
+	if _, err = p.steer(ctx, c, st, runID, prompt, 0); err != nil {
+		st.setActiveRun("")
+		return err
+	}
+	return nil
 }
 
 func (p *Provider) Prompt(ctx context.Context, sessionID string, prompt string) error {

@@ -38,6 +38,10 @@ const subscriberFlushTimeout = 250 * time.Millisecond
 // written before the run is cancelled anyway.
 const cancelAckTimeout = time.Second
 
+// SteerHandoffTimeout bounds the backend handoff for a steer prompt so a stuck
+// provider cannot hold the control server or the stable supervisor.
+const SteerHandoffTimeout = 30 * time.Second
+
 const maxSendToParentMessageBytes = 64 * 1024
 
 var dialControlSocket = net.DialTimeout
@@ -107,6 +111,11 @@ type ControlServer struct {
 	promptQueue     []string
 	interruptPrompt string
 
+	// steerMu guards the active-turn steer handler a one-shot run installs for
+	// the turn currently in flight.
+	steerMu      sync.Mutex
+	steerHandler func(context.Context, string) error
+
 	interruptMu sync.Mutex
 	interruptCh chan struct{}
 
@@ -129,10 +138,10 @@ type StableHandler interface {
 	RuntimeWaitTurn(ctx context.Context, runtimeID string, timeout time.Duration) (any, error)
 	RuntimeCancel(runtimeID string) error
 	RuntimeCancelChild(cancelToken, runtimeID string) error
-	RuntimePrompt(runtimeID, text, requestID string) error
+	RuntimePromptWithMode(runtimeID, text string, opts PromptOptions) error
+	RuntimePromptChild(promptToken, runtimeID, text string, opts PromptOptions) error
 	RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error
 	RuntimeAnswerChildPermission(answerToken, runtimeID, requestID, optionID, message string) error
-	RuntimeInterruptAndPrompt(runtimeID, text string, keepQueue bool) error
 	RuntimeSendToParent(runtimeID, message string) error
 
 	// The typed messaging methods delegate to the supervisor's own transport.
@@ -1087,6 +1096,37 @@ func (s *ControlServer) DeliverPendingPermission(scope, requestID, optionID, mes
 	}
 }
 
+// SetSteerHandler installs the delivery callback for steer prompts during the
+// turn a one-shot run currently has in flight. A nil handler queued the prompt
+// as the next turn instead.
+func (s *ControlServer) SetSteerHandler(fn func(context.Context, string) error) {
+	s.steerMu.Lock()
+	s.steerHandler = fn
+	s.steerMu.Unlock()
+}
+
+// ClearSteerHandler removes the active-turn steer callback.
+func (s *ControlServer) ClearSteerHandler() {
+	s.steerMu.Lock()
+	s.steerHandler = nil
+	s.steerMu.Unlock()
+}
+
+func (s *ControlServer) steerActivePrompt(ctx context.Context, text string) (bool, error) {
+	s.steerMu.Lock()
+	fn := s.steerHandler
+	s.steerMu.Unlock()
+	if fn == nil {
+		return false, nil
+	}
+	steerCtx, cancel := context.WithTimeout(ctx, SteerHandoffTimeout)
+	defer cancel()
+	if err := fn(steerCtx, text); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *ControlServer) QueuePrompt(text string) {
 	s.promptMu.Lock()
 	s.promptQueue = append(s.promptQueue, text)
@@ -1667,6 +1707,8 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 			var pr struct {
 				Text      string `json:"text"`
 				RequestID string `json:"request_id"`
+				Mode      string `json:"mode"`
+				KeepQueue bool   `json:"keep_queue"`
 			}
 			if len(req.Params) > 0 {
 				if err := json.Unmarshal(req.Params, &pr); err != nil {
@@ -1676,7 +1718,12 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 			if pr.Text == "" {
 				return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"text"}})
 			}
-			if err := s.stableHandler.RuntimePrompt(rtID, pr.Text, pr.RequestID); err != nil {
+			mode, err := ParsePromptMode(pr.Mode)
+			if err != nil {
+				return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
+			}
+			opts := PromptOptions{Mode: mode, KeepQueue: pr.KeepQueue, RequestID: pr.RequestID}
+			if err := s.stableHandler.RuntimePromptWithMode(rtID, pr.Text, opts); err != nil {
 				return failure(req.ID, -32000, err.Error(), nil)
 			}
 			return success(req.ID, map[string]any{"accepted": true})
@@ -1685,7 +1732,9 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 			return failure(req.ID, -32010, "permission_denied", nil)
 		}
 		var pr struct {
-			Text string `json:"text"`
+			Text      string `json:"text"`
+			Mode      string `json:"mode"`
+			KeepQueue bool   `json:"keep_queue"`
 		}
 		if len(req.Params) > 0 {
 			if err := json.Unmarshal(req.Params, &pr); err != nil {
@@ -1695,52 +1744,69 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		if pr.Text == "" {
 			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"text"}})
 		}
-		s.QueuePrompt(pr.Text)
-		s.state.Update(func(ss *Snapshot) { ss.TurnState = "idle" })
-		return success(req.ID, map[string]any{"accepted": true})
-	case "interrupt_and_prompt":
-		if rtID := runtimeIDFromParams(req.Params); rtID != "" {
-			if s.stableHandler == nil {
-				return failure(req.ID, -32601, "method not found", nil)
-			}
-			if !s.ensureOwner(c) {
-				return failure(req.ID, -32010, "permission_denied", nil)
-			}
-			var ip struct {
-				Text      string `json:"text"`
-				KeepQueue bool   `json:"keep_queue"`
-			}
-			if len(req.Params) > 0 {
-				if err := json.Unmarshal(req.Params, &ip); err != nil {
-					return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
-				}
-			}
-			if ip.Text == "" {
-				return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"text"}})
-			}
-			if err := s.stableHandler.RuntimeInterruptAndPrompt(rtID, ip.Text, ip.KeepQueue); err != nil {
+		mode, err := ParsePromptMode(pr.Mode)
+		if err != nil {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
+		}
+		switch mode {
+		case PromptModeSteer:
+			handled, err := s.steerActivePrompt(c.ctx, pr.Text)
+			if err != nil {
 				return failure(req.ID, -32000, err.Error(), nil)
 			}
+			if !handled {
+				s.QueuePrompt(pr.Text)
+				s.state.Update(func(ss *Snapshot) { ss.TurnState = "idle" })
+			}
 			return success(req.ID, map[string]any{"accepted": true})
+		case PromptModeInterrupt:
+			s.InterruptPrompt(pr.Text, pr.KeepQueue)
+			s.state.Update(func(ss *Snapshot) { ss.TurnState = "cancelling" })
+		default:
+			s.QueuePrompt(pr.Text)
+			s.state.Update(func(ss *Snapshot) { ss.TurnState = "idle" })
 		}
-		if !s.ensureOwner(c) {
-			return failure(req.ID, -32010, "permission_denied", nil)
+		return success(req.ID, map[string]any{"accepted": true})
+	case "prompt_child":
+		// The proof is the prompt token the spawn result carried, not owner
+		// authority. An orchestrator prompts only the children it spawned,
+		// never itself or a sibling.
+		if s.stableHandler == nil {
+			return failure(req.ID, -32601, "method not found", nil)
 		}
-		var ip struct {
-			Text      string `json:"text"`
-			KeepQueue bool   `json:"keep_queue"`
+		var p struct {
+			PromptToken string `json:"prompt_token"`
+			RuntimeID   string `json:"runtime_id"`
+			Text        string `json:"text"`
+			Mode        string `json:"mode"`
+			KeepQueue   bool   `json:"keep_queue"`
+			RequestID   string `json:"request_id"`
 		}
 		if len(req.Params) > 0 {
-			if err := json.Unmarshal(req.Params, &ip); err != nil {
+			if err := json.Unmarshal(req.Params, &p); err != nil {
 				return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
 			}
 		}
-		if ip.Text == "" {
-			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"text"}})
+		if p.PromptToken == "" || p.RuntimeID == "" || p.Text == "" {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"required": []string{"prompt_token", "runtime_id", "text"}})
 		}
-		s.InterruptPrompt(ip.Text, ip.KeepQueue)
-		s.state.Update(func(ss *Snapshot) { ss.TurnState = "cancelling" })
-		return success(req.ID, map[string]any{"accepted": true})
+		mode, err := ParsePromptMode(p.Mode)
+		if err != nil {
+			return failure(req.ID, -32602, "invalid params", map[string]any{"detail": err.Error()})
+		}
+		err = s.stableHandler.RuntimePromptChild(p.PromptToken, p.RuntimeID, p.Text, PromptOptions{Mode: mode, KeepQueue: p.KeepQueue, RequestID: p.RequestID})
+		if err == nil {
+			return success(req.ID, map[string]any{"accepted": true})
+		}
+		var notFound *RuntimeNotFoundError
+		switch {
+		case errors.Is(err, ErrNotASpawnedChild):
+			return failure(req.ID, -32001, err.Error(), nil)
+		case errors.As(err, &notFound):
+			return runtimeNotFound(req.ID, p.RuntimeID)
+		default:
+			return failure(req.ID, -32000, err.Error(), nil)
+		}
 	case "spawn":
 		if !s.ensureOwner(c) {
 			return failure(req.ID, -32010, "permission_denied", nil)

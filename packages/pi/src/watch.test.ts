@@ -117,7 +117,7 @@ function makeDeps(overrides: Partial<WatchDeps> = {}): WatchDeps {
     ]), { status: 'running' })),
     observeRun: overrides.observeRun ?? mock(async () => null),
     cancelRun: overrides.cancelRun ?? mock(async () => {}),
-    interruptAndPromptRun: overrides.interruptAndPromptRun ?? mock(async () => {}),
+    promptRun: overrides.promptRun ?? mock(async () => {}),
     resumeRun: overrides.resumeRun ?? mock(async () => ({ run_id: 'run-2', label: 'follow-up' })),
   }
 }
@@ -176,14 +176,14 @@ describe('RunInspectorOverlay', () => {
     const snapshot = buildSnapshot([
       { event: 'session.start', runtime_id: 'rt-error', run_id: 'run-error', backend: 'pi' },
     ])
-    const interruptAndPromptRun = mock(async () => { throw new Error('prompt rejected') })
+    const promptRun = mock(async () => { throw new Error('prompt rejected') })
     const overlay = new RunInspectorOverlay(
       tui as any,
       theme as any,
       keybindings as any,
       makeDeps({
         inspectRun: mock(async () => makeInspectResult(snapshot, { status: 'running' })),
-        interruptAndPromptRun,
+        promptRun,
       }),
       { runId: 'run-error', runtimeId: 'rt-error' },
       () => {},
@@ -196,7 +196,7 @@ describe('RunInspectorOverlay', () => {
 
     ;(overlay as any).submit('retry')
     await flush()
-    expect(interruptAndPromptRun).toHaveBeenCalledTimes(2)
+    expect(promptRun).toHaveBeenCalledTimes(2)
     overlay.dispose()
   })
 
@@ -291,7 +291,7 @@ describe('RunInspectorOverlay', () => {
   })
 
   it('interrupts and replaces queued prompts for active runs', async () => {
-    const interruptAndPromptRun = mock(async () => {})
+    const promptRun = mock(async () => {})
     const cancelRun = mock(async () => {})
     const snapshot = buildSnapshot([
       { event: 'session.start', runtime_id: 'rt-3', run_id: 'run-3', run_label: 'active', backend: 'pi', agent: 'horse' },
@@ -303,7 +303,7 @@ describe('RunInspectorOverlay', () => {
       keybindings as any,
       makeDeps({
         inspectRun: mock(async () => makeInspectResult(snapshot, { status: 'running' })),
-        interruptAndPromptRun,
+        promptRun,
         cancelRun,
       }),
       { runId: 'run-3', runtimeId: 'rt-3' },
@@ -313,7 +313,7 @@ describe('RunInspectorOverlay', () => {
     await flush()
     ;(overlay as any).submit('keep going')
     await flush()
-    expect(interruptAndPromptRun).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-3' }), 'rt-3', 'keep going')
+    expect(promptRun).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-3' }), 'rt-3', 'keep going', 'interrupt')
 
     overlay.handleInput('\u0003')
     await flush()
@@ -364,13 +364,13 @@ describe('RunInspectorOverlay for a finished run whose status is unknown', () =>
     ])
     const inspectRun = mock(async () => makeInspectResult(finished, { status: 'unknown' }))
     const resumeRun = mock(async () => ({ run_id: 'run-6', label: 'gone-run' }))
-    const interruptAndPromptRun = mock(async () => {})
+    const promptRun = mock(async () => {})
 
     const overlay = new RunInspectorOverlay(
       tui as any,
       theme as any,
       keybindings as any,
-      makeDeps({ inspectRun, resumeRun, interruptAndPromptRun }),
+      makeDeps({ inspectRun, resumeRun, promptRun }),
       { runId: 'run-6', runtimeId: 'rt-6' },
       () => {},
     )
@@ -379,7 +379,7 @@ describe('RunInspectorOverlay for a finished run whose status is unknown', () =>
     ;(overlay as any).submit('more detail')
     await flush()
     expect(resumeRun).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-6' }), 'more detail')
-    expect(interruptAndPromptRun).not.toHaveBeenCalled()
+    expect(promptRun).not.toHaveBeenCalled()
     overlay.dispose()
   })
 })

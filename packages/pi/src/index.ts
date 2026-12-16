@@ -46,9 +46,11 @@ import {
   killTool,
   messageTool,
   normalizeTurnStopReason,
+  parsePromptMode,
   observeRun,
   peersDetails,
   peersTool,
+  promptTool,
   renderPeerList,
   renderPeerMatches,
   resultOutput,
@@ -171,6 +173,7 @@ export interface ExtensionDeps {
   eventsTool: typeof eventsTool
   answerPermissionTool: typeof answerPermissionTool
   messageTool: typeof messageTool
+  promptTool: typeof promptTool
   inspectTool: typeof inspectTool
   resultTool: typeof resultTool
   brokerReceiveTool: typeof brokerReceiveTool
@@ -198,6 +201,7 @@ const defaultDeps: ExtensionDeps = {
   eventsTool,
   answerPermissionTool,
   messageTool,
+  promptTool,
   inspectTool,
   resultTool,
   brokerReceiveTool,
@@ -1951,9 +1955,9 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             await client.cancel(runtimeId)
           })
         },
-        interruptAndPromptRun(run, runtimeId, text) {
+        promptRun(run, runtimeId, text, mode) {
           return withClient(run, async client => {
-            await client.interruptAndPrompt(runtimeId, text)
+            await client.prompt(runtimeId, text, mode)
           })
         },
         resumeRun(run, text) {
@@ -2825,13 +2829,14 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       label: 'Avenor Spawn',
       description:
         `Dispatch an agent run via avenor. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. Optional thinking accepts ${[...THINKING_LEVELS].slice(0, -1).join(', ')}, or ${THINKING_LEVELS[THINKING_LEVELS.length - 1]}; unsupported backends reject explicit values. Returns at once; the run's lifecycle transitions (a pending permission, done, failed) are delivered to this session automatically — answer a permission notice with avenor_answer_permission and follow a done notice with avenor_result for the full output. Set wait=true to block until the run settles or asks for a permission.`,
-      promptSnippet: 'Dispatch sub-agent runs via avenor (spawn, status, result, inspect, events, follow-up, shutdown)',
+      promptSnippet: 'Dispatch sub-agent runs via avenor (spawn, status, result, prompt, inspect, events, shutdown)',
       promptGuidelines: [
         'Use avenor_spawn to delegate well-defined tasks to sub-agents. It returns at once; completion and permission notices are delivered to this session automatically, so end your turn rather than polling.',
         'Use avenor_status (view "lifecycle") only to check progress or pending permissions.',
         'Use avenor_result to retrieve the final result of a sub-agent after its done notice; it waits by default, but set wait=false for runs that already completed. When awaiting multiple runs, the first stopping point (a permission request, an inbound ask, or completion) interrupts the other waits.',
         'Use avenor_inspect to review a bounded transcript and tool activity from a run.',
         'Use avenor_events only when you specifically need raw event payloads.',
+        'Use avenor_prompt to steer a running run, queue a follow-up prompt, or interrupt its current turn.',
         'Use avenor_message with action "resume" to iterate on a completed run.',
         'Use avenor_shutdown when done delegating work.',
         'When roster_entry is set, the roster selects agent, model, and backend; do not pass those fields alongside it.',
@@ -3352,6 +3357,35 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       },
       renderResult(result, { expanded, isPartial }, theme, context) {
         return renderAnswerPermissionResult(result, { expanded, isPartial }, theme, context.args)
+      },
+    })
+
+    pi.registerTool({
+      name: 'avenor_prompt',
+      label: 'Avenor Prompt',
+      description:
+        'Send a prompt to a run you are supervising. mode sets when it runs: steer delivers into the active turn before the next model call, or starts the next turn when idle. follow-up (default) queues the next turn after the current one ends. interrupt stops the current turn and runs this prompt next.',
+      parameters: Type.Object({
+        run_id: Type.String({ minLength: 1, description: 'Run ID or label' }),
+        prompt: Type.String({ minLength: 1, description: 'Prompt text to send' }),
+        mode: Type.Optional(Type.Union([
+          Type.Literal('steer'),
+          Type.Literal('follow-up'),
+          Type.Literal('interrupt'),
+        ], { description: 'Delivery mode (default follow-up)' })),
+        supervisor_id: Type.Optional(Type.String({ description: 'Reuse an existing supervisor by socket path' })),
+      }),
+      async execute(_toolCallId, params) {
+        const result = await deps.promptTool({
+          runId: params.run_id,
+          prompt: params.prompt,
+          mode: parsePromptMode(params.mode),
+          supervisorId: params.supervisor_id,
+        })
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          details: result,
+        }
       },
     })
 

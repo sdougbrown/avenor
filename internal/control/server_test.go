@@ -2132,7 +2132,7 @@ func TestPromptDispatch(t *testing.T) {
 	}
 }
 
-func TestInterruptAndPromptDispatch(t *testing.T) {
+func TestPromptInterruptModeDispatch(t *testing.T) {
 	state := NewState("run_1", "", 0)
 	s, cap := NewTestServer(state)
 	path := testSocketPath(t)
@@ -2144,11 +2144,11 @@ func TestInterruptAndPromptDispatch(t *testing.T) {
 	ch := s.InterruptChan()
 	c := dialOwner(t, s, cap)
 	defer c.Close()
-	params, _ := json.Marshal(map[string]any{"text": "new task"})
-	_ = writeReq(t, c, Request{JSONRPC: "2.0", ID: 1, Method: "interrupt_and_prompt", Params: params})
+	params, _ := json.Marshal(map[string]any{"text": "new task", "mode": "interrupt"})
+	_ = writeReq(t, c, Request{JSONRPC: "2.0", ID: 1, Method: "prompt", Params: params})
 	r := readResp(t, c)
 	if r.Error != nil {
-		t.Fatalf("interrupt_and_prompt error: %+v", r.Error)
+		t.Fatalf("prompt interrupt error: %+v", r.Error)
 	}
 	res, ok := r.Result.(map[string]any)
 	if !ok {
@@ -2161,6 +2161,56 @@ func TestInterruptAndPromptDispatch(t *testing.T) {
 	case <-ch:
 	case <-time.After(time.Second):
 		t.Fatal("expected InterruptChan to fire")
+	}
+}
+
+func TestPromptSteerModeUsesActiveHandler(t *testing.T) {
+	state := NewState("run_1", "", 0)
+	s, cap := NewTestServer(state)
+	path := testSocketPath(t)
+	if err := s.Start(path); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	var steered string
+	s.SetSteerHandler(func(_ context.Context, text string) error {
+		steered = text
+		return nil
+	})
+	defer s.ClearSteerHandler()
+	c := dialOwner(t, s, cap)
+	defer c.Close()
+	params, _ := json.Marshal(map[string]any{"text": "steer now", "mode": "steer"})
+	_ = writeReq(t, c, Request{JSONRPC: "2.0", ID: 1, Method: "prompt", Params: params})
+	r := readResp(t, c)
+	if r.Error != nil {
+		t.Fatalf("prompt steer error: %+v", r.Error)
+	}
+	if steered != "steer now" {
+		t.Fatalf("steer handler got %q, want steer now", steered)
+	}
+	if queued := s.DequeuePrompt(); queued != "" {
+		t.Fatalf("steer also queued follow-up %q", queued)
+	}
+}
+
+func TestPromptRejectsUnknownMode(t *testing.T) {
+	state := NewState("run_1", "", 0)
+	s, cap := NewTestServer(state)
+	path := testSocketPath(t)
+	if err := s.Start(path); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	c := dialOwner(t, s, cap)
+	defer c.Close()
+	params, _ := json.Marshal(map[string]any{"text": "do something", "mode": "bogus"})
+	_ = writeReq(t, c, Request{JSONRPC: "2.0", ID: 1, Method: "prompt", Params: params})
+	r := readResp(t, c)
+	if r.Error == nil || r.Error.Code != -32602 {
+		t.Fatalf("expected invalid params for unknown mode, got %+v", r)
 	}
 }
 
@@ -2191,7 +2241,7 @@ func TestPromptRejectedForNonOwner(t *testing.T) {
 	}
 }
 
-func TestInterruptAndPromptRejectedForNonOwner(t *testing.T) {
+func TestPromptInterruptModeRejectedForNonOwner(t *testing.T) {
 	state := NewState("run_1", "", 0)
 	s, cap := NewTestServer(state)
 	path := testSocketPath(t)
@@ -2210,11 +2260,11 @@ func TestInterruptAndPromptRejectedForNonOwner(t *testing.T) {
 
 	c2 := mustDial(t, path)
 	defer c2.Close()
-	params, _ := json.Marshal(map[string]any{"text": "new task"})
-	_ = writeReq(t, c2, Request{JSONRPC: "2.0", ID: 2, Method: "interrupt_and_prompt", Params: params})
+	params, _ := json.Marshal(map[string]any{"text": "new task", "mode": "interrupt"})
+	_ = writeReq(t, c2, Request{JSONRPC: "2.0", ID: 2, Method: "prompt", Params: params})
 	r2 := readResp(t, c2)
 	if r2.Error == nil || r2.Error.Code != -32010 {
-		t.Fatalf("expected permission_denied for interrupt_and_prompt, got %+v", r2)
+		t.Fatalf("expected permission_denied for interrupting prompt, got %+v", r2)
 	}
 }
 
@@ -2234,6 +2284,41 @@ func TestPromptMissingTextReturnsError(t *testing.T) {
 	r := readResp(t, c)
 	if r.Error == nil || r.Error.Code != -32602 {
 		t.Fatalf("expected invalid params error, got %+v", r)
+	}
+}
+
+func TestPromptChildDispatchForwardsOptions(t *testing.T) {
+	state := NewState("run_1", "", 0)
+	s, _ := NewTestServer(state)
+	mock := &mockStableHandler{}
+	s.SetStableHandler(mock)
+	path := testSocketPath(t)
+	if err := s.Start(path); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	c := mustDial(t, path)
+	defer c.Close()
+	params, _ := json.Marshal(map[string]any{
+		"prompt_token": "tok_child",
+		"runtime_id":   "rt_child",
+		"text":         "continue",
+		"mode":         "steer",
+		"keep_queue":   true,
+		"request_id":   "req_42",
+	})
+	_ = writeReq(t, c, Request{JSONRPC: "2.0", ID: 1, Method: "prompt_child", Params: params})
+	r := readResp(t, c)
+	if r.Error != nil {
+		t.Fatalf("prompt_child error: %+v", r.Error)
+	}
+	call := mock.promptChild
+	if call.promptToken != "tok_child" || call.runtimeID != "rt_child" || call.text != "continue" {
+		t.Fatalf("prompt_child call = %+v", call)
+	}
+	if call.opts.Mode != PromptModeSteer || !call.opts.KeepQueue || call.opts.RequestID != "req_42" {
+		t.Fatalf("prompt_child options = %+v", call.opts)
 	}
 }
 
@@ -2299,6 +2384,7 @@ type mockStableHandler struct {
 
 	childAnswer    childAnswerCall
 	childAnswerErr error
+	promptChild    promptChildCall
 
 	cancelCalls []cancelCall
 	cancelErr   error
@@ -2377,7 +2463,21 @@ func (m *mockStableHandler) RuntimeWaitTurn(ctx context.Context, runtimeID strin
 	return map[string]any{"runtime_id": runtimeID}, nil
 }
 
-func (m *mockStableHandler) RuntimePrompt(runtimeID, text, requestID string) error { return nil }
+func (m *mockStableHandler) RuntimePromptWithMode(runtimeID, text string, opts PromptOptions) error {
+	return nil
+}
+
+func (m *mockStableHandler) RuntimePromptChild(promptToken, runtimeID, text string, opts PromptOptions) error {
+	m.promptChild = promptChildCall{promptToken: promptToken, runtimeID: runtimeID, text: text, opts: opts}
+	return nil
+}
+
+type promptChildCall struct {
+	promptToken string
+	runtimeID   string
+	text        string
+	opts        PromptOptions
+}
 
 func (m *mockStableHandler) RuntimeAnswerPermission(runtimeID, requestID, optionID, message string) error {
 	return nil
@@ -2396,10 +2496,6 @@ type childAnswerCall struct {
 	requestID   string
 	optionID    string
 	message     string
-}
-
-func (m *mockStableHandler) RuntimeInterruptAndPrompt(runtimeID, text string, keepQueue bool) error {
-	return nil
 }
 
 func (m *mockStableHandler) MessageTransport() (messaging.Transport, error) {

@@ -705,19 +705,12 @@ func (c *Client) CancelChild(cancelToken, runtimeID string) error {
 
 // Prompt sends a follow-up prompt to the one-shot session or a runtime.
 func (c *Client) Prompt(runtimeID, text string) error {
-	return c.PromptWithRequestID(runtimeID, text, "")
+	return c.PromptWithOptions(runtimeID, text, control.PromptOptions{})
 }
 
 // PromptWithRequestID sends a follow-up prompt with an optional child-question request ID.
 func (c *Client) PromptWithRequestID(runtimeID, text, requestID string) error {
-	params := map[string]string{"text": text}
-	if runtimeID != "" {
-		params["runtime_id"] = runtimeID
-	}
-	if requestID != "" {
-		params["request_id"] = requestID
-	}
-	return c.Call("prompt", params, nil)
+	return c.PromptWithOptions(runtimeID, text, control.PromptOptions{RequestID: requestID})
 }
 
 // AnswerChildPermission answers a pending permission request of a run this one
@@ -857,16 +850,43 @@ func (c *Client) Shutdown(mode string) error {
 	return c.Call("shutdown", map[string]string{"mode": mode}, nil)
 }
 
-// InterruptAndPrompt cancels the current turn and starts a new prompt.
-func (c *Client) InterruptAndPrompt(runtimeID, text string, keepQueue bool) error {
-	params := map[string]any{
-		"text":       text,
-		"keep_queue": keepQueue,
-	}
+// PromptWithOptions sends a prompt in the given delivery mode to the one-shot
+// session or a runtime. Empty mode means follow-up.
+func (c *Client) PromptWithOptions(runtimeID, text string, opts control.PromptOptions) error {
+	params := map[string]any{"text": text}
 	if runtimeID != "" {
 		params["runtime_id"] = runtimeID
 	}
-	return c.Call("interrupt_and_prompt", params, nil)
+	if opts.Mode != "" && opts.Mode != control.PromptModeFollowUp {
+		params["mode"] = string(opts.Mode)
+	}
+	if opts.KeepQueue {
+		params["keep_queue"] = true
+	}
+	if opts.RequestID != "" {
+		params["request_id"] = opts.RequestID
+	}
+	return c.Call("prompt", params, nil)
+}
+
+// PromptChild sends a prompt to a child the caller's run spawned. promptToken
+// is the credential the child's spawn result carried.
+func (c *Client) PromptChild(promptToken, runtimeID, text string, opts control.PromptOptions) error {
+	params := map[string]any{
+		"prompt_token": promptToken,
+		"runtime_id":   runtimeID,
+		"text":         text,
+	}
+	if opts.Mode != "" && opts.Mode != control.PromptModeFollowUp {
+		params["mode"] = string(opts.Mode)
+	}
+	if opts.KeepQueue {
+		params["keep_queue"] = true
+	}
+	if opts.RequestID != "" {
+		params["request_id"] = opts.RequestID
+	}
+	return c.Call("prompt_child", params, nil)
 }
 
 // WorkflowCreate stores a workflow template given as raw template JSON.

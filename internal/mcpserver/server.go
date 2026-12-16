@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sdougbrown/avenor/client"
+	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/diagnote"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
@@ -41,6 +42,7 @@ type ControlClient interface {
 	Cancel(runtimeID string) error
 	Close() error
 	Closed() bool
+	PromptWithOptions(runtimeID, text string, opts control.PromptOptions) error
 	AnswerPermission(runtimeID, requestID, optionID string) error
 	WorkflowStatus(workflowID string) (map[string]any, error)
 	WorkflowWait(workflowID string, timeout time.Duration) (map[string]any, error)
@@ -223,6 +225,13 @@ type killArgs struct {
 	SupervisorID string `json:"supervisor_id,omitempty" jsonschema:"optional supervisor socket path"`
 }
 
+type promptArgs struct {
+	RunID        string `json:"run_id" jsonschema:"required run ID or label"`
+	Prompt       string `json:"prompt" jsonschema:"required prompt text to send"`
+	Mode         string `json:"mode,omitempty" jsonschema:"optional delivery mode: steer, follow-up (default), or interrupt"`
+	SupervisorID string `json:"supervisor_id,omitempty" jsonschema:"optional supervisor socket path"`
+}
+
 type permissionArgs struct {
 	RunID        string `json:"run_id" jsonschema:"required run ID or label"`
 	OptionID     string `json:"option_id" jsonschema:"required option ID to select"`
@@ -307,6 +316,7 @@ func NewServer(opts Options) (*Server, error) {
 			"result",
 			"spawn",
 			"shutdown",
+			"prompt",
 			"answer_permission",
 			"message",
 			"peers",
@@ -375,6 +385,11 @@ func NewServer(opts Options) (*Server, error) {
 		Name:        "kill",
 		Description: "Terminate a single run without shutting down the supervisor. Other runs and the supervisor itself keep running.",
 	}, s.handleAvenorKill)
+
+	mcp.AddTool(mcpServer, &mcp.Tool{
+		Name:        "prompt",
+		Description: "Send a prompt to a run. mode selects delivery: steer injects into the active turn before its next model call (starting the next turn when idle); follow-up (default) queues it for the next turn after the current one ends; interrupt stops the current turn and runs this prompt next.",
+	}, s.handleAvenorPrompt)
 
 	mcp.AddTool(mcpServer, &mcp.Tool{
 		Name:        "answer_permission",
@@ -1573,6 +1588,51 @@ func (s *Server) handleAvenorKill(ctx context.Context, req *mcp.CallToolRequest,
 		"killed":     true,
 		"run_id":     args.RunID,
 		"runtime_id": runtimeID,
+	}, nil
+}
+
+func (s *Server) handleAvenorPrompt(ctx context.Context, req *mcp.CallToolRequest, args promptArgs) (*mcp.CallToolResult, any, error) {
+	args.RunID = strings.TrimSpace(args.RunID)
+	if args.RunID == "" {
+		return nil, nil, fmt.Errorf("run_id is required")
+	}
+	if strings.TrimSpace(args.Prompt) == "" {
+		return nil, nil, fmt.Errorf("prompt is required")
+	}
+	mode, err := control.ParsePromptMode(args.Mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	supervisorID := s.resultSupervisorID(args.RunID, args.SupervisorID)
+
+	cl, cleanup, err := s.getClientForSupervisor(supervisorID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cleanup()
+
+	ri, err := s.lookupRun(cl, s.getSupervisorPath(supervisorID), args.RunID)
+	if err != nil {
+		return nil, nil, err
+	}
+	runtimeID := ""
+	if ri != nil && ri.RuntimeID != "" {
+		runtimeID = ri.RuntimeID
+	} else {
+		runtimeID, err = resolveRuntimeIDFromList(cl, args.RunID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if err := cl.PromptWithOptions(runtimeID, args.Prompt, control.PromptOptions{Mode: mode}); err != nil {
+		return nil, nil, fmt.Errorf("prompt: %w", err)
+	}
+	return nil, map[string]any{
+		"accepted":   true,
+		"run_id":     args.RunID,
+		"runtime_id": runtimeID,
+		"mode":       string(mode),
 	}, nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/messaging"
 )
 
@@ -201,6 +202,50 @@ func TestClientPrompt(t *testing.T) {
 
 	if err := c.Prompt("", "do something"); err != nil {
 		t.Fatalf("prompt: %v", err)
+	}
+}
+
+func TestClientPromptChildForwardsDeliveryOptions(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	got := make(chan Request, 1)
+	go func() {
+		var req Request
+		if err := json.NewDecoder(serverConn).Decode(&req); err != nil {
+			return
+		}
+		got <- req
+		resp := Response{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(`{"accepted":true}`)}
+		_ = json.NewEncoder(serverConn).Encode(resp)
+	}()
+	c := newClient(clientConn)
+	defer c.Close()
+
+	opts := control.PromptOptions{Mode: control.PromptModeSteer, KeepQueue: true, RequestID: "req_42"}
+	if err := c.PromptChild("tok_child", "rt_child", "change course", opts); err != nil {
+		t.Fatalf("PromptChild: %v", err)
+	}
+	req := <-got
+	if req.Method != "prompt_child" {
+		t.Fatalf("method = %q, want prompt_child", req.Method)
+	}
+	var params map[string]any
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		t.Fatalf("unmarshal params: %v", err)
+	}
+	for key, want := range map[string]any{
+		"prompt_token": "tok_child",
+		"runtime_id":   "rt_child",
+		"text":         "change course",
+		"mode":         "steer",
+		"keep_queue":   true,
+		"request_id":   "req_42",
+	} {
+		if got := params[key]; got != want {
+			t.Errorf("params[%q] = %v, want %v", key, got, want)
+		}
 	}
 }
 

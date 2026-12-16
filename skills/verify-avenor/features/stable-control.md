@@ -4,7 +4,7 @@
 
 - Spawning child runs from a live supervisor (`spawn`, with `--label`, `--backend`)
 - Inspecting runs (`list`, `status <rt_id>`)
-- Interacting with a running child (`prompt <text> [rt_id]` — text first, runtime id optional; omitting the id queues a root prompt instead of addressing the child)
+- Interacting with a running child (`prompt <text> [rt_id] [--steer|--follow-up|--interrupt]` — text first, runtime id optional; omitting the id queues a root prompt instead of addressing the child; follow-up is the default, steer delivers into an active `pi`/`poo` turn, interrupt stops the current turn)
 - Cancelling (`cancel <rt_id>`)
 - Graceful shutdown of the supervisor (`shutdown graceful`)
 - Owner reconnect: every mutating verb loads the published owner record and authenticates on its own connection
@@ -17,7 +17,7 @@
 A user starts `avenor stable --control-socket <path>` as a long-lived
 supervisor, then drives it from other shells via `avenor control --socket
 <path> <verb>`: spawn children on demand, poll their status, send follow-up
-prompts, cancel, and shut the supervisor down.
+prompts in steer/follow-up/interrupt mode, cancel, and shut the supervisor down.
 
 ## Driving it with the avenor binary
 

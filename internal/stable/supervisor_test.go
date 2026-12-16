@@ -474,7 +474,7 @@ func TestActiveRuntimeCountIgnoresCompletedHistory(t *testing.T) {
 	}
 }
 
-func TestRuntimeInterruptAndPromptCancelsTurnNotRuntime(t *testing.T) {
+func TestRuntimePromptInterruptCancelsTurnNotRuntime(t *testing.T) {
 	t.Parallel()
 	sup := newTestSupervisor(t, Config{
 		ControlSocket: "/tmp/test-interrupt-turn.sock",
@@ -492,14 +492,14 @@ func TestRuntimeInterruptAndPromptCancelsTurnNotRuntime(t *testing.T) {
 	registerSyntheticChild(t, sup, interruptChild, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
 	finishUnrunChildAtCleanup(t, sup, interruptChild)
 
-	if err := sup.RuntimeInterruptAndPrompt("rt_1", "replacement", false); err != nil {
-		t.Fatalf("RuntimeInterruptAndPrompt: %v", err)
+	if err := sup.RuntimePromptWithMode("rt_1", "replacement", control.PromptOptions{Mode: control.PromptModeInterrupt}); err != nil {
+		t.Fatalf("RuntimePromptWithMode: %v", err)
 	}
 	if runtimeCancelled {
-		t.Fatal("interrupt_and_prompt called runtime cancelFn; it should only cancel the active turn")
+		t.Fatal("interrupt prompt called runtime cancelFn; it should only cancel the active turn")
 	}
 	if !turnInterrupted {
-		t.Fatal("interrupt_and_prompt did not call interruptFn")
+		t.Fatal("interrupt prompt did not call interruptFn")
 	}
 	rt := sup.runtimes["rt_1"]
 	rt.mu.Lock()

@@ -63,6 +63,7 @@ func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegati
 		spec.StatusCommand = []string{executable, "status", socketFlag, parentRunIDFlag}
 		spec.AwaitCommand = []string{executable, "await", socketFlag, "--until=done", "--print-output", "--format=result", "--timeout=35m"}
 		spec.ResultCommand = []string{executable, "result", socketFlag, parentRunIDFlag}
+		spec.PromptCommand = []string{executable, "prompt", socketFlag, parentRunIDFlag}
 		spec.CancelCommand = []string{executable, "cancel", socketFlag, parentRunIDFlag}
 		spec.AnswerCommand = []string{executable, "control", socketFlag, "answer-child-permission"}
 	}

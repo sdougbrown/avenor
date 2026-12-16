@@ -450,7 +450,7 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"avenor_message", "avenor_peers", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_answer_permission"} {
+	for _, name := range []string{"avenor_message", "avenor_peers", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_prompt", "avenor_answer_permission"} {
 		if !slices.Contains(catalog.Names(), name) {
 			t.Fatalf("delegating tools = %v, missing %s", catalog.Names(), name)
 		}
@@ -474,6 +474,7 @@ func TestDelegationManifests(t *testing.T) {
 		// appears in argv and a sibling never holds one.
 		{"avenor_cancel", map[string]any{"runtime": "rt_child", "cancel_token": "tok_child"}, []string{"cancel", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--cancel-token-stdin", "--runtime=rt_child"}},
 		{"avenor_result", map[string]any{"runtime": "rt_child"}, []string{"result", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent"}},
+		{"avenor_prompt", map[string]any{"runtime": "rt_child", "prompt": "change course", "mode": "steer", "prompt_token": "tok_child"}, []string{"prompt", "--socket=/tmp/supervisor.sock", "--parent-run-id=rt_parent", "--mode=steer", "--prompt=change course", "--prompt-token-stdin", "--runtime=rt_child"}},
 		// The answer entry carries the caller's own run as its parent and the
 		// child's token on stdin: the supervisor holds the answer to the token,
 		// so the token never appears in argv and a sibling never holds one.
@@ -487,6 +488,16 @@ func TestDelegationManifests(t *testing.T) {
 		if len(plan.Argv) < 1+len(tc.want) || plan.Argv[0] != exe || !reflect.DeepEqual(plan.Argv[1:1+len(tc.want)], tc.want) {
 			t.Fatalf("%s argv = %v, want %v after the executable", tc.tool, plan.Argv, tc.want)
 		}
+	}
+
+	promptPlan, err := catalog.Plan("avenor_prompt", map[string]any{
+		"runtime": "rt_child", "prompt": "change course", "mode": "interrupt", "prompt_token": "tok_child",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if promptPlan.Stdin == nil || *promptPlan.Stdin != "tok_child" {
+		t.Fatalf("the prompt token does not ride stdin: %v", promptPlan.Stdin)
 	}
 
 	answerPlan, err := catalog.Plan("avenor_answer_permission", map[string]any{

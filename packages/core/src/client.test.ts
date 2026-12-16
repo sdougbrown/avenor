@@ -539,32 +539,36 @@ describe('Client.prompt', () => {
   })
 })
 
-describe('Client.interruptAndPrompt', () => {
+describe('Client.prompt modes', () => {
   let server: net.Server
 
   afterEach(() => {
     server?.close()
   })
 
-  it('interrupts a runtime and replaces queued prompts by default', async () => {
+  it('sends steer, follow-up, and interrupt modes on the unified prompt method', async () => {
     const socketPath = tempSocketPath()
+    const requests: Array<Record<string, unknown>> = []
 
     server = await startMockServer(socketPath, (req, sock) => {
-      expect(req.method).toBe('interrupt_and_prompt')
-      expect(req.params).toEqual({
-        runtime_id: 'rt-1',
-        text: 'change direction',
-        keep_queue: false,
-      })
+      expect(req.method).toBe('prompt')
+      requests.push(req.params as Record<string, unknown>)
       sock.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: null }) + '\n')
     })
 
     const client = await dial(socketPath)
     try {
-      await client.interruptAndPrompt('rt-1', 'change direction')
+      await client.prompt('rt-1', 'steer me', 'steer')
+      await client.prompt('rt-1', 'follow me', 'follow-up')
+      await client.prompt('rt-1', 'stop now', 'interrupt')
     } finally {
       client.close()
     }
+    expect(requests).toEqual([
+      { runtime_id: 'rt-1', text: 'steer me', mode: 'steer' },
+      { runtime_id: 'rt-1', text: 'follow me' },
+      { runtime_id: 'rt-1', text: 'stop now', mode: 'interrupt' },
+    ])
   })
 })
 

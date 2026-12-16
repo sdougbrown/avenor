@@ -26,7 +26,7 @@ type Spec struct {
 	MessageEnv     map[string]string
 	PeersCommand   []string
 
-	// Delegation includes the spawn, status, await, result, cancel and answer
+	// Delegation includes the spawn, status, await, result, prompt, cancel and answer
 	// entries. DelegationEnv is their shared environment; a run-scoped child
 	// leaves it empty because its supervisor coordinates ride in argv.
 	Delegation    bool
@@ -36,6 +36,7 @@ type Spec struct {
 	StatusCommand []string
 	AwaitCommand  []string
 	ResultCommand []string
+	PromptCommand []string
 	CancelCommand []string
 	AnswerCommand []string
 }
@@ -77,6 +78,7 @@ func RenderRegistry(spec Spec) ([]byte, error) {
 			"status": spec.StatusCommand,
 			"await":  spec.AwaitCommand,
 			"result": spec.ResultCommand,
+			"prompt": spec.PromptCommand,
 			"cancel": spec.CancelCommand,
 			"answer": spec.AnswerCommand,
 		} {

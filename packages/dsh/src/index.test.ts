@@ -122,6 +122,7 @@ describe('plugin entry', () => {
       'avenor_status',
       'avenor_result',
       'avenor_kill',
+      'avenor_prompt',
     ])
   })
 
@@ -251,7 +252,7 @@ describe('plugin entry', () => {
     apply(fake.ctx, {}, { runtime: parts.runtime })
 
     expect(fake.providers).toHaveLength(1)
-    expect(fake.tools).toHaveLength(6)
+    expect(fake.tools).toHaveLength(7)
     expect(parts.calls).toEqual([])
 
     for (const dispose of fake.effects) dispose()

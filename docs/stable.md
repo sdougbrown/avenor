@@ -1,6 +1,6 @@
 # Avenor: Stable Mode
 
-Stable mode runs Avenor as a long-lived supervisor process that manages many child runtimes over its lifetime. Instead of `avenor run` (single prompt, runs once), you start a supervisor with `avenor stable` that accepts commands to spawn new runtimes, check status, send follow-up prompts, cancel runtimes, or shut everything down — all over a control socket.
+Stable mode runs Avenor as a long-lived supervisor process that manages many child runtimes over its lifetime. Instead of `avenor run` (single prompt, runs once), you start a supervisor with `avenor stable` that accepts commands to spawn new runtimes, check status, send prompts (steer, follow-up, or interrupt), cancel runtimes, or shut everything down — all over a control socket.
 
 ## When You Need Stable Mode
 
@@ -230,27 +230,33 @@ waiting until an existing completion, permission, or timeout rule applies. An
 unrecognized raw status reads as `unknown` unless a completion sentinel
 resolves it.
 
-### Prompts and Interrupts
+### Prompts
 
-Send a follow-up prompt to a running runtime:
+One `prompt` verb carries the three delivery modes, selected by mutually
+exclusive flags (default `--follow-up`):
 
 ```bash
 avenor control --socket /tmp/avenor-stable.sock prompt \
   "Check if the fix worked by running the tests again" \
-  rt_1
-```
+  rt_1 --follow-up
 
-The prompt is queued and executed after the current session finishes.
+avenor control --socket /tmp/avenor-stable.sock prompt \
+  "Actually, inspect the migration instead." \
+  rt_1 --steer
 
-Interrupt the current session and inject a prompt at the front of the queue:
-
-```bash
-avenor control --socket /tmp/avenor-stable.sock interrupt-and-prompt \
+avenor control --socket /tmp/avenor-stable.sock prompt \
   "Never mind the previous approach. Try a different strategy." \
-  rt_1
+  rt_1 --interrupt
 ```
 
-This cancels the in-flight session and prepends the new prompt to the queue.
+- `--steer` delivers into the active turn before the backend's next model call;
+  an idle or parked runtime starts its next turn instead. Steering is supported
+  by the `pi` and `poo` backends; another backend returns an error asking for
+  follow-up or interrupt.
+- `--follow-up` queues the prompt and executes it after the current session
+  finishes (or immediately when idle).
+- `--interrupt` cancels the in-flight session and runs this prompt next,
+  discarding earlier queued prompts.
 
 ### Cancellation
 

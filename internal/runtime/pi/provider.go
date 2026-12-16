@@ -30,7 +30,10 @@ func NewWithOptions(opts runtime.StartOptions) *Provider {
 	}
 }
 
-var _ runtime.Provider = (*Provider)(nil)
+var (
+	_ runtime.Provider = (*Provider)(nil)
+	_ runtime.Steerer  = (*Provider)(nil)
+)
 
 func (p *Provider) Start(ctx context.Context, opts runtime.StartOptions) (runtime.Session, error) {
 	merged := runtime.MergeStartOptions(p.opts, opts)
@@ -361,6 +364,29 @@ func piStderrTail(stderr string) string {
 		lines = lines[len(lines)-3:]
 	}
 	return strings.Join(lines, " | ")
+}
+
+// Steer queues a steering message into the active pi turn. Pi delivers it
+// after the current assistant turn finishes its tool calls, before the next
+// model call.
+func (p *Provider) Steer(ctx context.Context, sessionID, prompt string) error {
+	if _, err := p.sessionExists(sessionID); err != nil {
+		return err
+	}
+
+	c, err := p.getClient()
+	if err != nil {
+		return err
+	}
+
+	result, err := c.sendCommand(ctx, map[string]any{
+		"type":    "steer",
+		"message": prompt,
+	})
+	if err != nil {
+		return fmt.Errorf("send steer: %w", err)
+	}
+	return checkSuccessResponse(result, "steer")
 }
 
 func (p *Provider) Cancel(ctx context.Context, sessionID string) error {

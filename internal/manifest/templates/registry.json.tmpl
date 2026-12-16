@@ -84,6 +84,29 @@
       ],
       "output": {"mode": "raw"}
     },
+    "avenor_prompt": {
+      "description": "Send a prompt to a child run you spawned. mode sets when it runs: steer delivers into the active turn before the next model call, or starts the next turn when idle. follow-up (default) queues the next turn after the current one ends. interrupt stops the current turn and runs this prompt next. Use runtime_id and the prompt_token from avenor_spawn. The supervisor holds the token to that one child.",
+      "command": {{json .PromptCommand}},
+{{if .DelegationEnv}}      "env": {{json .DelegationEnv}},
+{{end}}      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runtime": {"type": "string", "description": "The runtime_id from avenor_spawn."},
+          "prompt": {"type": "string", "description": "Prompt text to send to the child."},
+          "mode": {"type": "string", "enum": ["steer", "follow-up", "interrupt"], "description": "How the prompt meets the child's current turn: steer, follow-up (default), or interrupt."},
+          "prompt_token": {"type": "string", "description": "The prompt_token avenor_spawn reported for this child. It rides stdin, so it stays out of argv and process listings."}
+        },
+        "required": ["runtime", "prompt", "prompt_token"],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {"property": "runtime", "style": "equals", "flag": "--runtime"},
+        {"property": "mode", "style": "equals", "flag": "--mode"},
+        {"property": "prompt", "style": "equals", "flag": "--prompt"},
+        {"property": "prompt_token", "style": "stdin", "flag": "--prompt-token-stdin"}
+      ],
+      "output": {"mode": "raw"}
+    },
     "avenor_cancel": {
       "description": "Cancel one child you spawned. Use the runtime_id and the cancel_token that avenor_spawn returned for that child; the supervisor holds the cancel to the token, so a sibling cannot cancel a run it did not spawn. Use avenor_status to check when the child stops. The supervisor and other runs keep running.",
       "command": {{json .CancelCommand}},

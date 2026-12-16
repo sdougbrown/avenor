@@ -133,7 +133,7 @@ func TestMessagingCredentialCannotControl(t *testing.T) {
 		{name: "launch identity", cap: OwnerCapability{ID: "run_child", Secret: "launch-identity"}},
 		{name: "empty", cap: OwnerCapability{}},
 	}
-	gated := []string{"spawn", "spawn_mcp", "cancel", "prompt", "interrupt_and_prompt", "answer_permission", "shutdown", "message_send", "message_wait", "message_withdraw", "message_reply"}
+	gated := []string{"spawn", "spawn_mcp", "cancel", "prompt", "answer_permission", "shutdown", "message_send", "message_wait", "message_withdraw", "message_reply"}
 	for _, candidate := range candidates {
 		conn := mustDial(t, s.path)
 		params, _ := json.Marshal(OwnerAuthRequest{Version: OwnerAuthVersion, CapabilityID: candidate.cap.ID, Secret: candidate.cap.Secret})
@@ -146,7 +146,7 @@ func TestMessagingCredentialCannotControl(t *testing.T) {
 		for i, method := range gated {
 			var params json.RawMessage
 			switch method {
-			case "cancel", "prompt", "interrupt_and_prompt", "shutdown":
+			case "cancel", "prompt", "shutdown":
 				params = nil
 			case "answer_permission":
 				params = json.RawMessage(`{"message_id":"x","request_id":"x","option_id":"x"}`)
@@ -372,14 +372,14 @@ func TestUngatedMethodsStayUnauthenticated(t *testing.T) {
 
 	ungated := []string{
 		"identity", "result", "status", "subscribe", "history", "wait_turn", "list",
-		"message_peers", "message_receive", "message_preflight", "send_to_parent", "tree_budget", "wait_for_capacity",
+		"prompt_child", "message_peers", "message_receive", "message_preflight", "send_to_parent", "tree_budget", "wait_for_capacity",
 		"workflow.create", "workflow.instantiate", "workflow.status", "workflow.inspect",
 		"workflow.wait", "workflow.events", "workflow.cancel", "workflow.command",
 		"workflow.controller.create", "workflow.controller.enable", "workflow.controller.disable",
 		"workflow.controller.status", "workflow.controller.list", "workflow.ready",
 	}
 	gated := []string{
-		"spawn", "spawn_mcp", "cancel", "prompt", "interrupt_and_prompt", "answer_permission",
+		"spawn", "spawn_mcp", "cancel", "prompt", "answer_permission",
 		"shutdown", "message_send", "message_wait", "message_withdraw", "message_reply",
 	}
 
