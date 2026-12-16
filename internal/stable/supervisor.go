@@ -71,7 +71,7 @@ type Config struct {
 
 	// IdempotencyCapacity bounds the in-memory spawn idempotency store:
 	// completed entries plus distinct in-flight reservations. Zero or negative
-	// uses defaultIdempotencyCapacity.
+	// uses DefaultIdempotencyCapacity.
 	IdempotencyCapacity int
 
 	// TreeBudgetFile is the path of an existing tree budget to join. When

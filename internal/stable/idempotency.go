@@ -16,10 +16,6 @@ import (
 // idempotent retries.
 const idempotencyTTL = 24 * time.Hour
 
-// defaultIdempotencyCapacity is the store capacity when Config does not set
-// one.
-const defaultIdempotencyCapacity = 1024
-
 type idempotencyEntry struct {
 	result  SpawnResult
 	hash    string
@@ -49,7 +45,7 @@ type idempotencyStore struct {
 
 func newIdempotencyStore(capacity int) *idempotencyStore {
 	if capacity <= 0 {
-		capacity = defaultIdempotencyCapacity
+		capacity = DefaultIdempotencyCapacity
 	}
 	return &idempotencyStore{
 		now:      time.Now,

@@ -269,17 +269,9 @@ func TestRunStableFallsBackToNodeClientConfig(t *testing.T) {
 	}
 }
 
-func TestRunStableSkipsClientConfigNamingOwnBroker(t *testing.T) {
+func TestRunStableClientConfigSelfParentGuard(t *testing.T) {
 	dir := stableTestEnv(t)
 	clientPath := filepath.Join(dir, "client.json")
-	if err := brokeradmin.SaveClient(clientPath, brokeradmin.ClientConfig{
-		Schema:    brokeradmin.ClientSchema,
-		BrokerURL: "http://127.0.0.1:18899",
-		NodeToken: "node-token",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(brokeradmin.EnvClientConfig, clientPath)
 	socketPath := filepath.Join(dir, strings.Repeat("s", 200))
 
 	var captured *stable.Config
@@ -291,12 +283,43 @@ func TestRunStableSkipsClientConfigNamingOwnBroker(t *testing.T) {
 	}
 	t.Cleanup(func() { newSupervisorFn = orig })
 
-	_ = runDeclared([]string{"stable", "--control-socket", socketPath, "--broker-addr", "127.0.0.1:18899"}, &bytes.Buffer{}, &bytes.Buffer{})
-	if captured == nil {
-		t.Fatal("config was not captured")
+	run := func(t *testing.T, brokerURL string, extraArgs ...string) *stable.Config {
+		t.Helper()
+		if err := brokeradmin.SaveClient(clientPath, brokeradmin.ClientConfig{
+			Schema:    brokeradmin.ClientSchema,
+			BrokerURL: brokerURL,
+			NodeToken: "node-token",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(brokeradmin.EnvClientConfig, clientPath)
+		captured = nil
+		args := append([]string{"stable", "--control-socket", socketPath}, extraArgs...)
+		_ = runDeclared(args, &bytes.Buffer{}, &bytes.Buffer{})
+		if captured == nil {
+			t.Fatal("config was not captured")
+		}
+		return captured
 	}
-	if captured.BrokerParentURL != "" || captured.BrokerParentToken != "" {
-		t.Fatalf("self-hosting supervisor parent = (%q, %q), want no self-parent link", captured.BrokerParentURL, captured.BrokerParentToken)
+
+	// Bound address matches, including a loopback alias.
+	got := run(t, "http://127.0.0.1:18899", "--broker-addr", "127.0.0.1:18899")
+	if got.BrokerParentURL != "" || got.BrokerParentToken != "" {
+		t.Fatalf("bound self-parent = (%q, %q), want none", got.BrokerParentURL, got.BrokerParentToken)
+	}
+	got = run(t, "http://localhost:18899", "--broker-addr", "127.0.0.1:18899")
+	if got.BrokerParentURL != "" || got.BrokerParentToken != "" {
+		t.Fatalf("loopback alias self-parent = (%q, %q), want none", got.BrokerParentURL, got.BrokerParentToken)
+	}
+	// Advertised URL matches the client config.
+	got = run(t, "https://hub.example.test", "--broker-addr", "127.0.0.1:18899", "--broker-advertise-url", "https://hub.example.test")
+	if got.BrokerParentURL != "" || got.BrokerParentToken != "" {
+		t.Fatalf("advertised self-parent = (%q, %q), want none", got.BrokerParentURL, got.BrokerParentToken)
+	}
+	// Different bind address still adopts the client config as parent.
+	got = run(t, "http://127.0.0.1:18899", "--broker-addr", "127.0.0.1:19999")
+	if got.BrokerParentURL != "http://127.0.0.1:18899" || got.BrokerParentToken != "node-token" {
+		t.Fatalf("negative control parent = (%q, %q), want client config", got.BrokerParentURL, got.BrokerParentToken)
 	}
 }
 

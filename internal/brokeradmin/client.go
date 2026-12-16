@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,14 +58,40 @@ func (c ClientConfig) Validate() error {
 	return nil
 }
 
-// SameBrokerURL reports whether two broker URLs name the same canonical base.
+// SameBrokerURL reports whether two broker URLs name the same base, treating
+// loopback spellings and implicit default ports as equivalent.
 func SameBrokerURL(a, b string) bool {
 	ca, err := messaging.ParseBrokerURL(a)
 	if err != nil || ca == "" {
 		return false
 	}
 	cb, err := messaging.ParseBrokerURL(b)
-	return err == nil && cb != "" && ca == cb
+	if err != nil || cb == "" {
+		return false
+	}
+	ua, errA := url.Parse(ca)
+	ub, errB := url.Parse(cb)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && hostPort(ua) == hostPort(ub)
+}
+
+func hostPort(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || host == "::1" || host == "127.0.0.1" {
+		host = "127.0.0.1"
+	}
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // LoadClient reads and validates a node client config, refusing a file readable

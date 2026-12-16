@@ -233,6 +233,10 @@ func TestEnrollmentPendingCapIgnoresAcceptedRequests(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("request after accepted node hit pending cap: %d %v", status, second)
 	}
+	status, third := post("/broker/enroll/request", "", map[string]any{"label": "node-c", "host": "c"})
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("second pending request = %d %v, want 429", status, third)
+	}
 }
 
 func TestEnrollmentRequestExpires(t *testing.T) {
