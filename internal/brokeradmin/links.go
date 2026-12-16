@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/durablefile"
@@ -32,17 +31,25 @@ type linkState struct {
 // LinkStore persists the node credentials a hub accepts for peer registration
 // and parent-link routing. It is safe for concurrent reads and enrollment writes.
 type LinkStore struct {
-	path  string
-	mu    sync.RWMutex
-	links []LinkRecord
+	path string
 }
 
-// OpenLinkStore loads the hub's enrolled-node store, creating an empty one in
-// memory when the file does not exist yet.
+// OpenLinkStore validates the store before the hub starts accepting requests.
 func OpenLinkStore(path string) (*LinkStore, error) {
 	if path == "" {
 		return nil, errors.New("link state file path is required")
 	}
+	s := &LinkStore{path: path}
+	if _, err := s.read(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// Atomic replacement lets readers see a complete snapshot even while another
+// process (the hub or broker enroll --local) is adding a credential.
+func (s *LinkStore) read() ([]LinkRecord, error) {
+	path := s.path
 	var state linkState
 	data, err := os.ReadFile(path)
 	switch {
@@ -57,7 +64,7 @@ func OpenLinkStore(path string) (*LinkStore, error) {
 	default:
 		return nil, fmt.Errorf("read link state %s: %w", path, err)
 	}
-	return &LinkStore{path: path, links: append([]LinkRecord(nil), state.Links...)}, nil
+	return state.Links, nil
 }
 
 // Verify reports whether token is one of the enrolled node credentials.
@@ -65,9 +72,11 @@ func (s *LinkStore) Verify(token string) bool {
 	if token == "" {
 		return false
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, link := range s.links {
+	links, err := s.read()
+	if err != nil {
+		return false
+	}
+	for _, link := range links {
 		if subtle.ConstantTimeCompare([]byte(token), []byte(link.Token)) == 1 {
 			return true
 		}
@@ -80,9 +89,20 @@ func (s *LinkStore) Add(label, host, token string, at time.Time) error {
 	if token == "" {
 		return errors.New("link token is required")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	next := append(append([]LinkRecord(nil), s.links...), LinkRecord{
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return fmt.Errorf("create link state directory: %w", err)
+	}
+	// Lock a stable sibling: the atomic write replaces the state file's inode.
+	unlock, err := durablefile.Lock(s.path + ".lock")
+	if err != nil {
+		return fmt.Errorf("lock link state: %w", err)
+	}
+	defer unlock()
+	links, err := s.read()
+	if err != nil {
+		return err
+	}
+	next := append(links, LinkRecord{
 		Label:      label,
 		Host:       host,
 		Token:      token,
@@ -93,19 +113,14 @@ func (s *LinkStore) Add(label, host, token string, at time.Time) error {
 		return err
 	}
 	data = append(data, '\n')
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fmt.Errorf("create link state directory: %w", err)
-	}
 	if err := durablefile.WriteFileAtomic(s.path, durablefile.TempPattern(s.path), data, 0o600); err != nil {
 		return fmt.Errorf("write link state %s: %w", s.path, err)
 	}
-	s.links = next
 	return nil
 }
 
 // Len reports how many node credentials are enrolled.
 func (s *LinkStore) Len() int {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return len(s.links)
+	links, _ := s.read()
+	return len(links)
 }

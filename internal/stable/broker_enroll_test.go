@@ -6,11 +6,26 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sdougbrown/avenor/internal/brokeradmin"
 )
+
+func TestHubRejectsMalformedLinksBeforeListening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "links.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hub := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "bad-links"), BrokerAdminToken: "admin", BrokerLinkStatePath: path})
+	t.Cleanup(func() { _ = hub.Shutdown("kill") })
+	if hub.brokerURLErr == nil || hub.broker.URL() != "" {
+		t.Fatalf("malformed links: startup error = %v, listener = %q", hub.brokerURLErr, hub.broker.URL())
+	}
+}
 
 // TestHubEnrollmentAdmitsBranchAndObserverListsIt drives the hub wiring end to
 // end: init-equivalent Config, enrollment pairing over the broker routes,
@@ -58,6 +73,18 @@ func TestHubEnrollmentAdmitsBranchAndObserverListsIt(t *testing.T) {
 		return resp.StatusCode, out
 	}
 
+	local, err := brokeradmin.OpenLinkStore(linksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, _, err := brokeradmin.EnsureLocalClient(local, filepath.Join(dir, "client.json"), hubURL, "local", "localhost", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := post("/register", "", map[string]any{"run_id": "local-peer", "node_token": client.NodeToken}); status != http.StatusOK {
+		t.Errorf("local registration against running hub = %d", status)
+	}
+
 	status, reqBody := post("/broker/enroll/request", "", map[string]any{"label": "branch-a", "host": "host-a"})
 	if status != http.StatusOK {
 		t.Fatalf("enroll request = %d %v", status, reqBody)
@@ -79,6 +106,14 @@ func TestHubEnrollmentAdmitsBranchAndObserverListsIt(t *testing.T) {
 	parentURL, _ := pollBody["broker_url"].(string)
 	if linkToken == "" || parentURL == "" {
 		t.Fatalf("accepted = %v", pollBody)
+	}
+
+	reopened, err := brokeradmin.OpenLinkStore(linksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.Verify(client.NodeToken) || !reopened.Verify(linkToken) {
+		t.Fatal("local and paired credentials must both survive reopening the store")
 	}
 
 	// A hub with enrollment requires a valid node credential on top-level
@@ -164,8 +199,8 @@ func TestHubEnrollmentAdmitsBranchAndObserverListsIt(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&listing); err != nil {
 		t.Fatal(err)
 	}
-	if len(listing.Sessions) != 3 {
-		t.Fatalf("observer sees %d sessions (%v), want hub supervisor, adopted branch supervisor, and registered peer", len(listing.Sessions), fmt.Sprint(listing.Sessions))
+	if len(listing.Sessions) != 4 {
+		t.Fatalf("observer sees %d sessions (%v), want hub supervisor, adopted branch supervisor, and both registered peers", len(listing.Sessions), fmt.Sprint(listing.Sessions))
 	}
 	for _, row := range listing.Sessions {
 		if row.RunID == "observer-secret" || strings.Contains(row.RunID, "observer") {

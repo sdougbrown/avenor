@@ -1079,7 +1079,7 @@ func NewSupervisor(cfg Config) *Supervisor {
 			sup.brokerHub = true
 		}
 	}
-	if sup.startBroker(cfg.BrokerAddr) {
+	if sup.brokerURLErr == nil && sup.startBroker(cfg.BrokerAddr) {
 		sup.messageBinds = make(map[messageBindKey]string)
 		sup.mintBoundRunID = func() string { return uuid.New().String() }
 		// Register the supervisor run eagerly so sub-agents can target it for
@@ -1111,7 +1111,7 @@ func NewSupervisor(cfg Config) *Supervisor {
 		})
 		// A value Run rejects must not seed a link that would retry its
 		// registration against a parent that refuses it.
-		if sup.brokerURLErr == nil && sup.ephemeralAdvertiseRefusal() == "" {
+		if sup.ephemeralAdvertiseRefusal() == "" {
 			sup.installParentLink()
 		}
 	}
