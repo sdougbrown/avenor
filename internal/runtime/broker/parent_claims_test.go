@@ -129,6 +129,78 @@ func awaitRecordGone(t *testing.T, b *Broker, registry *parentlink.Registry, run
 	}
 }
 
+func TestParentRegisterAdoptsConversationKindAndRelayMetadata(t *testing.T) {
+	parent, _ := startParentBroker(t)
+	rootToken, err := parent.CreateRun("root", "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := New("")
+	if _, err := child.CreateRun("bound", "bound"); err != nil {
+		t.Fatal(err)
+	}
+	// An explicit native claim need not have an activity stream.
+	child.BindNativeSession("bound", "codex", "native-thread")
+	if err := child.SetHarnessName("bound", "Native title"); err != nil {
+		t.Fatal(err)
+	}
+	if err := child.SetLastAgentMessage("bound", "last turn", "", false); err != nil {
+		t.Fatal(err)
+	}
+	turn, _ := child.LastAgentMessage("bound")
+	claims := append(child.ParentRunClaims(),
+		messaging.RunClaim{RunID: "legacy-agent", Token: "agent-token", Backend: "codex", SessionID: "agent-thread", Status: "running"},
+		messaging.RunClaim{RunID: messaging.SupervisorRunID, Token: "sup-token", Backend: "codex", SessionID: "sup-thread", Status: "idle"},
+	)
+	const branch = "child-a"
+	resp := postParentRegister(t, parent.Addr(), map[string]any{
+		"child_id": branch, "endpoint": "http://child-a", "generation": "gen-a", "runs": claims,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("register child = %d, want 200", resp.StatusCode)
+	}
+
+	// Check the adopted conversation data together with the legacy roster seen
+	// by a local caller; the two kinds answer different questions.
+	rows := make(map[string]SessionInfo)
+	for _, info := range parentSessions(t, parent, map[string]any{"run_id": "root", "token": rootToken}) {
+		rows[info.RunID] = info
+	}
+	for _, tc := range []struct{ id, kind string }{
+		{"legacy-agent", "child"},
+		{messaging.SupervisorRunID, "infrastructure"},
+		{"bound", "native"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			key := parentlink.ParentRunKey(branch, tc.id)
+			st := parent.GetRun(key)
+			if st == nil {
+				t.Fatalf("no adopted record for %q", key)
+			}
+			info, listed := rows[key]
+			if !listed || info.Kind != "" {
+				t.Errorf("adopted legacy session: listed=%v kind=%q, want listed without a role claim", listed, info.Kind)
+			}
+			st.Mu.Lock()
+			defer st.Mu.Unlock()
+			if got := st.kindLocked(); got != tc.kind {
+				t.Errorf("adopted conversation kind = %q, want %q", got, tc.kind)
+			}
+			if st.branchID != branch || st.nodeID != enrollmentID(testLinkToken) {
+				t.Errorf("adopted provenance: branch=%q node=%q", st.branchID, st.nodeID)
+			}
+			if tc.id == "bound" {
+				if turn.At == 0 || st.claimedLastMessageAt != turn.At || !st.claimedHarnessName {
+					t.Errorf("relayed metadata: last message at %d (want %d), harness named=%v (want true)", st.claimedLastMessageAt, turn.At, st.claimedHarnessName)
+				}
+				if info.Backend != "codex" || info.SessionID != "native-thread" || info.Label != "Native title" {
+					t.Errorf("relayed native session: %+v", info)
+				}
+			}
+		})
+	}
+}
+
 // TestParentRunClaimsExcludeARetiredDescendantRecord pins the coherence of
 // claim provenance: in the window after the registry applied a registration
 // but before the broker retired the adopted record, the retired descendant's

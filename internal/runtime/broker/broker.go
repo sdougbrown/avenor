@@ -91,8 +91,9 @@ type AskReply struct {
 
 // SessionInfo describes a registered run for peer discovery.
 type SessionInfo struct {
-	RunID             string `json:"run_id"`
-	Label             string `json:"label,omitempty"`
+	RunID string `json:"run_id"`
+	Label string `json:"label,omitempty"`
+	// Kind is the session role (supervisor or agent), not its conversation kind.
 	Kind              string `json:"kind,omitempty"`
 	Backend           string `json:"backend,omitempty"`
 	Model             string `json:"model,omitempty"`
@@ -3011,9 +3012,8 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.nodeID = claim.NodeID
 	st.branchID = claim.BranchID
 	st.conversationKind = claim.Kind
-	if st.conversationKind == "" && claim.SessionID != "" && claim.Backend != "" && claim.ParentRunID == "" && claim.Status != "" {
-		st.conversationKind = "native"
-	}
+	// Legacy claims use the descendant default in kindLocked. Recognize the
+	// reserved supervisor ID here, before using the namespaced record ID.
 	if st.conversationKind == "" && claim.RunID == messaging.SupervisorRunID {
 		st.conversationKind = "infrastructure"
 	}
