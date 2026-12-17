@@ -194,7 +194,7 @@ type RunState struct {
 	branchID             string
 	conversationKind     string
 	claimedLastMessageAt int64
-	claimedLastSeen      int64
+	claimedGeneration    string
 	claimedHarnessName   bool
 
 	// descendant records that this broker holds only because a registered child
@@ -1835,6 +1835,15 @@ func (b *Broker) handleSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	if peers.Conversations != nil {
 		body["conversations"] = peers.Conversations
+		if r.Header.Get("Avenor-Branch-Listing") == "1" {
+			stamps := make(map[string]int64)
+			for _, p := range peers.Peers {
+				if p.Source != nil && p.Source.LastMessageAt > 0 {
+					stamps[p.RunID] = p.Source.LastMessageAt
+				}
+			}
+			body["last_message_times"] = stamps
+		}
 	}
 	if listingErr != nil || unreadable > 0 {
 		body["peers_error"] = incompletePeerListing(unreadable)
@@ -1960,7 +1969,7 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, run := range claim.Runs {
 		_, isNew := adopted[run.Key]
-		run.BranchID, run.NodeID = body.ChildID, body.NodeID
+		run.BranchID, run.NodeID, run.Generation = body.ChildID, body.NodeID, body.Generation
 		b.ownRun(run, isNew)
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
@@ -3042,7 +3051,10 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	}
 	st.claimedLastMessageAt = claim.LastMessageAt
 	st.claimedHarnessName = claim.HarnessNamed
-	st.claimedLastSeen = claim.LastSeen
+	st.claimedGeneration = claim.Generation
+	if claim.LastSeen > 0 {
+		st.LastSeen = time.Unix(claim.LastSeen, 0)
+	}
 	st.Info.WorkingOn = claim.WorkingOn
 	st.Info.WorkingOnAt = claim.WorkingOnAt
 	st.Info.Backend = claim.Backend

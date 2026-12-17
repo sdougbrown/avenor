@@ -431,6 +431,9 @@ func TestLinkPeersSyncsBeforeItLists(t *testing.T) {
 	if len(res.Peers) != 1 || res.Peers[0].RunID != "run-b" {
 		t.Fatalf("peers = %v, want the parent's run", res.Peers)
 	}
+	if res.Conversations != nil {
+		t.Fatalf("legacy response must not mask raw sessions with a projection: %+v", res.Conversations)
+	}
 	if got := stub.countPath(pathRegister); got != 1 {
 		t.Fatalf("the parent saw %d registrations, want the listing's automatic sync", got)
 	}

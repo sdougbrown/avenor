@@ -85,8 +85,9 @@ type DescendantRegistration struct {
 // and relays into it with the run's own credential.
 type ClaimedRun struct {
 	RunClaim
-	BranchID string `json:"-"`
-	NodeID   string `json:"-"`
+	Generation string `json:"-"`
+	BranchID   string `json:"-"`
+	NodeID     string `json:"-"`
 	// Key is the run ID this broker addresses the claimed run by.
 	Key string
 }

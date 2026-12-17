@@ -76,6 +76,24 @@ func TestConversationReconnectDoesNotPromoteBranchAlias(t *testing.T) {
 	}
 }
 
+func TestConversationChildKeysSurviveRefreshButNotBranchRestart(t *testing.T) {
+	b, _ := startParentBroker(t)
+	claim := func(gen string) string {
+		t.Helper()
+		res := postParentRegister(t, b.Addr(), map[string]any{"child_id": "branch", "generation": gen, "endpoint": "http://child-a", "runs": []messaging.RunClaim{{RunID: "rt_1", Kind: "child"}}})
+		res.Body.Close()
+		rows := readRoster(t, b)
+		if len(rows.Conversations) != 1 {
+			t.Fatalf("rows: %+v", rows)
+		}
+		return rows.Conversations[0].ConversationID
+	}
+	id := claim("one")
+	if id != claim("one") || id == claim("two") {
+		t.Fatal("run key does not distinguish the owning broker generation")
+	}
+}
+
 func TestLegacySessionDecoderReadsAdditiveRoster(t *testing.T) {
 	b := peerBroker(t)
 	if code := registerConversation(t, b, "legacy", "", "native"); code != 200 {

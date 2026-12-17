@@ -600,7 +600,11 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 	byRun := make(map[string]*messaging.ConversationSource)
 	for _, c := range body.Conversations {
 		for _, id := range c.RunIDs {
-			byRun[id] = &messaging.ConversationSource{Conversation: c, Authority: messaging.HubRoute}
+			src := &messaging.ConversationSource{Conversation: c, Authority: messaging.HubRoute}
+			if c.LastMessageTarget != nil {
+				src.LastMessageAt = body.LastMessageTimes[*c.LastMessageTarget]
+			}
+			byRun[id] = src
 		}
 	}
 	for _, record := range body.Sessions {
@@ -612,7 +616,7 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 		}
 		peers = append(peers, messaging.Peer{RunID: session.RunID, Session: record, Source: byRun[session.RunID]})
 	}
-	result := messaging.PeersResult{Peers: peers, Generation: body.Generation}
+	result := messaging.PeersResult{Peers: peers, Generation: body.Generation, Conversations: body.Conversations}
 	if body.PeersError != "" {
 		return result, fmt.Errorf("%w: parent peer listing is incomplete: %s", messaging.ErrTargetUnavailable, body.PeersError)
 	}
@@ -661,6 +665,9 @@ func (l *Link) read(ctx context.Context, pathAndQuery string) (int, []byte, erro
 		return 0, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if pathAndQuery == pathSessions {
+		req.Header.Set("Avenor-Branch-Listing", "1")
+	}
 	req.Header.Set(messaging.HeaderRunID, runID)
 	req.Header.Set(messaging.HeaderRunToken, token)
 	if l.opts.Token != "" {

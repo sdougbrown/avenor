@@ -1,0 +1,16 @@
+package messaging
+
+import "testing"
+
+func TestConversationPresenceAndActivityDoNotSelectAnInbox(t *testing.T) {
+	live, ended := "hub", "branch"
+	a := &ConversationSource{Conversation: Conversation{ConversationID: "one", TellTarget: &live, Status: "running", ActivityAt: 1}, Authority: HubRoute}
+	b := &ConversationSource{Conversation: Conversation{ConversationID: "one", Status: "ended", ActivityAt: 2, LastSeen: 20}, Authority: BranchRoute}
+	for _, rank := range []int{HubRoute, BranchRoute - 1} {
+		a.Authority = rank
+		rows := ProjectConversations([]Peer{{RunID: ended, Source: b}, {RunID: live, Source: a}})
+		if len(rows) != 1 || rows[0].TellTarget == nil || *rows[0].TellTarget != live || rows[0].LastSeen != 20 {
+			t.Fatalf("rows: %+v", rows)
+		}
+	}
+}

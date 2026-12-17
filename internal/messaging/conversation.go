@@ -67,11 +67,18 @@ func ProjectConversations(peers []Peer) []Conversation {
 		if best.ParentRunID != "" {
 			c.ParentConversationID = ids[best.ParentRunID]
 		}
+		if _, visible := groups[c.ParentConversationID]; !visible {
+			c.ParentConversationID = ""
+		}
 		c.RunIDs = make([]string, 0, len(members))
+		c.TellTarget = nil
 		last, named := best.LastMessageAt, best.HarnessNamed
 		for _, p := range members {
 			s := p.Source
 			c.RunIDs = append(c.RunIDs, p.RunID)
+			if c.TellTarget == nil && s.TellTarget != nil && *s.TellTarget == p.RunID {
+				c.TellTarget = s.TellTarget
+			}
 			c.LastSeen = max(c.LastSeen, s.LastSeen)
 			if s.HarnessNamed && !named {
 				c.Label = s.Label
@@ -91,9 +98,6 @@ func ProjectConversations(peers []Peer) []Conversation {
 			}
 		}
 		slices.Sort(c.RunIDs)
-		if c.TellTarget != nil && (!slices.Contains(c.RunIDs, *c.TellTarget) || c.Status == "ended") {
-			c.TellTarget = nil
-		}
 		if c.LastMessageTarget != nil && !slices.Contains(c.RunIDs, *c.LastMessageTarget) {
 			c.LastMessageTarget = nil
 		}

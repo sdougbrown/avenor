@@ -241,7 +241,12 @@ func (m *Messenger) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 		peer.ParentKey = peer.RunID
 		peers = append(peers, peer)
 	}
-	return messaging.PeersResult{Peers: peers, Generation: result.Generation, ParentGeneration: remote.Generation, Conversations: messaging.ProjectConversations(peers)}, err
+	joined := messaging.PeersResult{Peers: peers, Generation: result.Generation, ParentGeneration: remote.Generation}
+	// A mixed listing must not hide the peers of a legacy parent.
+	if remote.Conversations != nil || len(remote.Peers) == 0 {
+		joined.Conversations = messaging.ProjectConversations(peers)
+	}
+	return joined, err
 }
 
 // Last reads one run's recorded last turn. A run the local broker holds is

@@ -36,7 +36,11 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo) *messa
 	if st.descendant {
 		runID = strings.TrimSuffix(runID, "@"+branch)
 	}
-	id := conversationID("run", node, branch, runID)
+	generation := st.claimedGeneration
+	if !st.descendant {
+		generation = b.store.Generation()
+	}
+	id := conversationID("run", node, branch, generation, runID)
 	if kind == "native" && info.Backend != "" && info.SessionID != "" {
 		id = conversationID(kind, node, info.Backend, info.SessionID)
 	}
@@ -57,13 +61,11 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo) *messa
 	}
 	if st.descendant {
 		src.Authority = messaging.BranchRoute
-		if st.claimedLastSeen != 0 {
-			src.LastSeen = st.claimedLastSeen
-		}
+
 	} else if st.peer && st.owner == "" {
 		src.Authority = messaging.HubRoute
 	}
-	if !(kind == "native" && st.descendant) && info.Status != "ended" {
+	if !(kind == "native" && st.descendant && info.SessionID != "") && info.Status != "ended" {
 		src.TellTarget = &info.RunID
 	}
 	if src.LastMessageAt > 0 || src.TellTarget != nil {
