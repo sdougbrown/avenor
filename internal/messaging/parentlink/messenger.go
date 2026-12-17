@@ -206,12 +206,13 @@ func (m *Messenger) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 		for _, peer := range peers {
 			if peer.RunID == req.Target {
 				result.Peers = []messaging.Peer{peer}
+				result.Conversations = messaging.ProjectConversations(result.Peers)
 				return result, err
 			}
 		}
 	}
 	if m.up == nil {
-		return messaging.PeersResult{Peers: peers, Generation: result.Generation}, err
+		return messaging.PeersResult{Peers: peers, Generation: result.Generation, Conversations: messaging.ProjectConversations(peers)}, err
 	}
 	remote, upErr := m.up.Peers(ctx)
 	if upErr != nil {
@@ -240,7 +241,7 @@ func (m *Messenger) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 		peer.ParentKey = peer.RunID
 		peers = append(peers, peer)
 	}
-	return messaging.PeersResult{Peers: peers, Generation: result.Generation, ParentGeneration: remote.Generation}, err
+	return messaging.PeersResult{Peers: peers, Generation: result.Generation, ParentGeneration: remote.Generation, Conversations: messaging.ProjectConversations(peers)}, err
 }
 
 // Last reads one run's recorded last turn. A run the local broker holds is

@@ -131,8 +131,9 @@ type PeersRequest struct {
 
 // PeersResult carries peer descriptors.
 type PeersResult struct {
-	Peers      []Peer
-	Generation string
+	Conversations []Conversation
+	Peers         []Peer
+	Generation    string
 	// ParentGeneration is the generation of the parent broker that answered the
 	// listing. It is empty when this broker has no parent.
 	ParentGeneration string
@@ -158,6 +159,7 @@ type InboundMessage struct {
 // Peer is one visible peer. Session carries the existing peer record undecoded
 // so no SessionInfo copy appears here.
 type Peer struct {
+	Source  *ConversationSource `json:"-"`
 	RunID   string
 	Session json.RawMessage
 	// ParentKey is the run ID the parent broker lists this run under: the run's

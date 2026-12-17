@@ -113,8 +113,9 @@ type MessagePeer struct {
 
 // MessagePeersResult is the message_peers response.
 type MessagePeersResult struct {
-	Peers      []MessagePeer `json:"peers"`
-	Generation string        `json:"generation,omitempty"`
+	Conversations []messaging.Conversation `json:"conversations,omitzero"`
+	Peers         []MessagePeer            `json:"peers"`
+	Generation    string                   `json:"generation,omitempty"`
 	// ParentGeneration is the generation of the parent broker that answered the
 	// listing. The parent keys on the peers are set only for runs
 	// this same parent generation listed or accepted.
@@ -423,7 +424,7 @@ func newMessageReceiveResult(res messaging.ReceiveResult) MessageReceiveResult {
 }
 
 func newMessagePeersResult(res messaging.PeersResult) MessagePeersResult {
-	out := MessagePeersResult{Peers: make([]MessagePeer, 0, len(res.Peers)), Generation: res.Generation, ParentGeneration: res.ParentGeneration}
+	out := MessagePeersResult{Conversations: res.Conversations, Peers: make([]MessagePeer, 0, len(res.Peers)), Generation: res.Generation, ParentGeneration: res.ParentGeneration}
 	for _, peer := range res.Peers {
 		out.Peers = append(out.Peers, MessagePeer{RunID: peer.RunID, Session: peer.Session, ParentKey: peer.ParentKey})
 	}
@@ -565,7 +566,7 @@ func (r MessageReceiveResult) ReceiveResult() messaging.ReceiveResult {
 
 // PeersResult decodes a peers response.
 func (r MessagePeersResult) PeersResult() messaging.PeersResult {
-	out := messaging.PeersResult{Generation: r.Generation, ParentGeneration: r.ParentGeneration, Peers: make([]messaging.Peer, 0, len(r.Peers))}
+	out := messaging.PeersResult{Conversations: r.Conversations, Generation: r.Generation, ParentGeneration: r.ParentGeneration, Peers: make([]messaging.Peer, 0, len(r.Peers))}
 	for _, peer := range r.Peers {
 		out.Peers = append(out.Peers, messaging.Peer{RunID: peer.RunID, Session: peer.Session, ParentKey: peer.ParentKey})
 	}

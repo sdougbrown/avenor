@@ -597,6 +597,12 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 		return messaging.PeersResult{}, err
 	}
 	peers := make([]messaging.Peer, 0, len(body.Sessions))
+	byRun := make(map[string]*messaging.ConversationSource)
+	for _, c := range body.Conversations {
+		for _, id := range c.RunIDs {
+			byRun[id] = &messaging.ConversationSource{Conversation: c, Authority: messaging.HubRoute}
+		}
+	}
 	for _, record := range body.Sessions {
 		var session struct {
 			RunID string `json:"run_id"`
@@ -604,7 +610,7 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 		if err := json.Unmarshal(record, &session); err != nil {
 			continue
 		}
-		peers = append(peers, messaging.Peer{RunID: session.RunID, Session: record})
+		peers = append(peers, messaging.Peer{RunID: session.RunID, Session: record, Source: byRun[session.RunID]})
 	}
 	result := messaging.PeersResult{Peers: peers, Generation: body.Generation}
 	if body.PeersError != "" {

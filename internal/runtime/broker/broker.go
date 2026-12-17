@@ -111,6 +111,7 @@ type SessionInfo struct {
 	// It stays internal: the parent broker receives the namespaced key in
 	// the claim instead.
 	ParentLocal bool `json:"-"`
+	source      *messaging.ConversationSource
 	// WorkingOn is the run's self-published blurb: what it is working on, in
 	// its own words. Empty when the run published none.
 	WorkingOn string `json:"working_on,omitempty"`
@@ -193,6 +194,7 @@ type RunState struct {
 	branchID             string
 	conversationKind     string
 	claimedLastMessageAt int64
+	claimedLastSeen      int64
 	claimedHarnessName   bool
 
 	// descendant records that this broker holds only because a registered child
@@ -1831,6 +1833,9 @@ func (b *Broker) handleSessions(w http.ResponseWriter, r *http.Request) {
 		"generation":         peers.Generation,
 		"messaging_protocol": messaging.ProtocolVersion,
 	}
+	if peers.Conversations != nil {
+		body["conversations"] = peers.Conversations
+	}
 	if listingErr != nil || unreadable > 0 {
 		body["peers_error"] = incompletePeerListing(unreadable)
 	}
@@ -2362,6 +2367,7 @@ func (b *Broker) sessions() []SessionInfo {
 		info.RunID = st.RunID
 		info.Label = st.labelLocked()
 		info.LastSeen = st.LastSeen.Unix()
+		info.source = b.conversationSourceLocked(st, info)
 		st.Mu.Unlock()
 		sessions = append(sessions, info)
 	}
@@ -3036,9 +3042,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	}
 	st.claimedLastMessageAt = claim.LastMessageAt
 	st.claimedHarnessName = claim.HarnessNamed
-	if claim.LastSeen > 0 {
-		st.LastSeen = time.Unix(claim.LastSeen, 0)
-	}
+	st.claimedLastSeen = claim.LastSeen
 	st.Info.WorkingOn = claim.WorkingOn
 	st.Info.WorkingOnAt = claim.WorkingOnAt
 	st.Info.Backend = claim.Backend
@@ -3686,9 +3690,9 @@ func (m localMessenger) Peers(ctx context.Context, req messaging.PeersRequest) (
 		if err != nil {
 			continue
 		}
-		peers = append(peers, messaging.Peer{RunID: info.RunID, Session: raw})
+		peers = append(peers, messaging.Peer{RunID: info.RunID, Session: raw, Source: info.source})
 	}
-	return messaging.PeersResult{Peers: peers, Generation: m.broker.store.Generation()}, nil
+	return messaging.PeersResult{Peers: peers, Generation: m.broker.store.Generation(), Conversations: messaging.ProjectConversations(peers)}, nil
 }
 
 func (m localMessenger) Preflight(ctx context.Context) (messaging.PreflightResult, error) {
