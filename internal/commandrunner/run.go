@@ -99,6 +99,52 @@ type Result struct {
 // can hold those pipes open indefinitely, and no caller may block on one.
 const pipeDrainDelay = 500 * time.Millisecond
 
+// txtbsyRetry bounds how long a start keeps retrying a transient ETXTBSY. The
+// refusal lasts only while another process's child, holding an inherited copy
+// of the program open for writing between its fork and exec, has not yet
+// exec'd or exited, so the wait is a hang guard on that race, not a budget on
+// a healthy start.
+const txtbsyRetry = 5 * time.Second
+
+// start starts a command built fresh from spec, retrying while exec refuses
+// with ETXTBSY. A concurrent fork in this process inherits every descriptor
+// open for writing, the program's included, until its child execs; exec of a
+// program some other child holds that way fails ETXTBSY until the holder execs
+// or exits. The refusal is transient, and a retry needs a new Cmd because a
+// failed Start leaves the old one unusable (go.dev/issue/22315).
+func start(ctx context.Context, spec Spec, stdout, stderr, stdin *os.File) (*exec.Cmd, error) {
+	deadline := time.Now().Add(txtbsyRetry)
+	for {
+		cmd := &exec.Cmd{
+			Path: spec.Path,
+			Args: spec.Args,
+			Dir:  spec.Dir,
+			Env:  envOrEmpty(spec.Env),
+			// Start the child in its own process group so the whole group can be
+			// killed on timeout, cancellation, or an output-limit violation.
+			SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
+			Stdout:      stdout,
+			Stderr:      stderr,
+			Stdin:       stdin,
+		}
+		err := cmd.Start()
+		if !errors.Is(err, syscall.ETXTBSY) {
+			if err != nil {
+				return nil, err
+			}
+			return cmd, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
 // Run executes spec and returns its bounded result. A child that ran and
 // exited — zero or not — is a result, not an error. A deadline, cancellation,
 // output overflow, or start failure returns an error wrapping one of this
@@ -106,15 +152,6 @@ const pipeDrainDelay = 500 * time.Millisecond
 func Run(ctx context.Context, spec Spec) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrCanceled, err)
-	}
-	cmd := &exec.Cmd{
-		Path: spec.Path,
-		Args: spec.Args,
-		Dir:  spec.Dir,
-		Env:  envOrEmpty(spec.Env),
-		// Start the child in its own process group so the whole group can be
-		// killed on timeout, cancellation, or an output-limit violation.
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
 	stdoutBuf := &boundedBuffer{limit: spec.Limits.Stdout}
 	stderrBuf := &boundedBuffer{limit: spec.Limits.Stderr}
@@ -151,8 +188,6 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		stdoutWrite.Close()
 		return Result{}, err
 	}
-	cmd.Stdout = stdoutWrite
-	cmd.Stderr = stderrWrite
 
 	if err := ctx.Err(); err != nil {
 		close(pgidReady)
@@ -162,9 +197,11 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		stderrWrite.Close()
 		return Result{}, fmt.Errorf("%w: %w", ErrCanceled, err)
 	}
-	var stdin io.WriteCloser
+	// The stdin pipe belongs to the process, not to one Cmd, so a start
+	// retried after a transient refusal hands the child the same read end.
+	var stdinRead, stdinWrite *os.File
 	if len(spec.Stdin) > 0 {
-		stdin, err = cmd.StdinPipe()
+		stdinRead, stdinWrite, err = os.Pipe()
 		if err != nil {
 			stdoutRead.Close()
 			stdoutWrite.Close()
@@ -173,12 +210,17 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	cmd, err := start(ctx, spec, stdoutWrite, stderrWrite, stdinRead)
+	if err != nil {
 		close(pgidReady)
 		stdoutRead.Close()
 		stdoutWrite.Close()
 		stderrRead.Close()
 		stderrWrite.Close()
+		if stdinRead != nil {
+			stdinRead.Close()
+			stdinWrite.Close()
+		}
 		return Result{}, fmt.Errorf("start: %w", err)
 	}
 	pgid = cmd.Process.Pid
@@ -187,15 +229,18 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	// EOF from the drain.
 	stdoutWrite.Close()
 	stderrWrite.Close()
+	if stdinRead != nil {
+		stdinRead.Close()
+	}
 
 	streams := &streamDrain{done: make(chan struct{})}
 	go streams.drain(stdoutRead, stderrRead, stdoutBuf, stderrBuf)
-	if stdin != nil {
+	if stdinWrite != nil {
 		go func() {
 			// A child that exits early makes this write fail with EPIPE; that
 			// is the child's outcome, not a runner error.
-			_, _ = stdin.Write(spec.Stdin)
-			_ = stdin.Close()
+			_, _ = stdinWrite.Write(spec.Stdin)
+			_ = stdinWrite.Close()
 		}()
 	}
 
