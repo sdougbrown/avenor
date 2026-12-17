@@ -581,3 +581,43 @@ func assertGroupGone(t *testing.T, dir, pidFile string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// TestRunWaitsOutATransientTextFileBusy covers the exec race every concurrent
+// fork shares: between its own fork and exec, another process's child holds an
+// inherited copy of the script open for writing, and exec refuses ETXTBSY until
+// that child execs or exits. The refusal is transient, so the runner waits it
+// out instead of reporting the check as never started.
+func TestRunWaitsOutATransientTextFileBusy(t *testing.T) {
+	dir := t.TempDir()
+	path := script(t, dir, "check.sh", `printf 'ran\n'`)
+	// Hold the script open for writing, as the racing child does. Closing it
+	// after a delay is that child exec'ing.
+	held, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("open script for writing: %v", err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	release := make(chan struct{})
+	go func() {
+		<-release
+		_ = held.Close()
+	}()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+	}()
+
+	res, err := Run(context.Background(), Spec{
+		Path:    path,
+		Args:    []string{path},
+		Dir:     dir,
+		Limits:  Limits{Stdout: 1024, Stderr: 1024},
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := string(res.Stdout); got != "ran\n" {
+		t.Fatalf("stdout = %q, want the check's own output", got)
+	}
+}
