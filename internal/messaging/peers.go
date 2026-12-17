@@ -3,6 +3,7 @@ package messaging
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/sdougbrown/avenor/internal/runstate"
 )
@@ -59,6 +60,76 @@ func PeerListing(peers []Peer, err error) ([]PeerRecord, error) {
 	}
 	return records, err
 }
+
+// PeerRecords reads the conversation projection when supplied, even when
+// empty. The raw listing is only a compatibility path.
+func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerRecord, error) {
+	if listing.Conversations == nil {
+		records, err := PeerListing(listing.Peers, err)
+		for i := range records {
+			records[i].Self = callerRunID != "" && records[i].RunID == callerRunID
+		}
+		return records, err
+	}
+	records := make([]PeerRecord, 0, len(listing.Conversations))
+	for i := range listing.Conversations {
+		c := &listing.Conversations[i]
+		records = append(records, PeerRecord{
+			Conversation: c, RunID: c.ConversationID, Label: c.Label, Kind: c.Kind,
+			Status: c.Status, Backend: c.Backend, Dir: c.Dir, SessionID: c.SessionID,
+			WorkingOn: c.WorkingOn, WorkingOnAt: c.WorkingOnAt, PendingPermission: c.PendingPermission,
+			Self: callerRunID != "" && slices.Contains(c.RunIDs, callerRunID),
+		})
+	}
+	return records, err
+}
+
+// MatchPeerRecords resolves exact identity before label. Historical run_ids
+// mark self but are not addresses for other peers.
+func MatchPeerRecords(records []PeerRecord, ref string, self bool) Resolution {
+	if ref == "" {
+		return Resolution{Match: MatchNone}
+	}
+	for _, matches := range []func(PeerRecord) bool{
+		func(p PeerRecord) bool { return p.RunID == ref || self && p.Self },
+		func(p PeerRecord) bool {
+			return p.Conversation != nil && (matchesTarget(p.TellTarget, ref) || matchesTarget(p.LastMessageTarget, ref))
+		},
+		func(p PeerRecord) bool { return !self && p.Label == ref },
+	} {
+		var found PeerRecord
+		var candidates []string
+		seen := map[string]bool{}
+		for _, p := range records {
+			if matches(p) && (p.Conversation == nil || !seen[p.ConversationID]) {
+				found = p
+				candidates = append(candidates, p.RunID)
+				if p.Conversation != nil {
+					seen[p.ConversationID] = true
+				}
+			}
+		}
+		if len(candidates) > 1 {
+			return Resolution{Match: MatchAmbiguous, Candidates: candidates}
+		}
+		if len(candidates) == 1 {
+			res := Resolution{Match: MatchUnique, RunID: found.RunID, Label: found.Label, Conversation: found.Conversation}
+			if res.Label == "" {
+				res.Label = found.RunID
+			}
+			if res.Conversation != nil {
+				res.RunID = ""
+				if found.TellTarget != nil {
+					res.RunID = *found.TellTarget
+				}
+			}
+			return res
+		}
+	}
+	return Resolution{Match: MatchNone}
+}
+
+func matchesTarget(target *string, ref string) bool { return target != nil && *target == ref }
 
 // LabelCandidates collects the run ids in records whose broker label equals
 // ref, in the records' order (the broker listing order), together with the

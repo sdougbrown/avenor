@@ -2,11 +2,33 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/messaging/router"
 )
+
+func TestConversationLastPinsRecordedTurnNotLiveTurn(t *testing.T) {
+	live, recorded := "rt_live", "rt_recorded"
+	cl := &guardedLastClient{fakeMessageControlClient: &fakeMessageControlClient{fakeClient: &fakeClient{}}}
+	cl.peersFunc = func(context.Context, messaging.PeersRequest) (messaging.PeersResult, error) {
+		return messaging.PeersResult{Conversations: []messaging.Conversation{{ConversationID: "conv-peer", TellTarget: &live, LastMessageTarget: &recorded}}}, nil
+	}
+	p := newTestMessageProvider(t, cl)
+	for _, info := range []*RunInfo{
+		{RunID: "live", RuntimeID: live, SupervisorID: testSupervisorPath, SentinelPath: "/live-turn"},
+		{RunID: "recorded", RuntimeID: recorded, SupervisorID: testSupervisorPath, SentinelPath: "/recorded-turn"},
+	} {
+		if err := p.server.registry.Store(info); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := router.ExecutePeers(t.Context(), p, json.RawMessage(`{"action":"last","target":"conv-peer"}`)); err == nil || cl.expected != "/recorded-turn" {
+		t.Fatalf("last: sentinel = %q, error = %v", cl.expected, err)
+	}
+}
 
 type guardedLastClient struct {
 	*fakeMessageControlClient

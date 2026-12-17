@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { createChildMessageProvider, type MessageProvider, type ChildBroker, type PeersProviderResult } from '@dougbots/avenor-core'
+import { createChildMessageProvider, executeMessage, executePeers, type MessageProvider, type ChildBroker, type PeerRecord, type PeersProviderResult } from '@dougbots/avenor-core'
 import { combinePeerProviders } from './peer-provider.js'
 
-function provider(id: string, rows: Array<{ run_id: string; label?: string }>, sent: string[], detail?: string, identity?: Omit<PeersProviderResult, 'peers' | 'detail'>): MessageProvider {
+function provider(id: string, rows: PeerRecord[], sent: string[], detail?: string, identity?: Omit<PeersProviderResult, 'peers' | 'detail'>): MessageProvider {
   const broker = {
     peers: async () => ({ peers: rows, detail, ...identity }),
     tell: async (target: string) => { sent.push(`${id}:${target}`); return { outcome: 'sent' as const } },
@@ -14,7 +14,7 @@ function provider(id: string, rows: Array<{ run_id: string; label?: string }>, s
       sent.push(`${id}:working_on:${workingOn}`)
       return { outcome: workingOn === '' ? ('cleared' as const) : ('updated' as const), workingOn }
     },
-    last: async () => ({ outcome: 'sent' }),
+    last: async target => ({ outcome: 'sent', hasRecord: true, finalOutput: `${id}:${target}` }),
   } satisfies ChildBroker
   return createChildMessageProvider({ surface: 'pi-child', runId: id, broker })
 }
@@ -99,6 +99,20 @@ describe('one broker incarnation lists a run to the session once', () => {
   test('a listing from another parent generation collapses nothing', async () => {
     expect((await build('g2', []).resolve('poo-skills')).match).toBe('ambiguous')
   })
+})
+
+test('combined peers use central conversation capabilities instead of the linked raw row', async () => {
+  const sent: string[] = []
+  const p = combinePeerProviders(
+    provider('local', [{ run_id: 'rt_1', label: 'outdated' }], sent, undefined, { parentGeneration: 'g1', parentKeys: { rt_1: 'rt_1@branch' } }),
+    provider('central', [{ run_id: 'conv-a', conversation_id: 'conv-a', label: 'scout', run_ids: ['rt_1@branch'], tell_target: null, last_message_target: 'archive' }], sent, undefined, { generation: 'g1', projected: true }),
+  )
+  expect((await executePeers(p, {})).peers.map(row => row.run_id)).toEqual(['conv-a'])
+  expect((await executePeers(p, { action: 'last', target: 'scout' })).text).toContain('central:archive')
+  for (const target of ['scout', 'rt_1@branch', 'outdated', 'rt_1']) {
+    await expect(executeMessage(p, { action: 'tell', target, message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+  }
+  expect(sent).toEqual([])
 })
 
 test('a label match routes to the authority whose row carried that label', async () => {

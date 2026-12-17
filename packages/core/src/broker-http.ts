@@ -505,15 +505,25 @@ async function brokerAsk(
   return result
 }
 
-function peerRecords(body: unknown): PeerRecord[] {
-  const sessions = body !== null && typeof body === 'object'
-    ? ((body as Record<string, unknown>).sessions ?? [])
-    : []
-  if (!Array.isArray(sessions)) return []
-  return sessions.map(raw => {
+function peerRecords(rows: unknown, projected: boolean, strict: boolean): PeerRecord[] {
+  const records: PeerRecord[] = []
+  const seen = new Set<string>()
+  const idKey = projected ? 'conversation_id' : 'run_id'
+  const malformed = () => new Error('the central peer listing is incomplete or malformed')
+  if (!Array.isArray(rows)) {
+    if (strict) throw malformed()
+    return records
+  }
+  for (const raw of rows) {
     const session = raw !== null && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-    const record: PeerRecord = { run_id: typeof session.run_id === 'string' ? session.run_id : '' }
-    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id'] as const) {
+    const id = session[idKey]
+    if (typeof id !== 'string' || !id) {
+      if (strict) throw malformed()
+      continue
+    }
+    if (projected && seen.has(id)) continue
+    const record: PeerRecord = { run_id: id }
+    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id', 'node_id', 'parent_conversation_id'] as const) {
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }
@@ -522,8 +532,22 @@ function peerRecords(body: unknown): PeerRecord[] {
     if (typeof session.working_on_updated_at === 'number' && session.working_on_updated_at > 0) {
       record.working_on_updated_at = session.working_on_updated_at
     }
-    return record
-  }).filter(record => record.run_id !== '')
+    if (projected) {
+      seen.add(id)
+      record.conversation_id = id
+      record.run_ids = Array.isArray(session.run_ids) ? session.run_ids.filter((runId): runId is string => typeof runId === 'string' && !!runId) : []
+      for (const key of ['tell_target', 'last_message_target'] as const) {
+        const value = session[key]
+        record[key] = typeof value === 'string' && value ? value : null
+      }
+      for (const key of ['activity_at', 'last_seen'] as const) {
+        const value = session[key]
+        if (typeof value === 'number' && value > 0) record[key] = value
+      }
+    }
+    records.push(record)
+  }
+  return records
 }
 
 function wireCode(code: string): string | undefined {
@@ -688,24 +712,16 @@ export function createBrokerChildBroker(
 
     async peers(target) {
       const path = target ? `/sessions?target=${encodeURIComponent(target)}` : '/sessions'
-      const body = await getBroker(env, path, transport)
-      if (options.strictPeers) {
-        const rows = body !== null && typeof body === 'object' ? (body as Record<string, unknown>).sessions : undefined
-        if (!Array.isArray(rows) || rows.some(row => !row || typeof row.run_id !== 'string' || !row.run_id)) {
-          throw new Error('the central peer listing is incomplete or malformed')
-        }
-      }
-      const peers = peerRecords(body)
-      const detail = body !== null && typeof body === 'object'
-        ? (body as Record<string, unknown>).peers_error
-        : undefined
+      const body = await getBroker(env, path, transport) as Record<string, unknown> | null
+      const projected = body != null && Object.hasOwn(body, 'conversations')
+      const peers = peerRecords(projected ? body.conversations : body?.sessions, projected, options.strictPeers === true)
+      const detail = body?.peers_error
       // A partial listing still arrives with peers; the error rides along so
       // the router can say the list is incomplete instead of dropping it.
-      const generation = body !== null && typeof body === 'object'
-        ? (body as Record<string, unknown>).generation
-        : undefined
+      const generation = body?.generation
       return {
         peers,
+        ...(projected ? { projected } : {}),
         ...(typeof detail === 'string' && detail ? { detail } : {}),
         ...(typeof generation === 'string' && generation ? { generation } : {}),
       }

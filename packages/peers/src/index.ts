@@ -128,7 +128,7 @@ export function combinePeerProviders(localSource: MessageProvider | (() => Messa
     return answer
   }
 
-  async function listing(snapshot: MessageProvider[]) {
+  async function listing(snapshot: MessageProvider[], operation?: 'tell' | 'last' | 'resume') {
     const results = await Promise.all(snapshot.map(p => p.peers()))
     const hostIndex = snapshot.findIndex(provider => provider !== central)
     const host = hostIndex === -1 ? undefined : snapshot[hostIndex]
@@ -137,16 +137,22 @@ export function combinePeerProviders(localSource: MessageProvider | (() => Messa
     const sameBroker = !!hostResult?.parentGeneration && hostResult.parentGeneration === centralResult.generation
     const parentKeys = sameBroker ? hostResult?.parentKeys ?? {} : {}
     const centralIds = new Set(centralResult.peers.map(peer => peer.run_id))
+    const centralRunIds = new Set(centralResult.peers.flatMap(peer => peer.run_ids ?? []))
+    const hidden = new Set<string>()
     const aliases = new Map<string, string>()
     for (const [runId, key] of Object.entries(parentKeys)) {
-      if (key !== runId) aliases.set(key, runId)
+      if (centralResult.projected) {
+        // Only the parent key ties a local row to a central conversation.
+        // Resume still belongs to the supervisor that owns the runtime.
+        if (operation !== 'resume' && centralRunIds.has(key)) hidden.add(runId)
+      } else if (key !== runId) aliases.set(key, runId)
     }
     const listed = results.flatMap((r, i) => r.peers
       .filter(peer => i === hostIndex
-        ? !(parentKeys[peer.run_id] === peer.run_id && centralIds.has(peer.run_id))
+        ? !hidden.has(peer.run_id) && !(parentKeys[peer.run_id] === peer.run_id && centralIds.has(peer.run_id))
         : !aliases.has(peer.run_id))
       .map(peer => ({ peer, provider: snapshot[i] })))
-    return { results, listed, aliases, host }
+    return { results, listed, aliases, host, hidden }
   }
 
   return {
@@ -160,23 +166,23 @@ export function combinePeerProviders(localSource: MessageProvider | (() => Messa
       const { results, listed } = await listing(providers())
       return { peers: listed.map(entry => entry.peer), detail: results.map(r => r.detail).filter(Boolean).join('; ') || undefined }
     },
-    async resolve(ref) {
+    async resolve(ref, operation = 'tell') {
       const snapshot = providers()
-      const { results, listed, aliases, host } = await listing(snapshot)
+      const { results, listed, aliases, host, hidden } = await listing(snapshot, operation)
       if (results.some(r => r.detail)) throw new Error('the peer listing is incomplete: ' + results.map(r => r.detail).filter(Boolean).join('; '))
-      const rows = listed.map(({ peer, provider }) => ({ run_id: peer.run_id, label: peer.label, provider }))
-      const own = host ? await host.resolve(ref) : undefined
-      const publicResolution = own?.match === 'unique' && own.publicRunId === ref ? own : undefined
+      const rows = listed.map(({ peer, provider }) => ({ ...peer, provider }))
+      const own = host ? await host.resolve(ref, operation) : undefined
+      const publicResolution = own?.match === 'unique' && own.publicRunId === ref && !hidden.has(own.runId) ? own : undefined
       if (publicResolution && host && !rows.some(row => row.provider === host && row.run_id === ref)) {
         rows.push({ run_id: ref, label: publicResolution.label, provider: host })
       }
       const aliased = aliases.get(ref)
       const { resolution: matched, row: hit } = aliased !== undefined && host
-        ? matchPeerRows(rows.filter(row => row.provider === host), aliased)
-        : matchPeerRows(rows, ref)
+        ? matchPeerRows(rows.filter(row => row.provider === host), aliased, operation)
+        : matchPeerRows(rows, ref, operation, ref === central.caller().runId)
       if (matched.match !== 'unique' || !hit) return matched
       const resolved = hit.provider === host
-        ? publicResolution && hit.run_id === ref ? publicResolution : await hit.provider.resolve(hit.run_id)
+        ? publicResolution && hit.run_id === ref ? publicResolution : await hit.provider.resolve(hit.run_id, operation)
         : matched
       if (resolved.match !== 'unique') throw new Error('the peer changed during resolution')
       const key = JSON.stringify([authority(hit.provider), resolved.runId, resolved.publicRunId])

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -67,19 +69,26 @@ func TestTopLevelPooPeers(t *testing.T) {
 		t.Helper()
 		counts := map[string]int{}
 		for _, row := range rows {
-			counts[row.RunID]++
+			if row.Conversation == nil {
+				t.Fatalf("expected projected row: %+v", row)
+			}
+			for _, runID := range row.RunIDs {
+				counts[runID]++
+			}
 		}
-		if counts[messaging.SupervisorRunID] != 1 || counts[other] != 1 || counts[alias] != 0 {
-			t.Fatalf("want the local supervisor and the unrelated branch once each, got %v", counts)
+		if counts[messaging.SupervisorRunID] != 0 || counts[other] != 1 || counts[alias] != 1 {
+			t.Fatalf("want distinct enrolled peers, but not the raw unbound supervisor: %v", counts)
 		}
 	}
-	t.Run("list prefers the local row", func(t *testing.T) {
+	t.Run("list hides unbound supervisor infrastructure", func(t *testing.T) {
 		var listing struct{ Peers []messaging.PeerRecord }
 		run(t, 0, &listing)
 		checkSupervisors(t, listing.Peers)
 		for _, row := range listing.Peers {
-			if row.RunID == hubOnly {
-				return
+			for _, runID := range row.RunIDs {
+				if runID == hubOnly {
+					return
+				}
 			}
 		}
 		t.Fatalf("hub-only row %q missing: %+v", hubOnly, listing.Peers)
@@ -126,4 +135,63 @@ func TestTopLevelPooPeers(t *testing.T) {
 			t.Fatalf("rename conflict: code %q, local name %q (was %q)", result.Code, local.DisplayName(boundRunID), before)
 		}
 	})
+}
+
+func TestTopLevelConversationPeers(t *testing.T) {
+	t.Setenv("AVENOR_HOME", t.TempDir())
+	serve := func(conversations, lastTarget string) string {
+		b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/last_message" && lastTarget != "" {
+				if got := r.URL.Query().Get("target"); got != lastTarget {
+					t.Errorf("last routed to %q, want %q", got, lastTarget)
+				}
+				_, _ = w.Write([]byte(`{"has_record":true,"final_output":"hub record"}`))
+				return
+			}
+			if r.URL.Path != "/sessions" {
+				t.Errorf("unexpected operation: %s", r.URL.Path)
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(`{"messaging_protocol":1,"generation":"gen","sessions":[],"conversations":` + conversations + `}`))
+		}))
+		t.Cleanup(b.Close)
+		return b.URL
+	}
+	local := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","tell_target":"supervisor"}]`, "")
+	hub := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","tell_target":"branch/supervisor","last_message_target":"recorded"},{"conversation_id":"two","node_id":"other","label":"shared","tell_target":"supervisor"}]`, "recorded")
+	socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: local, RunID: boundRunID, RunToken: "local-token"}})
+	if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: hub, RunID: "hub-run", RunToken: "hub-token"}); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if code := runDeclared(boundCommandArgs("peers", socket), &out, &stderr); code != 0 {
+		t.Fatalf("peers: exit %d; %s %s", code, &out, &stderr)
+	}
+	var listing struct{ Peers []messaging.PeerRecord }
+	if err := json.Unmarshal(out.Bytes(), &listing); err != nil || len(listing.Peers) != 2 {
+		t.Fatalf("peers: want two conversations, got %s (%v)", &out, err)
+	}
+	out.Reset()
+	stderr.Reset()
+	if code := runDeclared(boundCommandArgs("peers", socket, "--action=last", "--target=one"), &out, &stderr); code != 0 {
+		t.Fatalf("last: exit %d; %s %s", code, &out, &stderr)
+	}
+	var last struct {
+		Last struct {
+			Output string `json:"final_output"`
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &last); err != nil || last.Last.Output != "hub record" {
+		t.Fatalf("last: want the hub's recorded message, got %s (%v)", &out, err)
+	}
+	for _, args := range [][]string{{"peers", "--action=last"}, {"message", "--action=tell", "--message=hello"}} {
+		out.Reset()
+		stderr.Reset()
+		code := runDeclared(boundCommandArgs(args[0], socket, append(args[1:], "--target=shared")...), &out, &stderr)
+		var result struct{ Code string }
+		if err := json.Unmarshal(out.Bytes(), &result); code != 1 || err != nil || result.Code != "ambiguous_name" {
+			t.Errorf("%s: expected ambiguous_name; exit %d; %s %s", args[0], code, &out, &stderr)
+		}
+	}
 }

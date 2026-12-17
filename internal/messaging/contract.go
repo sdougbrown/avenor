@@ -57,6 +57,9 @@ type Resolution struct {
 	Match       ResolutionMatch // unique | ambiguous | none
 	Label       string          // the target's resolved display name: harness-supplied name, else model-set/launch label (SessionInfo.Label), else its run id
 	Candidates  []string        // run ids for an ambiguous label; empty when unique or none
+	// Conversation supplies operation-specific destinations. A nil destination
+	// on a projected match never falls back to a raw run.
+	Conversation *Conversation
 }
 
 // RunFacts are the runtime facts the route table reads.
@@ -214,6 +217,7 @@ func BindHostBackend(host string) (string, bool) {
 // also the rename's read path — and last_seen is deliberately not part of the
 // tool contract.
 type PeerRecord struct {
+	*Conversation
 	RunID             string `json:"run_id"`
 	Label             string `json:"label,omitempty"`
 	Kind              string `json:"kind,omitempty"` // "supervisor" | "agent", from the broker's SessionInfo

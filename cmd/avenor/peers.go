@@ -58,7 +58,7 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		action = "list"
 	}
 	if action == "last" && fields["target"] != "" {
-		opts, prepared := selectTargetProvider(ctx, identity, fields["target"])
+		opts, prepared := selectTargetProvider(ctx, identity, fields["target"], action)
 		return executeLocalPeers(ctx, opts, prepared, input)
 	}
 	if action == "rename" {
@@ -119,9 +119,19 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 
 func mergePeerRecords(local, hub []messaging.PeerRecord, branchID string) []messaging.PeerRecord {
 	seen := make(map[string]struct{}, len(local)+len(hub))
+	conversations := make(map[string]int, len(local)+len(hub))
 	merged := make([]messaging.PeerRecord, 0, len(local)+len(hub))
 	for i, rows := range [][]messaging.PeerRecord{local, hub} {
 		for _, row := range rows {
+			if row.Conversation != nil {
+				if index, ok := conversations[row.ConversationID]; ok {
+					merged[index].Self = merged[index].Self || row.Self
+					continue
+				}
+				conversations[row.ConversationID] = len(merged)
+				merged = append(merged, row)
+				continue
+			}
 			if row.RunID != "" {
 				if _, ok := seen[row.RunID]; ok {
 					continue
@@ -158,14 +168,14 @@ func newPreparedProvider(ctx context.Context, opts childmessaging.Options) (*chi
 	return p, nil
 }
 
-func executeLocalPeers(ctx context.Context, opts childmessaging.Options, prepared *childmessaging.MessageProvider, input json.RawMessage) (any, error) {
+func executeLocalPeers(ctx context.Context, opts childmessaging.Options, prepared *targetProvider, input json.RawMessage) (any, error) {
 	provider := prepared
 	if provider == nil {
-		var err error
-		provider, err = newPreparedProvider(ctx, opts)
+		p, err := newPreparedProvider(ctx, opts)
 		if err != nil {
 			return nil, fmt.Errorf("avenor peers: %w", err)
 		}
+		provider = &targetProvider{MessageProvider: p}
 	}
 	defer provider.Close()
 	result, err := router.ExecutePeers(ctx, provider, input)

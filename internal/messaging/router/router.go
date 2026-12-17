@@ -201,6 +201,9 @@ func (r *Router) Execute(ctx context.Context, input json.RawMessage) (Result, er
 	if denial := permissionDenial(action, conditions); denial != nil {
 		return Result{}, denial
 	}
+	if res.Conversation != nil && res.RunID == "" {
+		return Result{}, unavailableTarget(typed.Target)
+	}
 	// The authority checks idempotency before mutable run state. A replay must
 	// reach it even if the first resume has since changed that state.
 	if action == actionResume && typed.IdempotencyKey != "" {
@@ -546,6 +549,10 @@ func AmbiguousName(ref string, candidates []string) *ToolError {
 		Message: messaging.Repair("ambiguous_name", facts),
 		Facts:   facts,
 	}
+}
+
+func unavailableTarget(ref string) *ToolError {
+	return &ToolError{Code: "target_unavailable", Message: "no destination available for " + quote(ref), Facts: map[string]string{"target": quote(ref)}}
 }
 
 func resolutionLabel(res messaging.Resolution, ref string) string {

@@ -122,18 +122,9 @@ func peerListing(ctx context.Context, p Provider) ([]messaging.PeerRecord, error
 		Sender:     messaging.Identity{RunID: p.Caller().RunID},
 		Generation: p.Generation(),
 	})
-	if err != nil && len(peers.Peers) == 0 {
-		return nil, refused(err)
-	}
-	records, listingErr := messaging.PeerListing(peers.Peers, err)
+	records, listingErr := messaging.PeerRecords(peers, p.Caller().RunID, err)
 	if listingErr != nil && len(records) == 0 {
 		return nil, refused(listingErr)
-	}
-	callerRunID := p.Caller().RunID
-	for index := range records {
-		// Assigned, never merged: the router is the sole authority for the
-		// flag, so a session record carrying `self` cannot spoof the marker.
-		records[index].Self = records[index].RunID == callerRunID
 	}
 	return records, listingErr
 }
@@ -170,15 +161,22 @@ func peersLast(ctx context.Context, p Provider, action string, input peersInput)
 	if err != nil {
 		return Result{}, err
 	}
-	last, err := p.Last(ctx, res.RunID)
+	target, displayID := res.RunID, firstNonEmpty(res.PublicRunID, res.RunID)
+	if res.Conversation != nil {
+		if res.Conversation.LastMessageTarget == nil || *res.Conversation.LastMessageTarget == "" {
+			return Result{}, unavailableTarget(input.Target)
+		}
+		target, displayID = *res.Conversation.LastMessageTarget, res.Conversation.ConversationID
+	}
+	last, err := p.Last(ctx, target)
 	if err != nil {
 		return Result{}, asToolError(err)
 	}
 	label := firstNonEmpty(last.Label, res.Label, input.Target)
 	result := Result{
 		Action:      action,
-		RunID:       firstNonEmpty(res.PublicRunID, res.RunID),
-		RuntimeID:   res.RunID,
+		RunID:       displayID,
+		RuntimeID:   target,
 		Label:       label,
 		FinalOutput: last.Text,
 		StopReason:  last.StopReason,

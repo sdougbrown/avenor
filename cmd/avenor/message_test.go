@@ -52,6 +52,7 @@ func TestMessageRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.BindNativeSession("supervisor", "pi", "native-supervisor")
 	t.Setenv("AVENOR_BROKER_URL", "http://"+b.Addr())
 	t.Setenv("AVENOR_RUN_ID", "child")
 	t.Setenv("AVENOR_BROKER_TOKEN", child)
@@ -256,6 +257,7 @@ func TestMessageStdin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.BindNativeSession("supervisor", "pi", "native-supervisor")
 	tr, err := localhttp.New(b.Addr(), messaging.LocalCredentials{RunID: "supervisor", Token: parent})
 	if err != nil {
 		t.Fatal(err)
@@ -461,6 +463,7 @@ func TestMessageConcurrentDuplicateReplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b.BindNativeSession("supervisor", "pi", "native-supervisor")
 	t.Setenv("AVENOR_BROKER_URL", "http://"+b.Addr())
 	t.Setenv("AVENOR_RUN_ID", "child")
 	t.Setenv("AVENOR_BROKER_TOKEN", child)

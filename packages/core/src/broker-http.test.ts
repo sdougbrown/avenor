@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { createBrokerChildBroker, postBroker } from './broker-http.js'
 import { createChildMessageProvider } from './tools/message-provider.js'
+import { executeMessage, executePeers } from './message.js'
 
 const env = { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_1', token: 'tok' } as const
 
@@ -390,6 +391,56 @@ describe('child broker routes', () => {
     const headers = calls[0].init?.headers as Record<string, string>
     expect(headers['X-Avenor-Run-Id']).toBe('rt_1')
     expect(headers['X-Avenor-Run-Token']).toBe('tok')
+  })
+
+  it('lists and searches by conversation without merging peers that share a name, directory, or run ID', async () => {
+    const row = { label: 'review', dir: '/work/repo', backend: 'pi', working_on: 'checking routes', run_ids: ['rt_2'], tell_target: 'send-id' }
+    const { fetchImpl } = stubFetch({
+      '/sessions': () => Response.json({
+        sessions: [{ run_id: 'raw-only', label: 'review' }],
+        conversations: [{ ...row, conversation_id: 'conv-a' }, { ...row, conversation_id: 'conv-a' }, { ...row, conversation_id: 'conv-b' }],
+      }),
+    })
+    const provider = createChildMessageProvider({ surface: 'pi-child', runId: env.runId, broker: createBrokerChildBroker(env, fetchImpl, { strictPeers: true }) })
+    expect((await executePeers(provider, {})).peers.map(peer => peer.conversation_id)).toEqual(['conv-a', 'conv-b'])
+    const search = await executePeers(provider, { action: 'search', query: 'routes', repo: 'repo', harness: 'PI' })
+    expect(search.peers.map(peer => peer.conversation_id)).toEqual(['conv-a', 'conv-b'])
+    await expect(executeMessage(provider, { action: 'tell', target: 'send-id', message: 'hi' })).rejects.toMatchObject({ code: 'ambiguous_name' })
+    await expect(executeMessage(provider, { action: 'tell', target: 'rt_2', message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+  })
+
+  it('uses an empty conversation roster instead of raw sessions', async () => {
+    const { fetchImpl } = stubFetch({
+      '/sessions': () => Response.json({ conversations: [], sessions: [{ run_id: 'raw-only', label: 'raw-only' }] }),
+    })
+    const provider = createChildMessageProvider({ surface: 'pi-child', runId: env.runId, broker: createBrokerChildBroker(env, fetchImpl) })
+    expect((await executePeers(provider, {})).peers).toEqual([])
+    await expect(executeMessage(provider, { action: 'tell', target: 'raw-only', message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+  })
+
+  it('routes tell and last separately and refuses unavailable capabilities without falling back to raw aliases', async () => {
+    const { calls, fetchImpl } = stubFetch({
+      '/sessions': () => Response.json({
+        generation: 'gen-1', messaging_protocol: 1,
+        sessions: [{ run_id: 'raw-send', label: 'fork', status: 'running' }, { run_id: 'raw-read', label: 'archived' }],
+        conversations: [
+          { conversation_id: 'conv-a', label: 'fork', status: 'running', run_ids: ['route-send', 'route-read'], tell_target: 'route-send', last_message_target: 'route-read' },
+          { conversation_id: 'conv-b', label: 'archived', status: 'running', run_ids: ['raw-read'], tell_target: null, last_message_target: 'raw-read' },
+          { conversation_id: 'conv-c', label: 'live-only', status: 'running', run_ids: ['live'], tell_target: 'live', last_message_target: null },
+        ],
+      }),
+      '/send': () => Response.json({ outcome: 'sent' }),
+      '/last_message': () => Response.json({ has_record: true, final_output: 'last turn' }),
+    })
+    const provider = createChildMessageProvider({ surface: 'pi-child', runId: env.runId, broker: createBrokerChildBroker(env, fetchImpl) })
+    expect((await executeMessage(provider, { action: 'tell', target: 'conv-a', message: 'hi' })).outcome).toBe('sent')
+    expect((await executePeers(provider, { action: 'last', target: 'fork' })).text).toContain('last turn')
+    expect((await executePeers(provider, { action: 'last', target: 'archived' })).text).toContain('last turn')
+    await expect(executeMessage(provider, { action: 'tell', target: 'raw-read', message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+    await expect(executeMessage(provider, { action: 'tell', target: 'raw-send', message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+    await expect(executePeers(provider, { action: 'last', target: 'live-only' })).rejects.toMatchObject({ code: 'unknown_target' })
+    expect(calls.filter(call => call.url.endsWith('/send')).map(call => call.body.to_run_id)).toEqual(['route-send'])
+    expect(calls.filter(call => call.url.includes('/last_message?')).map(call => new URL(call.url).searchParams.get('target'))).toEqual(['route-read', 'raw-read'])
   })
 
   it('carries the broker generation of the /sessions listing', async () => {
