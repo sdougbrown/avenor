@@ -70,6 +70,7 @@ type RunClaim struct {
 // registration it holds, so a deregistration that arrives after a replacement
 // re-registered is refused instead of retiring the replacement's claims.
 type DescendantRegistration struct {
+	NodeID     string     `json:"-"`
 	ChildID    string     `json:"child_id"`
 	Endpoint   string     `json:"endpoint"`
 	Generation string     `json:"generation"`

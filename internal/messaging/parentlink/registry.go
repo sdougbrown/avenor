@@ -34,6 +34,7 @@ type Registry struct {
 
 // child is one registered child broker.
 type child struct {
+	nodeID     string
 	id         string
 	endpoint   string
 	generation string
@@ -125,8 +126,11 @@ func (r *Registry) Register(reg messaging.DescendantRegistration) (messaging.Des
 		keys[i] = key
 	}
 	current, ok := r.children[reg.ChildID]
+	if ok && current.nodeID != reg.NodeID {
+		return messaging.DescendantClaim{}, fmt.Errorf("%w: branch belongs to another node", messaging.ErrInvalidRequest)
+	}
 	if !ok {
-		current = &child{id: reg.ChildID, runs: map[string]string{}, tokens: map[string]string{}}
+		current = &child{nodeID: reg.NodeID, id: reg.ChildID, runs: map[string]string{}, tokens: map[string]string{}}
 		r.children[reg.ChildID] = current
 	}
 	current.endpoint = reg.Endpoint
@@ -223,7 +227,7 @@ func (r *Registry) retireRegistration(current *child) map[string]string {
 // replacement — a same-identity replacement refreshed the endpoint, generation
 // or credentials, and the comparisons above refuse it. Both callers hold r.mu.
 func registrationMatches(current *child, reg messaging.DescendantRegistration) bool {
-	if current.endpoint != reg.Endpoint || current.generation != reg.Generation {
+	if current.nodeID != reg.NodeID || current.endpoint != reg.Endpoint || current.generation != reg.Generation {
 		return false
 	}
 	viewed := make(map[string]string, len(reg.Runs))

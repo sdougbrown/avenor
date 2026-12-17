@@ -1930,6 +1930,7 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	body.NodeID = parentNodeID(r)
 	claim, err := link.Register(body)
 	if err != nil {
 		writeCodedError(w, http.StatusConflict, err.Error(), "invalid-request")
@@ -1947,10 +1948,9 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	for _, key := range claim.Adopted {
 		adopted[key] = struct{}{}
 	}
-	nodeID := enrollmentID(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
 	for _, run := range claim.Runs {
 		_, isNew := adopted[run.Key]
-		run.BranchID, run.NodeID = body.ChildID, nodeID
+		run.BranchID, run.NodeID = body.ChildID, body.NodeID
 		b.ownRun(run, isNew)
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
@@ -2015,6 +2015,7 @@ func (b *Broker) handleParentDeregister(w http.ResponseWriter, r *http.Request) 
 	// too, so a replacement that registered first keeps its claims and records.
 	b.parentRegisterMu.Lock()
 	defer b.parentRegisterMu.Unlock()
+	body.NodeID = parentNodeID(r)
 	retired, err := link.Deregister(body.ChildID, body)
 	switch {
 	case errors.Is(err, messaging.ErrGenerationMismatch):
@@ -2560,6 +2561,10 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 	return agent, other
 }
 
+func parentNodeID(r *http.Request) string {
+	return enrollmentID(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+}
+
 // enrollmentID binds a node to its issued credential, not its editable name.
 func enrollmentID(credential string) string {
 	return fmt.Sprintf("node:%x", sha256.Sum256([]byte("avenor/node/v1\x00"+credential)))
@@ -2576,7 +2581,7 @@ func (st *RunState) kindLocked() string {
 	if st.RunID == messaging.SupervisorRunID {
 		return "infrastructure"
 	}
-	if st.peer || (st.Info != nil && st.Info.SessionID != "" && st.Info.ParentRunID == "") {
+	if st.peer || (!st.descendant && st.owner == "") {
 		return "native"
 	}
 	return "child"
@@ -3006,6 +3011,9 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.nodeID = claim.NodeID
 	st.branchID = claim.BranchID
 	st.conversationKind = claim.Kind
+	if st.conversationKind == "" && claim.SessionID != "" && claim.Backend != "" && claim.ParentRunID == "" && claim.Status != "" {
+		st.conversationKind = "native"
+	}
 	if st.conversationKind == "" && claim.RunID == messaging.SupervisorRunID {
 		st.conversationKind = "infrastructure"
 	}

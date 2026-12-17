@@ -7,6 +7,25 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging"
 )
 
+func TestBranchRegistrationStaysWithItsEnrolledNode(t *testing.T) {
+	r := NewRegistry()
+	reg := messaging.DescendantRegistration{ChildID: "branch", NodeID: "one", Endpoint: "http://one", Generation: "g", Runs: []messaging.RunClaim{{RunID: "peer"}}}
+	if _, err := r.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+	reg.NodeID = "two"
+	if _, err := r.Register(reg); err == nil {
+		t.Fatal("another enrollment replaced a live branch")
+	}
+	if _, err := r.Deregister(reg.ChildID, reg); err == nil {
+		t.Fatal("another enrollment retired a live branch")
+	}
+	reg.NodeID = "one"
+	if _, err := r.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestRegistryClaimsRunsAndRetiresTheOnesAChildStopsOwning pins the descendant
 // registry's bookkeeping: a claim replaces the child's previous run set, a run
 // another child owns is refused, and the next hop carries the endpoint and
