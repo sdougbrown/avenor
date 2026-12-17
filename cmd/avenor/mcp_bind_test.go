@@ -248,13 +248,40 @@ func bindDriveEnv(scratch string) []string {
 	}
 }
 
+// bindDriveLockedBuffer is a bytes.Buffer safe to read while the process it
+// captures is still writing: a wait that fails reads the log the child is
+// concurrently filling.
+type bindDriveLockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *bindDriveLockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *bindDriveLockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// supervisorReadyCap is the hang guard for waits on a launched supervisor: the
+// socket and owner record appear after real asynchronous startup, so a
+// slow-but-healthy start under CI load just takes its time. The cap only
+// detects a supervisor that never becomes ready, and does so with the per-wait
+// Fatalf, well inside the package test timeout.
+const supervisorReadyCap = 2 * time.Minute
+
 // startBindDriveSupervisor waits for the supervisor socket and owner record.
 func startBindDriveSupervisor(t *testing.T, bin string, env []string, socket string) {
 	t.Helper()
 	cmd := exec.Command(bin, "stable", "--control-socket", socket)
 	cmd.Env = env
-	var logs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &logs, &logs
+	logs := &bindDriveLockedBuffer{}
+	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start supervisor: %v", err)
 	}
@@ -262,7 +289,7 @@ func startBindDriveSupervisor(t *testing.T, bin string, env []string, socket str
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
 	})
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(supervisorReadyCap)
 	for {
 		conn, err := net.Dial("unix", socket)
 		if err == nil {
@@ -272,7 +299,7 @@ func startBindDriveSupervisor(t *testing.T, bin string, env []string, socket str
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("supervisor never became ready on %s: %s", socket, logs.String())
+			t.Fatalf("supervisor never became ready on %s after %s: %s", socket, supervisorReadyCap, logs.String())
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
