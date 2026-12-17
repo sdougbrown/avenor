@@ -36,6 +36,12 @@ import (
 // The name is not one the launch scrub removes, so the child inherits it.
 const helperEnv = "AVENOR_POO_HELPER"
 
+// waitCap is the hang guard for a test context spanning several real RPC waits
+// against the poo process. Each wait is event-driven, so a slow-but-healthy
+// sequence under CI load just takes its time; the cap only detects one that
+// never answers, and fails inside the test rather than at the package timeout.
+const waitCap = 2 * time.Minute
+
 var (
 	pooBinaryOnce sync.Once
 	pooBinaryPath string

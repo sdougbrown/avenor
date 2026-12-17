@@ -25,7 +25,7 @@ func reasoningFixture(t *testing.T, endpoint *fakeEndpoint) pooFixture {
 func TestThinkingReachesModelOnStartAndResume(t *testing.T) {
 	endpoint := newFakeEndpoint(t, scriptedTurn{Text: "OK"})
 	opts := reasoningFixture(t, endpoint).startOptions(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waitCap)
 	defer cancel()
 
 	promptAt := func(p *Provider, id, want string) {
@@ -78,7 +78,7 @@ func TestThinkingReachesModelOnStartAndResume(t *testing.T) {
 func TestThinkingRefusalDoesNotLeaveOpenSession(t *testing.T) {
 	endpoint := newFakeEndpoint(t, scriptedTurn{Text: "OK"})
 	opts := reasoningFixture(t, endpoint).startOptions(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waitCap)
 	defer cancel()
 	p := NewWithOptions(opts)
 	defer p.Close()
@@ -114,7 +114,7 @@ func TestThinkingUnchangedResumeWhileTurnIsActive(t *testing.T) {
 	opts := reasoningFixture(t, endpoint).startOptions(t)
 	opts.Thinking = "high"
 	p, session, _, _ := startProvider(t, opts)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waitCap)
 	defer cancel()
 	defer close(release)
 	done := make(chan error, 1)
