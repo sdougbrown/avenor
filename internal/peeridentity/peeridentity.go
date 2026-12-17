@@ -218,6 +218,8 @@ func Register(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID
 		"run_id":     runID,
 		"peer":       true,
 		"node_token": cfg.NodeToken,
+		"backend":    host,
+		"session_id": sessionID,
 	})
 	if err != nil {
 		return Record{}, err

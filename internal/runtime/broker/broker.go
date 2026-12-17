@@ -9,6 +9,7 @@ package broker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -186,6 +187,12 @@ type RunState struct {
 	// recorder and the host turn producer. Nil means no turn was recorded.
 	LastMessage          *LastAgentMessage
 	peerLastTurnSequence uint64
+	// Registration provenance, guarded by Mu. A claim never supplies its node.
+	nodeID               string
+	branchID             string
+	conversationKind     string
+	claimedLastMessageAt int64
+	claimedHarnessName   bool
 
 	// descendant records that this broker holds only because a registered child
 	// broker claimed the run. Set when the record is adopted and read under the
@@ -971,6 +978,8 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Token     string `json:"token"`
 		Peer      bool   `json:"peer"`
 		NodeToken string `json:"node_token"`
+		Backend   string `json:"backend"`
+		SessionID string `json:"session_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -982,6 +991,7 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	b.mu.RLock()
 	verifyNode := b.nodeTokenVerify
+	var nodeID string
 	b.mu.RUnlock()
 	if verifyNode != nil {
 		presented := strings.TrimSpace(body.NodeToken)
@@ -994,6 +1004,11 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 			writeCodedError(w, http.StatusUnauthorized, "node enrollment credential required", "auth-rejected")
 			return
 		}
+		nodeID = enrollmentID(presented)
+	}
+	if (body.Backend != "" || body.SessionID != "") && (!body.Peer || !messaging.ValidSessionID(body.Backend) || !messaging.ValidSessionID(body.SessionID)) {
+		http.Error(w, "invalid native session", http.StatusBadRequest)
+		return
 	}
 
 	b.mu.Lock()
@@ -1004,10 +1019,10 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st.Mu.Lock()
-		if body.Peer != st.peer {
+		if body.Peer != st.peer || st.nodeID != nodeID || (body.SessionID != "" && !st.matchesNativeLocked(body.Backend, body.SessionID)) {
 			st.Mu.Unlock()
 			b.mu.Unlock()
-			writeCodedError(w, http.StatusConflict, "registration kind does not match this run", "registration-mismatch")
+			writeCodedError(w, http.StatusConflict, "registration does not match this run", "registration-mismatch")
 			return
 		}
 		if st.peerUnavailableLocked(time.Now()) != "" {
@@ -1045,11 +1060,15 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		RunID:               body.RunID,
 		Token:               token,
 		peer:                body.Peer,
+		nodeID:              nodeID,
 		RegisteredAt:        time.Now(),
 		LastSeen:            time.Now(),
 		Notify:              make(chan struct{}, 1),
 		PermissionRequests:  make(map[string]*PermissionState),
 		PermissionDecisions: make(map[string]string),
+	}
+	if body.SessionID != "" {
+		st.Info = &SessionInfo{RunID: body.RunID, Backend: body.Backend, SessionID: body.SessionID}
 	}
 	st.renewPeerLeaseLocked(time.Now())
 	b.runs[body.RunID] = st
@@ -1928,8 +1947,10 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	for _, key := range claim.Adopted {
 		adopted[key] = struct{}{}
 	}
+	nodeID := enrollmentID(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
 	for _, run := range claim.Runs {
 		_, isNew := adopted[run.Key]
+		run.BranchID, run.NodeID = body.ChildID, nodeID
 		b.ownRun(run, isNew)
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
@@ -2385,6 +2406,12 @@ func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 			continue
 		}
 		claim.Label = st.labelLocked()
+		claim.Kind = st.kindLocked()
+		claim.LastSeen = st.LastSeen.Unix()
+		claim.HarnessNamed = st.HarnessName != ""
+		if st.LastMessage != nil {
+			claim.LastMessageAt = st.LastMessage.At
+		}
 		if st.Info != nil {
 			claim.WorkingOn = st.Info.WorkingOn
 			claim.WorkingOnAt = st.Info.WorkingOnAt
@@ -2533,6 +2560,45 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 	return agent, other
 }
 
+// enrollmentID binds a node to its issued credential, not its editable name.
+func enrollmentID(credential string) string {
+	return fmt.Sprintf("node:%x", sha256.Sum256([]byte("avenor/node/v1\x00"+credential)))
+}
+
+func (st *RunState) matchesNativeLocked(backend, session string) bool {
+	return st.Info != nil && st.Info.Backend == backend && st.Info.SessionID == session
+}
+
+func (st *RunState) kindLocked() string {
+	if st.conversationKind != "" {
+		return st.conversationKind
+	}
+	if st.RunID == messaging.SupervisorRunID {
+		return "infrastructure"
+	}
+	if st.peer || (st.Info != nil && st.Info.SessionID != "" && st.Info.ParentRunID == "") {
+		return "native"
+	}
+	return "child"
+}
+
+// BindNativeSession publishes the owner-confirmed native identity even when
+// the harness has no activity stream.
+func (b *Broker) BindNativeSession(runID, backend, session string) {
+	b.mu.RLock()
+	st := b.runs[runID]
+	if st == nil || !b.ownsRecord(st) {
+		b.mu.RUnlock()
+		return
+	}
+	st.Mu.Lock()
+	st.conversationKind = "native"
+	st.Info.Backend, st.Info.SessionID = backend, session
+	st.Mu.Unlock()
+	b.mu.RUnlock()
+	b.runSetChanged()
+}
+
 // RunActivity is a run's published roster activity: the fields a run's owner
 // reports about what it is doing right now. SetRunActivity and RecordHeartbeat
 // are its two writers, both routed through setRunActivityLocked.
@@ -2581,6 +2647,7 @@ func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool 
 		return false
 	}
 	st.Mu.Lock()
+	st.conversationKind = "child"
 	changed := setRunActivityLocked(st, activity)
 	st.Mu.Unlock()
 	b.mu.RUnlock()
@@ -2612,6 +2679,11 @@ func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (st
 		st.Mu.Unlock()
 		b.mu.RUnlock()
 		return http.StatusGone, code
+	}
+	if activity != nil && st.peer && st.Info != nil && st.Info.SessionID != "" && !st.matchesNativeLocked(activity.Backend, activity.SessionID) {
+		st.Mu.Unlock()
+		b.mu.RUnlock()
+		return http.StatusForbidden, ""
 	}
 	st.LastSeen = time.Now()
 	st.renewPeerLeaseLocked(time.Now())
@@ -2931,6 +3003,17 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	// a direct write here is refused as foreign-branch — so every claim
 	// adopts what it publishes, a clear included.
 	st.Mu.Lock()
+	st.nodeID = claim.NodeID
+	st.branchID = claim.BranchID
+	st.conversationKind = claim.Kind
+	if st.conversationKind == "" && claim.RunID == messaging.SupervisorRunID {
+		st.conversationKind = "infrastructure"
+	}
+	st.claimedLastMessageAt = claim.LastMessageAt
+	st.claimedHarnessName = claim.HarnessNamed
+	if claim.LastSeen > 0 {
+		st.LastSeen = time.Unix(claim.LastSeen, 0)
+	}
 	st.Info.WorkingOn = claim.WorkingOn
 	st.Info.WorkingOnAt = claim.WorkingOnAt
 	st.Info.Backend = claim.Backend

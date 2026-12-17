@@ -118,6 +118,16 @@ func assertMintsOneRunPerConversation(t *testing.T, sup *Supervisor, host string
 		t.Fatalf("minted run display name = %q, want the run id", sup.broker.DisplayName(first.RunID))
 	}
 
+	claims := sup.parentRunClaims()
+	found := false
+	for _, claim := range claims {
+		if claim.RunID == first.RunID {
+			found = claim.SessionID == "ses_1" && claim.Kind == "native" && claim.Backend != ""
+		}
+	}
+	if !found {
+		t.Fatalf("binding absent from claims before first heartbeat: %+v", claims)
+	}
 	repeat, err := sup.MessageBind(bindCaller(), messaging.MessageBindRequest{Host: host, SessionID: "ses_1"})
 	if err != nil {
 		t.Fatalf("repeated bind: %v", err)

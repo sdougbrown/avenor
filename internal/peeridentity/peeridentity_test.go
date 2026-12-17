@@ -64,7 +64,7 @@ func TestRegisterSendsNodeTokenAndStoresPeerIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if registerBody["node_token"] != "node-token" || registerBody["peer"] != true {
+	if registerBody["node_token"] != "node-token" || registerBody["peer"] != true || registerBody["backend"] != "poo" || registerBody["session_id"] != "poo-session" {
 		t.Fatalf("register body = %v", registerBody)
 	}
 	if record.RunID != registerBody["run_id"] || record.RunToken != "run-token" {
