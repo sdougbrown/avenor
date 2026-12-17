@@ -9,6 +9,7 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/childmessaging"
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/messaging/parentlink"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	clicontract "github.com/sdougbrown/cli-contract"
 )
@@ -60,7 +61,14 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		opts, prepared := selectTargetProvider(ctx, identity, fields["target"])
 		return executeLocalPeers(ctx, opts, prepared, input)
 	}
-	if action == "rename" || action == "update" {
+	if action == "rename" {
+		opts := hubOpts
+		if fields["session_id"] == identity.Local.RunID {
+			opts = identity.Local
+		}
+		return executeLocalPeers(ctx, opts, nil, input)
+	}
+	if action == "update" {
 		var firstErr error
 		var result map[string]any
 		for _, opts := range []childmessaging.Options{identity.Local, hubOpts} {
@@ -87,7 +95,8 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		localResult = hubResult
 		hubResult = router.Result{}
 	}
-	localResult.Peers = mergePeerRecords(localResult.Peers, hubResult.Peers)
+	branchID := parentlink.LocalBranchID(identity.Coords.socket)
+	localResult.Peers = mergePeerRecords(localResult.Peers, hubResult.Peers, branchID)
 	if hubResult.MatchedOn != nil {
 		if localResult.MatchedOn == nil {
 			localResult.MatchedOn = map[string]string{}
@@ -108,17 +117,22 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 	return details, nil
 }
 
-func mergePeerRecords(local, hub []messaging.PeerRecord) []messaging.PeerRecord {
+func mergePeerRecords(local, hub []messaging.PeerRecord, branchID string) []messaging.PeerRecord {
 	seen := make(map[string]struct{}, len(local)+len(hub))
 	merged := make([]messaging.PeerRecord, 0, len(local)+len(hub))
-	for _, row := range append(append([]messaging.PeerRecord(nil), local...), hub...) {
-		if row.RunID != "" {
-			if _, ok := seen[row.RunID]; ok {
-				continue
+	for i, rows := range [][]messaging.PeerRecord{local, hub} {
+		for _, row := range rows {
+			if row.RunID != "" {
+				if _, ok := seen[row.RunID]; ok {
+					continue
+				}
+				seen[row.RunID] = struct{}{}
+				if i == 0 && branchID != "" {
+					seen[parentlink.ParentRunKey(branchID, row.RunID)] = struct{}{}
+				}
 			}
-			seen[row.RunID] = struct{}{}
+			merged = append(merged, row)
 		}
-		merged = append(merged, row)
 	}
 	return merged
 }

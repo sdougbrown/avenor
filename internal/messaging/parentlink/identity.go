@@ -3,9 +3,16 @@ package parentlink
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"path/filepath"
 	"strings"
 )
+
+// LocalBranchID derives the branch identity of a supervisor on this host.
+func LocalBranchID(controlSocket string) string {
+	host, _ := os.Hostname()
+	return BranchID(controlSocket, host)
+}
 
 // BranchID derives a branch's durable identity at its parent broker from the
 // supervisor identity that survives a restart — the control socket path — and

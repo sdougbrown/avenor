@@ -700,6 +700,10 @@ does not start a supervisor or register a new inbox. The other actions are
 `rename --name`, `update --working-on` (omit the blurb to clear it), and
 `last --target` for a peer's latest recorded turn, when available.
 
+With a top-level Poo feed, `list` and `search` prefer local rows over their
+hub copies. `rename` without `--session-id` renames the hub peer only. To
+rename the local inbox instead, pass its run ID as `--session-id`.
+
 ## avenor control
 
 Send commands to a running supervisor or standalone run with a control socket. The supervisor must be listening on `--control-socket`.
