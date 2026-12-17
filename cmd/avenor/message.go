@@ -179,7 +179,7 @@ func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, iden
 		return hub, nil, hubDir, true, nil
 	}
 	if action == "tell" || action == "ask" || action == "resume" {
-		opts, prepared := selectTargetProvider(ctx, identity, target, action)
+		opts, prepared := selectTargetProvider(ctx, identity, target)
 		return opts, prepared, "", false, nil
 	}
 	return hub, nil, "", false, nil
@@ -212,7 +212,7 @@ func (p *targetProvider) Resolve(ctx context.Context, ref string) (messaging.Res
 	return p.MessageProvider.Resolve(ctx, ref)
 }
 
-func selectTargetProvider(ctx context.Context, identity messageIdentity, target, action string) (childmessaging.Options, *targetProvider) {
+func selectTargetProvider(ctx context.Context, identity messageIdentity, target string) (childmessaging.Options, *targetProvider) {
 	hub := hubOptions(identity.Peer)
 	if target == "" || target == "self" || !identity.HasLocal || target == hub.RunID {
 		return hub, nil
@@ -269,14 +269,6 @@ func selectTargetProvider(ctx context.Context, identity messageIdentity, target,
 				return choose(identity.Local, local, remote, &res, nil)
 			}
 		}
-		if res.Conversation != nil && !hasDestination(res.Conversation, action) {
-			for _, row := range local.records {
-				if row.Conversation != nil && row.ConversationID == res.Conversation.ConversationID && hasDestination(row.Conversation, action) {
-					alternate := messaging.MatchPeerRecords([]messaging.PeerRecord{row}, row.ConversationID, false)
-					return choose(identity.Local, local, remote, &alternate, nil)
-				}
-			}
-		}
 	}
 	return choose(hub, remote, local, &res, nil)
 }
@@ -288,14 +280,6 @@ func containsLegacyRun(records []messaging.PeerRecord, runID string) bool {
 		}
 	}
 	return false
-}
-
-func hasDestination(c *messaging.Conversation, action string) bool {
-	target := c.TellTarget
-	if action == "last" {
-		target = c.LastMessageTarget
-	}
-	return target != nil && *target != ""
 }
 
 func localAskDir(flag string, opts childmessaging.Options) (string, error) {

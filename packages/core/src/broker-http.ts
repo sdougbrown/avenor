@@ -505,7 +505,7 @@ async function brokerAsk(
   return result
 }
 
-function peerRecords(rows: unknown, projected: boolean, strict: boolean): PeerRecord[] {
+export function decodePeerRecords(rows: unknown, projected: boolean, strict: boolean): PeerRecord[] {
   const records: PeerRecord[] = []
   const seen = new Set<string>()
   const idKey = projected ? 'conversation_id' : 'run_id'
@@ -714,7 +714,7 @@ export function createBrokerChildBroker(
       const path = target ? `/sessions?target=${encodeURIComponent(target)}` : '/sessions'
       const body = await getBroker(env, path, transport) as Record<string, unknown> | null
       const projected = body != null && Object.hasOwn(body, 'conversations')
-      const peers = peerRecords(projected ? body.conversations : body?.sessions, projected, options.strictPeers === true)
+      const peers = decodePeerRecords(projected ? body.conversations : body?.sessions, projected, options.strictPeers === true)
       const detail = body?.peers_error
       // A partial listing still arrives with peers; the error rides along so
       // the router can say the list is incomplete instead of dropping it.

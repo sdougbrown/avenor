@@ -58,7 +58,7 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		action = "list"
 	}
 	if action == "last" && fields["target"] != "" {
-		opts, prepared := selectTargetProvider(ctx, identity, fields["target"], action)
+		opts, prepared := selectTargetProvider(ctx, identity, fields["target"])
 		return executeLocalPeers(ctx, opts, prepared, input)
 	}
 	if action == "rename" {
@@ -125,7 +125,8 @@ func mergePeerRecords(local, hub []messaging.PeerRecord, branchID string) []mess
 		for _, row := range rows {
 			if row.Conversation != nil {
 				if index, ok := conversations[row.ConversationID]; ok {
-					merged[index].Self = merged[index].Self || row.Self
+					row.Self = merged[index].Self || row.Self
+					merged[index] = row
 					continue
 				}
 				conversations[row.ConversationID] = len(merged)

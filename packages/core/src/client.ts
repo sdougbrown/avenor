@@ -240,6 +240,7 @@ export interface MessagePeer {
 }
 
 export interface MessagePeersResult {
+  conversations?: unknown[]
   peers: MessagePeer[]
   generation?: string
   /** The generation of the parent broker that answered the listing; absent without a parent. */

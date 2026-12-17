@@ -15,6 +15,7 @@ import type {
   SessionWorkingOnResult,
 } from '../client.js'
 import { RpcError } from '../client.js'
+import { decodePeerRecords } from '../broker-http.js'
 import { ensureRunPaths } from '../paths.js'
 import { Supervisor, retainLiveIdentity, type RunInfo } from '../supervisor.js'
 import { goQuote, newMsgID, type MessageOutcome } from '../messaging-text.js'
@@ -285,6 +286,9 @@ export function peerRecords(peers: MessagePeersResult): PeerRecord[] {
 // `parent_key` stays off PeerRecord: that record is the peers tool result, which
 // mirrors the Go contract field for field.
 function peerListing(peers: MessagePeersResult): PeersProviderResult {
+  if (peers.conversations !== undefined) {
+    return { peers: decodePeerRecords(peers.conversations, true, true), projected: true }
+  }
   const rows: PeerRecord[] = []
   const parentKeys: Record<string, string> = {}
   for (const peer of peers.peers ?? []) {
@@ -439,7 +443,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
       return undefined
     }
     if (listed.detail) return undefined
-    const peer = listed.peers.find(entry => entry.run_id === runId)
+    const peer = listed.peers.find(entry => entry.run_id === runId || entry.tell_target === runId)
     return peer ? peerFacts(peer) : undefined
   }
 
@@ -448,7 +452,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
     surface: () => surface,
     role: () => 'host',
 
-    async resolve(ref: string): Promise<Resolution> {
+    async resolve(ref: string, operation = 'tell'): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
       if (ref === SUPERVISOR_RUN_ID) {
         return { runId: SUPERVISOR_RUN_ID, label: SUPERVISOR_RUN_ID, match: 'unique' }
@@ -461,14 +465,14 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
         const external = findExternalRunById(supervisorId, ref)
         if (external?.runtimeId) return unique(external)
       }
-      const { peers, detail } = await listedPeers(ref)
+      const { peers, detail } = await listedPeers()
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by
         // a peer it missed. Refuse the whole lookup the way the Go providers
         // refuse an incomplete listing, and carry the transport's detail.
         throw new Error(`the peer listing is incomplete: ${detail}`)
       }
-      const { resolution: matched } = matchPeerRows(peers, ref)
+      const { resolution: matched } = matchPeerRows(peers, ref, operation)
       if (matched.match !== 'unique') return matched
       return { ...matched, publicRunId: await publicRunIdFor(matched.runId) }
     },
@@ -897,7 +901,8 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
 
     async resolve(ref, operation = 'tell'): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
-      const { peers, detail, projected } = await broker.peers(ref)
+      if (ref === SUPERVISOR_RUN_ID) return { runId: ref, label: ref, match: 'unique' }
+      const { peers, detail, projected } = await broker.peers()
       if (!projected && ref === runId) return { runId, label: ref, match: 'unique' }
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by

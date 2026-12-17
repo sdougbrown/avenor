@@ -133,6 +133,9 @@ func (p *MessageProvider) Resolve(ctx context.Context, ref string) (messaging.Re
 	if ref == "" {
 		return messaging.Resolution{Match: messaging.MatchNone}, nil
 	}
+	if ref == messaging.SupervisorRunID {
+		return messaging.Resolution{RunID: ref, Label: ref, Match: messaging.MatchUnique}, nil
+	}
 	listing, err := p.readPeers(ctx, "")
 	if err != nil {
 		return messaging.Resolution{}, err
