@@ -1064,7 +1064,7 @@ func NewSupervisor(cfg Config) *Supervisor {
 		errWriter:               cfg.Stderr,
 	}
 	sup.broker = broker.New("")
-	sup.brokerIdentity = supervisorIdentity(cfg.ControlSocket)
+	sup.brokerIdentity = parentlink.LocalBranchID(cfg.ControlSocket)
 	sup.broker.SetIdentity(sup.brokerIdentity)
 	sup.brokerAdvertisedURL, sup.brokerURLErr = messaging.ParseBrokerURL(cfg.BrokerAdvertiseURL)
 	if sup.brokerURLErr != nil {
@@ -2533,18 +2533,6 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		EffectiveModel:   params.Model,
 		EffectiveBackend: backend,
 	}, nil
-}
-
-// supervisorIdentity returns this supervisor's stable identity: the control
-// socket path it serves, plus this host, in the branch-ID form the parent link
-// already registers. The broker mints every run record it creates under it, so
-// a restart of the supervisor adopts what its predecessor minted, while a
-// record the broker's open /register route created — whose credential its
-// author chose — stays unadoptable. An unconfigured control socket yields no
-// identity, and the broker keeps the process-scoped one it minted itself.
-func supervisorIdentity(controlSocket string) string {
-	host, _ := os.Hostname()
-	return parentlink.BranchID(controlSocket, host)
 }
 
 // brokerURL returns the URL children on this host reach this broker on, or ""

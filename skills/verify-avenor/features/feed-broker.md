@@ -42,6 +42,21 @@ ask's `text` includes the ask ID and the `avenor_message` instruction with `acti
 The second feed exits 0, and the first exits 0 on SIGTERM. A separately started
 feed with a revoked token logs one refusal and remains alive until stopped.
 
+## Top-level Poo peers
+
+Start an isolated hub and set `AVENOR_CLIENT_CONFIG` to its enrolled client
+config as in [broker profiles](broker-profiles.md). Start two Poo sessions with
+the feed from `avenor manifest feed --bind-host poo --top-level` and the tools
+from `avenor manifest cli-registry --bind-host poo`. Let each session start its
+own derived supervisor. Wait until the hub observer sees both branch claims.
+
+From one session, capture `avenor_peers` list and search results. Its supervisor
+appears once as `supervisor`; the other branch's `supervisor@…` stays visible.
+Rename the session without a session ID, then list again. The rename returns
+success and the hub peer's run ID; its new label appears both in the list and
+in the hub observer roster. Its local inbox keeps its label. Try a name held
+by the other hub peer: the rename is refused and neither inbox changes names.
+
 ## Gotchas
 
 - A broker run ID alone is not globally unique; lock identity includes the URL.
