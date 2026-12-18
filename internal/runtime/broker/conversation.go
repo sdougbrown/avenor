@@ -16,7 +16,7 @@ func conversationID(parts ...string) string {
 
 // The caller holds b.mu and st.Mu. Keep the routing facts with the same
 // snapshot that crosses the branch visibility filter, never a second roster.
-func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo) *messaging.ConversationSource {
+func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localGeneration string) *messaging.ConversationSource {
 	node, branch := st.nodeID, st.branchID
 	if branch == "" {
 		branch = b.identity
@@ -38,7 +38,7 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo) *messa
 	}
 	generation := st.claimedGeneration
 	if !st.descendant {
-		generation = b.store.Generation()
+		generation = localGeneration
 	}
 	id := conversationID("run", node, branch, generation, runID)
 	if kind == "native" && info.Backend != "" && info.SessionID != "" {

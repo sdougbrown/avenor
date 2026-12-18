@@ -14,3 +14,25 @@ func TestConversationPresenceAndActivityDoNotSelectAnInbox(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectConversationsKeepsLiveLastMessageTargetWhenHigherAuthorityRouteEnded(t *testing.T) {
+	live, ended := "local-live", "hub-ended"
+	endedSrc := &ConversationSource{
+		Conversation: Conversation{ConversationID: "one", Status: "ended"},
+		Authority:    HubRoute,
+	}
+	liveSrc := &ConversationSource{
+		Conversation: Conversation{ConversationID: "one", Status: "running", TellTarget: &live, LastMessageTarget: &live},
+		Authority:    LocalRoute,
+	}
+	rows := ProjectConversations([]Peer{{RunID: ended, Source: endedSrc}, {RunID: live, Source: liveSrc}})
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v, want 1", rows)
+	}
+	if rows[0].TellTarget == nil || *rows[0].TellTarget != live {
+		t.Fatalf("TellTarget = %v, want %q", rows[0].TellTarget, live)
+	}
+	if rows[0].LastMessageTarget == nil || *rows[0].LastMessageTarget != live {
+		t.Fatalf("LastMessageTarget = %v, want %q", rows[0].LastMessageTarget, live)
+	}
+}

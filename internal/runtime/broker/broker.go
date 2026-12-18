@@ -2352,6 +2352,10 @@ func (b *Broker) handleLastMessage(w http.ResponseWriter, r *http.Request) {
 
 // sessions returns a snapshot of the registered runs.
 func (b *Broker) sessions() []SessionInfo {
+	// Read the ask-store generation before taking b.mu/st.Mu so we never
+	// invert the askstore.Store.mu -> b.mu -> st.Mu lock order.
+	generation := b.store.Generation()
+
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -2376,7 +2380,7 @@ func (b *Broker) sessions() []SessionInfo {
 		info.RunID = st.RunID
 		info.Label = st.labelLocked()
 		info.LastSeen = st.LastSeen.Unix()
-		info.source = b.conversationSourceLocked(st, info)
+		info.source = b.conversationSourceLocked(st, info, generation)
 		st.Mu.Unlock()
 		sessions = append(sessions, info)
 	}

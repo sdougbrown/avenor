@@ -600,11 +600,18 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 	byRun := make(map[string]*messaging.ConversationSource)
 	for _, c := range body.Conversations {
 		for _, id := range c.RunIDs {
-			src := &messaging.ConversationSource{Conversation: c, Authority: messaging.HubRoute}
-			if c.LastMessageTarget != nil {
-				src.LastMessageAt = body.LastMessageTimes[*c.LastMessageTarget]
+			runID := id
+			conv := c
+			conv.LastMessageTarget = nil
+			stamp := body.LastMessageTimes[runID]
+			if stamp > 0 || (c.LastMessageTarget != nil && *c.LastMessageTarget == runID) || (c.TellTarget != nil && *c.TellTarget == runID) {
+				conv.LastMessageTarget = &runID
 			}
-			byRun[id] = src
+			byRun[runID] = &messaging.ConversationSource{
+				Conversation:  conv,
+				Authority:     messaging.HubRoute,
+				LastMessageAt: stamp,
+			}
 		}
 	}
 	for _, record := range body.Sessions {

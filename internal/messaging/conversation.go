@@ -71,11 +71,16 @@ func ProjectConversations(peers []Peer) []Conversation {
 			c.ParentConversationID = ""
 		}
 		c.RunIDs = make([]string, 0, len(members))
+		for _, p := range members {
+			c.RunIDs = append(c.RunIDs, p.RunID)
+		}
+		slices.Sort(c.RunIDs)
 		c.TellTarget = nil
-		last, named := best.LastMessageAt, best.HarnessNamed
+		c.LastMessageTarget = nil
+		var last int64
+		named := best.HarnessNamed
 		for _, p := range members {
 			s := p.Source
-			c.RunIDs = append(c.RunIDs, p.RunID)
 			if c.TellTarget == nil && s.TellTarget != nil && *s.TellTarget == p.RunID {
 				c.TellTarget = s.TellTarget
 			}
@@ -93,13 +98,14 @@ func ProjectConversations(peers []Peer) []Conversation {
 			if s.ActivityAt > c.ActivityAt {
 				c.Status, c.ActivityAt, c.PendingPermission = s.Status, s.ActivityAt, s.PendingPermission
 			}
-			if s.LastMessageAt > last {
-				last, c.LastMessageTarget = s.LastMessageAt, s.LastMessageTarget
+			if s.LastMessageTarget != nil && slices.Contains(c.RunIDs, *s.LastMessageTarget) {
+				if c.LastMessageTarget == nil || s.LastMessageAt > last {
+					last, c.LastMessageTarget = s.LastMessageAt, s.LastMessageTarget
+				}
 			}
 		}
-		slices.Sort(c.RunIDs)
-		if c.LastMessageTarget != nil && !slices.Contains(c.RunIDs, *c.LastMessageTarget) {
-			c.LastMessageTarget = nil
+		if c.LastMessageTarget == nil && c.TellTarget != nil {
+			c.LastMessageTarget = c.TellTarget
 		}
 		rows = append(rows, c)
 	}
