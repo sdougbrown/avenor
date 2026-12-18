@@ -177,3 +177,46 @@ func TestConversationRosterKeepsRoutesButCountsOneNativeInbox(t *testing.T) {
 		t.Fatalf("different enrollments merged: %+v", got)
 	}
 }
+
+func TestSessionsServesLastMessageTimesOnlyForBranchListing(t *testing.T) {
+	b, _ := startParentBroker(t)
+	if _, _, err := b.EnsureRun("run-1", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetLastAgentMessage("run-1", "done", "end_turn", false); err != nil {
+		t.Fatal(err)
+	}
+	b.SetObserverToken("observer")
+
+	fetch := func(branchHeader string) map[string]int64 {
+		t.Helper()
+		req, err := http.NewRequest("GET", b.URL()+"/sessions", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer observer")
+		if branchHeader != "" {
+			req.Header.Set(messaging.HeaderBranchListing, branchHeader)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var body struct {
+			LastMessageTimes map[string]int64 `json:"last_message_times"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return body.LastMessageTimes
+	}
+
+	if got := fetch(""); got != nil {
+		t.Fatalf("plain /sessions included last_message_times: %v", got)
+	}
+	stamps := fetch("1")
+	if stamps["run-1"] <= 0 {
+		t.Fatalf("branch-listing /sessions missing positive timestamp for run-1: %v", stamps)
+	}
+}

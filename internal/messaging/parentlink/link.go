@@ -666,7 +666,7 @@ func (l *Link) read(ctx context.Context, pathAndQuery string) (int, []byte, erro
 	}
 	req.Header.Set("Accept", "application/json")
 	if pathAndQuery == pathSessions {
-		req.Header.Set("Avenor-Branch-Listing", "1")
+		req.Header.Set(messaging.HeaderBranchListing, "1")
 	}
 	req.Header.Set(messaging.HeaderRunID, runID)
 	req.Header.Set(messaging.HeaderRunToken, token)

@@ -351,7 +351,7 @@ func (t *Transport) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 	if err != nil {
 		return messaging.PeersResult{}, err
 	}
-	result := messaging.PeersResult{Generation: body.Generation}
+	result := messaging.PeersResult{Generation: body.Generation, Conversations: body.Conversations}
 	for _, raw := range body.Sessions {
 		var session struct {
 			RunID string `json:"run_id"`
@@ -484,8 +484,9 @@ type envelope struct {
 	Payload           json.RawMessage   `json:"payload"`
 	Generation        string            `json:"generation"`
 	MessagingProtocol int               `json:"messaging_protocol"`
-	Sessions          []json.RawMessage `json:"sessions"`
-	PeersError        string            `json:"peers_error"`
+	Sessions          []json.RawMessage        `json:"sessions"`
+	Conversations     []messaging.Conversation `json:"conversations"`
+	PeersError        string                   `json:"peers_error"`
 	Fence             *httpbase.Fence   `json:"fence"`
 }
 

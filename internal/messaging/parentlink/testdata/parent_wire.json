@@ -71,8 +71,14 @@
     },
     {
       "name": "a_peer_listing",
-      "fields": ["sessions", "generation"],
-      "body": {"sessions": [{"run_id": "run-b"}], "generation": "<generation>"},
+      "comment": "last_message_times is present only when the Avenor-Branch-Listing request header is set to 1",
+      "fields": ["sessions", "generation", "conversations", "last_message_times"],
+      "body": {
+        "sessions": [{"run_id": "run-b"}],
+        "generation": "<generation>",
+        "conversations": [{"conversation_id": "child:run-b", "kind": "child", "label": "run-b", "tell_target": "run-b", "last_message_target": "run-b", "run_ids": ["run-b"]}],
+        "last_message_times": {"run-b": 1700000000000}
+      },
       "outcome": ""
     },
     {
@@ -83,8 +89,15 @@
     },
     {
       "name": "a_failed_peer_listing",
-      "fields": ["sessions", "generation", "peers_error"],
-      "body": {"sessions": [{"run_id": "run-b"}], "generation": "<generation>", "peers_error": "one branch did not answer"},
+      "comment": "last_message_times is present only when the Avenor-Branch-Listing request header is set to 1",
+      "fields": ["sessions", "generation", "conversations", "last_message_times", "peers_error"],
+      "body": {
+        "sessions": [{"run_id": "run-b"}],
+        "generation": "<generation>",
+        "conversations": [{"conversation_id": "child:run-b", "kind": "child", "label": "run-b", "tell_target": "run-b", "last_message_target": "run-b", "run_ids": ["run-b"]}],
+        "last_message_times": {"run-b": 1700000000000},
+        "peers_error": "one branch did not answer"
+      },
       "outcome": ""
     }
   ],

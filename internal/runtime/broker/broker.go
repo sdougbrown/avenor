@@ -1835,7 +1835,7 @@ func (b *Broker) handleSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	if peers.Conversations != nil {
 		body["conversations"] = peers.Conversations
-		if r.Header.Get("Avenor-Branch-Listing") == "1" {
+		if r.Header.Get(messaging.HeaderBranchListing) == "1" {
 			stamps := make(map[string]int64)
 			for _, p := range peers.Peers {
 				if p.Source != nil && p.Source.LastMessageAt > 0 {
