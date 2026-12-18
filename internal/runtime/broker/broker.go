@@ -3011,7 +3011,12 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Mu.Lock()
 	st.nodeID = claim.NodeID
 	st.branchID = claim.BranchID
-	st.conversationKind = claim.Kind
+	switch claim.Kind {
+	case "native", "child", "infrastructure":
+		st.conversationKind = claim.Kind
+	default:
+		st.conversationKind = ""
+	}
 	// Legacy claims use the descendant default in kindLocked. Recognize the
 	// reserved supervisor ID here, before using the namespaced record ID.
 	if st.conversationKind == "" && claim.RunID == messaging.SupervisorRunID {

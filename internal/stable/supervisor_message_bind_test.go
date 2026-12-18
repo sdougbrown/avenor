@@ -31,6 +31,17 @@ func TestMessageBindPiReusesTheSupervisorRun(t *testing.T) {
 		t.Fatal("supervisor broker run unavailable")
 	}
 
+	preClaims := sup.parentRunClaims()
+	preFound := false
+	for _, claim := range preClaims {
+		if claim.RunID == messaging.SupervisorRunID {
+			preFound = claim.Kind == "infrastructure" && claim.Backend == "" && claim.SessionID == ""
+		}
+	}
+	if !preFound {
+		t.Fatalf("unbound supervisor claim should start as infrastructure: %+v", preClaims)
+	}
+
 	res, err := sup.MessageBind(bindCaller(), messaging.MessageBindRequest{Host: "pi", SessionID: "ses_pi"})
 	if err != nil {
 		t.Fatalf("message bind: %v", err)
@@ -49,6 +60,17 @@ func TestMessageBindPiReusesTheSupervisorRun(t *testing.T) {
 	}
 	if res.Generation != sup.broker.Store().Generation() {
 		t.Fatalf("pi bind generation = %q, want %q", res.Generation, sup.broker.Store().Generation())
+	}
+
+	claims := sup.parentRunClaims()
+	found := false
+	for _, claim := range claims {
+		if claim.RunID == messaging.SupervisorRunID {
+			found = claim.Kind == "native" && claim.Backend == "pi" && claim.SessionID == "ses_pi"
+		}
+	}
+	if !found {
+		t.Fatalf("pi bind claim missing native identity on supervisor run: %+v", claims)
 	}
 
 	repeat, err := sup.MessageBind(bindCaller(), messaging.MessageBindRequest{Host: "pi", SessionID: "ses_pi"})
