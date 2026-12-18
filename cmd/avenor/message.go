@@ -252,13 +252,24 @@ func selectTargetProvider(ctx context.Context, identity messageIdentity, target 
 		}
 		return choose(hub, remote, local, &h, remote.err)
 	}
-	for _, err := range []error{local.err, remote.err} {
-		if err != nil {
-			if remote.provider == nil {
-				return choose(identity.Local, local, remote, nil, err)
+	switch {
+	case local.err != nil && remote.err == nil && remote.provider != nil:
+		return choose(hub, remote, local, nil, nil)
+	case remote.err != nil && local.err == nil && local.provider != nil:
+		return choose(identity.Local, local, remote, nil, nil)
+	case local.err != nil || remote.err != nil:
+		if remote.provider != nil {
+			err := remote.err
+			if err == nil {
+				err = local.err
 			}
 			return choose(hub, remote, local, nil, err)
 		}
+		err := local.err
+		if err == nil {
+			err = remote.err
+		}
+		return choose(identity.Local, local, remote, nil, err)
 	}
 	// Keep both versions for matching: a route id visible on only one broker
 	// must resolve through that broker. Matching deduplicates by conversation.

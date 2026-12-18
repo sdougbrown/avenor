@@ -158,8 +158,8 @@ func TestTopLevelConversationPeers(t *testing.T) {
 		t.Cleanup(b.Close)
 		return b.URL
 	}
-	local := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","tell_target":"supervisor"}]`, "")
-	hub := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","tell_target":"branch/supervisor","last_message_target":"recorded"},{"conversation_id":"two","node_id":"other","label":"shared","tell_target":"supervisor"}]`, "recorded")
+	local := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","status":"running","tell_target":"supervisor"}]`, "")
+	hub := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","status":"idle","tell_target":"branch/supervisor","last_message_target":"recorded"},{"conversation_id":"two","node_id":"other","label":"shared","tell_target":"supervisor"}]`, "recorded")
 	socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: local, RunID: boundRunID, RunToken: "local-token"}})
 	if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: hub, RunID: "hub-run", RunToken: "hub-token"}); err != nil {
 		t.Fatal(err)
@@ -171,6 +171,11 @@ func TestTopLevelConversationPeers(t *testing.T) {
 	var listing struct{ Peers []messaging.PeerRecord }
 	if err := json.Unmarshal(out.Bytes(), &listing); err != nil || len(listing.Peers) != 2 {
 		t.Fatalf("peers: want two conversations, got %s (%v)", &out, err)
+	}
+	for _, row := range listing.Peers {
+		if row.ConversationID == "one" && row.Status != "running" {
+			t.Fatalf("conversation one status = %q, want local broker's live status %q", row.Status, "running")
+		}
 	}
 	out.Reset()
 	stderr.Reset()
@@ -193,5 +198,70 @@ func TestTopLevelConversationPeers(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &result); code != 1 || err != nil || result.Code != "ambiguous_name" {
 			t.Errorf("%s: expected ambiguous_name; exit %d; %s %s", args[0], code, &out, &stderr)
 		}
+	}
+}
+
+func TestSelectTargetProviderFallsBackToHealthyProjectedBroker(t *testing.T) {
+	serveHealthy := func(convID, target, output string) string {
+		b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/sessions":
+				_, _ = w.Write([]byte(`{"messaging_protocol":1,"generation":"gen","sessions":[{"run_id":"` + target + `"}],"conversations":[{"conversation_id":"` + convID + `","kind":"native","label":"peer","tell_target":"` + target + `","last_message_target":"` + target + `","run_ids":["` + target + `"]}]}`))
+			case "/last_message":
+				_, _ = w.Write([]byte(`{"has_record":true,"final_output":"` + output + `"}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(b.Close)
+		return b.URL
+	}
+	serveFailingSessions := func() string {
+		b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/sessions" && r.URL.Query().Get("preflight") == "1" {
+				_, _ = w.Write([]byte(`{"messaging_protocol":1,"generation":"gen","sessions":[]}`))
+				return
+			}
+			http.Error(w, `{"code":"target-unavailable","error":"sessions failed"}`, http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(b.Close)
+		return b.URL
+	}
+
+	for _, tc := range []struct {
+		name      string
+		localFail bool
+		want      string
+	}{
+		{name: "local fails hub healthy", localFail: true, want: "from-hub"},
+		{name: "hub fails local healthy", localFail: false, want: "from-local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AVENOR_HOME", t.TempDir())
+			var localURL, hubURL string
+			if tc.localFail {
+				localURL = serveFailingSessions()
+				hubURL = serveHealthy("conv-hub", "hub-target", "from-hub")
+			} else {
+				localURL = serveHealthy("conv-local", "local-target", "from-local")
+				hubURL = serveFailingSessions()
+			}
+			socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: localURL, RunID: boundRunID, RunToken: "local-token"}})
+			if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: hubURL, RunID: "hub-run", RunToken: "hub-token"}); err != nil {
+				t.Fatal(err)
+			}
+			var out, stderr bytes.Buffer
+			if code := runDeclared(boundCommandArgs("peers", socket, "--action=last", "--target=peer"), &out, &stderr); code != 0 {
+				t.Fatalf("peers last failed (exit %d): stdout=%s stderr=%s", code, &out, &stderr)
+			}
+			var last struct {
+				Last struct {
+					Output string `json:"final_output"`
+				}
+			}
+			if err := json.Unmarshal(out.Bytes(), &last); err != nil || last.Last.Output != tc.want {
+				t.Fatalf("last = %s (%v), want %q", &out, err, tc.want)
+			}
+		})
 	}
 }

@@ -333,3 +333,46 @@ test('state-denial text identifies the runtime instead of its internal routing k
   expect(error.message).toContain('rt_1')
   expect(error.message).not.toContain('[0,')
 })
+
+test('projected host provider retains parent_key ties so central deduplicates shared peers', async () => {
+  const { createHostMessageProvider } = await import('@dougbots/avenor-core')
+  const sent: string[] = []
+  const host = createHostMessageProvider({
+    surface: 'pi-host',
+    supervisorId: 'sup-1',
+    generation: 'local-gen',
+    client: {
+      messagePeers: async () => ({
+        generation: 'local-gen',
+        parent_generation: 'g1',
+        peers: [{ run_id: 'rt_1', parent_key: 'rt_1@branch', session: { run_id: 'rt_1', label: 'scout' } }],
+        conversations: [{
+          conversation_id: 'conv-local',
+          kind: 'child',
+          label: 'scout',
+          tell_target: 'rt_1',
+          last_message_target: 'rt_1',
+          run_ids: ['rt_1'],
+        }],
+      }),
+    } as never,
+  })
+  const central = provider(
+    'central',
+    [{
+      run_id: 'conv-hub',
+      conversation_id: 'conv-hub',
+      label: 'scout',
+      run_ids: ['rt_1@branch'],
+      tell_target: 'rt_1@branch',
+      last_message_target: 'rt_1@branch',
+    }],
+    sent,
+    undefined,
+    { generation: 'g1', projected: true },
+  )
+  const p = combinePeerProviders(host, central)
+  expect((await executePeers(p, {})).peers.map(row => row.run_id)).toEqual(['conv-hub'])
+  await executeMessage(p, { action: 'tell', target: 'scout', message: 'hello' })
+  expect(sent).toEqual(['central:rt_1@branch'])
+})

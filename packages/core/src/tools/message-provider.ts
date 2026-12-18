@@ -286,11 +286,20 @@ export function peerRecords(peers: MessagePeersResult): PeerRecord[] {
 // `parent_key` stays off PeerRecord: that record is the peers tool result, which
 // mirrors the Go contract field for field.
 function peerListing(peers: MessagePeersResult): PeersProviderResult {
+  const parentKeys: Record<string, string> = {}
+  for (const peer of peers.peers ?? []) {
+    const session = peer.session
+    const decoded = session !== null && typeof session === 'object'
+      ? (session as Record<string, unknown>)
+      : undefined
+    const runId = typeof decoded?.run_id === 'string' && decoded.run_id ? decoded.run_id : peer.run_id
+    if (peer.parent_key) parentKeys[runId] = peer.parent_key
+  }
+  const withParentKeys = Object.keys(parentKeys).length > 0 ? { parentKeys } : {}
   if (peers.conversations !== undefined) {
-    return { peers: decodePeerRecords(peers.conversations, true, true), projected: true }
+    return { peers: decodePeerRecords(peers.conversations, true, true), projected: true, ...withParentKeys }
   }
   const rows: PeerRecord[] = []
-  const parentKeys: Record<string, string> = {}
   for (const peer of peers.peers ?? []) {
     const session = peer.session
     const decoded = session !== null && typeof session === 'object'
@@ -308,10 +317,9 @@ function peerListing(peers: MessagePeersResult): PeersProviderResult {
     if (typeof decoded?.working_on_updated_at === 'number' && decoded.working_on_updated_at > 0) {
       record.working_on_updated_at = decoded.working_on_updated_at
     }
-    if (peer.parent_key) parentKeys[record.run_id] = peer.parent_key
     rows.push(record)
   }
-  return { peers: rows, ...(Object.keys(parentKeys).length > 0 ? { parentKeys } : {}) }
+  return { peers: rows, ...withParentKeys }
 }
 
 export interface HostProviderOptions {

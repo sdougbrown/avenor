@@ -125,8 +125,7 @@ func mergePeerRecords(local, hub []messaging.PeerRecord, branchID string) []mess
 		for _, row := range rows {
 			if row.Conversation != nil {
 				if index, ok := conversations[row.ConversationID]; ok {
-					row.Self = merged[index].Self || row.Self
-					merged[index] = row
+					merged[index].Self = merged[index].Self || row.Self
 					continue
 				}
 				conversations[row.ConversationID] = len(merged)

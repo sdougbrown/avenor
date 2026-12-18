@@ -6,6 +6,7 @@ import {
   matchPeerRows,
   postBroker,
   type MessageProvider,
+  type PeerRecord,
   type ProviderResult,
   type SubAgentEnv,
   ToolError,
@@ -147,9 +148,13 @@ export function combinePeerProviders(localSource: MessageProvider | (() => Messa
         if (operation !== 'resume' && centralRunIds.has(key)) hidden.add(runId)
       } else if (key !== runId) aliases.set(key, runId)
     }
+    const isHostHidden = (peer: PeerRecord) => {
+      const ids = peer.run_ids?.length ? peer.run_ids : [peer.run_id]
+      return hidden.has(peer.run_id) || ids.some(id => hidden.has(id) || (parentKeys[id] === id && centralIds.has(id)))
+    }
     const listed = results.flatMap((r, i) => r.peers
       .filter(peer => i === hostIndex
-        ? !hidden.has(peer.run_id) && !(parentKeys[peer.run_id] === peer.run_id && centralIds.has(peer.run_id))
+        ? !isHostHidden(peer)
         : !aliases.has(peer.run_id))
       .map(peer => ({ peer, provider: snapshot[i] })))
     return { results, listed, aliases, host, hidden }
