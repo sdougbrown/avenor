@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/durablefile"
@@ -21,6 +22,14 @@ type LinkRecord struct {
 	Host       string `json:"host,omitempty"`
 	Token      string `json:"token"`
 	EnrolledAt string `json:"enrolled_at"`
+}
+
+// NodeName uses the enrollment label or, without one, the short hostname.
+func (r LinkRecord) NodeName() string {
+	if label := strings.TrimSpace(r.Label); label != "" {
+		return label
+	}
+	return strings.SplitN(strings.TrimSpace(r.Host), ".", 2)[0]
 }
 
 type linkState struct {
@@ -69,19 +78,25 @@ func (s *LinkStore) read() ([]LinkRecord, error) {
 
 // Verify reports whether token is one of the enrolled node credentials.
 func (s *LinkStore) Verify(token string) bool {
+	_, ok := s.Lookup(token)
+	return ok
+}
+
+// Lookup returns the enrollment for token, failing closed on a read error.
+func (s *LinkStore) Lookup(token string) (LinkRecord, bool) {
 	if token == "" {
-		return false
+		return LinkRecord{}, false
 	}
 	links, err := s.read()
 	if err != nil {
-		return false
+		return LinkRecord{}, false
 	}
 	for _, link := range links {
 		if subtle.ConstantTimeCompare([]byte(token), []byte(link.Token)) == 1 {
-			return true
+			return link, true
 		}
 	}
-	return false
+	return LinkRecord{}, false
 }
 
 // Add persists one enrolled node credential.

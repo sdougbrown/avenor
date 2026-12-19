@@ -530,6 +530,15 @@ func peerSession(runID string, record map[string]string) messaging.Peer {
 	return messaging.Peer{RunID: runID, Session: session}
 }
 
+func TestRenderPeersShowsNodeAfterModel(t *testing.T) {
+	got := RenderPeers([]messaging.PeerRecord{
+		{RunID: "rt_1", Kind: "child", Status: "idle", Backend: "poo", Model: "demo", Node: "grace"},
+	})
+	if want := "**Active sessions:**\n  rt_1 [child, idle, poo, demo, grace]"; got != want {
+		t.Fatalf("RenderPeers = %q, want %q", got, want)
+	}
+}
+
 func TestRenderPeersIncludesKind(t *testing.T) {
 	got := RenderPeers([]messaging.PeerRecord{
 		{RunID: "supervisor", Label: "supervisor", Kind: "supervisor", Status: "running", Backend: "pi"},

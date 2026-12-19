@@ -57,6 +57,7 @@ type RunClaim struct {
 	Status            string `json:"status,omitempty"`
 	PendingPermission bool   `json:"pending_permission,omitempty"`
 	ActivityAt        int64  `json:"activity_at,omitempty"`
+	Node              string `json:"-"`
 	// ParentLocal marks ParentRunID as a run of this branch's own broker,
 	// even after that run leaves the live listing. The branch namespaces it
 	// before the claim goes on the wire; it is never sent.
@@ -71,6 +72,7 @@ type RunClaim struct {
 // re-registered is refused instead of retiring the replacement's claims.
 type DescendantRegistration struct {
 	NodeID     string     `json:"-"`
+	Node       string     `json:"-"`
 	ChildID    string     `json:"child_id"`
 	Endpoint   string     `json:"endpoint"`
 	Generation string     `json:"generation"`

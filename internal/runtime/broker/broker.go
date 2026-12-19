@@ -191,6 +191,7 @@ type RunState struct {
 	peerLastTurnSequence uint64
 	// Registration provenance, guarded by Mu. A claim never supplies its node.
 	nodeID               string
+	nodeLabel            string
 	branchID             string
 	conversationKind     string
 	claimedLastMessageAt int64
@@ -439,6 +440,8 @@ type Broker struct {
 	// broker's /register route when a hub requires node enrollment. Nil keeps
 	// the route open for standalone/local brokers.
 	nodeTokenVerify func(token string) bool
+	nodeLabelFor    func(token string) string
+	localNode       string
 
 	// extraRoutes are host-installed routes served by the broker's HTTP router
 	// (for example enrollment endpoints). They are registered before Start.
@@ -616,6 +619,31 @@ func (b *Broker) SetNodeTokenVerifier(fn func(string) bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.nodeTokenVerify = fn
+}
+
+// SetLocalNode supplies the display name for local runs without an enrollment label.
+func (b *Broker) SetLocalNode(name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.localNode = name
+}
+
+// SetNodeLabelResolver maps an authenticated credential to its display name.
+func (b *Broker) SetNodeLabelResolver(fn func(string) string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nodeLabelFor = fn
+}
+
+// The resolver may read disk. Call without broker or run locks.
+func (b *Broker) resolveNodeLabel(token string) string {
+	b.mu.RLock()
+	resolve := b.nodeLabelFor
+	b.mu.RUnlock()
+	if resolve == nil {
+		return ""
+	}
+	return resolve(token)
 }
 
 // Handle registers an additional route on the broker's HTTP router. It must be
@@ -994,20 +1022,19 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	b.mu.RLock()
 	verifyNode := b.nodeTokenVerify
-	var nodeID string
 	b.mu.RUnlock()
+	var nodeID, nodeLabel string
 	if verifyNode != nil {
 		presented := strings.TrimSpace(body.NodeToken)
 		if presented == "" {
-			if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-				presented = strings.TrimSpace(auth[len("Bearer "):])
-			}
+			presented = bearerToken(r)
 		}
 		if presented == "" || !verifyNode(presented) {
 			writeCodedError(w, http.StatusUnauthorized, "node enrollment credential required", "auth-rejected")
 			return
 		}
 		nodeID = enrollmentID(presented)
+		nodeLabel = b.resolveNodeLabel(presented)
 	}
 	if (body.Backend != "" || body.SessionID != "") && (!body.Peer || !messaging.ValidSessionID(body.Backend) || !messaging.ValidSessionID(body.SessionID)) {
 		http.Error(w, "invalid native session", http.StatusBadRequest)
@@ -1034,6 +1061,7 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 			writeCodedError(w, http.StatusConflict, "peer identity cannot be registered again", "peer-retired")
 			return
 		}
+		st.nodeLabel = nodeLabel
 		st.RegisteredAt = time.Now()
 		st.LastSeen = time.Now()
 		// A retry is a live peer saying hello again, so it renews like the first
@@ -1064,6 +1092,7 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Token:               token,
 		peer:                body.Peer,
 		nodeID:              nodeID,
+		nodeLabel:           nodeLabel,
 		RegisteredAt:        time.Now(),
 		LastSeen:            time.Now(),
 		Notify:              make(chan struct{}, 1),
@@ -1882,12 +1911,7 @@ func (b *Broker) parentLinkAuthorized(r *http.Request) bool {
 	if link == nil {
 		return false
 	}
-	auth := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(auth, prefix) {
-		return false
-	}
-	presented := strings.TrimSpace(auth[len(prefix):])
+	presented := bearerToken(r)
 	if presented == "" {
 		return false
 	}
@@ -1931,6 +1955,9 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "child_id, endpoint and generation are required", "invalid-request")
 		return
 	}
+	presented := bearerToken(r)
+	body.NodeID = enrollmentID(presented)
+	body.Node = b.resolveNodeLabel(presented)
 	// The guard, the register and the apply of one registration run as one
 	// critical section, so a concurrent registration cannot slip a retirement
 	// between this guard's read and this register, nor between this register
@@ -1954,7 +1981,6 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body.NodeID = parentNodeID(r)
 	claim, err := link.Register(body)
 	if err != nil {
 		writeCodedError(w, http.StatusConflict, err.Error(), "invalid-request")
@@ -1975,6 +2001,7 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	for _, run := range claim.Runs {
 		_, isNew := adopted[run.Key]
 		run.BranchID, run.NodeID, run.Generation = body.ChildID, body.NodeID, body.Generation
+		run.Node = body.Node
 		b.ownRun(run, isNew)
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
@@ -2039,7 +2066,7 @@ func (b *Broker) handleParentDeregister(w http.ResponseWriter, r *http.Request) 
 	// too, so a replacement that registered first keeps its claims and records.
 	b.parentRegisterMu.Lock()
 	defer b.parentRegisterMu.Unlock()
-	body.NodeID = parentNodeID(r)
+	body.NodeID = enrollmentID(bearerToken(r))
 	retired, err := link.Deregister(body.ChildID, body)
 	switch {
 	case errors.Is(err, messaging.ErrGenerationMismatch):
@@ -2590,8 +2617,12 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 	return agent, other
 }
 
-func parentNodeID(r *http.Request) string {
-	return enrollmentID(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+func bearerToken(r *http.Request) string {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(token)
 }
 
 // enrollmentID binds a node to its issued credential, not its editable name.
@@ -3046,6 +3077,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	// adopts what it publishes, a clear included.
 	st.Mu.Lock()
 	st.nodeID = claim.NodeID
+	st.nodeLabel = claim.Node
 	st.branchID = claim.BranchID
 	switch claim.Kind {
 	case "native", "child", "infrastructure":

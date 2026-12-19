@@ -1080,6 +1080,7 @@ func NewSupervisor(cfg Config) *Supervisor {
 	if _, err := messaging.ParseBrokerURL(cfg.BrokerParentURL); err != nil && sup.brokerURLErr == nil {
 		sup.brokerURLErr = fmt.Errorf("broker parent URL: %w", err)
 	}
+	sup.broker.SetLocalNode(shortHost(sup.hostname()))
 	if cfg.BrokerObserverToken != "" {
 		sup.broker.SetObserverToken(cfg.BrokerObserverToken)
 	}
@@ -2600,6 +2601,13 @@ func (s *Supervisor) configureBrokerEnrollment(adminToken, statePath string) (fu
 		return nil, err
 	}
 	s.broker.Handle("/broker/enroll/", enroll)
+	s.broker.SetNodeLabelResolver(func(token string) string {
+		rec, ok := links.Lookup(token)
+		if !ok {
+			return ""
+		}
+		return rec.NodeName()
+	})
 	return links.Verify, nil
 }
 

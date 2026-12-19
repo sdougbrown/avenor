@@ -341,7 +341,7 @@ func peerLine(record messaging.PeerRecord) string {
 		line += " (self)"
 	}
 	var attrs []string
-	for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model} {
+	for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model, record.Node} {
 		if value != "" {
 			attrs = append(attrs, value)
 		}

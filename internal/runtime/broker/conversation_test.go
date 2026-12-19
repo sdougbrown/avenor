@@ -35,6 +35,68 @@ func readRoster(t *testing.T, b *Broker) roster {
 	return rows
 }
 
+func TestConversationNodeFromVerifiedRegistration(t *testing.T) {
+	b := peerBroker(t)
+	b.SetLocalNode("hub")
+	b.SetNodeTokenVerifier(func(token string) bool { return token == testLinkToken })
+	body := map[string]any{
+		"run_id": "direct", "token": "secret", "peer": true, "backend": "poo", "session_id": "thread",
+		"node_token": testLinkToken, "node": "forged", "node_id": "forged",
+	}
+	for _, label := range []string{"", "grace", "renamed"} {
+		b.SetNodeLabelResolver(func(token string) string {
+			if token == testLinkToken {
+				return label
+			}
+			return ""
+		})
+		if code, _ := peerPost(t, b, "/register", body); code != http.StatusOK {
+			t.Fatal(code)
+		}
+		rows := readRoster(t, b).Conversations
+		if len(rows) != 1 || rows[0].Node != label || rows[0].NodeID != enrollmentID(testLinkToken) {
+			t.Fatalf("registration with label %q: %+v", label, rows)
+		}
+	}
+}
+
+func TestConversationNodeFromParentRegistration(t *testing.T) {
+	b, _ := startParentBroker(t)
+	b.SetLocalNode("hub")
+	for _, label := range []string{"", "grace"} {
+		b.SetNodeLabelResolver(func(token string) string {
+			if token == testLinkToken {
+				return label
+			}
+			return ""
+		})
+		res := postParentRegister(t, b.Addr(), map[string]any{
+			"child_id": "branch", "endpoint": "http://child-a", "generation": "gen",
+			"node": "forged", "node_id": "forged",
+			"runs": []map[string]string{{"run_id": "child", "kind": "child", "node": "forged", "node_id": "forged"}},
+		})
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Fatal(res.StatusCode)
+		}
+		rows := readRoster(t, b).Conversations
+		if len(rows) != 1 || rows[0].Node != label || rows[0].NodeID != enrollmentID(testLinkToken) {
+			t.Fatalf("branch with label %q: %+v", label, rows)
+		}
+	}
+}
+
+func TestConversationLocalNodeFallback(t *testing.T) {
+	b := peerBroker(t)
+	b.SetLocalNode("rocky")
+	if code := registerConversation(t, b, "local", "", "thread"); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if rows := readRoster(t, b).Conversations; len(rows) != 1 || rows[0].Node != "rocky" {
+		t.Fatalf("local conversations = %+v", rows)
+	}
+}
+
 func TestConversationReconnectDoesNotPromoteBranchAlias(t *testing.T) {
 	b, _ := startParentBroker(t)
 	b.SetNodeTokenVerifier(func(s string) bool { return s == testLinkToken })

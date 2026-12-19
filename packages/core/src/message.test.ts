@@ -612,6 +612,12 @@ describe('last text', () => {
 })
 
 describe('peers list text', () => {
+  it('shows the node after the model', () => {
+    const peer: PeerRecord = { run_id: 'rt_1', kind: 'child', status: 'idle', backend: 'poo', model: 'demo', node: 'grace' }
+    expect(renderPeerList([peer])).toBe('**Active sessions:**\n  rt_1 [child, idle, poo, demo, grace]')
+    expect(peersDetails({ action: 'list', peers: [peer], text: '' })).toEqual({ peers: [peer] })
+  })
+
   it("marks the caller's own record with a self marker", () => {
     const records: PeerRecord[] = [
       { run_id: 'rt_9', label: 'child-a', kind: 'agent', status: 'running', self: true },

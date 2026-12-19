@@ -12,6 +12,7 @@ type Conversation struct {
 	ConversationID       string   `json:"conversation_id"`
 	Kind                 string   `json:"kind"`
 	NodeID               string   `json:"node_id"`
+	Node                 string   `json:"node,omitempty"`
 	Backend              string   `json:"backend"`
 	SessionID            string   `json:"session_id"`
 	ParentConversationID string   `json:"parent_conversation_id"`
@@ -88,6 +89,9 @@ func ProjectConversations(peers []Peer) []Conversation {
 			if s.HarnessNamed && !named {
 				c.Label = s.Label
 				named = true
+			}
+			if c.Node == "" {
+				c.Node = s.Node
 			}
 			if c.Dir == "" {
 				c.Dir = s.Dir
