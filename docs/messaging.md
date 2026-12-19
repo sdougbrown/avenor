@@ -681,6 +681,9 @@ inbox at the hub. `activity_at` dates the status and permission snapshot;
 
 Legacy clients can keep reading `sessions`. If `conversations` is absent,
 a newer client can fall back to `sessions`. An empty array is authoritative.
+A branch listing sends the `Avenor-Branch-Listing: 1` header, and the parent
+answers with a `last_message_times` map of run ID to Unix seconds beside
+`conversations`.
 
 ## Linking a branch
 
