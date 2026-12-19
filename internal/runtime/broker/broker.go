@@ -1183,6 +1183,10 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", code)
 		return
 	case http.StatusForbidden:
+		if peerCode == "registration-mismatch" {
+			writeCodedError(w, code, "heartbeat native session does not match this run", peerCode)
+			return
+		}
 		http.Error(w, "a supervised or adopted run's activity is published by its owner", code)
 		return
 	case http.StatusGone:
@@ -2599,7 +2603,7 @@ func (b *Broker) BindNativeSession(runID, backend, session string) {
 	}
 	st.Mu.Lock()
 	st.conversationKind = "native"
-	st.Info.Backend, st.Info.SessionID = backend, session
+	st.updateSessionInfoLocked(&SessionInfo{Backend: backend, SessionID: session})
 	st.Mu.Unlock()
 	b.mu.RUnlock()
 	b.runSetChanged()
@@ -2665,7 +2669,8 @@ func (b *Broker) SetRunActivity(runID, token string, activity RunActivity) bool 
 
 // RecordHeartbeat renews runID's peer lease and records activity when it is
 // non-nil. It reports the HTTP outcome for the /heartbeat handler: 200 ok,
-// 401 bad credential, 403 for a supervised or adopted run, 410 peer-gone.
+// 401 bad credential, 403 for a supervised or adopted run (empty code) or a
+// native session mismatch ("registration-mismatch"), 410 peer-gone.
 func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (status int, peerCode string) {
 	b.mu.RLock()
 	st := b.runs[runID]
@@ -2689,7 +2694,7 @@ func (b *Broker) RecordHeartbeat(runID, token string, activity *RunActivity) (st
 	if activity != nil && st.peer && st.Info != nil && st.Info.SessionID != "" && !st.matchesNativeLocked(activity.Backend, activity.SessionID) {
 		st.Mu.Unlock()
 		b.mu.RUnlock()
-		return http.StatusForbidden, ""
+		return http.StatusForbidden, "registration-mismatch"
 	}
 	st.LastSeen = time.Now()
 	st.renewPeerLeaseLocked(time.Now())
@@ -2731,6 +2736,10 @@ func (b *Broker) UpdateSessionInfoIfToken(runID, token string, info *SessionInfo
 func (st *RunState) updateSessionInfo(info *SessionInfo) {
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
+	st.updateSessionInfoLocked(info)
+}
+
+func (st *RunState) updateSessionInfoLocked(info *SessionInfo) {
 	if st.Info == nil {
 		st.Info = &SessionInfo{}
 	}
@@ -2746,6 +2755,9 @@ func (st *RunState) updateSessionInfo(info *SessionInfo) {
 		}
 		if info.Dir != "" {
 			st.Info.Dir = info.Dir
+		}
+		if info.SessionID != "" {
+			st.Info.SessionID = info.SessionID
 		}
 		if info.Status != "" {
 			st.Info.Status = info.Status
