@@ -134,7 +134,7 @@ export function takenLabelsFromListing(listing: PeersProviderResult, excludeRunI
   if (listing.detail !== undefined) return undefined
   const taken = new Set<string>()
   for (const peer of listing.peers) {
-    if (peer.label && peer.run_id !== excludeRunId) taken.add(peer.label)
+    if (peer.label && peer.run_id !== excludeRunId && !peer.run_ids?.some(id => id === excludeRunId)) taken.add(peer.label)
   }
   return taken
 }

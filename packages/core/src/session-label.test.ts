@@ -82,6 +82,14 @@ describe('takenLabelsFromListing', () => {
     expect(takenLabelsFromListing({ peers }, 'a')).toEqual(new Set(['two']))
   })
 
+  it('leaves out a projected conversation whose run_ids include the excluded run', () => {
+    const projected = [
+      { run_id: 'conv-self', conversation_id: 'conv-self', label: 'mine', run_ids: ['a', 'a@branch'] },
+      { run_id: 'conv-other', conversation_id: 'conv-other', label: 'theirs', run_ids: ['b'] },
+    ]
+    expect(takenLabelsFromListing({ peers: projected }, 'a')).toEqual(new Set(['theirs']))
+  })
+
   it('is no information when the listing is marked incomplete', () => {
     expect(takenLabelsFromListing({ peers, detail: 'one host did not answer' })).toBeUndefined()
   })

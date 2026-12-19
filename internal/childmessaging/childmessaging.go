@@ -118,19 +118,12 @@ func (p *MessageProvider) Preflight(ctx context.Context) (messaging.PreflightRes
 	return p.transport.Preflight(ctx)
 }
 
-// listedPeers reads the broker's visible peers for this caller. It decodes them
-// with the contract's own peer decoder, so a field added to the peer contract
-// reaches Resolve and RunState instead of stopping at a local copy.
-func (p *MessageProvider) listedPeers(ctx context.Context, target string) ([]messaging.PeerRecord, error) {
-	peers, err := p.transport.Peers(ctx, messaging.PeersRequest{
+func (p *MessageProvider) readPeers(ctx context.Context, target string) (messaging.PeersResult, error) {
+	return p.Peers(ctx, messaging.PeersRequest{
 		Target:     target,
 		Sender:     messaging.Identity{RunID: p.opts.RunID},
 		Generation: p.Generation(),
 	})
-	if err != nil {
-		return nil, err
-	}
-	return messaging.PeerListing(peers.Peers, err)
 }
 
 // Resolve is the child ladder: the run's own id, then a runtime id, then an
@@ -140,38 +133,32 @@ func (p *MessageProvider) Resolve(ctx context.Context, ref string) (messaging.Re
 	if ref == "" {
 		return messaging.Resolution{Match: messaging.MatchNone}, nil
 	}
-	if ref == p.opts.RunID {
-		return messaging.Resolution{RunID: p.opts.RunID, Label: ref, Match: messaging.MatchUnique}, nil
+	if ref == messaging.SupervisorRunID {
+		return messaging.Resolution{RunID: ref, Label: ref, Match: messaging.MatchUnique}, nil
 	}
-	sessions, err := p.listedPeers(ctx, ref)
+	listing, err := p.readPeers(ctx, "")
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
-	for _, session := range sessions {
-		if session.RunID == ref {
-			return messaging.Resolution{
-				RunID: session.RunID,
-				Label: firstNonEmpty(session.Label, session.RunID),
-				Match: messaging.MatchUnique,
-			}, nil
-		}
+	if listing.Conversations == nil && ref == p.opts.RunID {
+		return messaging.Resolution{RunID: p.opts.RunID, Label: ref, Match: messaging.MatchUnique}, nil
 	}
-	candidates, label := messaging.LabelCandidates(sessions, ref)
-	switch len(candidates) {
-	case 1:
-		return messaging.Resolution{RunID: candidates[0], Label: label, Match: messaging.MatchUnique}, nil
-	case 0:
-		return messaging.Resolution{Match: messaging.MatchNone}, nil
-	default:
-		return messaging.Resolution{Match: messaging.MatchAmbiguous, Candidates: candidates}, nil
+	sessions, err := messaging.PeerRecords(listing, p.opts.RunID, nil)
+	if err != nil {
+		return messaging.Resolution{}, err
 	}
+	return messaging.MatchPeerRecords(sessions, ref, ref == p.opts.RunID), nil
 }
 
 // RunState normalises the peer's status word the one way the rest of the tree
 // does. A child holds no phase stream and cannot read the target's sentinel, so
 // it is never resumable from here: the supervisor owns a resume.
 func (p *MessageProvider) RunState(ctx context.Context, runID string) (messaging.RunFacts, error) {
-	sessions, err := p.listedPeers(ctx, runID)
+	listing, err := p.readPeers(ctx, runID)
+	if err != nil {
+		return messaging.RunFacts{}, err
+	}
+	sessions, err := messaging.PeerListing(listing.Peers, nil)
 	if err != nil {
 		return messaging.RunFacts{}, err
 	}
@@ -239,15 +226,6 @@ func toolErrorFromBroker(err error) error {
 		return toolErrorFor(brokerErr.Status, brokerError{Error: brokerErr.Message, Code: brokerErr.Code})
 	}
 	return err
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // brokerError is the broker's error envelope. code is a wire code; error is

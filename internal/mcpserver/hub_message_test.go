@@ -122,9 +122,8 @@ func registerBranchRun(t *testing.T, brokerURL, runID string) string {
 	return answer.Token
 }
 
-// awaitHubPeer waits until the hub's own peer listing carries a run whose id
-// starts with prefix, and returns that id.
-func awaitHubPeer(t *testing.T, cl ControlClient, prefix string) string {
+// awaitHubPeer waits for the hub to advertise a tell destination for the conversation.
+func awaitHubPeer(t *testing.T, cl ControlClient, prefix string) messaging.Conversation {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -132,15 +131,15 @@ func awaitHubPeer(t *testing.T, cl ControlClient, prefix string) string {
 		if err == nil {
 			peers, err := cl.MessagePeersContext(context.Background(), messaging.PeersRequest{Generation: pre.Generation})
 			if err == nil {
-				for _, peer := range peers.Peers {
-					if strings.HasPrefix(peer.RunID, prefix) {
-						return peer.RunID
+				for _, peer := range peers.Conversations {
+					if peer.TellTarget != nil && strings.HasPrefix(*peer.TellTarget, prefix) {
+						return peer
 					}
 				}
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the hub never listed a run starting with %q", prefix)
+			t.Fatalf("the hub never advertised a tell destination starting with %q", prefix)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -231,9 +230,7 @@ func TestHubHostMessageAddressesABranchRun(t *testing.T) {
 	}
 	defer server.Close()
 
-	// The hub addresses the branch's run under the key it adopted the claim
-	// with, which is the id its own peer listing publishes.
-	target := awaitHubPeer(t, cl, branchRunID+"@")
+	target := awaitHubPeer(t, cl, branchRunID+"@").ConversationID
 
 	// A tell is addressed to the adopted run and relayed into its queue.
 	object, isError := callTool(t, server, map[string]any{
@@ -293,7 +290,7 @@ func TestHubHostMessageAddressesABranchRun(t *testing.T) {
 	// input against real supervisor output rather than a hand-written spelling.
 	const escapedRunID = `rt_br"anch\42`
 	escapedToken := registerBranchRun(t, branch.url, escapedRunID)
-	escapedTarget := awaitHubPeer(t, cl, escapedRunID+"@")
+	escapedTarget := *awaitHubPeer(t, cl, escapedRunID+"@").TellTarget
 	object, isError = callTool(t, server, map[string]any{
 		"action": "tell", "target": escapedTarget, "message": "TELL-ESCAPED",
 	})

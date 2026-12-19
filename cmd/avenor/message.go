@@ -108,19 +108,19 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 	return result.Output(), nil
 }
 
-func executeMessageRouter(ctx context.Context, opts childmessaging.Options, prepared *childmessaging.MessageProvider, raw []byte, claimDir string, useClaim bool) (router.Result, error) {
+func executeMessageRouter(ctx context.Context, opts childmessaging.Options, prepared *targetProvider, raw []byte, claimDir string, useClaim bool) (router.Result, error) {
 	provider := prepared
 	if provider == nil {
-		var err error
-		provider, err = newPreparedProvider(ctx, opts)
+		p, err := newPreparedProvider(ctx, opts)
 		if err != nil {
 			return router.Result{}, err
 		}
+		provider = &targetProvider{MessageProvider: p}
 	}
 	defer provider.Close()
 	var routed childsurface.Provider = provider
 	if useClaim {
-		routed = &askclaim.Provider{MessageProvider: provider, Dir: claimDir}
+		routed = &askclaim.Provider{MessageProvider: provider.MessageProvider, Dir: claimDir}
 	}
 	rt, err := childsurface.Router(ctx, routed)
 	if err != nil {
@@ -148,7 +148,7 @@ type messageIdentity struct {
 // selectMessageIdentity picks the local supervisor or top-level hub peer that
 // owns the requested action's target, falling back to the local binding when no
 // hub peer record exists.
-func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, identity messageIdentity, action, target, replyTo, asksDirFlag string) (childmessaging.Options, *childmessaging.MessageProvider, string, bool, error) {
+func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, identity messageIdentity, action, target, replyTo, asksDirFlag string) (childmessaging.Options, *targetProvider, string, bool, error) {
 	if identity.Peer == nil {
 		opts := identity.Local
 		if action != "reply" {
@@ -194,47 +194,103 @@ func hubOptions(peer *peeridentity.Record) childmessaging.Options {
 	}
 }
 
-// selectTargetProvider is the one target-ownership probe shared by message and
-// peers: a unique local match without a hub match stays local; everything else
-// routes to the hub identity. It returns the prepared winning provider so the
-// caller does not preflight and resolve a second time.
-func selectTargetProvider(ctx context.Context, identity messageIdentity, target string) (childmessaging.Options, *childmessaging.MessageProvider) {
+// targetProvider pins the selection so the router cannot resolve the same
+// label again against a different roster between selection and delivery.
+type targetProvider struct {
+	*childmessaging.MessageProvider
+	resolution *messaging.Resolution
+	err        error
+}
+
+func (p *targetProvider) Resolve(ctx context.Context, ref string) (messaging.Resolution, error) {
+	if p.err != nil {
+		return messaging.Resolution{}, p.err
+	}
+	if p.resolution != nil {
+		return *p.resolution, nil
+	}
+	return p.MessageProvider.Resolve(ctx, ref)
+}
+
+func selectTargetProvider(ctx context.Context, identity messageIdentity, target string) (childmessaging.Options, *targetProvider) {
 	hub := hubOptions(identity.Peer)
-	if target == "" {
-		p, _ := newPreparedProvider(ctx, hub)
-		return hub, p
+	if target == "" || target == "self" || !identity.HasLocal || target == hub.RunID {
+		return hub, nil
 	}
-	var localP *childmessaging.MessageProvider
-	if identity.HasLocal {
-		localP, _ = newPreparedProvider(ctx, identity.Local)
+	if target == identity.Local.RunID {
+		return identity.Local, nil
 	}
-	hubP, _ := newPreparedProvider(ctx, hub)
-	localMatches := false
-	if localP != nil {
-		if res, err := localP.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-			localMatches = true
+	type listing struct {
+		provider  *childmessaging.MessageProvider
+		records   []messaging.PeerRecord
+		projected bool
+		err       error
+	}
+	read := func(opts childmessaging.Options) listing {
+		p, err := newPreparedProvider(ctx, opts)
+		if err != nil {
+			return listing{err: err}
+		}
+		peers, err := p.Peers(ctx, messaging.PeersRequest{Sender: messaging.Identity{RunID: opts.RunID}, Generation: p.Generation()})
+		records, err := messaging.PeerRecords(peers, opts.RunID, err)
+		return listing{p, records, peers.Conversations != nil, err}
+	}
+	local, remote := read(identity.Local), read(hub)
+	choose := func(opts childmessaging.Options, chosen, other listing, res *messaging.Resolution, err error) (childmessaging.Options, *targetProvider) {
+		if other.provider != nil {
+			_ = other.provider.Close()
+		}
+		if chosen.provider == nil {
+			return opts, nil
+		}
+		return opts, &targetProvider{MessageProvider: chosen.provider, resolution: res, err: err}
+	}
+	if !local.projected && !remote.projected {
+		l, h := messaging.MatchPeerRecords(local.records, target, false), messaging.MatchPeerRecords(remote.records, target, false)
+		if local.err == nil && l.Match == messaging.MatchUnique && (remote.err != nil || h.Match != messaging.MatchUnique) {
+			return choose(identity.Local, local, remote, &l, nil)
+		}
+		return choose(hub, remote, local, &h, remote.err)
+	}
+	switch {
+	case local.err != nil && remote.err == nil && remote.provider != nil:
+		return choose(hub, remote, local, nil, nil)
+	case remote.err != nil && local.err == nil && local.provider != nil:
+		return choose(identity.Local, local, remote, nil, nil)
+	case local.err != nil || remote.err != nil:
+		if remote.provider != nil {
+			err := remote.err
+			if err == nil {
+				err = local.err
+			}
+			return choose(hub, remote, local, nil, err)
+		}
+		err := local.err
+		if err == nil {
+			err = remote.err
+		}
+		return choose(identity.Local, local, remote, nil, err)
+	}
+	// Keep both versions for matching: a route id visible on only one broker
+	// must resolve through that broker. Matching deduplicates by conversation.
+	res := messaging.MatchPeerRecords(append(remote.records, local.records...), target, false)
+	if res.Match == messaging.MatchUnique {
+		for _, row := range local.records {
+			if row.Conversation != nil && row.Conversation == res.Conversation || row.Conversation == nil && res.Conversation == nil && row.RunID == res.RunID && !containsLegacyRun(remote.records, res.RunID) {
+				return choose(identity.Local, local, remote, &res, nil)
+			}
 		}
 	}
-	hubMatches := false
-	if hubP != nil {
-		if res, err := hubP.Resolve(ctx, target); err == nil && res.Match == messaging.MatchUnique {
-			hubMatches = true
+	return choose(hub, remote, local, &res, nil)
+}
+
+func containsLegacyRun(records []messaging.PeerRecord, runID string) bool {
+	for _, row := range records {
+		if row.Conversation == nil && row.RunID == runID {
+			return true
 		}
 	}
-	if localMatches && !hubMatches {
-		if hubP != nil {
-			_ = hubP.Close()
-		}
-		return identity.Local, localP
-	}
-	if localP != nil {
-		_ = localP.Close()
-	}
-	if hubP == nil {
-		p, _ := newPreparedProvider(ctx, hub)
-		return hub, p
-	}
-	return hub, hubP
+	return false
 }
 
 func localAskDir(flag string, opts childmessaging.Options) (string, error) {

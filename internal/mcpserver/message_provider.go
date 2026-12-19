@@ -29,7 +29,8 @@ type mcpMessageProvider struct {
 	// provider is minted per tool call by messageSurfaceFor, consumed by
 	// one router Execute on the call's goroutine, and discarded with the
 	// call, so the field cannot be observed by a concurrent call.
-	resolvedRun *RunInfo
+	resolvedRun     *RunInfo
+	resolvedLastRun *RunInfo
 }
 
 // newMCPMessageProvider preflights the control store under ctx, so a caller can
@@ -50,7 +51,7 @@ func newMCPMessageProvider(ctx context.Context, server *Server, client ControlCl
 }
 
 func (p *mcpMessageProvider) Send(ctx context.Context, req messaging.SendRequest) (messaging.SendResult, error) {
-	sentinel, err := p.turnIdentity(req.To.RunID)
+	sentinel, err := p.turnIdentity(req.To.RunID, p.resolvedRun)
 	if err != nil {
 		return messaging.SendResult{}, err
 	}
@@ -210,13 +211,27 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref string) (messaging
 			Match:       messaging.MatchUnique,
 		}, nil
 	}
-	peers, err := p.listedPeers(ctx, ref)
+	listing, err := p.Peers(ctx, messaging.PeersRequest{Sender: messaging.Identity{RunID: messaging.SupervisorRunID}})
+	if err != nil {
+		return messaging.Resolution{}, err
+	}
+	peers, err := messaging.PeerRecords(listing, messaging.SupervisorRunID, nil)
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
 	res := matchListedPeer(peers, ref)
-	if res.Match == messaging.MatchUnique {
+	if res.Match != messaging.MatchUnique {
+		return res, nil
+	}
+	if res.Conversation == nil {
 		return p.peerResolution(res.RunID, res.Label), nil
+	}
+	p.resolvedRun = p.peerTurn(res.RunID)
+	if p.resolvedRun == nil {
+		p.resolvedRun = p.peerTurn(messaging.ResumeTarget(res.Conversation))
+	}
+	if target := res.Conversation.LastMessageTarget; target != nil && *target != res.RunID {
+		p.resolvedLastRun = p.peerTurn(*target)
 	}
 	return res, nil
 }
@@ -226,36 +241,24 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref string) (messaging
 // tools read the listing through it, so a peer one tool can address resolves the
 // same way in the others.
 func matchListedPeer(peers []messaging.PeerRecord, ref string) messaging.Resolution {
-	// The run-id rung stays a separate pass: an exact run id wins over any
-	// label, so a label collected alongside it must not be able to answer first.
-	for _, peer := range peers {
-		if peer.RunID == ref {
-			return messaging.Resolution{RunID: peer.RunID, Label: firstNonEmptyString(peer.Label, peer.RunID), Match: messaging.MatchUnique}
-		}
-	}
-	candidates, label := messaging.LabelCandidates(peers, ref)
-	switch len(candidates) {
-	case 1:
-		return messaging.Resolution{RunID: candidates[0], Label: firstNonEmptyString(label, candidates[0]), Match: messaging.MatchUnique}
-	case 0:
-		return messaging.Resolution{Match: messaging.MatchNone}
-	default:
-		return messaging.Resolution{Match: messaging.MatchAmbiguous, Candidates: candidates}
-	}
+	return messaging.MatchPeerRecords(peers, ref, false)
 }
 
-// peerResolution projects one broker-listing match into a resolution. The
-// public run id is filled from the registry when this server already knows the
-// run, so peers `last` reports one id space whichever address resolved it.
 func (p *mcpMessageProvider) peerResolution(runID, label string) messaging.Resolution {
-	res := messaging.Resolution{
-		RunID: runID,
-		Label: firstNonEmptyString(label, runID),
-		Match: messaging.MatchUnique,
+	res := messaging.Resolution{RunID: runID, Label: firstNonEmptyString(label, runID), Match: messaging.MatchUnique}
+	p.resolvedRun = p.peerTurn(runID)
+	if p.resolvedRun != nil {
+		res.PublicRunID = p.resolvedRun.RunID
+	}
+	return res
+}
+
+func (p *mcpMessageProvider) peerTurn(runID string) *RunInfo {
+	if runID == "" {
+		return nil
 	}
 	if info := p.server.registry.LookupRuntime(p.supervisorPath, runID); info != nil {
-		res.PublicRunID = info.RunID
-		p.resolvedRun = info
+		return info
 	} else if status, err := p.client.Status(runID); err == nil {
 		// Several registered turns can share a runtime id (a warm resume,
 		// or a restart that re-minted one while the pre-restart entry stays
@@ -264,13 +267,10 @@ func (p *mcpMessageProvider) peerResolution(runID, label string) messaging.Resol
 		// that cannot be read, keeps the ambiguity rather than answering
 		// with an entry the map iteration reached.
 		if path := stringField(status, "sentinel_file"); path != "" {
-			if info := p.server.registry.LookupRuntimeTurn(p.supervisorPath, runID, path); info != nil {
-				res.PublicRunID = info.RunID
-				p.resolvedRun = info
-			}
+			return p.server.registry.LookupRuntimeTurn(p.supervisorPath, runID, path)
 		}
 	}
-	return res
+	return nil
 }
 
 // RunState reads the supervisor's status for the target and classifies the
@@ -462,7 +462,11 @@ func (p *mcpMessageProvider) UpdateWorkingOn(ctx context.Context, req messaging.
 }
 
 func (p *mcpMessageProvider) Last(ctx context.Context, runID string) (messaging.PeerLast, error) {
-	sentinel, err := p.turnIdentity(runID)
+	info := p.resolvedRun
+	if p.resolvedLastRun != nil {
+		info = p.resolvedLastRun
+	}
+	sentinel, err := p.turnIdentity(runID, info)
 	if err != nil {
 		return messaging.PeerLast{}, err
 	}
@@ -487,14 +491,13 @@ func (p *mcpMessageProvider) Last(ctx context.Context, runID string) (messaging.
 // use through the entry that owns its current turn, so a call reached without
 // that resolution — or with one whose turn has no sentinel of its own — fails
 // closed instead of running unguarded.
-func (p *mcpMessageProvider) turnIdentity(target string) (string, error) {
+func (p *mcpMessageProvider) turnIdentity(target string, info *RunInfo) (string, error) {
 	if target == messaging.SupervisorRunID {
 		return "", nil
 	}
 	if p.server.registry.LookupRuntime(p.supervisorPath, target) == nil {
 		return "", nil
 	}
-	info := p.resolvedRun
 	if info == nil || info.RuntimeID != target {
 		return "", fmt.Errorf("turn identity unavailable for %q", target)
 	}

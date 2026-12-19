@@ -15,6 +15,7 @@ import type {
   SessionWorkingOnResult,
 } from '../client.js'
 import { RpcError } from '../client.js'
+import { decodePeerRecords } from '../broker-http.js'
 import { ensureRunPaths } from '../paths.js'
 import { Supervisor, retainLiveIdentity, type RunInfo } from '../supervisor.js'
 import { goQuote, newMsgID, type MessageOutcome } from '../messaging-text.js'
@@ -110,11 +111,8 @@ function firstNonEmpty(...values: Array<string | undefined>): string {
 }
 
 /**
- * The target-match rule: an exact run id wins over a display label, a label that
- * names one peer resolves, and a label that names more than one is ambiguous
- * rather than first-wins. A provider applies it to the rows it owns and a
- * combined provider applies it to the merged rows, so the rule has one
- * implementation instead of one per authority.
+ * Exact identity wins over a route target, which wins over a display label.
+ * Historical run IDs identify self but are not addresses for other peers.
  *
  * A row unit is the run id plus the label a caller may have typed. Two rows
  * carrying the same run id are ambiguous, never first-wins: two authorities can
@@ -124,16 +122,24 @@ function firstNonEmpty(...values: Array<string | undefined>): string {
  * rows from several authorities learns which one matched: two of them can list
  * the same run id, so the id alone does not say.
  */
-export function matchPeerRows<T extends { run_id: string; label?: string }>(rows: readonly T[], ref: string): { resolution: Resolution; row?: T } {
-  const exact = rows.filter(row => row.run_id === ref)
-  if (exact.length > 1) return { resolution: { runId: '', match: 'ambiguous', candidates: exact.map(row => row.run_id) } }
-  if (exact.length === 1) {
-    return { row: exact[0], resolution: { runId: ref, label: firstNonEmpty(exact[0].label, ref), match: 'unique' } }
+export function matchPeerRows<T extends PeerRecord>(rows: readonly T[], ref: string, operation?: 'tell' | 'last' | 'resume', self = false): { resolution: Resolution; row?: T } {
+  const exact = rows.filter(row => row.run_id === ref || (self && row.run_ids?.includes(ref)))
+  const targets = exact.length ? exact : rows.filter(row => row.tell_target === ref || row.last_message_target === ref)
+  const matches = targets.length || self ? targets : rows.filter(row => row.label === ref)
+  if (matches.length > 1) return { resolution: { runId: '', match: 'ambiguous', candidates: matches.map(row => row.run_id) } }
+  const row = matches[0]
+  if (!row) return { resolution: { runId: '', match: 'none' } }
+  let runId = row.run_id
+  if (row.conversation_id && operation) {
+    const target = operation === 'last'
+      ? row.last_message_target
+      : operation === 'resume'
+        ? row.tell_target || row.last_message_target || (row.run_ids?.length === 1 ? row.run_ids[0] : null)
+        : row.tell_target
+    if (!target) return { row, resolution: { runId: '', match: 'none' } }
+    runId = target
   }
-  const labels = rows.filter(row => row.label === ref)
-  if (labels.length === 1) return { row: labels[0], resolution: { runId: labels[0].run_id, label: ref, match: 'unique' } }
-  if (labels.length > 1) return { resolution: { runId: '', match: 'ambiguous', candidates: labels.map(row => row.run_id) } }
-  return { resolution: { runId: '', match: 'none' } }
+  return { row, resolution: { runId, label: firstNonEmpty(row.label, ref), match: 'unique', ...(row.conversation_id && operation ? { publicRunId: row.conversation_id } : {}) } }
 }
 
 /** Strip the RPC framing so a model sees the control server's own sentence. */
@@ -284,8 +290,20 @@ export function peerRecords(peers: MessagePeersResult): PeerRecord[] {
 // `parent_key` stays off PeerRecord: that record is the peers tool result, which
 // mirrors the Go contract field for field.
 function peerListing(peers: MessagePeersResult): PeersProviderResult {
-  const rows: PeerRecord[] = []
   const parentKeys: Record<string, string> = {}
+  for (const peer of peers.peers ?? []) {
+    const session = peer.session
+    const decoded = session !== null && typeof session === 'object'
+      ? (session as Record<string, unknown>)
+      : undefined
+    const runId = typeof decoded?.run_id === 'string' && decoded.run_id ? decoded.run_id : peer.run_id
+    if (peer.parent_key) parentKeys[runId] = peer.parent_key
+  }
+  const withParentKeys = Object.keys(parentKeys).length > 0 ? { parentKeys } : {}
+  if (peers.conversations !== undefined) {
+    return { peers: decodePeerRecords(peers.conversations, true, true), projected: true, ...withParentKeys }
+  }
+  const rows: PeerRecord[] = []
   for (const peer of peers.peers ?? []) {
     const session = peer.session
     const decoded = session !== null && typeof session === 'object'
@@ -303,10 +321,9 @@ function peerListing(peers: MessagePeersResult): PeersProviderResult {
     if (typeof decoded?.working_on_updated_at === 'number' && decoded.working_on_updated_at > 0) {
       record.working_on_updated_at = decoded.working_on_updated_at
     }
-    if (peer.parent_key) parentKeys[record.run_id] = peer.parent_key
     rows.push(record)
   }
-  return { peers: rows, ...(Object.keys(parentKeys).length > 0 ? { parentKeys } : {}) }
+  return { peers: rows, ...withParentKeys }
 }
 
 export interface HostProviderOptions {
@@ -438,7 +455,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
       return undefined
     }
     if (listed.detail) return undefined
-    const peer = listed.peers.find(entry => entry.run_id === runId)
+    const peer = listed.peers.find(entry => entry.run_id === runId || entry.tell_target === runId)
     return peer ? peerFacts(peer) : undefined
   }
 
@@ -447,7 +464,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
     surface: () => surface,
     role: () => 'host',
 
-    async resolve(ref: string): Promise<Resolution> {
+    async resolve(ref: string, operation = 'tell'): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
       if (ref === SUPERVISOR_RUN_ID) {
         return { runId: SUPERVISOR_RUN_ID, label: SUPERVISOR_RUN_ID, match: 'unique' }
@@ -460,14 +477,14 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
         const external = findExternalRunById(supervisorId, ref)
         if (external?.runtimeId) return unique(external)
       }
-      const { peers, detail } = await listedPeers(ref)
+      const { peers, detail } = await listedPeers()
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by
         // a peer it missed. Refuse the whole lookup the way the Go providers
         // refuse an incomplete listing, and carry the transport's detail.
         throw new Error(`the peer listing is incomplete: ${detail}`)
       }
-      const { resolution: matched } = matchPeerRows(peers, ref)
+      const { resolution: matched } = matchPeerRows(peers, ref, operation)
       if (matched.match !== 'unique') return matched
       return { ...matched, publicRunId: await publicRunIdFor(matched.runId) }
     },
@@ -883,7 +900,7 @@ export interface ChildProviderOptions {
  * resumable from here: the supervisor owns a resume. Listing-backed lookups
  * fail fast: an incomplete listing refuses every resolution and state read,
  * even for a peer the partial set contains, so a wire `peers_error` resolves
- * the same way the Go providers do. Self resolution bypasses the listing.
+ * the same way the Go providers do.
  */
 export function createChildMessageProvider(options: ChildProviderOptions): MessageProvider {
   const { surface, runId, broker, pendingAsks, pollGeneration } = options
@@ -894,27 +911,30 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     surface: () => surface,
     role: () => 'agent',
 
-    async resolve(ref: string): Promise<Resolution> {
+    async resolve(ref, operation = 'tell'): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
-      if (ref === runId) return { runId, label: ref, match: 'unique' }
-      const { peers, detail } = await broker.peers(ref)
+      if (ref === SUPERVISOR_RUN_ID) return { runId: ref, label: ref, match: 'unique' }
+      const { peers, detail, projected } = await broker.peers()
+      if (!projected && ref === runId) return { runId, label: ref, match: 'unique' }
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by
         // a peer it missed. Refuse the whole lookup the way the Go providers
         // refuse an incomplete listing, and carry the transport's detail.
         throw new Error(`the peer listing is incomplete: ${detail}`)
       }
-      return matchPeerRows(peers, ref).resolution
+      return matchPeerRows(peers, ref, operation, ref === runId).resolution
     },
 
-    async state(targetRunId: string): Promise<RunFacts> {
-      const { peers, detail } = await broker.peers(targetRunId)
+    async state(targetRunId, conversationId): Promise<RunFacts> {
+      const { peers, detail } = await broker.peers(conversationId ?? targetRunId)
       if (detail) {
         // The listing was incomplete, so the status it holds may be stale or
         // shadowed. Refuse the read the way the Go providers do.
         throw new Error(`the peer listing is incomplete: ${detail}`)
       }
-      const peer = peers.find(entry => entry.run_id === targetRunId)
+      const peer = conversationId
+        ? peers.find(entry => entry.conversation_id === conversationId && entry.tell_target === targetRunId)
+        : peers.find(entry => entry.run_id === targetRunId && !entry.conversation_id)
       if (!peer) {
         throw new Error(`run ${targetRunId} is not visible`)
       }

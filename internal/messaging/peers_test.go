@@ -2,7 +2,6 @@ package messaging
 
 import (
 	"errors"
-	"reflect"
 	"testing"
 )
 
@@ -97,33 +96,18 @@ func TestDecodePeerRecordsDropsASpoofedSelfMarker(t *testing.T) {
 	}
 }
 
-func TestLabelCandidates(t *testing.T) {
-	records := []PeerRecord{
-		{RunID: "rt-one", Label: "solo"},
-		{RunID: "rt-two", Label: "dup"},
-		{RunID: "rt-three", Label: "dup"},
-		{RunID: "rt-four", Label: "other"},
+func TestDecodePeerRecordsIgnoresConversationKeysOnLegacySessions(t *testing.T) {
+	records, err := decodePeerRecords([]Peer{
+		{RunID: "rt-legacy", Session: []byte(`{"run_id":"rt-legacy","label":"child","conversation_id":"conv-ignored","run_ids":["rt-legacy"],"last_seen":123}`)},
+	})
+	if err != nil {
+		t.Fatalf("decodePeerRecords: %v", err)
 	}
-	tests := []struct {
-		name      string
-		ref       string
-		want      []string
-		wantLabel string
-	}{
-		{name: "no match", ref: "missing"},
-		{name: "one match", ref: "solo", want: []string{"rt-one"}, wantLabel: "solo"},
-		// Candidates keep the records' order, which is the broker listing order.
-		{name: "many matches", ref: "dup", want: []string{"rt-two", "rt-three"}, wantLabel: "dup"},
+	if len(records) != 1 || records[0].Conversation != nil {
+		t.Fatalf("records = %+v, want nil Conversation on legacy session decode", records)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, label := LabelCandidates(records, tc.ref)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("LabelCandidates(%q) candidates = %#v, want %#v", tc.ref, got, tc.want)
-			}
-			if label != tc.wantLabel {
-				t.Fatalf("LabelCandidates(%q) label = %q, want %q", tc.ref, label, tc.wantLabel)
-			}
-		})
+	res := MatchPeerRecords(records, "child", false)
+	if res.Match != MatchUnique || res.RunID != "rt-legacy" || res.Conversation != nil {
+		t.Fatalf("MatchPeerRecords = %+v, want unique legacy run rt-legacy", res)
 	}
 }

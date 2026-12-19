@@ -3,6 +3,7 @@ package messaging
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/sdougbrown/avenor/internal/runstate"
 )
@@ -17,19 +18,51 @@ import (
 //
 // A record that cannot be read is dropped and the listing is reported as
 // incomplete, so a caller keeps the peers it can see.
+// rawSessionRecord is the legacy /sessions entry shape without Conversation
+// fields, so additive keys on a raw broker session can never allocate
+// PeerRecord.Conversation on the compatibility path.
+type rawSessionRecord struct {
+	RunID             string `json:"run_id"`
+	Label             string `json:"label,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	Status            string `json:"status,omitempty"`
+	Backend           string `json:"backend,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Dir               string `json:"dir,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	ParentRunID       string `json:"parent_run_id,omitempty"`
+	PendingPermission bool   `json:"pending_permission,omitempty"`
+	WorkingOn         string `json:"working_on,omitempty"`
+	WorkingOnAt       int64  `json:"working_on_updated_at,omitempty"`
+}
+
 func decodePeerRecords(peers []Peer) ([]PeerRecord, error) {
 	records := make([]PeerRecord, 0, len(peers))
 	unreadable := 0
 	for _, peer := range peers {
 		var record PeerRecord
 		if len(peer.Session) > 0 {
-			if err := json.Unmarshal(peer.Session, &record); err != nil {
+			var raw rawSessionRecord
+			if err := json.Unmarshal(peer.Session, &raw); err != nil {
 				unreadable++
 				continue
 			}
 			// The router owns Self and assigns it from the caller identity, so a
 			// session record carrying `self` cannot inject the marker here.
-			record.Self = false
+			record = PeerRecord{
+				RunID:             raw.RunID,
+				Label:             raw.Label,
+				Kind:              raw.Kind,
+				Status:            raw.Status,
+				Backend:           raw.Backend,
+				Model:             raw.Model,
+				Dir:               raw.Dir,
+				SessionID:         raw.SessionID,
+				ParentRunID:       raw.ParentRunID,
+				PendingPermission: raw.PendingPermission,
+				WorkingOn:         raw.WorkingOn,
+				WorkingOnAt:       raw.WorkingOnAt,
+			}
 		}
 		if peer.RunID != "" {
 			record.RunID = peer.RunID
@@ -60,20 +93,94 @@ func PeerListing(peers []Peer, err error) ([]PeerRecord, error) {
 	return records, err
 }
 
-// LabelCandidates collects the run ids in records whose broker label equals
-// ref, in the records' order (the broker listing order), together with the
-// matched label. Both resolution planes switch on the candidate count with
-// this one collection, so duplicate-label handling cannot land twice.
-
-func LabelCandidates(records []PeerRecord, ref string) (candidates []string, label string) {
-	for _, record := range records {
-		if record.Label != ref {
-			continue
+// PeerRecords reads the conversation projection when supplied, even when
+// empty. The raw listing is only a compatibility path.
+func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerRecord, error) {
+	if listing.Conversations == nil {
+		records, err := PeerListing(listing.Peers, err)
+		for i := range records {
+			records[i].Self = callerRunID != "" && records[i].RunID == callerRunID
 		}
-		candidates = append(candidates, record.RunID)
-		label = record.Label
+		return records, err
 	}
-	return candidates, label
+	records := make([]PeerRecord, 0, len(listing.Conversations))
+	for i := range listing.Conversations {
+		c := &listing.Conversations[i]
+		records = append(records, PeerRecord{
+			Conversation: c, RunID: c.ConversationID, Label: c.Label, Kind: c.Kind,
+			Status: c.Status, Backend: c.Backend, Dir: c.Dir, SessionID: c.SessionID,
+			WorkingOn: c.WorkingOn, WorkingOnAt: c.WorkingOnAt, PendingPermission: c.PendingPermission,
+			Self: callerRunID != "" && slices.Contains(c.RunIDs, callerRunID),
+		})
+	}
+	return records, err
+}
+
+// MatchPeerRecords resolves exact identity before label. Historical run_ids
+// mark self but are not addresses for other peers.
+func MatchPeerRecords(records []PeerRecord, ref string, self bool) Resolution {
+	if ref == "" {
+		return Resolution{Match: MatchNone}
+	}
+	for _, matches := range []func(PeerRecord) bool{
+		func(p PeerRecord) bool { return p.RunID == ref || self && p.Self },
+		func(p PeerRecord) bool {
+			return p.Conversation != nil && (matchesTarget(p.TellTarget, ref) || matchesTarget(p.LastMessageTarget, ref))
+		},
+		func(p PeerRecord) bool { return !self && p.Label == ref },
+	} {
+		var found PeerRecord
+		var candidates []string
+		seen := map[string]bool{}
+		for _, p := range records {
+			if matches(p) && (p.Conversation == nil || !seen[p.ConversationID]) {
+				found = p
+				candidates = append(candidates, p.RunID)
+				if p.Conversation != nil {
+					seen[p.ConversationID] = true
+				}
+			}
+		}
+		if len(candidates) > 1 {
+			return Resolution{Match: MatchAmbiguous, Candidates: candidates}
+		}
+		if len(candidates) == 1 {
+			res := Resolution{Match: MatchUnique, RunID: found.RunID, Label: found.Label, Conversation: found.Conversation}
+			if res.Label == "" {
+				res.Label = found.RunID
+			}
+			if res.Conversation != nil {
+				res.RunID = ""
+				if found.TellTarget != nil {
+					res.RunID = *found.TellTarget
+				}
+			}
+			return res
+		}
+	}
+	return Resolution{Match: MatchNone}
+}
+
+func matchesTarget(target *string, ref string) bool { return target != nil && *target == ref }
+
+// ResumeTarget returns the broker runtime ID to pass to the resume authority
+// for a projected conversation. Live runs carry TellTarget; ended runs clear
+// TellTarget and fall back to LastMessageTarget, or to the sole member of
+// RunIDs when no final message was recorded.
+func ResumeTarget(c *Conversation) string {
+	if c == nil {
+		return ""
+	}
+	if c.TellTarget != nil && *c.TellTarget != "" {
+		return *c.TellTarget
+	}
+	if c.LastMessageTarget != nil && *c.LastMessageTarget != "" {
+		return *c.LastMessageTarget
+	}
+	if len(c.RunIDs) == 1 && c.RunIDs[0] != "" {
+		return c.RunIDs[0]
+	}
+	return ""
 }
 
 // PeerRunFacts is the one peer-row-to-facts translation, so every surface

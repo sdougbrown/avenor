@@ -39,6 +39,14 @@ export type MessageSurface =
 /** One peers `list` entry: the tool's projection of the broker's SessionInfo. */
 export interface PeerRecord {
   run_id: string
+  conversation_id?: string
+  node_id?: string
+  parent_conversation_id?: string
+  activity_at?: number
+  last_seen?: number
+  run_ids?: string[]
+  tell_target?: string | null
+  last_message_target?: string | null
   label?: string
   kind?: string
   status?: string
@@ -112,6 +120,8 @@ export interface RunFacts {
 
 export interface PeersProviderResult {
   peers: PeerRecord[]
+  /** The broker supplied a conversation roster, even if it was empty. */
+  projected?: boolean
   /** Set when the transport returned peers together with an error. */
   detail?: string
   /** The generation of the broker that answered the listing. */
@@ -142,7 +152,7 @@ export interface MessageProvider {
   caller(): { kind: MessageCallerKind; runId: string }
   surface(): MessageSurface
   role(): string
-  resolve(ref: string): Promise<Resolution>
+  resolve(ref: string, operation?: 'tell' | 'last' | 'resume'): Promise<Resolution>
   state(runId: string, publicRunId?: string): Promise<RunFacts>
   tell(targetRunId: string, message: string, publicRunId?: string): Promise<ProviderResult>
   ask(
@@ -568,11 +578,11 @@ export function ambiguousName(ref: string, candidates: string[]): ToolError {
   return new ToolError('ambiguous_name', repair('ambiguous_name', facts), facts)
 }
 
-async function resolveTarget(provider: MessageProvider, ref: string) {
+async function resolveTarget(provider: MessageProvider, ref: string, operation: 'tell' | 'last' | 'resume') {
   const target = ref === 'self' ? provider.caller().runId : ref
   let resolution
   try {
-    resolution = await provider.resolve(target)
+    resolution = await provider.resolve(target, operation)
   } catch (err) {
     throw asToolError(err)
   }
@@ -760,7 +770,7 @@ export async function executeMessage(
     return controlReply(provider, typed)
   }
 
-  const resolution = await resolveTarget(provider, typed.target ?? '')
+  const resolution = await resolveTarget(provider, typed.target ?? '', action === 'resume' ? 'resume' : 'tell')
   conditions.targetMatch = resolution.match
   const denial = permissionDenial(action, conditions)
   if (denial) throw denial
@@ -811,7 +821,7 @@ async function peerListing(provider: MessageProvider): Promise<{ records: PeerRe
   const callerRunId = provider.caller().runId
   const records = peers.peers.map(peer => {
     const record = { ...peer }
-    if (record.run_id === callerRunId) record.self = true
+    if (record.run_id === callerRunId || record.run_ids?.includes(callerRunId)) record.self = true
     else delete record.self
     return record
   })
@@ -917,7 +927,7 @@ export async function executePeers(
     return result
   }
 
-  const resolution = await resolveTarget(provider, typed.target ?? '')
+  const resolution = await resolveTarget(provider, typed.target ?? '', 'last')
   let last
   try {
     last = await provider.last(routeTarget(resolution), resolution.publicRunId)

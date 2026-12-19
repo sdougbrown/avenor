@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { createChildMessageProvider, type MessageProvider, type ChildBroker, type PeersProviderResult } from '@dougbots/avenor-core'
+import { createChildMessageProvider, executeMessage, executePeers, type MessageProvider, type ChildBroker, type PeerRecord, type PeersProviderResult } from '@dougbots/avenor-core'
 import { combinePeerProviders } from './peer-provider.js'
 
-function provider(id: string, rows: Array<{ run_id: string; label?: string }>, sent: string[], detail?: string, identity?: Omit<PeersProviderResult, 'peers' | 'detail'>): MessageProvider {
+function provider(id: string, rows: PeerRecord[], sent: string[], detail?: string, identity?: Omit<PeersProviderResult, 'peers' | 'detail'>): MessageProvider {
   const broker = {
     peers: async () => ({ peers: rows, detail, ...identity }),
     tell: async (target: string) => { sent.push(`${id}:${target}`); return { outcome: 'sent' as const } },
@@ -14,7 +14,7 @@ function provider(id: string, rows: Array<{ run_id: string; label?: string }>, s
       sent.push(`${id}:working_on:${workingOn}`)
       return { outcome: workingOn === '' ? ('cleared' as const) : ('updated' as const), workingOn }
     },
-    last: async () => ({ outcome: 'sent' }),
+    last: async target => ({ outcome: 'sent', hasRecord: true, finalOutput: `${id}:${target}` }),
   } satisfies ChildBroker
   return createChildMessageProvider({ surface: 'pi-child', runId: id, broker })
 }
@@ -99,6 +99,20 @@ describe('one broker incarnation lists a run to the session once', () => {
   test('a listing from another parent generation collapses nothing', async () => {
     expect((await build('g2', []).resolve('poo-skills')).match).toBe('ambiguous')
   })
+})
+
+test('combined peers use central conversation capabilities instead of the linked raw row', async () => {
+  const sent: string[] = []
+  const p = combinePeerProviders(
+    provider('local', [{ run_id: 'rt_1', label: 'outdated' }], sent, undefined, { parentGeneration: 'g1', parentKeys: { rt_1: 'rt_1@branch' } }),
+    provider('central', [{ run_id: 'conv-a', conversation_id: 'conv-a', label: 'scout', run_ids: ['rt_1@branch'], tell_target: null, last_message_target: 'archive' }], sent, undefined, { generation: 'g1', projected: true }),
+  )
+  expect((await executePeers(p, {})).peers.map(row => row.run_id)).toEqual(['conv-a'])
+  expect((await executePeers(p, { action: 'last', target: 'scout' })).text).toContain('central:archive')
+  for (const target of ['scout', 'rt_1@branch', 'outdated', 'rt_1']) {
+    await expect(executeMessage(p, { action: 'tell', target, message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+  }
+  expect(sent).toEqual([])
 })
 
 test('a label match routes to the authority whose row carried that label', async () => {
@@ -318,4 +332,131 @@ test('state-denial text identifies the runtime instead of its internal routing k
   const error = await messageTool({ action: 'tell', target: 'child', message: 'hello' }, p).catch(error => error)
   expect(error.message).toContain('rt_1')
   expect(error.message).not.toContain('[0,')
+})
+
+test('projected host provider retains parent_key ties so central deduplicates shared peers', async () => {
+  const { createHostMessageProvider } = await import('@dougbots/avenor-core')
+  const sent: string[] = []
+  const host = createHostMessageProvider({
+    surface: 'pi-host',
+    supervisorId: 'sup-1',
+    generation: 'local-gen',
+    client: {
+      messagePeers: async () => ({
+        generation: 'local-gen',
+        parent_generation: 'g1',
+        peers: [{ run_id: 'rt_1', parent_key: 'rt_1@branch', session: { run_id: 'rt_1', label: 'scout' } }],
+        conversations: [{
+          conversation_id: 'conv-local',
+          kind: 'child',
+          label: 'scout',
+          tell_target: 'rt_1',
+          last_message_target: 'rt_1',
+          run_ids: ['rt_1'],
+        }],
+      }),
+    } as never,
+  })
+  const central = provider(
+    'central',
+    [{
+      run_id: 'conv-hub',
+      conversation_id: 'conv-hub',
+      label: 'scout',
+      run_ids: ['rt_1@branch'],
+      tell_target: 'rt_1@branch',
+      last_message_target: 'rt_1@branch',
+    }],
+    sent,
+    undefined,
+    { generation: 'g1', projected: true },
+  )
+  const p = combinePeerProviders(host, central)
+  expect((await executePeers(p, {})).peers.map(row => row.run_id)).toEqual(['conv-hub'])
+  await executeMessage(p, { action: 'tell', target: 'scout', message: 'hello' })
+  expect(sent).toEqual(['central:rt_1@branch'])
+})
+
+test('projected host provider resolves resume on live and ended conversations', async () => {
+  const { createHostMessageProvider } = await import('@dougbots/avenor-core')
+  const host = createHostMessageProvider({
+    surface: 'pi-host',
+    supervisorId: 'sup-1',
+    generation: 'local-gen',
+    client: {
+      messagePeers: async () => ({
+        generation: 'local-gen',
+        peers: [
+          { run_id: 'rt_live', session: { run_id: 'rt_live', label: 'live-worker' } },
+          { run_id: 'rt_ended', session: { run_id: 'rt_ended', label: 'ended-worker' } },
+          { run_id: 'rt_quiet', session: { run_id: 'rt_quiet', label: 'quiet-worker' } },
+        ],
+        conversations: [
+          {
+            conversation_id: 'conv-live',
+            kind: 'child',
+            label: 'live-worker',
+            tell_target: 'rt_live',
+            last_message_target: 'rt_live',
+            run_ids: ['rt_live'],
+          },
+          {
+            conversation_id: 'conv-ended',
+            kind: 'child',
+            label: 'ended-worker',
+            status: 'ended',
+            tell_target: null,
+            last_message_target: 'rt_ended',
+            run_ids: ['rt_ended'],
+          },
+          {
+            conversation_id: 'conv-quiet',
+            kind: 'child',
+            label: 'quiet-worker',
+            status: 'ended',
+            tell_target: null,
+            last_message_target: null,
+            run_ids: ['rt_quiet'],
+          },
+        ],
+      }),
+    } as never,
+  })
+  const live = await host.resolve('conv-live', 'resume')
+  expect(live.match).toBe('unique')
+  expect(live.runId).toBe('rt_live')
+
+  const ended = await host.resolve('conv-ended', 'resume')
+  expect(ended.match).toBe('unique')
+  expect(ended.runId).toBe('rt_ended')
+
+  const quiet = await host.resolve('conv-quiet', 'resume')
+  expect(quiet.match).toBe('unique')
+  expect(quiet.runId).toBe('rt_quiet')
+
+  // Tell on an ended conversation still refuses (nil tell_target).
+  const endedTell = await host.resolve('conv-ended', 'tell')
+  expect(endedTell.match).toBe('none')
+})
+
+test('projected child provider resolves its own run id through run_ids membership', async () => {
+  const sent: string[] = []
+  const selfProvider = provider(
+    'child-1',
+    [{
+      run_id: 'conv-self',
+      conversation_id: 'conv-self',
+      label: 'my-session',
+      run_ids: ['child-1', 'child-1@branch'],
+      tell_target: 'child-1',
+      last_message_target: 'child-1',
+    }],
+    sent,
+    undefined,
+    { generation: 'g1', projected: true },
+  )
+  const resolved = await selfProvider.resolve('child-1', 'tell')
+  expect(resolved.match).toBe('unique')
+  expect(resolved.runId).toBe('child-1')
+  expect(resolved.publicRunId).toBe('conv-self')
 })

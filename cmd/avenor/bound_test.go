@@ -326,11 +326,12 @@ func TestBoundMessageResolvesCredentialsFromTheBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	supervisorToken, _, err := b.EnsureRun("supervisor", "supervisor")
+	const recipient = "rt_recipient"
+	recipientToken, _, err := b.EnsureRun(recipient, "recipient")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, err := localhttp.New(b.Addr(), messaging.LocalCredentials{RunID: "supervisor", Token: supervisorToken})
+	tr, err := localhttp.New(b.Addr(), messaging.LocalCredentials{RunID: recipient, Token: recipientToken})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +353,7 @@ func TestBoundMessageResolvesCredentialsFromTheBinding(t *testing.T) {
 	socket := startOwnerControlServer(t, handler)
 
 	var out, stderr bytes.Buffer
-	if code := runDeclared(boundCommandArgs("message", socket, "--action=tell", "--target=supervisor", "--message=hello"), &out, &stderr); code != 0 {
+	if code := runDeclared(boundCommandArgs("message", socket, "--action=tell", "--target=recipient", "--message=hello"), &out, &stderr); code != 0 {
 		t.Fatalf("message exit = %d, stderr = %s", code, &stderr)
 	}
 	lookups, binds, _ := handler.calls()

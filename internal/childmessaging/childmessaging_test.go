@@ -97,6 +97,83 @@ func TestProviderCloseRefusesRenameAndLast(t *testing.T) {
 	}
 }
 
+func TestConversationPeersAndRoutes(t *testing.T) {
+	provider, _ := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			_, _ = w.Write([]byte(`{"messaging_protocol":1,"generation":"gen-1",
+				"sessions":[{"run_id":"stale","label":"old-alias"},{"run_id":"live-peer","status":"running"}],"conversations":[
+				{"conversation_id":"conv-self","label":"mine","run_ids":["child_run"],"tell_target":"current-self"},
+				{"conversation_id":"conv-peer","label":"peer","status":"running","run_ids":["stale"],"tell_target":"live-peer","last_message_target":"recorded-peer"},
+				{"conversation_id":"conv-inactive","label":"inactive","tell_target":null,"last_message_target":null}
+			]}`))
+		case "/last_message":
+			if got := r.URL.Query().Get("target"); got != "recorded-peer" {
+				t.Errorf("last target = %q", got)
+			}
+			_, _ = w.Write([]byte(`{"has_record":true,"final_output":"from recorded peer"}`))
+		case "/send":
+			var request struct {
+				To string `json:"to_run_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.To != "live-peer" {
+				t.Errorf("send target = %q, %v", request.To, err)
+			}
+			_, _ = w.Write([]byte(`{"outcome":"sent"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	ctx := context.Background()
+	if err := provider.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rt, err := router.NewRouter(provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := rt.Execute(ctx, json.RawMessage(`{"action":"tell","target":"conv-peer","message":"hello"}`))
+	if err != nil || sent.Outcome != messaging.OutcomeSent {
+		t.Errorf("tell = %+v, %v", sent, err)
+	}
+	_, err = rt.Execute(ctx, json.RawMessage(`{"action":"tell","target":"conv-inactive","message":"hello"}`))
+	if err == nil {
+		t.Error("tell unexpectedly available for conv-inactive")
+	}
+	listing, err := router.ExecutePeers(ctx, provider, json.RawMessage(`{}`))
+	if err != nil || len(listing.Peers) != 3 || !listing.Peers[0].Self || listing.Peers[1].Self {
+		t.Fatalf("projected listing = %+v, %v", listing.Peers, err)
+	}
+	last, err := router.ExecutePeers(ctx, provider, json.RawMessage(`{"action":"last","target":"conv-peer"}`))
+	if err != nil || last.FinalOutput != "from recorded peer" {
+		t.Fatalf("last = %+v, %v", last, err)
+	}
+	for _, target := range []string{"old-alias", "conv-inactive"} {
+		_, err := router.ExecutePeers(ctx, provider, json.RawMessage(`{"action":"last","target":"`+target+`"}`))
+		if err == nil {
+			t.Errorf("last unexpectedly available for %q", target)
+		}
+	}
+}
+
+func TestPresentEmptyConversationListingHidesRawRows(t *testing.T) {
+	provider, _ := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"messaging_protocol":1,"generation":"gen-1","sessions":[{"run_id":"stale","label":"old-alias"}],"conversations":[]}`))
+	})
+	ctx := context.Background()
+	if err := provider.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	listing, err := router.ExecutePeers(ctx, provider, json.RawMessage(`{}`))
+	if err != nil || len(listing.Peers) != 0 {
+		t.Fatalf("empty projected listing = %+v, %v", listing.Peers, err)
+	}
+	res, err := provider.Resolve(ctx, "old-alias")
+	if err != nil || res.Match != messaging.MatchNone {
+		t.Fatalf("old alias = %+v, %v", res, err)
+	}
+}
+
 func TestProviderResolveAndRunState(t *testing.T) {
 	provider, _ := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/sessions" {
@@ -368,5 +445,38 @@ func TestRenameAndLastTakeTheProtocolGate(t *testing.T) {
 	}
 	if _, err := provider.Last(ctx, "rt_1"); !errors.Is(err, messaging.ErrUnsupportedProtocol) {
 		t.Fatalf("last error = %v, want ErrUnsupportedProtocol", err)
+	}
+}
+
+func TestResolveOwnRunIDThroughProjectedConversation(t *testing.T) {
+	provider, _ := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"messaging_protocol": 1,
+			"generation":         "gen-1",
+			"sessions":           []any{},
+			"conversations": []any{map[string]any{
+				"conversation_id":     "conv-self",
+				"kind":                "child",
+				"label":               "self-label",
+				"run_ids":             []string{"child_run", "child_run@branch"},
+				"tell_target":         "child_run",
+				"last_message_target": "child_run",
+			}},
+		})
+	})
+	ctx := context.Background()
+	if err := provider.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := provider.Resolve(ctx, "child_run")
+	if err != nil {
+		t.Fatalf("Resolve(self): %v", err)
+	}
+	if res.Match != messaging.MatchUnique || res.RunID != "child_run" || res.Conversation == nil || res.Conversation.ConversationID != "conv-self" {
+		t.Fatalf("Resolve(self) = %+v, want unique conv-self -> child_run", res)
 	}
 }

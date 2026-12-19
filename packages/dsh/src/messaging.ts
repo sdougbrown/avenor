@@ -431,7 +431,7 @@ export async function publishBoundName(
   // A rename that landed while the git and peers reads were in flight is a
   // person's choice: it outranks the derived default, so keep it and treat
   // the session as named. A label equal to the minted run id is not a name.
-  const own = listing?.peers.find(peer => peer.run_id === bound.runId)
+  const own = listing?.peers.find(peer => peer.run_id === bound.runId || peer.run_ids?.includes(bound.runId))
   if (own?.label && own.label !== bound.runId) return own.label
   try {
     // The derived label rides the /rename route marked as a default, so a

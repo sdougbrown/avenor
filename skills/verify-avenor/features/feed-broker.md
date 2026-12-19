@@ -50,9 +50,13 @@ the feed from `avenor manifest feed --bind-host poo --top-level` and the tools
 from `avenor manifest cli-registry --bind-host poo`. Let each session start its
 own derived supervisor. Wait until the hub observer sees both branch claims.
 
-From one session, capture `avenor_peers` list and search results. Its supervisor
-appears once as `supervisor`; the other branch's `supervisor@…` stays visible.
-Rename the session without a session ID, then list again. The rename returns
+Capture the observer's `GET /sessions` and one session's `avenor_peers` list
+and search results. Raw `sessions` includes both supervisors. `conversations`
+and the tools show two native sessions, each with one `conversation_id` and
+its hub inbox as `tell_target`. Send a tell to the other session through
+that target. Confirm one admission in its inbox and none in the sender's.
+Rename the session without a session ID, then list again. Its conversation ID
+and tell target must not change. The rename returns
 success and the hub peer's run ID; its new label appears both in the list and
 in the hub observer roster. Its local inbox keeps its label. Try a name held
 by the other hub peer: the rename is refused and neither inbox changes names.
