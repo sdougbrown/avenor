@@ -1,8 +1,10 @@
 package broker
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"testing"
@@ -38,20 +40,24 @@ func readRoster(t *testing.T, b *Broker) roster {
 func TestConversationNodeFromVerifiedRegistration(t *testing.T) {
 	b := peerBroker(t)
 	b.SetLocalNode("hub")
-	b.SetNodeTokenVerifier(func(token string) bool { return token == testLinkToken })
 	body := map[string]any{
 		"run_id": "direct", "token": "secret", "peer": true, "backend": "poo", "session_id": "thread",
 		"node_token": testLinkToken, "node": "forged", "node_id": "forged",
 	}
 	for _, label := range []string{"", "grace", "renamed"} {
-		b.SetNodeLabelResolver(func(token string) string {
+		lookups := 0
+		b.SetNodeAuthenticator(func(token string) (string, bool) {
+			lookups++
 			if token == testLinkToken {
-				return label
+				return label, true
 			}
-			return ""
+			return "", false
 		})
 		if code, _ := peerPost(t, b, "/register", body); code != http.StatusOK {
 			t.Fatal(code)
+		}
+		if lookups != 1 {
+			t.Fatalf("registration with label %q performed %d credential lookups, want 1", label, lookups)
 		}
 		rows := readRoster(t, b).Conversations
 		if len(rows) != 1 || rows[0].Node != label || rows[0].NodeID != enrollmentID(testLinkToken) {
@@ -64,11 +70,13 @@ func TestConversationNodeFromParentRegistration(t *testing.T) {
 	b, _ := startParentBroker(t)
 	b.SetLocalNode("hub")
 	for _, label := range []string{"", "grace"} {
-		b.SetNodeLabelResolver(func(token string) string {
+		lookups := 0
+		b.SetNodeAuthenticator(func(token string) (string, bool) {
+			lookups++
 			if token == testLinkToken {
-				return label
+				return label, true
 			}
-			return ""
+			return "", false
 		})
 		res := postParentRegister(t, b.Addr(), map[string]any{
 			"child_id": "branch", "endpoint": "http://child-a", "generation": "gen",
@@ -78,6 +86,9 @@ func TestConversationNodeFromParentRegistration(t *testing.T) {
 		res.Body.Close()
 		if res.StatusCode != http.StatusOK {
 			t.Fatal(res.StatusCode)
+		}
+		if lookups != 1 {
+			t.Fatalf("branch with label %q performed %d credential lookups, want 1", label, lookups)
 		}
 		rows := readRoster(t, b).Conversations
 		if len(rows) != 1 || rows[0].Node != label || rows[0].NodeID != enrollmentID(testLinkToken) {
@@ -92,8 +103,26 @@ func TestConversationLocalNodeFallback(t *testing.T) {
 	if code := registerConversation(t, b, "local", "", "thread"); code != http.StatusOK {
 		t.Fatal(code)
 	}
-	if rows := readRoster(t, b).Conversations; len(rows) != 1 || rows[0].Node != "rocky" {
-		t.Fatalf("local conversations = %+v", rows)
+	raw, _ := json.Marshal(map[string]any{
+		"run_id": "remote-unenrolled", "token": "secret", "peer": true, "backend": "poo", "session_id": "remote-thread",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/register", bytes.NewReader(raw))
+	req.RemoteAddr = "192.0.2.10:54321"
+	rec := httptest.NewRecorder()
+	b.handleRegister(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remote un-enrolled /register status = %d", rec.Code)
+	}
+	rows := readRoster(t, b).Conversations
+	if len(rows) != 2 {
+		t.Fatalf("conversations = %+v, want 2", rows)
+	}
+	gotBySession := map[string]string{}
+	for _, row := range rows {
+		gotBySession[row.SessionID] = row.Node
+	}
+	if gotBySession["thread"] != "rocky" || gotBySession["remote-thread"] != "" {
+		t.Fatalf("nodes by session = %+v, want local=rocky and remote-unenrolled empty", gotBySession)
 	}
 }
 

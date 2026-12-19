@@ -19,7 +19,7 @@ func conversationID(parts ...string) string {
 func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localGeneration string) *messaging.ConversationSource {
 	node, branch := st.nodeID, st.branchID
 	nodeName := st.nodeLabel
-	if nodeName == "" && node == "" && !st.descendant {
+	if nodeName == "" && st.localOrigin {
 		nodeName = b.localNode
 	}
 	if branch == "" {
