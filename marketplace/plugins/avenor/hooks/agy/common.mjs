@@ -3,8 +3,11 @@
 // ../peer-common.mjs; this file binds them to the "agy" host and adds
 // push delivery through `agy agentapi send-message`.
 
+import fs from "node:fs";
+import path from "node:path";
 import { execFile } from "node:child_process";
 
+import { parseControlMessage } from "../wire.js";
 import {
   PEER_BINDINGS,
   RECORD_VERSION,
@@ -25,6 +28,7 @@ import {
   processAlive,
   readClientConfig,
   readHookInput,
+  readPidLock,
   readRecordFor,
   recordIsLive,
   recordPathForHost,
@@ -49,12 +53,14 @@ export {
   postJSON,
   processAlive,
   readHookInput,
+  readPidLock,
   recordIsLive,
   releasePidLock,
 };
 
 export const DELIVER_TIMEOUT_MS = 20000;
 export const LIVENESS_TIMEOUT_MS = 5000;
+export const HOOK_DRAIN_TIMEOUT_MS = 4000;
 
 const HOST = "agy";
 
@@ -115,6 +121,106 @@ export function withSessionLock(conversationID, fn, home = avenorHome()) {
 
 export function rememberAsk(conversationID, ask, home = avenorHome()) {
   return rememberAskFor(HOST, conversationID, ask, home);
+}
+
+/** PID of the live sidecar or CLI watcher holding `poller.lock`, or 0. */
+export function pollerPid(conversationID, home = avenorHome()) {
+  const dir = peerDirFor(home, conversationID);
+  return dir === "" ? 0 : readPidLock(dir, "poller.lock");
+}
+
+/** Whether a sidecar or CLI watcher actively polls this conversation's inbox. */
+export function isPollerActive(conversationID, home = avenorHome()) {
+  return pollerPid(conversationID, home) > 0;
+}
+
+function drainStatePath(conversationID, home) {
+  const dir = peerDirFor(home, conversationID);
+  return dir === "" ? "" : path.join(dir, "drain-state.json");
+}
+
+function readBrokerNowait(conversationID, brokerURL, home) {
+  const file = drainStatePath(conversationID, home);
+  if (file === "") return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed !== null && typeof parsed === "object" &&
+      parsed.broker_url === brokerURL && parsed.nowait === true;
+  } catch {
+    return false;
+  }
+}
+
+function writeBrokerNowait(conversationID, brokerURL, nowait, home) {
+  const dir = peerDirFor(home, conversationID);
+  const file = drainStatePath(conversationID, home);
+  if (dir === "" || file === "") return;
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = file + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify({ broker_url: brokerURL, nowait: Boolean(nowait) }) + "\n", { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {
+    // Capability cache is best effort.
+  }
+}
+
+/**
+ * Drain queued inbound peer messages during a synchronous hook (PreInvocation
+ * or Stop) when no App sidecar or CLI watcher holds `poller.lock`.
+ *
+ * Uses `nowait: true` so upgraded brokers answer immediately when empty. For
+ * mid-turn PreInvocation calls (`invocationNum > 0`), drains only after the
+ * broker advertises `Avenor-Poll-Nowait: 1`, avoiding a 2s wait per tool call
+ * against older hubs.
+ */
+export async function drainInbox(conversationID, record, {
+  home = avenorHome(),
+  fetchPost = postAuthed,
+  invocationNum = 0,
+  force = false,
+  timeoutMs = HOOK_DRAIN_TIMEOUT_MS,
+} = {}) {
+  if (!conversationID || record === null || typeof record !== "object") {
+    return { messages: [], skipped: "no-record" };
+  }
+  if (isPollerActive(conversationID, home)) {
+    return { messages: [], skipped: "poller-active" };
+  }
+  const midTurn = typeof invocationNum === "number" && Number.isFinite(invocationNum) && invocationNum > 0;
+  if (!force && midTurn && !readBrokerNowait(conversationID, record.broker_url, home)) {
+    return { messages: [], skipped: "no-nowait" };
+  }
+  let answer;
+  try {
+    answer = await fetchPost(
+      record.broker_url,
+      "/poll-control",
+      record,
+      { agent_only: true, nowait: true },
+      timeoutMs,
+    );
+  } catch {
+    return { messages: [], skipped: "error" };
+  }
+  if (!answer) return { messages: [], skipped: "error" };
+  if (answer.status === 409) return { messages: [], skipped: "duplicate-consumer" };
+  if (!answer.ok) return { messages: [], skipped: "http-" + answer.status };
+
+  const headerVal = typeof answer.headers?.get === "function"
+    ? answer.headers.get("avenor-poll-nowait")
+    : answer.headers?.["avenor-poll-nowait"] ?? answer.headers?.["Avenor-Poll-Nowait"];
+  writeBrokerNowait(conversationID, record.broker_url, headerVal === "1", home);
+
+  const rows = Array.isArray(answer.body) ? answer.body : [];
+  const messages = [];
+  for (const row of rows) {
+    const ask = parseControlMessage(row);
+    if (ask === null) continue;
+    if (ask.expectsReply && ask.messageId !== "") rememberAsk(conversationID, ask, home);
+    messages.push(framePeerMessage(ask));
+  }
+  return { messages, skipped: "" };
 }
 
 /** Resolve the `agy` binary used for `agentapi` subcommands. */

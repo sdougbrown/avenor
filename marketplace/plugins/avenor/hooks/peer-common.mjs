@@ -209,7 +209,7 @@ export async function postJSON(url, route, body, timeoutMs = 10000, signal = und
     } catch {
       parsed = null;
     }
-    return { status: response.status, ok: response.ok, body: parsed, text };
+    return { status: response.status, ok: response.ok, body: parsed, text, headers: response.headers };
   } finally {
     clearTimeout(timer);
   }
@@ -484,6 +484,17 @@ export function releasePidLock(file) {
   } catch {
     // Already released.
   }
+}
+
+export function readPidLock(dir, name) {
+  if (typeof dir !== "string" || dir === "") return 0;
+  let pid = 0;
+  try {
+    pid = Number(fs.readFileSync(path.join(dir, name), "utf8").trim());
+  } catch {
+    return 0;
+  }
+  return Number.isInteger(pid) && pid > 0 && processAlive(pid) ? pid : 0;
 }
 
 export function processAlive(pid) {

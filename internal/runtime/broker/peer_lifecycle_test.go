@@ -557,6 +557,68 @@ func TestPeerDuplicatePollRefusedBeforeDrain(t *testing.T) {
 	}
 }
 
+func TestPeerPollControlNoWaitReturnsImmediatelyAndDrainsQueued(t *testing.T) {
+	b := New("")
+	b.pollTimeout = time.Minute
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Stop() })
+
+	creds := map[string]any{"run_id": "peer", "token": "secret", "peer": true}
+	if code, _ := peerPost(t, b, "/register", creds); code != http.StatusOK {
+		t.Fatal(code)
+	}
+
+	poll := func() (*http.Response, []ControlMessage) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		raw, _ := json.Marshal(map[string]any{
+			"run_id":     "peer",
+			"token":      "secret",
+			"agent_only": true,
+			"nowait":     true,
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.URL()+"/poll-control", bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST /poll-control nowait: %v", err)
+		}
+		defer resp.Body.Close()
+		var msgs []ControlMessage
+		if err := json.NewDecoder(resp.Body).Decode(&msgs); err != nil {
+			t.Fatalf("decode /poll-control: %v", err)
+		}
+		return resp, msgs
+	}
+
+	// Empty queue must return immediately (well before the 1m pollTimeout).
+	resp, empty := poll()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("empty nowait status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Avenor-Poll-Nowait"); got != "1" {
+		t.Fatalf("Avenor-Poll-Nowait header = %q, want 1", got)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("empty nowait messages = %v, want empty", empty)
+	}
+
+	// Queued agent_message still drains immediately with nowait: true.
+	if err := b.PushControl("peer", ControlMessage{ID: "m1", Type: "agent_message"}); err != nil {
+		t.Fatal(err)
+	}
+	resp2, drained := poll()
+	if resp2.StatusCode != http.StatusOK || len(drained) != 1 || drained[0].ID != "m1" {
+		t.Fatalf("queued nowait = (%d, %+v), want 200 with m1", resp2.StatusCode, drained)
+	}
+}
+
 // The sender the receiving surface prints comes from the broker's own record. A
 // payload that names another run is refused, so a peer cannot announce itself as
 // the supervisor in the one line a reader trusts.
