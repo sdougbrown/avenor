@@ -627,10 +627,12 @@ type childRuntime struct {
 	lc                lifecycleState
 	mu                sync.Mutex
 	writeMu           sync.Mutex
-	fanoutWriter      *runtimeFanoutWriter
-	providerLifecycle *permissionProviderLifecycle
-	brokerToken       string // broker token for this run (mirrors StartOptions.BrokerToken)
-	parentNotifyWG    sync.WaitGroup
+	fanoutWriter       *runtimeFanoutWriter
+	providerLifecycle  *permissionProviderLifecycle
+	brokerToken        string // broker token for this run (mirrors StartOptions.BrokerToken)
+	parentNotifyMu     sync.Mutex
+	parentNotifyClosed bool
+	parentNotifyWG     sync.WaitGroup
 
 	directAnswers     int
 	directAnswersDone chan struct{}
@@ -3296,10 +3298,10 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 			}
 		}
 		s.finishRunEnded(child)
-		// Wait for in-flight lifecycle pushes to finish before retiring the
-		// workflow run on the broker; over parentlink, DeleteRun retracts the
-		// child's credential at the parent broker.
-		child.parentNotifyWG.Wait()
+		// Close the notification gate and wait for in-flight lifecycle pushes
+		// before retiring the workflow run on the broker; over parentlink,
+		// DeleteRun retracts the child's credential at the parent broker.
+		child.closeAndWaitParentNotifies()
 		if s.broker != nil {
 			s.broker.DeleteRun(child.id)
 		}
@@ -3598,10 +3600,10 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 			}
 		}
 		s.finishRunEnded(child)
-		// Wait for in-flight lifecycle pushes to finish before retiring the
-		// workflow run on the broker; over parentlink, DeleteRun retracts the
-		// child's credential at the parent broker.
-		child.parentNotifyWG.Wait()
+		// Close the notification gate and wait for in-flight lifecycle pushes
+		// before retiring the workflow run on the broker; over parentlink,
+		// DeleteRun retracts the child's credential at the parent broker.
+		child.closeAndWaitParentNotifies()
 		if s.broker != nil {
 			s.broker.DeleteRun(child.id)
 		}

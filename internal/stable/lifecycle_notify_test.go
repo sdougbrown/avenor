@@ -648,3 +648,27 @@ func TestCrossBrokerPeerParentReceivesWorkflowTerminalLifecyclePushes(t *testing
 		})
 	}
 }
+
+func TestParentNotifyCloseGateBlocksLatePushes(t *testing.T) {
+	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "notify-gate"), MaxRuntimes: 1})
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+
+	_ = registerPeerOnBroker(t, sup.brokerURL(), "agy-gate-parent", "agy-gate")
+	child := &childRuntime{id: "rt_gate"}
+	child.closeAndWaitParentNotifies()
+
+	// Late notify after teardown closed the gate must not panic or enqueue.
+	sup.notifyParentLifecycle(child, &parentLifecycleNotice{
+		parentRunID: "agy-gate-parent",
+		childID:     "rt_gate",
+		label:       "gate",
+		status:      "done",
+	})
+	st := sup.broker.GetRun("agy-gate-parent")
+	st.Mu.Lock()
+	queued := len(st.ControlQueue)
+	st.Mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("expected 0 queued messages after closeAndWaitParentNotifies, got %d", queued)
+	}
+}
