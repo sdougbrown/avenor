@@ -30,12 +30,19 @@ features:
 ## Install
 
 ```bash
+# Homebrew (macOS)
+brew install sdougbrown/tap/avenor
+
+# mise (macOS & Linux)
+mise use -g github:sdougbrown/avenor
+
+# Install script (macOS & Linux)
 curl -fsSL https://avenor.douggo.com/install.sh | sh
 ```
 
 Or with Go: `go install github.com/sdougbrown/avenor/cmd/avenor@latest`
 
-Binaries for all platforms on [GitHub Releases](https://github.com/sdougbrown/avenor/releases/latest).
+Archives, `.deb`, and `.rpm` packages on [GitHub Releases](https://github.com/sdougbrown/avenor/releases/latest).
 
 ## Join a hub
 
