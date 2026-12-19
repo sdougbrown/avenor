@@ -111,6 +111,8 @@ func (s *Supervisor) MessageBind(caller messaging.Caller, req messaging.MessageB
 		}
 		runID = id
 	}
+	backend, _ := messaging.BindHostBackend(req.Host)
+	s.broker.BindNativeSession(runID, backend, req.SessionID)
 	s.messageBinds[key] = runID
 	return s.messageBindCredentials(runID, !reuse)
 }

@@ -41,6 +41,10 @@ type ParentLink interface {
 // every claim so a parent-level roster and search read a child-branch peer's
 // published work; an empty blurb with a zero stamp clears the adopted record's.
 type RunClaim struct {
+	Kind              string `json:"kind,omitempty"`
+	LastMessageAt     int64  `json:"last_message_at,omitempty"`
+	LastSeen          int64  `json:"last_seen,omitempty"`
+	HarnessNamed      bool   `json:"harness_named,omitempty"`
 	RunID             string `json:"run_id"`
 	Label             string `json:"label,omitempty"`
 	Token             string `json:"token,omitempty"`
@@ -66,6 +70,7 @@ type RunClaim struct {
 // registration it holds, so a deregistration that arrives after a replacement
 // re-registered is refused instead of retiring the replacement's claims.
 type DescendantRegistration struct {
+	NodeID     string     `json:"-"`
 	ChildID    string     `json:"child_id"`
 	Endpoint   string     `json:"endpoint"`
 	Generation string     `json:"generation"`
@@ -80,6 +85,8 @@ type DescendantRegistration struct {
 // and relays into it with the run's own credential.
 type ClaimedRun struct {
 	RunClaim
+	BranchID string `json:"-"`
+	NodeID   string `json:"-"`
 	// Key is the run ID this broker addresses the claimed run by.
 	Key string
 }
