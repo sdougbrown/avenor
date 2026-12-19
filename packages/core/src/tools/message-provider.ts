@@ -131,7 +131,7 @@ export function matchPeerRows<T extends PeerRecord>(rows: readonly T[], ref: str
   if (!row) return { resolution: { runId: '', match: 'none' } }
   let runId = row.run_id
   if (row.conversation_id && operation) {
-    const target = operation === 'last' ? row.last_message_target : operation === 'tell' ? row.tell_target : null
+    const target = operation === 'last' ? row.last_message_target : row.tell_target
     if (!target) return { row, resolution: { runId: '', match: 'none' } }
     runId = target
   }

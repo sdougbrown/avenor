@@ -376,3 +376,29 @@ test('projected host provider retains parent_key ties so central deduplicates sh
   await executeMessage(p, { action: 'tell', target: 'scout', message: 'hello' })
   expect(sent).toEqual(['central:rt_1@branch'])
 })
+
+test('projected host provider resolves resume on a conversation to its tell_target', async () => {
+  const { createHostMessageProvider } = await import('@dougbots/avenor-core')
+  const host = createHostMessageProvider({
+    surface: 'pi-host',
+    supervisorId: 'sup-1',
+    generation: 'local-gen',
+    client: {
+      messagePeers: async () => ({
+        generation: 'local-gen',
+        peers: [{ run_id: 'rt_child', session: { run_id: 'rt_child', label: 'worker' } }],
+        conversations: [{
+          conversation_id: 'conv-child',
+          kind: 'child',
+          label: 'worker',
+          tell_target: 'rt_child',
+          last_message_target: 'rt_child',
+          run_ids: ['rt_child'],
+        }],
+      }),
+    } as never,
+  })
+  const res = await host.resolve('conv-child', 'resume')
+  expect(res.match).toBe('unique')
+  expect(res.runId).toBe('rt_child')
+})

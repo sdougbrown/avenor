@@ -97,6 +97,22 @@ func TestDecodePeerRecordsDropsASpoofedSelfMarker(t *testing.T) {
 	}
 }
 
+func TestDecodePeerRecordsIgnoresConversationKeysOnLegacySessions(t *testing.T) {
+	records, err := decodePeerRecords([]Peer{
+		{RunID: "rt-legacy", Session: []byte(`{"run_id":"rt-legacy","label":"child","conversation_id":"conv-ignored","run_ids":["rt-legacy"],"last_seen":123}`)},
+	})
+	if err != nil {
+		t.Fatalf("decodePeerRecords: %v", err)
+	}
+	if len(records) != 1 || records[0].Conversation != nil {
+		t.Fatalf("records = %+v, want nil Conversation on legacy session decode", records)
+	}
+	res := MatchPeerRecords(records, "child", false)
+	if res.Match != MatchUnique || res.RunID != "rt-legacy" || res.Conversation != nil {
+		t.Fatalf("MatchPeerRecords = %+v, want unique legacy run rt-legacy", res)
+	}
+}
+
 func TestLabelCandidates(t *testing.T) {
 	records := []PeerRecord{
 		{RunID: "rt-one", Label: "solo"},

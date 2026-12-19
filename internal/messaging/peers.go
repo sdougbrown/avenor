@@ -18,19 +18,51 @@ import (
 //
 // A record that cannot be read is dropped and the listing is reported as
 // incomplete, so a caller keeps the peers it can see.
+// rawSessionRecord is the legacy /sessions entry shape without Conversation
+// fields, so additive keys on a raw broker session can never allocate
+// PeerRecord.Conversation on the compatibility path.
+type rawSessionRecord struct {
+	RunID             string `json:"run_id"`
+	Label             string `json:"label,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	Status            string `json:"status,omitempty"`
+	Backend           string `json:"backend,omitempty"`
+	Model             string `json:"model,omitempty"`
+	Dir               string `json:"dir,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	ParentRunID       string `json:"parent_run_id,omitempty"`
+	PendingPermission bool   `json:"pending_permission,omitempty"`
+	WorkingOn         string `json:"working_on,omitempty"`
+	WorkingOnAt       int64  `json:"working_on_updated_at,omitempty"`
+}
+
 func decodePeerRecords(peers []Peer) ([]PeerRecord, error) {
 	records := make([]PeerRecord, 0, len(peers))
 	unreadable := 0
 	for _, peer := range peers {
 		var record PeerRecord
 		if len(peer.Session) > 0 {
-			if err := json.Unmarshal(peer.Session, &record); err != nil {
+			var raw rawSessionRecord
+			if err := json.Unmarshal(peer.Session, &raw); err != nil {
 				unreadable++
 				continue
 			}
 			// The router owns Self and assigns it from the caller identity, so a
 			// session record carrying `self` cannot inject the marker here.
-			record.Self = false
+			record = PeerRecord{
+				RunID:             raw.RunID,
+				Label:             raw.Label,
+				Kind:              raw.Kind,
+				Status:            raw.Status,
+				Backend:           raw.Backend,
+				Model:             raw.Model,
+				Dir:               raw.Dir,
+				SessionID:         raw.SessionID,
+				ParentRunID:       raw.ParentRunID,
+				PendingPermission: raw.PendingPermission,
+				WorkingOn:         raw.WorkingOn,
+				WorkingOnAt:       raw.WorkingOnAt,
+			}
 		}
 		if peer.RunID != "" {
 			record.RunID = peer.RunID
