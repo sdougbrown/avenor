@@ -242,10 +242,22 @@ func (s *Supervisor) peerParentBrokerMatches(peerBrokerURL string) bool {
 	return false
 }
 
+// closeAndWaitParentNotifies prevents new lifecycle push goroutines from
+// starting for child and waits for every admitted push goroutine to finish.
+func (child *childRuntime) closeAndWaitParentNotifies() {
+	child.parentNotifyMu.Lock()
+	child.parentNotifyClosed = true
+	child.parentNotifyMu.Unlock()
+	child.parentNotifyWG.Wait()
+}
+
 // notifyParentLifecycle delivers a child lifecycle notification to the parent's
 // broker inbox asynchronously so event writes and teardown never block on
-// parent delivery.
-func (s *Supervisor) notifyParentLifecycle(n *parentLifecycleNotice) {
+// parent delivery. When child is non-nil, the goroutine is admitted under
+// child.parentNotifyMu and tracked on child.parentNotifyWG so workflow teardown
+// can close the gate and drain in-flight pushes before retiring the child's
+// broker run.
+func (s *Supervisor) notifyParentLifecycle(child *childRuntime, n *parentLifecycleNotice) {
 	if n == nil || n.parentRunID == "" || s.broker == nil {
 		return
 	}
@@ -264,7 +276,19 @@ func (s *Supervisor) notifyParentLifecycle(n *parentLifecycleNotice) {
 		Payload:       body,
 		CorrelationID: msgID,
 	}
+	if child != nil {
+		child.parentNotifyMu.Lock()
+		if child.parentNotifyClosed {
+			child.parentNotifyMu.Unlock()
+			return
+		}
+		child.parentNotifyWG.Add(1)
+		child.parentNotifyMu.Unlock()
+	}
 	go func() {
+		if child != nil {
+			defer child.parentNotifyWG.Done()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), parentNotifyTimeout)
 		defer cancel()
 		if err := s.broker.Tell(ctx, req); err != nil {

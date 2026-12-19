@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -457,5 +459,216 @@ func TestClassifyLifecycleStatusUsesCanonicalExitCodes(t *testing.T) {
 	})
 	if len(opts) != 2 || opts[0] != "allow_once (Allow once)" || opts[1] != "deny (Deny)" {
 		t.Errorf("permissionOptionsSummary = %v, want [allow_once (Allow once), deny (Deny)]", opts)
+	}
+}
+
+func TestCrossBrokerPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {
+	hub, _ := startTestParentBroker(t)
+	sup := newTestSupervisor(t, Config{
+		ControlSocket:       newStableSocketPath(t, "cross-broker-direct"),
+		MaxRuntimes:         2,
+		BrokerParentURL:     hub.URL(),
+		BrokerParentToken:   testLinkToken,
+		BrokerParentRefresh: 10 * time.Minute,
+	})
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+
+	permSent := make(chan struct{})
+	allowFinish := make(chan struct{})
+	provider := &lifecyclePushProvider{
+		stableFakeProvider: &stableFakeProvider{events: make(chan events.Event, 8)},
+		onPrompt: func(ctx context.Context, sessionID string, ch chan events.Event) error {
+			ch <- events.Event{
+				Event:     "permission.request",
+				SessionID: sessionID,
+				Fields: map[string]any{
+					"request_id": "perm-1",
+					"command":    "git status",
+					"options": []any{
+						map[string]any{"optionId": "allow_once", "name": "Allow once", "kind": "allow"},
+					},
+				},
+			}
+			close(permSent)
+			select {
+			case <-allowFinish:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			ch <- events.Event{
+				Event:     "session.end",
+				SessionID: sessionID,
+				Fields: map[string]any{
+					"stop_reason":  "end_turn",
+					"final_output": "cross-broker green",
+				},
+			}
+			close(ch)
+			return nil
+		},
+	}
+	sup.newProviderFunc = func(runtime.StartOptions, string) (runtime.Provider, error) {
+		return provider, nil
+	}
+
+	parentToken := registerPeerOnBroker(t, hub.URL(), "agy-hub-parent", "agy-hub")
+
+	raw, err := json.Marshal(map[string]any{
+		"dir":               t.TempDir(),
+		"label":             "worker-cross",
+		"prompt":            "run checks",
+		"park":              false,
+		"parent_run_id":     "agy-hub-parent",
+		"parent_peer":       true,
+		"parent_broker_url": hub.URL(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resAny, err := sup.SpawnMCP(raw)
+	if err != nil {
+		t.Fatalf("SpawnMCP: %v", err)
+	}
+	res := resAny.(SpawnResult)
+	if res.ParentWarning != "" {
+		t.Fatalf("unexpected ParentWarning: %q", res.ParentWarning)
+	}
+
+	select {
+	case <-permSent:
+	case <-time.After(itestWaitCap):
+		t.Fatal("timed out waiting for permission.request")
+	}
+
+	first := pollPeerMessages(t, hub.URL(), "agy-hub-parent", parentToken, 1, itestWaitCap)
+	if len(first) != 1 || !strings.Contains(first[0], "[avenor lifecycle: waiting (pending_permission)]") {
+		t.Fatalf("permission push = %v, want waiting push", first)
+	}
+
+	answerLifecyclePermission(t, sup, res)
+	close(allowFinish)
+
+	second := pollPeerMessages(t, hub.URL(), "agy-hub-parent", parentToken, 1, itestWaitCap)
+	if len(second) != 1 || !strings.Contains(second[0], "[avenor lifecycle: done]") || !strings.Contains(second[0], "cross-broker green") {
+		t.Fatalf("done push = %v, want done push with preview", second)
+	}
+}
+
+func TestCrossBrokerPeerParentReceivesWorkflowTerminalLifecyclePushes(t *testing.T) {
+	cases := []struct {
+		name     string
+		fileName string
+		config   string
+		setFile  func(*SpawnParams, string)
+	}{
+		{
+			name:     "loop",
+			fileName: "loop.json",
+			config:   `{"max_iterations":1,"loop":[{"name":"work","prompt":"work"}]}`,
+			setFile:  func(p *SpawnParams, path string) { p.LoopFile = path },
+		},
+		{
+			name:     "team",
+			fileName: "team.json",
+			config:   `{"team":[{"name":"reviewer","prompt":"review"}]}`,
+			setFile:  func(p *SpawnParams, path string) { p.TeamFile = path },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			hub, _ := startTestParentBroker(t)
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, tc.fileName)
+			if err := os.WriteFile(configPath, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			sup := newTestSupervisor(t, Config{
+				ControlSocket:       newStableSocketPath(t, "cross-broker-"+tc.name),
+				MaxRuntimes:         2,
+				BrokerParentURL:     hub.URL(),
+				BrokerParentToken:   testLinkToken,
+				BrokerParentRefresh: 10 * time.Minute,
+			})
+			t.Cleanup(func() { _ = sup.Shutdown("kill") })
+
+			provider := &lifecyclePushProvider{
+				stableFakeProvider: &stableFakeProvider{events: make(chan events.Event, 4)},
+				onPrompt: func(ctx context.Context, sessionID string, ch chan events.Event) error {
+					close(ch)
+					return context.DeadlineExceeded
+				},
+			}
+			sup.newProviderFunc = func(runtime.StartOptions, string) (runtime.Provider, error) {
+				return provider, nil
+			}
+
+			parentID := "agy-hub-" + tc.name
+			parentToken := registerPeerOnBroker(t, hub.URL(), parentID, "agy-"+tc.name)
+
+			noPark := false
+			params := SpawnParams{
+				Dir:             dir,
+				Label:           "wf-" + tc.name,
+				Park:            &noPark,
+				MaxRetries:      0,
+				ParentRunID:     parentID,
+				ParentPeer:      true,
+				ParentBrokerURL: hub.URL(),
+			}
+			tc.setFile(&params, configPath)
+			res, err := sup.spawn(params)
+			if err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			if res.ParentWarning != "" {
+				t.Fatalf("unexpected ParentWarning: %q", res.ParentWarning)
+			}
+
+			msgs := pollPeerMessages(t, hub.URL(), parentID, parentToken, 1, itestWaitCap)
+			if len(msgs) != 1 {
+				t.Fatalf("got %d terminal pushes, want 1", len(msgs))
+			}
+			if !strings.Contains(msgs[0], "[avenor lifecycle: failed]") && !strings.Contains(msgs[0], "[avenor lifecycle: timeout]") {
+				t.Errorf("terminal push = %q, want failed/timeout header", msgs[0])
+			}
+
+			sup.controlMu.Lock()
+			child := sup.runtimes[res.RuntimeID]
+			sup.controlMu.Unlock()
+			select {
+			case <-child.runDone:
+			case <-time.After(itestWaitCap):
+				t.Fatal("timed out waiting for workflow teardown")
+			}
+			if rec := sup.broker.GetRun(res.RuntimeID); rec != nil {
+				t.Errorf("workflow broker run %s was not retired after teardown", res.RuntimeID)
+			}
+		})
+	}
+}
+
+func TestParentNotifyCloseGateBlocksLatePushes(t *testing.T) {
+	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "notify-gate"), MaxRuntimes: 1})
+	t.Cleanup(func() { _ = sup.Shutdown("kill") })
+
+	_ = registerPeerOnBroker(t, sup.brokerURL(), "agy-gate-parent", "agy-gate")
+	child := &childRuntime{id: "rt_gate"}
+	child.closeAndWaitParentNotifies()
+
+	// Late notify after teardown closed the gate must not panic or enqueue.
+	sup.notifyParentLifecycle(child, &parentLifecycleNotice{
+		parentRunID: "agy-gate-parent",
+		childID:     "rt_gate",
+		label:       "gate",
+		status:      "done",
+	})
+	st := sup.broker.GetRun("agy-gate-parent")
+	st.Mu.Lock()
+	queued := len(st.ControlQueue)
+	st.Mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("expected 0 queued messages after closeAndWaitParentNotifies, got %d", queued)
 	}
 }

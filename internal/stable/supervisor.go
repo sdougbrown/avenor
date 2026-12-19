@@ -627,9 +627,12 @@ type childRuntime struct {
 	lc                lifecycleState
 	mu                sync.Mutex
 	writeMu           sync.Mutex
-	fanoutWriter      *runtimeFanoutWriter
-	providerLifecycle *permissionProviderLifecycle
-	brokerToken       string // broker token for this run (mirrors StartOptions.BrokerToken)
+	fanoutWriter       *runtimeFanoutWriter
+	providerLifecycle  *permissionProviderLifecycle
+	brokerToken        string // broker token for this run (mirrors StartOptions.BrokerToken)
+	parentNotifyMu     sync.Mutex
+	parentNotifyClosed bool
+	parentNotifyWG     sync.WaitGroup
 
 	directAnswers     int
 	directAnswersDone chan struct{}
@@ -3293,9 +3296,15 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 			for _, rid := range ids {
 				s.broker.DeleteRun(rid)
 			}
-			s.broker.DeleteRun(child.id)
 		}
 		s.finishRunEnded(child)
+		// Close the notification gate and wait for in-flight lifecycle pushes
+		// before retiring the workflow run on the broker; over parentlink,
+		// DeleteRun retracts the child's credential at the parent broker.
+		child.closeAndWaitParentNotifies()
+		if s.broker != nil {
+			s.broker.DeleteRun(child.id)
+		}
 	}()
 
 	if s.broker != nil {
@@ -3589,9 +3598,15 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 			for _, rid := range ids {
 				s.broker.DeleteRun(rid)
 			}
-			s.broker.DeleteRun(child.id)
 		}
 		s.finishRunEnded(child)
+		// Close the notification gate and wait for in-flight lifecycle pushes
+		// before retiring the workflow run on the broker; over parentlink,
+		// DeleteRun retracts the child's credential at the parent broker.
+		child.closeAndWaitParentNotifies()
+		if s.broker != nil {
+			s.broker.DeleteRun(child.id)
+		}
 	}()
 
 	if s.broker != nil {
@@ -5316,7 +5331,7 @@ func (child *childRuntime) complete(s *Supervisor, boundary completionBoundary) 
 			child.mu.Lock()
 			notice := captureTerminalFallbackNoticeLocked(child)
 			child.mu.Unlock()
-			s.notifyParentLifecycle(notice)
+			s.notifyParentLifecycle(child, notice)
 		}
 	})
 }
@@ -6085,8 +6100,8 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 		}
 		w.child.mu.Unlock()
 		if w.supervisor != nil {
-			w.supervisor.notifyParentLifecycle(permNotice)
-			w.supervisor.notifyParentLifecycle(endNotice)
+			w.supervisor.notifyParentLifecycle(w.child, permNotice)
+			w.supervisor.notifyParentLifecycle(w.child, endNotice)
 		}
 	}
 	// The recorder is fed only once the durable write succeeded, so a failed
