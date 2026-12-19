@@ -18,13 +18,24 @@ manifests:
   supplied a peer binding property (`claude_peer_file`, `codex_peer_file`,
   `agy_peer_file`), passes `message` `resume` through to the supervisor, and
   adds `agy_peer_file` via `overwrite`.
-- **Push inbound (`sidecars/peer-poller`):** `hooks/agy/sidecar.mjs` runs as an
-  Antigravity-managed sidecar (which receives `ANTIGRAVITY_LS_ADDRESS` and
-  `ANTIGRAVITY_CSRF_TOKEN` from the Language Server; hooks do not). It discovers
-  active records under `$AVENOR_HOME/peers/agy/`, verifies ownership with
-  `agy agentapi get-conversation-metadata`, long-polls `/poll-control`, records
-  asks under `asks/<messageId>.json` for `message(action="reply")`, and pushes
-  each framed message via `agy agentapi send-message`.
+- **Push inbound (`sidecars/peer-poller`, CLI hook drain, & `hooks/agy/watch.mjs`):**
+  - In Antigravity App, `hooks/agy/sidecar.mjs` runs as an Antigravity-managed
+    sidecar (which receives `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`
+    from the Language Server; hooks do not). It discovers active records under
+    `$AVENOR_HOME/peers/agy/`, verifies ownership with
+    `agy agentapi get-conversation-metadata`, long-polls `/poll-control`, records
+    asks under `asks/<messageId>.json` for `message(action="reply")`, and pushes
+    each framed message via `agy agentapi send-message`.
+  - In `agy` CLI (where plugin sidecars do not launch), `PreInvocation`
+    (`session-start.mjs`) and `Stop` (`stop.mjs`, on `NO_TOOL_CALL`) drain
+    queued broker messages with `POST /poll-control` (`nowait: true`) whenever
+    no process holds `poller.lock`. Mid-turn `PreInvocation` polls gate on the
+    broker's `Avenor-Poll-Nowait: 1` response header.
+  - For async idle wakeups in `agy` CLI, `hooks/agy/watch.mjs --detach` runs
+    `sidecar.mjs --exit-when-gone` inside an unsandboxed `run_command` shell
+    where `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` are set,
+    sharing `poller.lock` so hooks back off automatically while the watcher is
+    active.
 
 ## Driving it
 
@@ -53,7 +64,24 @@ workspace `.agents/plugins/avenor` copy in a git-initialized temp dir):
 
 ## Proof state
 
-Verified live on 2026-12-01 (`agy` CLI 1.5.21, `Gemini 4 Carbon (Low)`, scratch
+Verified live on 2026-12-19 (`agy` CLI 1.6.1, `Gemini Hydrogen (Low)`, scratch
+`avenor stable` broker):
+- `agy plugin validate ./marketplace/plugins/avenor` passed (`skills 2 · hooks 1 · mcpServers 1 · sidecars 1`).
+- Option 1 (hook drain): live `agy --no-server -p` session registered on the
+  real broker (`agy-dde12d`), received a live peer message during the turn via
+  `Stop` hook drain (`POST /poll-control` with `nowait: true` and
+  `Avenor-Poll-Nowait: 1` cached in `drain-state.json`), continued the turn,
+  and printed the delivered codeword (`GOT_7749`).
+- Option 2 (CLI watcher): live `agy --no-server -p` session ran
+  `node .../hooks/agy/watch.mjs --detach` inside a `run_command` shell,
+  acquired `poller.lock` against the real `ANTIGRAVITY_LS_ADDRESS` /
+  `ANTIGRAVITY_CSRF_TOKEN`, and exited cleanly (`--exit-when-gone`) releasing
+  `poller.lock` and posting `/finish` once the `agy` CLI process exited.
+- Offline Node tests (`agy-hooks.test.mjs`, 17 tests; full plugin suite 166
+  tests) and Go broker tests (`TestPeerPollControlNoWaitReturnsImmediatelyAndDrainsQueued`)
+  passed.
+
+Previously verified live on 2026-12-01 (`agy` CLI 1.5.21, `Gemini 4 Carbon (Low)`, scratch
 `avenor stable` broker):
 - `agy plugin validate ./marketplace/plugins/avenor` passed (`skills 2 · hooks 1 · mcpServers 1 · sidecars 1`).
 - Live `agy` session loaded the plugin, fired `SessionStart`, registered

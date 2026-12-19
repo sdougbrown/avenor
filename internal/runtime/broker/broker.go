@@ -1239,6 +1239,10 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 		// Limit caps the drained entries. The excess stays queued, so a
 		// bounded poll loses nothing.
 		Limit int `json:"limit"`
+		// NoWait returns immediately with an empty list when no messages are
+		// queued, so synchronous hook drains do not wait for the long-poll
+		// timeout.
+		NoWait bool `json:"nowait"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1271,7 +1275,7 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 		st.LastSeen = time.Now()
 		defer func() { st.Mu.Lock(); st.peerPolling = false; st.Mu.Unlock() }()
 	}
-	if len(st.ControlQueue) == 0 {
+	if len(st.ControlQueue) == 0 && !body.NoWait {
 		notify := st.Notify
 		st.Mu.Unlock()
 		select {
@@ -1301,6 +1305,7 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 	st.Mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Avenor-Poll-Nowait", "1")
 	_ = json.NewEncoder(w).Encode(msgs)
 }
 

@@ -21,9 +21,11 @@ import {
   framePeerMessage,
   identityPlan,
   isAvenorServerName,
+  isPollerActive,
   parseAgentapiOutcome,
   parseDirectAvenorTool,
   peerDirFor,
+  pollerPid,
   readRecord,
   recordPathFor,
   writeRecord,
@@ -31,7 +33,9 @@ import {
 
 const PRE_TOOL_USE = fileURLToPath(new URL("../hooks/agy/pre-tool-use.mjs", import.meta.url))
 const SESSION_START = fileURLToPath(new URL("../hooks/agy/session-start.mjs", import.meta.url))
+const STOP_HOOK = fileURLToPath(new URL("../hooks/agy/stop.mjs", import.meta.url))
 const SIDECAR = fileURLToPath(new URL("../hooks/agy/sidecar.mjs", import.meta.url))
+const WATCH = fileURLToPath(new URL("../hooks/agy/watch.mjs", import.meta.url))
 const CONV = "4cde9ebd-d624-407e-a057-67f54aa32413"
 
 function cleanEnv(extra) {
@@ -80,6 +84,31 @@ async function runSessionStart({ home, env, payload }) {
   return JSON.parse(out)
 }
 
+async function runStopHook({ home, env, payload }) {
+  const child = spawn(process.execPath, [STOP_HOOK], {
+    env: cleanEnv({ AVENOR_HOME: home, ...env }),
+    stdio: ["pipe", "pipe", "ignore"],
+  })
+  let out = ""
+  child.stdout.on("data", (chunk) => { out += chunk })
+  child.stdin.end(JSON.stringify(payload))
+  await new Promise((resolve) => child.on("close", resolve))
+  return JSON.parse(out)
+}
+
+async function runWatch({ home, env, args = [] }) {
+  const child = spawn(process.execPath, [WATCH, ...args], {
+    env: cleanEnv({ AVENOR_HOME: home, ...env }),
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+  let stdout = ""
+  let stderr = ""
+  child.stdout.on("data", (chunk) => { stdout += chunk })
+  child.stderr.on("data", (chunk) => { stderr += chunk })
+  const code = await new Promise((resolve) => child.on("close", resolve))
+  return { code, stdout, stderr }
+}
+
 async function startFakeBroker(handler) {
   const server = http.createServer(async (req, res) => {
     let raw = ""
@@ -91,7 +120,7 @@ async function startFakeBroker(handler) {
       body = null
     }
     const result = await handler(req.method, req.url, body, req.headers)
-    res.writeHead(result.status ?? 200, { "Content-Type": "application/json" })
+    res.writeHead(result.status ?? 200, { "Content-Type": "application/json", ...(result.headers ?? {}) })
     res.end(JSON.stringify(result.body ?? {}))
   })
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -638,6 +667,323 @@ test("sidecar re-checks a gone conversation after TTL and adopts it once LS reco
   } finally {
     sidecar.kill("SIGTERM")
     await new Promise((resolve) => sidecar.on("close", resolve))
+    await broker.close()
+  }
+})
+
+test("PreInvocation drains queued peer messages with nowait and records asks when no poller holds poller.lock", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-drain-pre-"))
+  const askID = "av1.hook01.0123456789abcdef0123456789abcdef"
+  let queue = [
+    {
+      id: askID,
+      type: "agent_message",
+      from_run_id: "rt_worker1",
+      sender: "worker-1",
+      payload: {
+        id: askID,
+        from_run_id: "rt_worker1",
+        expects_reply: true,
+        message: "build finished, need sign-off",
+      },
+    },
+  ]
+  const polls = []
+  const broker = await startFakeBroker((_method, url, body) => {
+    if (url === "/heartbeat") return { body: { ok: true } }
+    if (url === "/poll-control") {
+      polls.push(body)
+      const drained = queue
+      queue = []
+      return { headers: { "Avenor-Poll-Nowait": "1" }, body: drained }
+    }
+    return { status: 404, body: {} }
+  })
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: broker.url,
+      run_id: "agy-drain1",
+      run_token: "tok_drain",
+      label: "agy-drain",
+    }, home)
+
+    // Turn start (invocationNum 0) drains queued ask and caches Avenor-Poll-Nowait: 1.
+    const first = await runSessionStart({
+      home,
+      payload: { conversationId: CONV, hookEventName: "PreInvocation", invocationNum: 0, cwd: home },
+    })
+    assert.equal(polls.length, 1)
+    assert.equal(polls[0].agent_only, true)
+    assert.equal(polls[0].nowait, true)
+    assert.equal(first.injectSteps.length, 1)
+    assert.match(first.injectSteps[0].systemMessage.systemMessage, /worker-1/)
+    assert.match(first.injectSteps[0].systemMessage.systemMessage, /build finished, need sign-off/)
+    const askFile = JSON.parse(await readFile(join(asksDirFor(home, CONV), askID + ".json"), "utf8"))
+    assert.equal(askFile.asker_run_id, "rt_worker1")
+
+    // Mid-turn (invocationNum 2) drains immediately because nowait was advertised.
+    queue.push({
+      id: "tell_mid1",
+      type: "agent_message",
+      payload: {
+        id: "tell_mid1",
+        from_run_id: "rt_worker2",
+        sender: "worker-2",
+        message: "[avenor lifecycle: done] run worker-2",
+      },
+    })
+    const mid = await runSessionStart({
+      home,
+      payload: { conversationId: CONV, hookEventName: "PreInvocation", invocationNum: 2, cwd: home },
+    })
+    assert.equal(polls.length, 2)
+    assert.equal(mid.injectSteps.length, 1)
+    assert.match(mid.injectSteps[0].systemMessage.systemMessage, /avenor lifecycle: done/)
+
+    // When a live poller holds poller.lock, PreInvocation skips polling.
+    await writeFile(join(peerDirFor(home, CONV), "poller.lock"), String(process.pid), { mode: 0o600 })
+    assert.equal(isPollerActive(CONV, home), true)
+    queue.push({
+      id: "tell_locked",
+      type: "agent_message",
+      payload: { id: "tell_locked", from_run_id: "rt_worker3", sender: "worker-3", message: "sidecar owns this" },
+    })
+    const locked = await runSessionStart({
+      home,
+      payload: { conversationId: CONV, hookEventName: "PreInvocation", invocationNum: 0, cwd: home },
+    })
+    assert.deepEqual(locked, {})
+    assert.equal(polls.length, 2)
+  } finally {
+    await broker.close()
+  }
+})
+
+test("PreInvocation skips mid-turn polling when broker does not advertise Avenor-Poll-Nowait", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-drain-legacy-"))
+  let pollCount = 0
+  const broker = await startFakeBroker((_method, url) => {
+    if (url === "/heartbeat") return { body: { ok: true } }
+    if (url === "/poll-control") {
+      pollCount += 1
+      return { body: [] }
+    }
+    return { status: 404, body: {} }
+  })
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: broker.url,
+      run_id: "agy-legacy1",
+      run_token: "tok_legacy",
+      label: "agy-legacy",
+    }, home)
+
+    const turnStart = await runSessionStart({
+      home,
+      payload: { conversationId: CONV, hookEventName: "PreInvocation", invocationNum: 0, cwd: home },
+    })
+    assert.deepEqual(turnStart, {})
+    assert.equal(pollCount, 1)
+
+    const midTurn = await runSessionStart({
+      home,
+      payload: { conversationId: CONV, hookEventName: "PreInvocation", invocationNum: 1, cwd: home },
+    })
+    assert.deepEqual(midTurn, {})
+    assert.equal(pollCount, 1)
+  } finally {
+    await broker.close()
+  }
+})
+
+test("Stop hook drains queued messages on NO_TOOL_CALL and ignores canceled or poller-owned sessions", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-stop-hook-"))
+  let queue = [
+    {
+      id: "tell_stop1",
+      type: "agent_message",
+      payload: {
+        id: "tell_stop1",
+        from_run_id: "rt_child1",
+        sender: "child-1",
+        message: "[avenor lifecycle: done] run child-1",
+      },
+    },
+  ]
+  let pollCount = 0
+  const broker = await startFakeBroker((_method, url) => {
+    if (url === "/poll-control") {
+      pollCount += 1
+      const drained = queue
+      queue = []
+      return { headers: { "Avenor-Poll-Nowait": "1" }, body: drained }
+    }
+    return { status: 404, body: {} }
+  })
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: broker.url,
+      run_id: "agy-stop1",
+      run_token: "tok_stop",
+      label: "agy-stop",
+    }, home)
+
+    // USER_CANCELED must never poll or block stopping.
+    const canceled = await runStopHook({
+      home,
+      payload: { conversationId: CONV, hookEventName: "Stop", terminationReason: "USER_CANCELED" },
+    })
+    assert.deepEqual(canceled, {})
+    assert.equal(pollCount, 0)
+
+    // NO_TOOL_CALL drains queued message and asks the loop to continue.
+    const cont = await runStopHook({
+      home,
+      payload: { conversationId: CONV, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+    })
+    assert.equal(cont.decision, "continue")
+    assert.match(cont.reason, /avenor lifecycle: done/)
+    assert.equal(pollCount, 1)
+
+    // Empty queue lets the turn finish normally.
+    const idle = await runStopHook({
+      home,
+      payload: { conversationId: CONV, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+    })
+    assert.deepEqual(idle, {})
+    assert.equal(pollCount, 2)
+
+    // Active poller.lock causes Stop to skip polling.
+    await writeFile(join(peerDirFor(home, CONV), "poller.lock"), String(process.pid), { mode: 0o600 })
+    const locked = await runStopHook({
+      home,
+      payload: { conversationId: CONV, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+    })
+    assert.deepEqual(locked, {})
+    assert.equal(pollCount, 2)
+  } finally {
+    await broker.close()
+  }
+})
+
+test("watch.mjs --detach validates LS env, starts idempotently, pushes messages, and exits when conversation ends", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agy-watch-"))
+  const stateFile = join(home, "ls-state.txt")
+  const deliveredFile = join(home, "delivered.jsonl")
+  await writeFile(stateFile, "alive", "utf8")
+
+  // Missing ANTIGRAVITY_LS_ADDRESS / CSRF fails fast.
+  const noEnv = await runWatch({ home, env: {}, args: ["--detach"] })
+  assert.equal(noEnv.code, 1)
+  assert.match(noEnv.stderr, /ANTIGRAVITY_LS_ADDRESS/)
+
+  const fakeAgy = join(home, "fake-agy")
+  await writeFile(fakeAgy, [
+    "#!/usr/bin/env node",
+    'import fs from "node:fs";',
+    `const mode = fs.readFileSync(${JSON.stringify(stateFile)}, "utf8").trim();`,
+    'const cmd = process.argv[3];',
+    'if (mode === "gone") {',
+    '  process.stdout.write(JSON.stringify({ response: {}, error: "rpc error: connection refused" }) + "\\n");',
+    '  process.exit(0);',
+    '}',
+    'if (cmd === "send-message") {',
+    `  fs.appendFileSync(${JSON.stringify(deliveredFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");`,
+    '}',
+    'process.stdout.write(JSON.stringify({ response: { ok: true } }) + "\\n");',
+  ].join("\n"), "utf8")
+  await chmod(fakeAgy, 0o755)
+
+  let sentOnce = false
+  let finishedResolve
+  const finished = new Promise((resolve) => { finishedResolve = resolve })
+  const broker = await startFakeBroker((_method, url) => {
+    if (url === "/poll-control") {
+      if (!sentOnce) {
+        sentOnce = true
+        return {
+          body: [{
+            id: "tell_watch1",
+            type: "agent_message",
+            payload: { id: "tell_watch1", from_run_id: "rt_spawn", sender: "spawn-1", message: "child complete" },
+          }],
+        }
+      }
+      return { body: [] }
+    }
+    if (url === "/finish") {
+      finishedResolve()
+      return { body: { ok: true } }
+    }
+    return { status: 200, body: {} }
+  })
+
+  let watcherPid = 0
+  try {
+    writeRecord({
+      version: 1,
+      session_id: CONV,
+      broker_url: broker.url,
+      run_id: "agy-watch1",
+      run_token: "tok_watch",
+      label: "agy-watch",
+    }, home)
+
+    const env = {
+      AVENOR_AGY_BIN: fakeAgy,
+      ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:1",
+      ANTIGRAVITY_CSRF_TOKEN: "csrf-test",
+      ANTIGRAVITY_CONVERSATION_ID: CONV,
+      AVENOR_AGY_SCAN_INTERVAL_MS: "50",
+      AVENOR_AGY_LIVENESS_INTERVAL_MS: "100",
+    }
+
+    const started = await runWatch({ home, env, args: ["--detach"] })
+    assert.equal(started.code, 0, started.stderr)
+    assert.match(started.stdout, /started/)
+    watcherPid = pollerPid(CONV, home)
+    assert.ok(watcherPid > 0)
+
+    // Second invocation is an idempotent no-op.
+    const second = await runWatch({ home, env, args: ["--detach"] })
+    assert.equal(second.code, 0)
+    assert.match(second.stdout, /already running/)
+
+    // Wait for message delivery through fake agy agentapi.
+    const deliverDeadline = Date.now() + 5000
+    let delivered = ""
+    while (Date.now() < deliverDeadline) {
+      try {
+        delivered = await readFile(deliveredFile, "utf8")
+        if (delivered.includes("child complete")) break
+      } catch {}
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    assert.match(delivered, /child complete/)
+
+    // Mark the LS gone: --exit-when-gone must finish the run, release poller.lock, and exit.
+    await writeFile(stateFile, "gone", "utf8")
+    await Promise.race([
+      finished,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("watcher did not call /finish on gone LS")), 5000)),
+    ])
+    const exitDeadline = Date.now() + 5000
+    while (Date.now() < exitDeadline) {
+      if (pollerPid(CONV, home) === 0) break
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    assert.equal(pollerPid(CONV, home), 0)
+    watcherPid = 0
+  } finally {
+    if (watcherPid > 0) {
+      try { process.kill(watcherPid, "SIGTERM") } catch {}
+    }
     await broker.close()
   }
 })

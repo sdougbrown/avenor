@@ -14,6 +14,13 @@
         "timeout": 15
       }
     ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy/stop.mjs",
+        "timeout": 15
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "call_mcp_tool|.*avenor.*(message|peers|spawn)",

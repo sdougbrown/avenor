@@ -23,10 +23,33 @@ import {
   rememberAsk,
 } from "./common.mjs";
 
-const SCAN_INTERVAL_MS = 1000;
+const SCAN_INTERVAL_MS = positiveMs(process.env.AVENOR_AGY_SCAN_INTERVAL_MS, 1000);
 const POLL_TIMEOUT_MS = 5000;
-const LIVENESS_INTERVAL_MS = 30000;
+const LIVENESS_INTERVAL_MS = positiveMs(process.env.AVENOR_AGY_LIVENESS_INTERVAL_MS, 30000);
 const GONE_RECHECK_MS = positiveMs(process.env.AVENOR_AGY_GONE_RECHECK_MS, 60000);
+
+function parseArgs(argv) {
+  let exitWhenGone = false;
+  let seed = "";
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--exit-when-gone") {
+      exitWhenGone = true;
+    } else if (arg === "--seed" && i + 1 < argv.length) {
+      seed = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith("--seed=")) {
+      seed = arg.slice("--seed=".length);
+    }
+  }
+  if (exitWhenGone && seed === "" && typeof process.env.ANTIGRAVITY_CONVERSATION_ID === "string") {
+    seed = process.env.ANTIGRAVITY_CONVERSATION_ID;
+  }
+  return { exitWhenGone, seed };
+}
+
+const CLI_OPTS = parseArgs(process.argv.slice(2));
+let everAdopted = false;
 
 const active = new Map(); // conversationID -> { stop: () => void, done: Promise<void> }
 const rejected = new Map(); // conversationID -> "run_id:run_token"
@@ -62,8 +85,24 @@ async function main() {
   for (;;) {
     if (stopping) break;
     await scanPeers();
+    if (CLI_OPTS.exitWhenGone && active.size === 0 && (await shouldExitWhenGone())) {
+      shutdown();
+      break;
+    }
     await pause(SCAN_INTERVAL_MS, shutdownController.signal);
   }
+}
+
+async function shouldExitWhenGone() {
+  if (CLI_OPTS.seed !== "") {
+    if (goneCache.has(CLI_OPTS.seed)) return true;
+    if (process.env.ANTIGRAVITY_LS_ADDRESS) {
+      const check = await checkConversationAlive(CLI_OPTS.seed);
+      return check.status === "gone";
+    }
+    return everAdopted;
+  }
+  return everAdopted;
 }
 
 function recordMtime(convID) {
@@ -135,6 +174,7 @@ function startWorker(conversationID, initialRecord) {
       return;
     }
     heldLocks.add(lock);
+    everAdopted = true;
     logLine(conversationID, "sidecar poller started (run " + initialRecord.run_id + ")");
     let lastLivenessCheck = Date.now();
     try {
