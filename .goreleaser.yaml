@@ -56,7 +56,7 @@ nfpms:
     package_name: avenor
     vendor: sdougbrown
     homepage: https://avenor.douggo.com
-    maintainer: Doug Brown <https://github.com/sdougbrown>
+    maintainer: Doug Brown <doug@github.douggo.com>
     description: Multi-agent supervisor and workflow orchestrator
     license: MIT
     formats:
