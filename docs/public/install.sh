@@ -73,7 +73,7 @@ if [ -x "$TARGET" ] && [ ! -L "$TARGET" ]; then
   fi
 fi
 
-ASSET="avenor_${OS}_${ARCH}"
+ASSET="avenor_${OS}_${ARCH}.tar.gz"
 BASE="https://github.com/${REPO}/releases/download/${VERSION}"
 
 echo "Installing avenor ${VERSION} (${OS}/${ARCH})…"
@@ -108,11 +108,12 @@ esac
   fi
 )
 
-# ── Install ───────────────────────────────────────────────────────────────
+# ── Extract & install ─────────────────────────────────────────────────────
+tar -xzf "${TMP}/${ASSET}" -C "$TMP"
 if [ "$GLOBAL" = "1" ]; then
-  sudo install -m 0755 "${TMP}/${ASSET}" "$TARGET"
+  sudo install -m 0755 "${TMP}/avenor" "$TARGET"
 else
-  install -m 0755 "${TMP}/${ASSET}" "$TARGET"
+  install -m 0755 "${TMP}/avenor" "$TARGET"
 fi
 
 echo "Installed avenor ${VERSION} → ${TARGET}"
