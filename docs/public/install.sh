@@ -73,7 +73,8 @@ if [ -x "$TARGET" ] && [ ! -L "$TARGET" ]; then
   fi
 fi
 
-ASSET="avenor_${OS}_${ARCH}"
+ARCHIVE_ASSET="avenor_${OS}_${ARCH}.tar.gz"
+LEGACY_ASSET="avenor_${OS}_${ARCH}"
 BASE="https://github.com/${REPO}/releases/download/${VERSION}"
 
 echo "Installing avenor ${VERSION} (${OS}/${ARCH})…"
@@ -82,9 +83,16 @@ TMP=$(mktemp -d)
 trap "rm -rf '$TMP'" EXIT
 
 # ── Download ──────────────────────────────────────────────────────────────
-if ! curl -fsSL -o "${TMP}/${ASSET}" "${BASE}/${ASSET}"; then
-  echo "Download failed: ${BASE}/${ASSET}" >&2
-  exit 1
+IS_ARCHIVE=1
+ASSET="$ARCHIVE_ASSET"
+if ! curl -fsSL -o "${TMP}/${ASSET}" "${BASE}/${ASSET}" 2>/dev/null; then
+  # Releases prior to the tar.gz switch shipped bare binaries.
+  IS_ARCHIVE=0
+  ASSET="$LEGACY_ASSET"
+  if ! curl -fsSL -o "${TMP}/${ASSET}" "${BASE}/${ASSET}"; then
+    echo "Download failed: ${BASE}/${ARCHIVE_ASSET} (and legacy ${LEGACY_ASSET})" >&2
+    exit 1
+  fi
 fi
 if ! curl -fsSL -o "${TMP}/checksums.txt" "${BASE}/checksums.txt"; then
   echo "Download failed: ${BASE}/checksums.txt" >&2
@@ -108,11 +116,17 @@ esac
   fi
 )
 
-# ── Install ───────────────────────────────────────────────────────────────
-if [ "$GLOBAL" = "1" ]; then
-  sudo install -m 0755 "${TMP}/${ASSET}" "$TARGET"
+# ── Extract & install ─────────────────────────────────────────────────────
+if [ "$IS_ARCHIVE" = "1" ]; then
+  tar -xzf "${TMP}/${ASSET}" -C "$TMP"
+  SRC="${TMP}/avenor"
 else
-  install -m 0755 "${TMP}/${ASSET}" "$TARGET"
+  SRC="${TMP}/${ASSET}"
+fi
+if [ "$GLOBAL" = "1" ]; then
+  sudo install -m 0755 "$SRC" "$TARGET"
+else
+  install -m 0755 "$SRC" "$TARGET"
 fi
 
 echo "Installed avenor ${VERSION} → ${TARGET}"

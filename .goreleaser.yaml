@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
 version: 2
 
 project_name: avenor
@@ -5,6 +6,8 @@ project_name: avenor
 builds:
   - main: ./cmd/avenor
     id: avenor
+    env:
+      - CGO_ENABLED=0
     goos:
       - darwin
       - linux
@@ -14,10 +17,11 @@ builds:
     binary: avenor
     ldflags:
       - -s -w -X main.Version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
-  - format: binary
-    name_template: "{{ .Binary }}_{{ .Os }}_{{ .Arch }}"
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
 checksum:
   name_template: checksums.txt
@@ -28,3 +32,33 @@ changelog:
 release:
   draft: false
   prerelease: false
+
+homebrew_casks:
+  - name: avenor
+    directory: Casks
+    homepage: https://avenor.douggo.com
+    description: "Multi-agent supervisor and workflow orchestrator"
+    repository:
+      owner: sdougbrown
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    skip_upload: auto
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/avenor"]
+          end
+
+nfpms:
+  - id: avenor
+    package_name: avenor
+    vendor: sdougbrown
+    homepage: https://avenor.douggo.com
+    maintainer: Doug Brown <doug@github.douggo.com>
+    description: Multi-agent supervisor and workflow orchestrator
+    license: MIT
+    formats:
+      - deb
+      - rpm
