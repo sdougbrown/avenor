@@ -20,6 +20,10 @@ const (
 	HeaderRunToken = "X-Avenor-Run-Token"
 )
 
+// HeaderBranchListing requests parent-broker last-message timestamps on a
+// branch's /sessions read so the branch can merge hub and local projections.
+const HeaderBranchListing = "Avenor-Branch-Listing"
+
 // WireErrorClass is one class of protocol failure: the code that names it on
 // the wire, the typed error it classifies on this side, and the HTTP status and
 // outcome a server reports with it.

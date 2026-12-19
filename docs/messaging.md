@@ -662,6 +662,29 @@ the hub's supervisor does, and last-turn reads relay to the branch that owns the
 target. A UI or overview process can poll those two routes on the side without
 being part of brokering; writes still require the owning run's credential.
 
+### Conversation discovery
+
+`GET /sessions` returns both the raw `sessions` and a `conversations` array.
+Each array uses the same caller visibility rules. Count the conversations, not
+the routes. An unbound supervisor is infrastructure and has no conversation.
+A native conversation groups routes by enrolled node, backend and native
+session ID. A delegated child keeps its own branch-scoped identity, even if
+it shares those fields. `parent_conversation_id` names the visible spawning
+conversation, never a broker link. An empty value means no visible parent.
+
+Use `conversation_id` as an opaque key. Use `tell_target` to send once and
+`last_message_target` to read the latest turn. A null target means unavailable;
+never retry against a member of `run_ids`. Those IDs identify the raw records
+behind a conversation. A branch claim alone does not establish a live native
+inbox at the hub. `activity_at` dates the status and permission snapshot;
+`last_seen` dates presence. Both timestamps use Unix seconds.
+
+Legacy clients can keep reading `sessions`. If `conversations` is absent,
+a newer client can fall back to `sessions`. An empty array is authoritative.
+A branch listing sends the `Avenor-Branch-Listing: 1` header, and the parent
+answers with a `last_message_times` map of run ID to Unix seconds beside
+`conversations`.
+
 ## Linking a branch
 
 A child branch joins a parent's broker with one shared credential. Mint it

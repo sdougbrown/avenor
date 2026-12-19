@@ -299,6 +299,165 @@ func TestMessengerPeersUnionsTheParentsPeersWithoutDuplicates(t *testing.T) {
 	}
 }
 
+func TestMessengerPeersMergesHubConversationsAndLastMessageTimes(t *testing.T) {
+	parent := newStubBroker(t, func(req stubRequest) (int, string) {
+		switch req.Path {
+		case pathRegister:
+			return http.StatusOK, `{"generation":"gen-a"}`
+		case pathSessions:
+			if req.Header.Get(messaging.HeaderBranchListing) != "1" {
+				t.Errorf("%s header = %q, want 1", messaging.HeaderBranchListing, req.Header.Get(messaging.HeaderBranchListing))
+			}
+			return http.StatusOK, `{
+				"generation":"gen-a",
+				"sessions":[{"run_id":"hub-1"},{"run_id":"hub-2"}],
+				"conversations":[
+					{
+						"conversation_id":"conv-hub-newer",
+						"kind":"native",
+						"label":"hub-name",
+						"tell_target":"hub-1",
+						"last_message_target":"hub-1",
+						"run_ids":["hub-1"]
+					},
+					{
+						"conversation_id":"conv-local-newer",
+						"kind":"native",
+						"label":"hub-other",
+						"tell_target":"hub-2",
+						"last_message_target":"hub-2",
+						"run_ids":["hub-2"]
+					}
+				],
+				"last_message_times":{"hub-1":2000,"hub-2":1000}
+			}`
+		}
+		return http.StatusOK, `{}`
+	})
+	local1, local2 := "local-1", "local-2"
+	local := newStubMessenger()
+	local.peers = []messaging.Peer{
+		{
+			RunID: local1,
+			Source: &messaging.ConversationSource{
+				Conversation: messaging.Conversation{
+					ConversationID:    "conv-hub-newer",
+					Kind:              "native",
+					Label:             "harness-name",
+					TellTarget:        &local1,
+					LastMessageTarget: &local1,
+				},
+				Authority:     messaging.LocalRoute,
+				LastMessageAt: 1000,
+				HarnessNamed:  true,
+			},
+		},
+		{
+			RunID: local2,
+			Source: &messaging.ConversationSource{
+				Conversation: messaging.Conversation{
+					ConversationID:    "conv-local-newer",
+					Kind:              "native",
+					Label:             "local-other",
+					TellTarget:        &local2,
+					LastMessageTarget: &local2,
+				},
+				Authority:     messaging.LocalRoute,
+				LastMessageAt: 3000,
+			},
+		},
+	}
+	messenger := newTestMessenger(t, local, parent)
+	ctx := testContext(t)
+	if err := messenger.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	res, err := messenger.Peers(ctx, messaging.PeersRequest{})
+	if err != nil {
+		t.Fatalf("Peers: %v", err)
+	}
+	byID := map[string]messaging.Conversation{}
+	for _, c := range res.Conversations {
+		byID[c.ConversationID] = c
+	}
+	hubNewer, ok := byID["conv-hub-newer"]
+	if !ok {
+		t.Fatalf("missing conv-hub-newer in %+v", res.Conversations)
+	}
+	if hubNewer.TellTarget == nil || *hubNewer.TellTarget != "hub-1" {
+		t.Fatalf("conv-hub-newer TellTarget = %v, want hub-1", hubNewer.TellTarget)
+	}
+	if hubNewer.LastMessageTarget == nil || *hubNewer.LastMessageTarget != "hub-1" {
+		t.Fatalf("conv-hub-newer LastMessageTarget = %v, want hub-1 (hub timestamp 2000 > local 1000)", hubNewer.LastMessageTarget)
+	}
+	if hubNewer.Label != "harness-name" {
+		t.Fatalf("conv-hub-newer Label = %q, want harness-name", hubNewer.Label)
+	}
+	localNewer, ok := byID["conv-local-newer"]
+	if !ok {
+		t.Fatalf("missing conv-local-newer in %+v", res.Conversations)
+	}
+	if localNewer.TellTarget == nil || *localNewer.TellTarget != "hub-2" {
+		t.Fatalf("conv-local-newer TellTarget = %v, want hub-2", localNewer.TellTarget)
+	}
+	if localNewer.LastMessageTarget == nil || *localNewer.LastMessageTarget != "local-2" {
+		t.Fatalf("conv-local-newer LastMessageTarget = %v, want local-2 (local timestamp 3000 > hub 1000)", localNewer.LastMessageTarget)
+	}
+}
+
+func TestMessengerPeersLegacyParentSuppressesProjection(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		sessionsBody   string
+		wantProjection bool
+	}{
+		{
+			name:           "legacy parent omits conversations",
+			sessionsBody:   `{"generation":"gen-a","sessions":[{"run_id":"hub-legacy"}]}`,
+			wantProjection: false,
+		},
+		{
+			name:           "modern parent returns empty conversations",
+			sessionsBody:   `{"generation":"gen-a","sessions":[],"conversations":[]}`,
+			wantProjection: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := newStubBroker(t, func(req stubRequest) (int, string) {
+				switch req.Path {
+				case pathRegister:
+					return http.StatusOK, `{"generation":"gen-a"}`
+				case pathSessions:
+					return http.StatusOK, tc.sessionsBody
+				}
+				return http.StatusOK, `{}`
+			})
+			localID := "local-1"
+			local := newStubMessenger()
+			local.peers = []messaging.Peer{{
+				RunID: localID,
+				Source: &messaging.ConversationSource{
+					Conversation: messaging.Conversation{ConversationID: "conv-local", Kind: "native", TellTarget: &localID},
+					Authority:    messaging.LocalRoute,
+				},
+			}}
+			messenger := newTestMessenger(t, local, parent)
+			ctx := testContext(t)
+			if err := messenger.Start(ctx); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			res, err := messenger.Peers(ctx, messaging.PeersRequest{})
+			if err != nil {
+				t.Fatalf("Peers: %v", err)
+			}
+			if (res.Conversations != nil) != tc.wantProjection {
+				t.Fatalf("Conversations != nil is %v, want %v (%+v)", res.Conversations != nil, tc.wantProjection, res.Conversations)
+			}
+		})
+	}
+}
+
 // TestMessengerPeersShadowsAParentRunSharingALocalRunID pins the collision rule
 // under universal claim namespacing: a child branch and its parent can both own
 // a run with the same literal ID, and the local run is the one that ID names.

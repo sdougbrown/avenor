@@ -111,6 +111,7 @@ type SessionInfo struct {
 	// It stays internal: the parent broker receives the namespaced key in
 	// the claim instead.
 	ParentLocal bool `json:"-"`
+	source      *messaging.ConversationSource
 	// WorkingOn is the run's self-published blurb: what it is working on, in
 	// its own words. Empty when the run published none.
 	WorkingOn string `json:"working_on,omitempty"`
@@ -193,6 +194,7 @@ type RunState struct {
 	branchID             string
 	conversationKind     string
 	claimedLastMessageAt int64
+	claimedGeneration    string
 	claimedHarnessName   bool
 
 	// descendant records that this broker holds only because a registered child
@@ -1831,6 +1833,18 @@ func (b *Broker) handleSessions(w http.ResponseWriter, r *http.Request) {
 		"generation":         peers.Generation,
 		"messaging_protocol": messaging.ProtocolVersion,
 	}
+	if peers.Conversations != nil {
+		body["conversations"] = peers.Conversations
+		if r.Header.Get(messaging.HeaderBranchListing) == "1" {
+			stamps := make(map[string]int64)
+			for _, p := range peers.Peers {
+				if p.Source != nil && p.Source.LastMessageAt > 0 {
+					stamps[p.RunID] = p.Source.LastMessageAt
+				}
+			}
+			body["last_message_times"] = stamps
+		}
+	}
 	if listingErr != nil || unreadable > 0 {
 		body["peers_error"] = incompletePeerListing(unreadable)
 	}
@@ -1955,7 +1969,7 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, run := range claim.Runs {
 		_, isNew := adopted[run.Key]
-		run.BranchID, run.NodeID = body.ChildID, body.NodeID
+		run.BranchID, run.NodeID, run.Generation = body.ChildID, body.NodeID, body.Generation
 		b.ownRun(run, isNew)
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
@@ -2338,6 +2352,10 @@ func (b *Broker) handleLastMessage(w http.ResponseWriter, r *http.Request) {
 
 // sessions returns a snapshot of the registered runs.
 func (b *Broker) sessions() []SessionInfo {
+	// Read the ask-store generation before taking b.mu/st.Mu so we never
+	// invert the askstore.Store.mu -> b.mu -> st.Mu lock order.
+	generation := b.store.Generation()
+
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 
@@ -2362,6 +2380,7 @@ func (b *Broker) sessions() []SessionInfo {
 		info.RunID = st.RunID
 		info.Label = st.labelLocked()
 		info.LastSeen = st.LastSeen.Unix()
+		info.source = b.conversationSourceLocked(st, info, generation)
 		st.Mu.Unlock()
 		sessions = append(sessions, info)
 	}
@@ -3036,6 +3055,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	}
 	st.claimedLastMessageAt = claim.LastMessageAt
 	st.claimedHarnessName = claim.HarnessNamed
+	st.claimedGeneration = claim.Generation
 	if claim.LastSeen > 0 {
 		st.LastSeen = time.Unix(claim.LastSeen, 0)
 	}
@@ -3686,9 +3706,9 @@ func (m localMessenger) Peers(ctx context.Context, req messaging.PeersRequest) (
 		if err != nil {
 			continue
 		}
-		peers = append(peers, messaging.Peer{RunID: info.RunID, Session: raw})
+		peers = append(peers, messaging.Peer{RunID: info.RunID, Session: raw, Source: info.source})
 	}
-	return messaging.PeersResult{Peers: peers, Generation: m.broker.store.Generation()}, nil
+	return messaging.PeersResult{Peers: peers, Generation: m.broker.store.Generation(), Conversations: messaging.ProjectConversations(peers)}, nil
 }
 
 func (m localMessenger) Preflight(ctx context.Context) (messaging.PreflightResult, error) {

@@ -1,0 +1,114 @@
+package messaging
+
+import (
+	"cmp"
+	"slices"
+	"time"
+)
+
+// Conversation is the caller-visible unit of discovery. RunIDs records the
+// contributing routes, not alternate destinations for a failed operation.
+type Conversation struct {
+	ConversationID       string   `json:"conversation_id"`
+	Kind                 string   `json:"kind"`
+	NodeID               string   `json:"node_id"`
+	Backend              string   `json:"backend"`
+	SessionID            string   `json:"session_id"`
+	ParentConversationID string   `json:"parent_conversation_id"`
+	Label                string   `json:"label"`
+	Dir                  string   `json:"dir"`
+	WorkingOn            string   `json:"working_on"`
+	WorkingOnAt          int64    `json:"working_on_updated_at"`
+	Status               string   `json:"status"`
+	ActivityAt           int64    `json:"activity_at"`
+	LastSeen             int64    `json:"last_seen"`
+	PendingPermission    bool     `json:"pending_permission"`
+	TellTarget           *string  `json:"tell_target"`
+	LastMessageTarget    *string  `json:"last_message_target"`
+	RunIDs               []string `json:"run_ids"`
+}
+
+const (
+	BranchRoute = iota
+	LocalRoute
+	HubRoute
+)
+
+// ConversationSource is one run's contribution before visibility filtering.
+type ConversationSource struct {
+	Conversation
+	Authority     int
+	ParentRunID   string
+	LastMessageAt int64
+	RegisteredAt  time.Time
+	HarnessNamed  bool
+}
+
+// ProjectConversations operates only on the caller's visible routes. Sibling
+// branches can share a session identifier but not each other's run IDs.
+func ProjectConversations(peers []Peer) []Conversation {
+	groups := map[string][]Peer{}
+	ids := map[string]string{}
+	for _, p := range peers {
+		if p.Source == nil {
+			continue
+		}
+		id := p.Source.ConversationID
+		groups[id] = append(groups[id], p)
+		ids[p.RunID] = id
+	}
+	rows := make([]Conversation, 0, len(groups))
+	for _, members := range groups {
+		slices.SortFunc(members, func(a, b Peer) int {
+			return cmp.Or(cmp.Compare(b.Source.Authority, a.Source.Authority), b.Source.RegisteredAt.Compare(a.Source.RegisteredAt), cmp.Compare(a.RunID, b.RunID))
+		})
+		best := members[0].Source
+		c := best.Conversation
+		if best.ParentRunID != "" {
+			c.ParentConversationID = ids[best.ParentRunID]
+		}
+		if _, visible := groups[c.ParentConversationID]; !visible {
+			c.ParentConversationID = ""
+		}
+		c.RunIDs = make([]string, 0, len(members))
+		for _, p := range members {
+			c.RunIDs = append(c.RunIDs, p.RunID)
+		}
+		slices.Sort(c.RunIDs)
+		c.TellTarget = nil
+		c.LastMessageTarget = nil
+		var last int64
+		named := best.HarnessNamed
+		for _, p := range members {
+			s := p.Source
+			if c.TellTarget == nil && s.TellTarget != nil && *s.TellTarget == p.RunID {
+				c.TellTarget = s.TellTarget
+			}
+			c.LastSeen = max(c.LastSeen, s.LastSeen)
+			if s.HarnessNamed && !named {
+				c.Label = s.Label
+				named = true
+			}
+			if c.Dir == "" {
+				c.Dir = s.Dir
+			}
+			if s.WorkingOnAt > c.WorkingOnAt {
+				c.WorkingOn, c.WorkingOnAt = s.WorkingOn, s.WorkingOnAt
+			}
+			if s.ActivityAt > c.ActivityAt {
+				c.Status, c.ActivityAt, c.PendingPermission = s.Status, s.ActivityAt, s.PendingPermission
+			}
+			if s.LastMessageTarget != nil && slices.Contains(c.RunIDs, *s.LastMessageTarget) {
+				if c.LastMessageTarget == nil || s.LastMessageAt > last {
+					last, c.LastMessageTarget = s.LastMessageAt, s.LastMessageTarget
+				}
+			}
+		}
+		if c.LastMessageTarget == nil && c.TellTarget != nil {
+			c.LastMessageTarget = c.TellTarget
+		}
+		rows = append(rows, c)
+	}
+	slices.SortFunc(rows, func(a, b Conversation) int { return cmp.Compare(a.ConversationID, b.ConversationID) })
+	return rows
+}

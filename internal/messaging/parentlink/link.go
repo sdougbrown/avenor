@@ -597,6 +597,23 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 		return messaging.PeersResult{}, err
 	}
 	peers := make([]messaging.Peer, 0, len(body.Sessions))
+	byRun := make(map[string]*messaging.ConversationSource)
+	for _, c := range body.Conversations {
+		for _, id := range c.RunIDs {
+			runID := id
+			conv := c
+			conv.LastMessageTarget = nil
+			stamp := body.LastMessageTimes[runID]
+			if stamp > 0 || (c.LastMessageTarget != nil && *c.LastMessageTarget == runID) || (c.TellTarget != nil && *c.TellTarget == runID) {
+				conv.LastMessageTarget = &runID
+			}
+			byRun[runID] = &messaging.ConversationSource{
+				Conversation:  conv,
+				Authority:     messaging.HubRoute,
+				LastMessageAt: stamp,
+			}
+		}
+	}
 	for _, record := range body.Sessions {
 		var session struct {
 			RunID string `json:"run_id"`
@@ -604,9 +621,9 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 		if err := json.Unmarshal(record, &session); err != nil {
 			continue
 		}
-		peers = append(peers, messaging.Peer{RunID: session.RunID, Session: record})
+		peers = append(peers, messaging.Peer{RunID: session.RunID, Session: record, Source: byRun[session.RunID]})
 	}
-	result := messaging.PeersResult{Peers: peers, Generation: body.Generation}
+	result := messaging.PeersResult{Peers: peers, Generation: body.Generation, Conversations: body.Conversations}
 	if body.PeersError != "" {
 		return result, fmt.Errorf("%w: parent peer listing is incomplete: %s", messaging.ErrTargetUnavailable, body.PeersError)
 	}
@@ -655,6 +672,9 @@ func (l *Link) read(ctx context.Context, pathAndQuery string) (int, []byte, erro
 		return 0, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
+	if pathAndQuery == pathSessions {
+		req.Header.Set(messaging.HeaderBranchListing, "1")
+	}
 	req.Header.Set(messaging.HeaderRunID, runID)
 	req.Header.Set(messaging.HeaderRunToken, token)
 	if l.opts.Token != "" {

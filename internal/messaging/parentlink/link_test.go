@@ -431,8 +431,55 @@ func TestLinkPeersSyncsBeforeItLists(t *testing.T) {
 	if len(res.Peers) != 1 || res.Peers[0].RunID != "run-b" {
 		t.Fatalf("peers = %v, want the parent's run", res.Peers)
 	}
+	if res.Conversations != nil {
+		t.Fatalf("legacy response must not mask raw sessions with a projection: %+v", res.Conversations)
+	}
 	if got := stub.countPath(pathRegister); got != 1 {
 		t.Fatalf("the parent saw %d registrations, want the listing's automatic sync", got)
+	}
+}
+
+func TestLinkPeersReadsConversationsAndLastMessageTimes(t *testing.T) {
+	var gotBranchHeader string
+	stub := newStubBroker(t, func(req stubRequest) (int, string) {
+		switch req.Path {
+		case pathRegister:
+			return http.StatusOK, `{"generation":"gen-a"}`
+		case pathSessions:
+			gotBranchHeader = req.Header.Get(messaging.HeaderBranchListing)
+			return http.StatusOK, `{
+				"generation":"gen-a",
+				"sessions":[{"run_id":"hub-1"}],
+				"conversations":[{
+					"conversation_id":"conv-1",
+					"kind":"native",
+					"label":"hub-label",
+					"tell_target":"hub-1",
+					"last_message_target":"hub-1",
+					"run_ids":["hub-1"]
+				}],
+				"last_message_times":{"hub-1":2500}
+			}`
+		}
+		return http.StatusOK, `{}`
+	})
+	link := newTestLink(t, stub, "gen-a")
+
+	res, err := link.Peers(testContext(t))
+	if err != nil {
+		t.Fatalf("Peers: %v", err)
+	}
+	if gotBranchHeader != "1" {
+		t.Fatalf("%s header = %q, want 1", messaging.HeaderBranchListing, gotBranchHeader)
+	}
+	if len(res.Conversations) != 1 || res.Conversations[0].ConversationID != "conv-1" {
+		t.Fatalf("conversations = %+v, want conv-1", res.Conversations)
+	}
+	if len(res.Peers) != 1 || res.Peers[0].Source == nil {
+		t.Fatalf("peers = %+v, want source attached from conversations", res.Peers)
+	}
+	if got := res.Peers[0].Source.LastMessageAt; got != 2500 {
+		t.Fatalf("Source.LastMessageAt = %d, want 2500", got)
 	}
 }
 

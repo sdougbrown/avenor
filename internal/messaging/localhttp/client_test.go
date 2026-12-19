@@ -386,6 +386,29 @@ func TestLocalAdapterGetSendsCredentialsAsHeaders(t *testing.T) {
 	}
 }
 
+func TestLocalAdapterPeersDecodesConversations(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"sessions":[{"run_id":"run-1"}],"conversations":[{"conversation_id":"conv-1","kind":"native","label":"alpha","tell_target":"run-1","run_ids":["run-1"]}],"generation":"gen-1","messaging_protocol":1}`)
+	}))
+	defer srv.Close()
+
+	tr := newStubAdapter(t, srv.URL)
+	if _, err := tr.Preflight(t.Context()); err != nil {
+		t.Fatalf("Preflight: %v", err)
+	}
+	res, err := tr.Peers(t.Context(), messaging.PeersRequest{Generation: "gen-1"})
+	if err != nil {
+		t.Fatalf("Peers: %v", err)
+	}
+	if len(res.Conversations) != 1 || res.Conversations[0].ConversationID != "conv-1" || res.Conversations[0].Label != "alpha" {
+		t.Fatalf("Conversations = %+v, want conv-1 (alpha)", res.Conversations)
+	}
+}
+
 // wireDoc is the local messaging wire contract recorded in
 // testdata/local_wire.json. The adapter and the router are checked against it
 // so a path, field or code cannot drift silently.
