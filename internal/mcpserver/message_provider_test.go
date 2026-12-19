@@ -236,7 +236,7 @@ func TestMCPMessageProviderListedPeersReturnsDecodeError(t *testing.T) {
 		},
 	}
 	p := newTestMessageProvider(t, cl)
-	if _, err := p.Resolve(context.Background(), "rt-bad"); err == nil {
+	if _, err := p.Resolve(context.Background(), "rt-bad", ""); err == nil {
 		t.Fatal("Resolve error = nil, want the peer session decode error")
 	}
 }
@@ -272,7 +272,7 @@ func TestMCPMessageProviderRefusesResolutionOnAPeersError(t *testing.T) {
 		},
 	}
 	p := newTestMessageProvider(t, cl)
-	if _, err := p.Resolve(context.Background(), "rt-a"); !errors.Is(err, messaging.ErrIncompleteListing) {
+	if _, err := p.Resolve(context.Background(), "rt-a", ""); !errors.Is(err, messaging.ErrIncompleteListing) {
 		t.Fatalf("Resolve error = %v, want the incomplete-listing error", err)
 	}
 	if _, err := p.peerRunState(context.Background(), "rt-a"); !errors.Is(err, messaging.ErrIncompleteListing) {
@@ -409,7 +409,7 @@ func TestMCPMessageProviderResumeRegistersRun(t *testing.T) {
 		t.Fatalf("stored entry = %#v, want run id %q runtime %q", stored, publicID, runtimeID)
 	}
 
-	resolution, err := p.Resolve(context.Background(), publicID)
+	resolution, err := p.Resolve(context.Background(), publicID, "")
 	if err != nil {
 		t.Fatalf("Resolve(%q) error = %v", publicID, err)
 	}
@@ -505,7 +505,7 @@ func TestMCPMessageProviderResolveByPublicIDReapsStaleLabel(t *testing.T) {
 		t.Fatalf("registry.Store: %v", err)
 	}
 
-	got, err := p.Resolve(context.Background(), publicID)
+	got, err := p.Resolve(context.Background(), publicID, "")
 	if err != nil {
 		t.Fatalf("Resolve(%q) error = %v", publicID, err)
 	}
@@ -592,7 +592,7 @@ func TestMCPMessageProviderResolvedPublicTurnUsesItsState(t *testing.T) {
 	if err := p.server.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt", SentinelPath: oldPath}); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := p.Resolve(context.Background(), "old")
+	resolved, err := p.Resolve(context.Background(), "old", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +619,7 @@ func TestMCPMessageProviderHistoricalTurnRefusesResume(t *testing.T) {
 	if err := p.server.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt", SentinelPath: oldPath}); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := p.Resolve(context.Background(), "old")
+	resolved, err := p.Resolve(context.Background(), "old", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +722,7 @@ func TestMCPMessageProviderSentinellessTurnRefusesResume(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resolved, err := p.Resolve(context.Background(), "old")
+	resolved, err := p.Resolve(context.Background(), "old", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1000,7 +1000,7 @@ func TestMCPMessageProviderSentinellessResolvedTurnFailsClosedBeforeControl(t *t
 	}); err != nil {
 		t.Fatalf("registry.Store: %v", err)
 	}
-	if _, err := p.Resolve(context.Background(), "old"); err != nil {
+	if _, err := p.Resolve(context.Background(), "old", ""); err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
 
@@ -1142,7 +1142,7 @@ func TestMCPMessageProviderSentinellessTurnWithoutOtherOwnerStaysLive(t *testing
 	if err := p.server.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "solo", RuntimeID: "rt"}); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := p.Resolve(context.Background(), "solo")
+	resolved, err := p.Resolve(context.Background(), "solo", "")
 	if err != nil {
 		t.Fatal(err)
 	}

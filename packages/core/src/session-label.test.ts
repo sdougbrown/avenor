@@ -12,8 +12,6 @@ type NameRuleFixture = {
   hostLabelCases: Array<{
     name: string
     host: string
-    hostname: string
-    brokerUrl: string
     dir: string
     toplevel: string
     runId: string
@@ -23,6 +21,16 @@ type NameRuleFixture = {
 }
 
 const rule = fixture as NameRuleFixture
+
+it('counts only local and unknown peers as label collisions', () => {
+  const peers = [
+    { run_id: 'own', run_ids: ['caller'], node_id: 'a', node: 'Grace', label: 'own' },
+    { run_id: 'one', node_id: 'b', node: 'Grace', label: 'remote' },
+    { run_id: 'two', node: 'grace', label: 'local' },
+    { run_id: 'three', label: 'unknown' },
+  ]
+  expect(takenLabelsFromListing({ peers }, 'caller')).toEqual(new Set(['local', 'unknown']))
+})
 
 /**
  * The strip path removes exactly the disallowed runes and nothing else: a

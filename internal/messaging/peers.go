@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/sdougbrown/avenor/internal/runstate"
 )
@@ -119,32 +120,65 @@ func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerReco
 // MatchPeerRecords resolves exact identity before label. Historical run_ids
 // mark self but are not addresses for other peers.
 func MatchPeerRecords(records []PeerRecord, ref string, self bool) Resolution {
+	return MatchPeerRecordsOnNode(records, ref, self, "")
+}
+
+// PeersOnNode keeps the entire listing when no node was requested.
+func PeersOnNode(records []PeerRecord, node string) []PeerRecord {
+	if node == "" {
+		return records
+	}
+	filtered := make([]PeerRecord, 0, len(records))
+	for _, p := range records {
+		if strings.EqualFold(p.Node, node) {
+			filtered = append(filtered, p)
+		}
+	}
+	return filtered
+}
+
+// MatchPeerRecordsOnNode restricts every rung to the named node. Only an
+// unqualified label can prefer a peer on the caller's own node.
+func MatchPeerRecordsOnNode(records []PeerRecord, ref string, self bool, node string) Resolution {
 	if ref == "" {
 		return Resolution{Match: MatchNone}
 	}
-	for _, matches := range []func(PeerRecord) bool{
+	records = PeersOnNode(records, node)
+	rungs := []func(PeerRecord) bool{
 		func(p PeerRecord) bool { return p.RunID == ref || self && p.Self },
 		func(p PeerRecord) bool {
 			return p.Conversation != nil && (matchesTarget(p.TellTarget, ref) || matchesTarget(p.LastMessageTarget, ref))
 		},
 		func(p PeerRecord) bool { return !self && p.Label == ref },
-	} {
-		var found PeerRecord
-		var candidates []string
+	}
+	for i, matches := range rungs {
+		var found []PeerRecord
 		seen := map[string]bool{}
 		for _, p := range records {
 			if matches(p) && (p.Conversation == nil || !seen[p.ConversationID]) {
-				found = p
-				candidates = append(candidates, p.RunID)
+				found = append(found, p)
 				if p.Conversation != nil {
 					seen[p.ConversationID] = true
 				}
 			}
 		}
-		if len(candidates) > 1 {
+		if len(found) > 1 && node == "" && i == len(rungs)-1 {
+			if peer, ok := soleSameNodePeer(records, found); ok {
+				found = []PeerRecord{peer}
+			}
+		}
+		if len(found) > 1 {
+			candidates := make([]string, len(found))
+			for i, p := range found {
+				candidates[i] = p.RunID
+				if p.Node != "" {
+					candidates[i] += " (" + p.Node + ")"
+				}
+			}
 			return Resolution{Match: MatchAmbiguous, Candidates: candidates}
 		}
-		if len(candidates) == 1 {
+		if len(found) == 1 {
+			found := found[0]
 			res := Resolution{Match: MatchUnique, RunID: found.RunID, Label: found.Label, Conversation: found.Conversation}
 			if res.Label == "" {
 				res.Label = found.RunID
@@ -159,6 +193,34 @@ func MatchPeerRecords(records []PeerRecord, ref string, self bool) Resolution {
 		}
 	}
 	return Resolution{Match: MatchNone}
+}
+
+func soleSameNodePeer(records, matches []PeerRecord) (PeerRecord, bool) {
+	var id, node string
+	for _, p := range records {
+		if !p.Self {
+			continue
+		}
+		if id == "" && p.Conversation != nil {
+			id = p.NodeID
+		}
+		if node == "" {
+			node = p.Node
+		}
+	}
+	var peer PeerRecord
+	count := 0
+	for _, p := range matches {
+		same := node != "" && strings.EqualFold(node, p.Node)
+		if id != "" && p.Conversation != nil && p.NodeID != "" {
+			same = id == p.NodeID
+		}
+		if same {
+			peer = p
+			count++
+		}
+	}
+	return peer, count == 1
 }
 
 func matchesTarget(target *string, ref string) bool { return target != nil && *target == ref }

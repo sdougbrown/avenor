@@ -23,6 +23,7 @@ var peersInputFlags = []clicontract.Flag{
 	{Name: "query", Kind: clicontract.String, Usage: "keyword to find in labels or working-on blurbs"},
 	{Name: "repo", Kind: clicontract.String, Usage: "filter by working directory"},
 	{Name: "harness", Kind: clicontract.String, Usage: "filter by harness"},
+	{Name: "node", Kind: clicontract.String, Usage: "filter peers or narrow the target by node name"},
 }
 
 func peersCommand() *clicontract.Command {
@@ -58,7 +59,7 @@ func handlePeers(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 		action = "list"
 	}
 	if action == "last" && fields["target"] != "" {
-		opts, prepared := selectTargetProvider(ctx, identity, fields["target"])
+		opts, prepared := selectTargetProvider(ctx, identity, fields["target"], fields["node"])
 		return executeLocalPeers(ctx, opts, prepared, input)
 	}
 	if action == "rename" {

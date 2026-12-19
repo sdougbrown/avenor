@@ -12,6 +12,10 @@
           "const": "list",
           "default": "list",
           "description": "List the sessions visible to the caller."
+        },
+        "node": {
+          "type": "string",
+          "description": "Filter peers to those running on this node (case-insensitive)."
         }
       },
       "additionalProperties": false
@@ -48,6 +52,10 @@
         "target": {
           "type": "string",
           "description": "Peer: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
+        },
+        "node": {
+          "type": "string",
+          "description": "Optional node name to narrow target resolution when peers on different nodes share a label."
         }
       },
       "required": ["action", "target"],
@@ -75,7 +83,7 @@
       "properties": {
         "action": {
           "const": "search",
-          "description": "Find peers by keyword, searching their labels and working-on blurbs, with optional repo and harness filters. Search spans repos and harnesses unless a filter narrows it."
+          "description": "Find peers by keyword, searching their labels and working-on blurbs, with optional repo, harness and node filters. Search spans repos, harnesses and nodes unless a filter narrows it."
         },
         "query": {
           "type": "string",
@@ -88,6 +96,10 @@
         "harness": {
           "type": "string",
           "description": "Harness filter matched case-insensitively against each peer's backend, which the integration reports independently of the label."
+        },
+        "node": {
+          "type": "string",
+          "description": "Node filter matched case-insensitively against each peer's node name."
         }
       },
       "required": ["action"],

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-import { brokerIsLocal, defaultHostLabel, labelUsable, sanitizeSessionLabel, shortHost } from "../hooks/label.js"
+import { defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromBody } from "../hooks/label.js"
 
 const rule = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../schemas/session-name-rule.json", import.meta.url)), "utf8"))
 
@@ -29,13 +29,20 @@ test("the name rule agrees with the fixture's accepts and refusals", () => {
   }
 })
 
-test("a broker is local when it is loopback or the machine itself", () => {
-  assert.equal(brokerIsLocal("http://127.0.0.1:8787", "fenwick"), true)
-  assert.equal(brokerIsLocal("http://127.1.2.3", "fenwick"), true)
-  assert.equal(brokerIsLocal("http://user:pw@localhost:1/x", "fenwick"), true)
-  assert.equal(brokerIsLocal("https://FENWICK.lan:8443/", "fenwick.home"), true)
-  assert.equal(brokerIsLocal("https://broker.example.com", "fenwick"), false)
-  assert.equal(brokerIsLocal("https://broker.example.com", ""), false)
-  assert.equal(brokerIsLocal("not a url", "fenwick"), true)
-  assert.equal(shortHost("grace.home.example.com\n"), "grace")
+test("label collisions include local and unknown peers but not other nodes", () => {
+  const conversations = [
+    { run_ids: ["self"], node_id: "a", node: "grace", label: "own" },
+    { node_id: "a", label: "local" },
+    { node_id: "b", node: "grace", label: "remote" },
+    { node: "Grace", label: "local by name" },
+    { node: "rocky", label: "remote by name" },
+    { label: "unknown" },
+  ]
+  assert.deepEqual(takenLabelsFromBody({ conversations }, "self"), new Set(["local", "local by name", "unknown"]))
+  assert.equal(takenLabelsFromBody({ conversations, peers_error: "partial" }, "self"), null)
+})
+
+test("legacy label collisions exclude the calling session", () => {
+  const sessions = [{ run_id: "self", label: "own" }, { run_id: "peer", label: "taken" }]
+  assert.deepEqual(takenLabelsFromBody({ sessions }, "self"), new Set(["taken"]))
 })

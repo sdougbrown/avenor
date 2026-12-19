@@ -36,17 +36,11 @@ display label.
 | Supervisor | `supervisor` | Eagerly at supervisor start, before any child exists. |
 | Spawned child | its runtime ID (`rt_N`) | Before the child's backend starts, so it can poll and reply. |
 
-The supervisor's display label is not its run id: it is derived from the
-supervisor's working directory (the base name of the git top-level, plus
-`@<branch>` when the checked-out branch is not `main` or `master` and HEAD
-is not detached), sanitized to the session-name rule, truncated to 64 runes,
-led by the machine's short hostname when the supervisor's parent broker is on
-another machine (a loopback address, one of this machine's own addresses, or its
-own name adds none), and suffixed `-2`…`-9` when another run already holds it.
-Only the supervisor's own label takes the prefix: a run its branch owns reaches
-the parent under the label it holds locally. When the
-derivation yields nothing usable the label falls back to the working
-directory's base name, then to the literal label `session`; the reserved
+The supervisor's default display label is `<repo>[@branch]`. It uses the git
+root's base name and omits the branch on `main`, `master` or detached HEAD.
+The supervisor sanitizes the label, truncates it to 64 runes and adds `-2`…`-9`
+if another run already holds it. If the repo name is unusable, it tries the
+directory's base name, then the literal label `session`; the reserved
 references (the empty reference, `self`, `supervisor`) are never used as
 labels. The supervisor's resolved label follows one precedence: the
 harness's session name, then an explicit label, then the work-derived
@@ -144,10 +138,7 @@ conversation's own broker run:
   (`/session_name`), and each settled turn publishes through the peer
   `/last_message` route in per-conversation order, so peers' name and last
   reads see the conversation they name. A conversation with no native title
-  takes `opencode-<repo>` from its directory instead — the machine's short
-  hostname first when the broker is on another machine, and a six-character
-  run-id tail where the name alone is not unique — and a later rename
-  outranks it.
+  takes `opencode-<repo>` from its directory instead. A later rename outranks it.
 
 A top-level OpenCode session can also register a direct hub peer from the node
 client config (see [Enrolling a node](#enrolling-a-node)). It keeps its local
@@ -677,6 +668,23 @@ optional `node` field in `avenor peers` and `GET /sessions` to show where a
 peer runs. The hub verifies the credential and uses the enrollment label or,
 if blank, the short hostname. For local runs without a label, the broker
 uses its own short hostname.
+
+Default harness labels use `<agent>-<repo>`, for example `pi-avenor`.
+The machine name belongs in `node`, not in the label. A harness adds a
+six-character run-ID tail when it has no repo, cannot read a complete listing,
+or finds a collision on the same node. A peer whose node is unknown still
+counts as a possible collision.
+
+Use `node` with `avenor_peers` to filter `list` or `search`, or to narrow the
+`target` for `last`. A node alone is enough to search. `avenor_message`
+accepts `node` for `tell`, `ask` and `resume`. The node name must match in
+full, ignoring case. The filter applies even to IDs.
+
+If several peers share a label and you omit `node`, the sole match on your
+own node wins. A matching `node_id` takes precedence over the node name when
+both IDs are known. With zero or several local matches, `ambiguous_name`
+lists all candidates and their known node names. To reach another node's
+peer with the same label, pass `node` or its conversation or run ID.
 
 Use `conversation_id` as an opaque key. Use `tell_target` to send once and
 `last_message_target` to read the latest turn. A null target means unavailable;

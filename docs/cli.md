@@ -387,7 +387,13 @@ avenor message --action withdraw --message-id MESSAGE_ID
 printf 'line one\nline two\n' | avenor message --action tell --target supervisor --message-stdin
 ```
 
-`--target` accepts a broker run ID or label. An ask reply needs the claim
+`--target` accepts a conversation ID, broker run ID or label. For `tell` and
+`ask`, use `--node grace` to restrict the target to that node (case-insensitive).
+If several peers share a label, omitting `--node` selects the sole match on
+your node. To reach another node's peer, pass `--node` or its ID. If there
+is no unique local match, the command lists the candidates.
+
+An ask reply needs the claim
 record written by the feed; `--asks-dir` selects its directory when the feed
 uses a non-default location. A second reply to the same ask, or a reply to an
 ask with no record, reports `edge-absent`. The broker resolves a reply to a tell
@@ -692,6 +698,8 @@ by `avenor message`. For example:
 ```sh
 avenor peers --bind-host poo --bind-session "$session_id"
 avenor peers --action search --query "release"
+avenor peers --node grace
+avenor peers --action last --target pi-avenor --node grace
 ```
 
 Supply bind coordinates for an existing conversation, or use the run's
@@ -699,6 +707,11 @@ Supply bind coordinates for an existing conversation, or use the run's
 does not start a supervisor or register a new inbox. The other actions are
 `rename --name`, `update --working-on` (omit the blurb to clear it), and
 `last --target` for a peer's latest recorded turn, when available.
+
+`--node` filters `list` and `search` by node name, ignoring case. You can
+search by node alone. For `last`, it narrows `--target` just as it does for
+[`avenor message`](#avenor-message), including the same-node preference
+when you omit it.
 
 `list` and `search` show conversations when the broker supports them. A
 top-level Poo session appears once, with its hub inbox as `tell_target`.

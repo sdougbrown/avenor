@@ -169,8 +169,7 @@ type Config struct {
 	// working directory.
 	WorkingDir string
 
-	// hostname overrides the operating system's machine name for the display
-	// label rule. Only tests set it.
+	// hostname overrides the machine name used for local node metadata in tests.
 	hostname string
 }
 
@@ -2659,27 +2658,17 @@ func (s *Supervisor) installParentLink() {
 	}
 }
 
-// supervisorRunLabel picks the display label the supervisor run registers
-// under: the work-derived default for Config.WorkingDir (the process working
-// directory when unset), led by the machine's short hostname when the parent
-// broker is on another machine, collision-suffixed and validated by
-// pickSessionLabel. Only the supervisor's own label takes the prefix: a run
-// this branch owns reaches the parent under the label it holds locally. The run
-// id stays supervisor either way.
+// supervisorRunLabel picks a collision-free work label for the supervisor's
+// working directory. Its run id stays supervisor.
 func (s *Supervisor) supervisorRunLabel() string {
 	workingDir, err := s.workingDir()
 	if err != nil {
 		return pickSessionLabel("", s.labelHeldByAnotherRun)
 	}
-	label := DefaultSessionLabel(workingDir)
-	if host := s.hostname(); label != "" && !brokerIsLocal(s.config.BrokerParentURL, host) {
-		label = hostPrefixedLabel(label, host)
-	}
-	return pickSessionLabel(label, s.labelHeldByAnotherRun)
+	return pickSessionLabel(DefaultSessionLabel(workingDir), s.labelHeldByAnotherRun)
 }
 
-// hostname is the machine name for the label rule: the test override, else the
-// operating system's. An unreadable name is empty, which adds no prefix.
+// hostname supplies the local node name, or an empty name when unreadable.
 func (s *Supervisor) hostname() string {
 	if s.config.hostname != "" {
 		return s.config.hostname

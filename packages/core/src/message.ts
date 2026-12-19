@@ -65,6 +65,17 @@ export interface PeerRecord {
   self?: boolean
 }
 
+export function peersOnNode<T extends PeerRecord>(rows: readonly T[], node: string): T[] {
+  return rows.filter(row => row.node?.toLowerCase() === node.toLowerCase())
+}
+
+/** Unknown locality cannot break a tie or rule out a label collision. */
+export function sameNode(caller: Pick<PeerRecord, 'node_id' | 'node'>, peer: PeerRecord): boolean | undefined {
+  if (caller.node_id && peer.node_id) return caller.node_id === peer.node_id
+  if (caller.node && peer.node) return caller.node.toLowerCase() === peer.node.toLowerCase()
+  return undefined
+}
+
 /**
  * One routed call's outcome and the facts a surface reports. `text` is the
  * (action, outcome) render template and is set on every result, so no surface
@@ -153,7 +164,7 @@ export interface MessageProvider {
   caller(): { kind: MessageCallerKind; runId: string }
   surface(): MessageSurface
   role(): string
-  resolve(ref: string, operation?: 'tell' | 'last' | 'resume'): Promise<Resolution>
+  resolve(ref: string, operation?: 'tell' | 'last' | 'resume', node?: string): Promise<Resolution>
   state(runId: string, publicRunId?: string): Promise<RunFacts>
   tell(targetRunId: string, message: string, publicRunId?: string): Promise<ProviderResult>
   ask(
@@ -205,6 +216,7 @@ export class ToolError extends Error {
 export interface MessageInput {
   action: 'tell' | 'ask' | 'reply' | 'resume' | 'withdraw' | 'control_reply'
   target?: string
+  node?: string
   message?: string
   reply_to?: string
   message_id?: string
@@ -223,6 +235,7 @@ export interface PeersInput {
   query?: string
   repo?: string
   harness?: string
+  node?: string
 }
 
 export interface PeersRouterResult {
@@ -236,6 +249,7 @@ export interface PeersRouterResult {
     query: string
     repo: string
     harness: string
+    node?: string
     matches: PeerRecord[]
   }
   matched_on?: Record<string, string>
@@ -579,11 +593,11 @@ export function ambiguousName(ref: string, candidates: string[]): ToolError {
   return new ToolError('ambiguous_name', repair('ambiguous_name', facts), facts)
 }
 
-async function resolveTarget(provider: MessageProvider, ref: string, operation: 'tell' | 'last' | 'resume') {
+async function resolveTarget(provider: MessageProvider, ref: string, operation: 'tell' | 'last' | 'resume', node?: string) {
   const target = ref === 'self' ? provider.caller().runId : ref
   let resolution
   try {
-    resolution = await provider.resolve(target, operation)
+    resolution = await provider.resolve(target, operation, node)
   } catch (err) {
     throw asToolError(err)
   }
@@ -771,7 +785,7 @@ export async function executeMessage(
     return controlReply(provider, typed)
   }
 
-  const resolution = await resolveTarget(provider, typed.target ?? '', action === 'resume' ? 'resume' : 'tell')
+  const resolution = await resolveTarget(provider, typed.target ?? '', action === 'resume' ? 'resume' : 'tell', typed.node)
   conditions.targetMatch = resolution.match
   const denial = permissionDenial(action, conditions)
   if (denial) throw denial
@@ -842,7 +856,7 @@ export async function executePeers(
     const { records, detail } = await peerListing(provider)
     const result: PeersRouterResult = {
       action,
-      peers: records,
+      peers: typed.node ? peersOnNode(records, typed.node) : records,
       text: '',
     }
     if (detail !== undefined) {
@@ -909,17 +923,18 @@ export async function executePeers(
     const query = typed.query ?? ''
     const repo = typed.repo ?? ''
     const harness = typed.harness ?? ''
-    if (query === '' && repo === '' && harness === '') {
-      throw invalidRequest('search', 'name what to search for: a query, a repo, or a harness')
+    const node = typed.node ?? ''
+    if (query === '' && repo === '' && harness === '' && node === '') {
+      throw invalidRequest('search', 'name what to search for: a query, a repo, a harness, or a node')
     }
     const { records, detail } = await peerListing(provider)
-    const { matches, matchedOn } = matchPeers(records, query, repo, harness)
+    const { matches, matchedOn } = matchPeers(records, query, repo, harness, node)
     const result: PeersRouterResult = {
       action,
       peers: matches,
       matched_on: matchedOn,
       text: '',
-      search: { query, repo, harness, matches },
+      search: { query, repo, harness, ...(node && { node }), matches },
     }
     if (detail !== undefined) {
       result.outcome = 'lost'
@@ -928,7 +943,7 @@ export async function executePeers(
     return result
   }
 
-  const resolution = await resolveTarget(provider, typed.target ?? '', 'last')
+  const resolution = await resolveTarget(provider, typed.target ?? '', 'last', typed.node)
   let last
   try {
     last = await provider.last(routeTarget(resolution), resolution.publicRunId)
@@ -1055,11 +1070,13 @@ export function renderPeerMatches(
   query: string,
   repo: string,
   harness: string,
+  node = '',
 ): string {
   const parts: string[] = []
   if (query) parts.push(`query ${quote(query)}`)
   if (repo) parts.push(`repo ${quote(repo)}`)
   if (harness) parts.push(`harness ${quote(harness)}`)
+  if (node) parts.push(`node ${quote(node)}`)
   const criteria = parts.join(', ')
   if (records.length === 0) return `No peers match ${criteria}.`
   const lines: string[] = []
@@ -1067,7 +1084,7 @@ export function renderPeerMatches(
   for (const record of records) {
     lines.push(peerLine(record))
     const on = matchedOn[record.run_id] ?? ''
-    lines.push(`    ${matchReason(record, on, query, repo, harness)}`)
+    lines.push(`    ${matchReason(record, on, query, repo, harness, node)}`)
     // A blurb renders only when the match named the working-on field, so
     // the directive follows what the block shows, never what a query
     // string happens to contain.
@@ -1081,9 +1098,9 @@ export function renderPeerMatches(
 /**
  * Apply the search's criteria in one pass, mirroring the Go filter: a record
  * matches only when every asked criterion holds — the query against the label
- * or the working-on blurb, then the repo and harness filters. The reasons name
+ * or the working-on blurb, then the repo, harness and node filters. The reasons name
  * the fields that matched, in the one order the checks run — the query's label
- * then working_on, then repo, then harness — so a reason string is comparable
+ * then working_on, then repo, harness and node — so a reason string is comparable
  * across surfaces.
  */
 function matchPeers(
@@ -1091,6 +1108,7 @@ function matchPeers(
   query: string,
   repo: string,
   harness: string,
+  node: string,
 ): { matches: PeerRecord[]; matchedOn: Record<string, string> } {
   const matches: PeerRecord[] = []
   const matchedOn: Record<string, string> = {}
@@ -1113,6 +1131,10 @@ function matchPeers(
       else ok = false
     }
     if (!ok) continue
+    if (node) {
+      if (record.node?.toLowerCase() !== node.toLowerCase()) continue
+      on.push('node')
+    }
     matches.push(record)
     matchedOn[record.run_id] = on.join(',')
   }
@@ -1129,6 +1151,7 @@ function matchReason(
   query: string,
   repo: string,
   harness: string,
+  node: string,
 ): string {
   const phrases: string[] = []
   for (const field of on.split(',')) {
@@ -1146,6 +1169,9 @@ function matchReason(
         break
       case 'harness':
         phrases.push(`the harness ${quote(harness)}`)
+        break
+      case 'node':
+        phrases.push(`the node ${quote(node)}`)
         break
     }
   }
@@ -1215,6 +1241,7 @@ export function peersDetails(result: PeersRouterResult): Record<string, unknown>
         query: search.query,
         repo: search.repo,
         harness: search.harness,
+        ...(search.node && { node: search.node }),
         matches: search.matches,
       },
     }

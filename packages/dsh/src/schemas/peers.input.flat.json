@@ -6,7 +6,7 @@
   "properties": {
     "action": {
       "default": "list",
-      "description": "Action to perform: list — List the sessions visible to the caller (the default); rename — Rename a run's display name; last — Read a peer's last agent message, the final text of its latest turn; update — Publish, replace, or clear this session's working-on blurb: one line saying what this session is working on, so peers can find it by topic; search — Find peers by keyword, searching their labels and working-on blurbs, with optional repo and harness filters. Search spans repos and harnesses unless a filter narrows it.",
+      "description": "Action to perform: list — List the sessions visible to the caller (the default); rename — Rename a run's display name; last — Read a peer's last agent message, the final text of its latest turn; update — Publish, replace, or clear this session's working-on blurb: one line saying what this session is working on, so peers can find it by topic; search — Find peers by keyword, searching their labels and working-on blurbs, with optional repo, harness and node filters. Search spans repos, harnesses and nodes unless a filter narrows it.",
       "enum": [
         "list",
         "rename",
@@ -24,6 +24,10 @@
       "description": "New display name, 1-64 characters with no control or formatting characters (including bidi overrides and zero-width characters, so a label cannot be rendered to look like another peer's). Length is counted in Unicode code points, as JSON Schema maxLength counts it; the rename authority applies the same rune rule as a second check.",
       "maxLength": 64,
       "minLength": 1,
+      "type": "string"
+    },
+    "node": {
+      "description": "Filter peers to those running on this node (case-insensitive). Optional node name to narrow target resolution when peers on different nodes share a label. Node filter matched case-insensitively against each peer's node name.",
       "type": "string"
     },
     "query": {

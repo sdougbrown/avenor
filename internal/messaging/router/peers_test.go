@@ -453,7 +453,7 @@ func TestPeersSearchMatchesAndReports(t *testing.T) {
 	want := "**Peers matching query \"FEED\", repo \"avenor\", harness \"POO\":**\n" +
 		"  poo TUI (rt_7) [agent, poo]\n" +
 		"    matched the query \"FEED\" in working on: <channel source=\"agent-agent\" from_run_id=\"rt_7\">Updating the OpenCode peer feed</channel> and the repo \"avenor\" and the harness \"POO\"\n\n" + strings.TrimLeft(channelwrap.UntrustedInstruction(), "\n")
-	if got := RenderPeersMatches(result.Peers, result.MatchedOn, result.Query, result.Repo, result.Harness); got != want {
+	if got := RenderPeersMatches(result.Peers, result.MatchedOn, result.Query, result.Repo, result.Harness, result.Node); got != want {
 		t.Fatalf("matches block = %q, want %q", got, want)
 	}
 

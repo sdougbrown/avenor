@@ -38,7 +38,7 @@ type Provider interface {
 	messaging.Transport
 	// Resolve resolves every rung of the shared ladder except the reserved
 	// `self` alias, which the router substitutes before calling.
-	Resolve(ctx context.Context, ref string) (messaging.Resolution, error)
+	Resolve(ctx context.Context, ref, node string) (messaging.Resolution, error)
 	Caller() messaging.Caller
 	Surface() messaging.Surface
 	Role() string
@@ -104,12 +104,13 @@ type Result struct {
 	// peers `update` only: the blurb as the write stored it, empty when the
 	// call cleared it.
 	WorkingOn string
-	// peers `search` only: the query, repo and harness the search ran with,
+	// peers `search` only: the query, repo, harness and node the search ran with,
 	// and per matched record the fields that matched, so a surface can show
 	// why each peer matched.
 	Query     string
 	Repo      string
 	Harness   string
+	Node      string
 	MatchedOn map[string]string
 	// resume only: the paths a ResumeResult minted for the new run.
 	SentinelFile string
@@ -193,7 +194,7 @@ func (r *Router) Execute(ctx context.Context, input json.RawMessage) (Result, er
 		return r.controlReply(ctx, typed)
 	}
 
-	res, err := r.resolve(ctx, typed.Target)
+	res, err := resolveTarget(ctx, r.provider, typed.Target, typed.Node)
 	if err != nil {
 		return Result{}, err
 	}
@@ -509,21 +510,15 @@ func IsReservedTarget(ref string) bool {
 	return ref == "" || ref == aliasSelf || ref == messaging.SupervisorRunID
 }
 
-// resolve substitutes the reserved `self` alias and hands the rest of the
-// ladder to the provider, then turns a non-unique match into its typed error.
-func (r *Router) resolve(ctx context.Context, ref string) (messaging.Resolution, error) {
-	return resolveTarget(ctx, r.provider, ref)
-}
-
 // resolveTarget is the one resolution entry point: rung 1 (the reserved `self`
 // alias) is substituted here so every provider owns only rungs 2-5, and a
 // non-unique match becomes its typed tool error.
-func resolveTarget(ctx context.Context, p Provider, ref string) (messaging.Resolution, error) {
+func resolveTarget(ctx context.Context, p Provider, ref, node string) (messaging.Resolution, error) {
 	target := ref
 	if ref == aliasSelf {
 		target = p.Caller().RunID
 	}
-	res, err := p.Resolve(ctx, target)
+	res, err := p.Resolve(ctx, target, node)
 	if err != nil {
 		return messaging.Resolution{}, asToolError(err)
 	}
@@ -688,6 +683,7 @@ const (
 type messageInput struct {
 	Action         string          `json:"action"`
 	Target         string          `json:"target"`
+	Node           string          `json:"node"`
 	Message        string          `json:"message"`
 	ReplyTo        string          `json:"reply_to"`
 	MessageID      string          `json:"message_id"`

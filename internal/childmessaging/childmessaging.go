@@ -129,25 +129,25 @@ func (p *MessageProvider) readPeers(ctx context.Context, target string) (messagi
 // Resolve is the child ladder: the run's own id, then a runtime id, then an
 // exact label with an ambiguity list. A child never learns a public run id, so
 // it resolves nothing else.
-func (p *MessageProvider) Resolve(ctx context.Context, ref string) (messaging.Resolution, error) {
+func (p *MessageProvider) Resolve(ctx context.Context, ref, node string) (messaging.Resolution, error) {
 	if ref == "" {
 		return messaging.Resolution{Match: messaging.MatchNone}, nil
 	}
-	if ref == messaging.SupervisorRunID {
+	if node == "" && ref == messaging.SupervisorRunID {
 		return messaging.Resolution{RunID: ref, Label: ref, Match: messaging.MatchUnique}, nil
 	}
 	listing, err := p.readPeers(ctx, "")
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
-	if listing.Conversations == nil && ref == p.opts.RunID {
+	if node == "" && listing.Conversations == nil && ref == p.opts.RunID {
 		return messaging.Resolution{RunID: p.opts.RunID, Label: ref, Match: messaging.MatchUnique}, nil
 	}
 	sessions, err := messaging.PeerRecords(listing, p.opts.RunID, nil)
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
-	return messaging.MatchPeerRecords(sessions, ref, ref == p.opts.RunID), nil
+	return messaging.MatchPeerRecordsOnNode(sessions, ref, ref == p.opts.RunID, node), nil
 }
 
 // RunState normalises the peer's status word the one way the rest of the tree

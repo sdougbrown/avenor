@@ -5,7 +5,6 @@ import * as readline from 'node:readline'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { hostname as osHostname } from 'node:os'
 import type { ChildProcess } from 'node:child_process'
 import { spawnAvenorProcess as defaultSpawnProcess, runAvenorCommand as defaultRunCommand } from './process.js'
 import {
@@ -23,7 +22,6 @@ import {
 } from './render.js'
 import {
   answerPermissionTool,
-  brokerIsLocal,
   boundFinalOutput,
   BrokerHttpError,
   createBrokerChildBroker,
@@ -188,9 +186,6 @@ export interface AvenorCoreOptions {
    * which answers an empty string outside a repository. Injectable so tests can
    * place the conversation in a repository without running git. */
   gitToplevel?: (dir: string) => Promise<string>
-  /** The machine's name for the default label, read only when the broker is on
-   * another machine; injectable so tests can name the machine. */
-  hostname?: () => string
   /** Node client config override; omitted reads the default client.json when no child env is set. */
   nodeClientConfig?: TopLevelClientConfig | null
 }
@@ -1050,9 +1045,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         if (disposed) return null
         const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
         const toplevel = await readGitToplevel(dir).catch(() => '')
-        const hostname = brokerIsLocal(env.brokerUrl, '') ? '' : (options.hostname ?? osHostname)()
         const taken = await takenSessionLabels(sessionId, env.runId)
-        const label = defaultHostLabel({ host: 'opencode', hostname, brokerUrl: env.brokerUrl, dir, toplevel, runId: env.runId, taken })
+        const label = defaultHostLabel({ host: 'opencode', dir, toplevel, runId: env.runId, taken })
         if (label) {
           await postBroker(env, '/rename', { name: label, default: true }, fetch, AbortSignal.timeout(5000))
             .catch(() => {})
@@ -2237,7 +2231,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    * session already existed. Binding gives the conversation its run, feed and
    * name before its first messaging call, and an already-bound session takes
    * no second identity. A conversation no human has named is named from the
-   * directory the appearing event carries — "[<hostname>-]opencode-<repo>"
+   * directory the appearing event carries — "opencode-<repo>"
    * through the shared default-label rule, with a run-id tail where the name
    * alone is not unique: a native title — remembered from an earlier rename or
    * read at bind time — always outranks the derived label, and a later rename
@@ -2289,12 +2283,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       const taken = await takenSessionLabels(sessionID, binding.runId)
       if (titleVersion(sessionID) !== version || typeof sessionTitles.get(sessionID) === 'string') return
       if (conversationBindings.get(sessionID) !== binding) return
-      // The machine's name matters only when the broker is on another machine.
-      const hostname = brokerIsLocal(binding.brokerUrl, '') ? '' : (options.hostname ?? osHostname)()
       const label = defaultHostLabel({
         host: 'opencode',
-        hostname,
-        brokerUrl: binding.brokerUrl,
         dir,
         toplevel,
         runId: binding.runId,
@@ -2659,6 +2649,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           'Tell, ask, reply to, resume or withdraw a message between agent runs, or deliver a control reply. Every action is explicit and the result states whether a failed ask can still be withdrawn. `reply` answers an inbound message: an ask this surface received is answered through its claim, and a tell is routed back to its sender by the broker. A message id with no route reports edge-absent.',
         args: {
           action: tool.schema.enum(['tell', 'ask', 'reply', 'resume', 'withdraw', 'control_reply']).describe('tell | ask | reply | resume | withdraw | control_reply'),
+          node: tool.schema.string().optional().describe('Narrow the target by node name (tell/ask/resume)'),
           target: tool.schema.string().optional().describe('Recipient for tell/ask/resume (a run id, a peer label, or "self"), or the opaque control message id for control_reply'),
           message: tool.schema.string().optional().describe('Message text for tell/ask/reply/resume'),
           reply_to: tool.schema.string().optional().describe('Inbound ask id being answered (reply)'),
@@ -2703,6 +2694,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           working_on: tool.schema.string().optional().describe('What this session is working on, up to 512 characters; omitted or empty clears the blurb (update)'),
           query: tool.schema.string().optional().describe("Keyword matched against each peer's label and working-on blurb (search)"),
           repo: tool.schema.string().optional().describe("Repo filter matched against each peer's working directory (search)"),
+          node: tool.schema.string().optional().describe('Filter by node name (list/search/last)'),
           harness: tool.schema.string().optional().describe("Harness filter matched against each peer's backend (search)"),
         },
         async execute(args, context) {

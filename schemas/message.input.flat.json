@@ -32,6 +32,10 @@
       "description": "Message id of the ask to withdraw.",
       "type": "string"
     },
+    "node": {
+      "description": "Optional node name to narrow target resolution when peers on different nodes share a label.",
+      "type": "string"
+    },
     "payload": {
       "description": "JSON payload the control channel receives; absent sends an empty object.",
       "type": "object"

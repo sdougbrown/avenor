@@ -54,7 +54,7 @@
 // top-level function declarations; pass-through is returning undefined,
 // never calling `next`.
 
-import { brokerIsLocal, defaultHostLabel } from "./label.js"
+import { defaultHostLabel, takenLabelsFromBody } from "./label.js"
 import { parseAvenorAddress, parseMessageTarget, parseTellTarget, matchSession } from "./addresses.js"
 import {
   mintMessageID,
@@ -498,7 +498,7 @@ async function selfRegister(d) {
 }
 
 /**
- * The label a session takes when nobody named it: "[<hostname>-]claude-<repo>"
+ * The label a session takes when nobody named it: "claude-<repo>"
  * from the session's directory, with a run-id tail where the name alone is not
  * unique (see hooks/label.js). Empty means no label derives, and the run keeps
  * its minted id.
@@ -507,26 +507,13 @@ async function defaultSessionLabel(d) {
   try {
     const dir = await d.session.root()
     const toplevel = await gitAnswer(d, dir, ["rev-parse", "--show-toplevel"])
-    // The machine's name matters only when the broker is on another machine.
-    const hostname = brokerIsLocal(broker.url, "") ? "" : await hostnameOf(d)
     return defaultHostLabel({
       host: "claude",
-      hostname: hostname,
-      brokerUrl: broker.url,
       dir: dir,
       toplevel: toplevel,
       runId: broker.runID,
       taken: await takenLabels(d),
     })
-  } catch (err) {
-    return ""
-  }
-}
-
-async function hostnameOf(d) {
-  try {
-    const ran = await d.process.run(["hostname"], { timeoutMs: 5000 })
-    return ran.exitCode === 0 ? ran.stdout.trim() : ""
   } catch (err) {
     return ""
   }
@@ -545,10 +532,7 @@ async function gitAnswer(d, dir, args) {
 async function takenLabels(d) {
   try {
     const listing = await readListing(d)
-    if (listing.incomplete !== "" || listing.sessions === null) {
-      return null
-    }
-    return new Set(listing.sessions.map((row) => row && row.label).filter((label) => typeof label === "string"))
+    return takenLabelsFromBody(listing.raw, broker.runID)
   } catch (err) {
     return null
   }
@@ -1050,6 +1034,8 @@ async function readListing(d, target = "") {
   const answer = body === null || typeof body !== "object" ? {} : body
   return {
     incomplete: typeof answer.peers_error === "string" ? answer.peers_error : "",
+    raw: answer,
+    conversations: Array.isArray(answer.conversations) ? answer.conversations : null,
     sessions: Array.isArray(answer.sessions) ? answer.sessions : null,
     generation: typeof answer.generation === "string" ? answer.generation : "",
   }

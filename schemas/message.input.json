@@ -16,6 +16,10 @@
           "type": "string",
           "description": "Recipient: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
         },
+        "node": {
+          "type": "string",
+          "description": "Optional node name to narrow target resolution when peers on different nodes share a label."
+        },
         "message": {
           "type": "string",
           "description": "Text the recipient reads."
@@ -34,6 +38,10 @@
         "target": {
           "type": "string",
           "description": "Recipient: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
+        },
+        "node": {
+          "type": "string",
+          "description": "Optional node name to narrow target resolution when peers on different nodes share a label."
         },
         "message": {
           "type": "string",
@@ -78,6 +86,10 @@
         "target": {
           "type": "string",
           "description": "Prior run: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
+        },
+        "node": {
+          "type": "string",
+          "description": "Optional node name to narrow target resolution when peers on different nodes share a label."
         },
         "message": {
           "type": "string",

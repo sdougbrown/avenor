@@ -39,9 +39,9 @@ lives in a mode-0600 record under `$AVENOR_HOME/peers/codex/<session id>/`, and
 the MCP server reads that record from the property the `PreToolUse` hook adds.
 A self-registered session with no `AVENOR_LABEL` or `AVENOR_SESSION_NAME` takes
 the default label `codex-<repo>` from its working directory, so peers can tell
-sessions apart. A broker on another machine puts this machine's short hostname
-first. A six-character run-id tail follows the name outside a repository, when
-a listed peer holds the label, and when the listing cannot be read. The Claude
+sessions apart. A six-character run-ID tail follows the name outside a
+repository, when a peer on the same or an unknown node holds the label,
+or when the listing cannot be read. The Claude
 plugin section below spells out the rule.
 See [codex-peers.md](../../../skills/verify-avenor/features/codex-peers.md) for
 the drive and its limits; spawned Codex children are deferred to step 5 of the
@@ -153,12 +153,10 @@ A self-registered session with no `AVENOR_SESSION_NAME` or `AVENOR_LABEL`
 registers under a label from the work it is in: `claude-<repo>`, where `<repo>`
 is the base name of the git top-level of the session's project root (for a
 linked worktree, the worktree's own directory). The branch is not part of the
-label, so it never goes stale. A broker on another machine puts this machine's
-short hostname first (`<hostname>-claude-<repo>`); a loopback broker, or one
-reached by this machine's own name, adds none. A six-character run-id tail
+label, so it never goes stale. A six-character run-ID tail
 (`claude-notes-a001f5`) is added where the name alone cannot be trusted to be
 unique: outside a repository (the directory stands in for the repo), when a
-listed peer already holds the label, and when the listing cannot be read. The
+peer on the same or an unknown node holds the label, and when the listing cannot be read. The
 label goes through `/rename` marked as the harness's default rather than a
 person's choice, so a broker that checks names makes it unique instead of
 refusing it, and a person's `/rename` still replaces it; it is chosen once at

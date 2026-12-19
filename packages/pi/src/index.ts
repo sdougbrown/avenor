@@ -1,5 +1,4 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
-import { hostname as osHostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { combinePeerProviders } from './peer-provider.js'
 import { Box, Text } from '@earendil-works/pi-tui'
@@ -36,7 +35,6 @@ import {
   extractTurnText,
   getSupervisorClient,
   parseLifecycleNotice,
-  brokerIsLocal,
   defaultHostLabel,
   gitToplevel,
   inspectTool,
@@ -459,9 +457,6 @@ export interface ExtensionOptions {
   subAgentEnv?: SubAgentEnv | null
   /** Explicit central broker configuration; null disables top-level participation. */
   topLevelBrokerUrl?: string | null
-  /** The machine's name for the default label, read only when the broker is on
-   * another machine; injectable so tests can name the machine. */
-  hostname?: () => string
 }
 
 export function createExtension(deps: ExtensionDeps = defaultDeps, options: ExtensionOptions = {}) {
@@ -2225,7 +2220,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
 
     /**
      * A top-level session that neither Pi nor the environment named registers
-     * under its minted run id. It takes `[<hostname>-]pi-<repo>` from its
+     * under its minted run id. It takes `pi-<repo>` from its
      * working directory instead, through the replaceable /rename route: a Pi
      * session name published later through /session_name still outranks it.
      * The request marks the name as Pi's own default, so a broker that checks
@@ -2241,11 +2236,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       if (named()) return
       try {
         const toplevel = await gitToplevel(ctx.cwd)
-        const hostname = brokerIsLocal(env.brokerUrl, '') ? '' : (options.hostname ?? osHostname)()
         const taken = takenLabelsFromListing(await provider.peers(), env.runId) ?? null
         // A name landing during the reads is the person's and wins.
         if (signal.aborted || env !== topLevelEnv || named()) return
-        const name = defaultHostLabel({ host: 'pi', hostname, brokerUrl: env.brokerUrl, dir: ctx.cwd, toplevel, runId: env.runId, taken })
+        const name = defaultHostLabel({ host: 'pi', dir: ctx.cwd, toplevel, runId: env.runId, taken })
         if (name === '') return
         await provider.rename({ name, default: true })
         defaultLabelPosted = true
@@ -3427,6 +3421,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           Type.Literal('withdraw'),
           Type.Literal('control_reply'),
         ], { description: 'tell | ask | reply | resume | withdraw | control_reply' }),
+        node: Type.Optional(Type.String({ description: 'Narrow the target by node name (tell/ask/resume)' })),
         target: Type.Optional(Type.String({ description: 'Recipient for tell/ask/resume (a run id, a peer label, or "self"), or the opaque control message id for control_reply' })),
         message: Type.Optional(Type.String({ description: 'Message text for tell/ask/reply/resume' })),
         reply_to: Type.Optional(Type.String({ description: 'Inbound message id being answered (reply)' })),
@@ -3471,6 +3466,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         working_on: Type.Optional(Type.String({ description: 'What this session is working on, up to 512 characters; omitted or empty clears the blurb (update)' })),
         query: Type.Optional(Type.String({ description: 'Keyword matched against each peer\'s label and working-on blurb (search)' })),
         repo: Type.Optional(Type.String({ description: 'Repo filter matched against each peer\'s working directory (search)' })),
+        node: Type.Optional(Type.String({ description: 'Filter by node name (list/search/last)' })),
         harness: Type.Optional(Type.String({ description: 'Harness filter matched against each peer\'s backend (search)' })),
       }),
       async execute(_toolCallId, params) {
@@ -3479,7 +3475,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         const text = result.action === 'list'
           ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
           : result.action === 'search'
-            ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+            ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '', result.search?.node)].filter(part => part !== '').join('\n\n')
             : result.text
         return {
           content: [{ type: 'text', text }],

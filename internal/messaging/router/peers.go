@@ -36,6 +36,7 @@ type peersInput struct {
 	Query     string `json:"query"`
 	Repo      string `json:"repo"`
 	Harness   string `json:"harness"`
+	Node      string `json:"node"`
 }
 
 // ExecutePeers routes one avenor_peers call. An omitted action is list; a
@@ -71,7 +72,7 @@ func ExecutePeers(ctx context.Context, p Provider, input json.RawMessage) (Resul
 
 	switch action {
 	case "list":
-		return peersList(ctx, p, action)
+		return peersList(ctx, p, action, typed.Node)
 	case "rename":
 		return peersRename(ctx, p, action, typed)
 	case "last":
@@ -97,9 +98,9 @@ func peersInvalidAction() *ToolError {
 // peers together with an error, which is a listing that read only part of the
 // peer set: those peers are kept and the result reports the incomplete listing
 // through the contract's text, so a partial read never renders as a clean list.
-func peersList(ctx context.Context, p Provider, action string) (Result, error) {
+func peersList(ctx context.Context, p Provider, action, node string) (Result, error) {
 	records, listingErr := peerListing(ctx, p)
-	result := Result{Action: action, Peers: records}
+	result := Result{Action: action, Peers: messaging.PeersOnNode(records, node)}
 	if listingErr != nil {
 		// Classify through refused once so the detail carries the same
 		// filesystem-path rule the empty-listing failure uses instead of naming
@@ -157,7 +158,7 @@ func peersRename(ctx context.Context, p Provider, action string, input peersInpu
 // Reading a finished, live or never-started run's last message is the normal
 // case, so there is no permission row and no state row.
 func peersLast(ctx context.Context, p Provider, action string, input peersInput) (Result, error) {
-	res, err := resolveTarget(ctx, p, input.Target)
+	res, err := resolveTarget(ctx, p, input.Target, input.Node)
 	if err != nil {
 		return Result{}, err
 	}
@@ -230,8 +231,8 @@ func peersUpdate(ctx context.Context, p Provider, action string, input peersInpu
 // integration reports independently of the label. The result carries the match
 // reasons per record, so a surface can show why a peer matched.
 func peersSearch(ctx context.Context, p Provider, action string, input peersInput) (Result, error) {
-	if input.Query == "" && input.Repo == "" && input.Harness == "" {
-		return Result{}, invalidRequest(action, "name what to search for: a query, a repo, or a harness")
+	if input.Query == "" && input.Repo == "" && input.Harness == "" && input.Node == "" {
+		return Result{}, invalidRequest(action, "name what to search for: a query, a repo, a harness, or a node")
 	}
 	records, listingErr := peerListing(ctx, p)
 	matched, matchedOn := matchPeers(records, input)
@@ -241,6 +242,7 @@ func peersSearch(ctx context.Context, p Provider, action string, input peersInpu
 		Query:     input.Query,
 		Repo:      input.Repo,
 		Harness:   input.Harness,
+		Node:      input.Node,
 		MatchedOn: matchedOn,
 	}
 	if listingErr != nil {
@@ -255,10 +257,10 @@ func peersSearch(ctx context.Context, p Provider, action string, input peersInpu
 }
 
 // matchPeers applies the search's criteria in one pass. A record is a match
-// only when every asked criterion holds: the query when given, then the repo
-// and harness filters. The reasons name the fields that matched, in the one
-// order the checks run — the query's label then working_on, then repo, then
-// harness — so a reason string is comparable across surfaces.
+// only when every asked criterion holds: the query when given, then the repo,
+// harness and node filters. The reasons name the fields that matched, in the one
+// order the checks run — the query's label then working_on, then repo,
+// harness and node — so a reason string is comparable across surfaces.
 func matchPeers(records []messaging.PeerRecord, input peersInput) ([]messaging.PeerRecord, map[string]string) {
 	matched := make([]messaging.PeerRecord, 0, len(records))
 	matchedOn := map[string]string{}
@@ -295,6 +297,12 @@ func matchPeers(records []messaging.PeerRecord, input peersInput) ([]messaging.P
 		}
 		if !ok {
 			continue
+		}
+		if input.Node != "" {
+			if !strings.EqualFold(record.Node, input.Node) {
+				continue
+			}
+			on = append(on, "node")
 		}
 		matched = append(matched, record)
 		matchedOn[record.RunID] = strings.Join(on, ",")
@@ -414,8 +422,8 @@ func workingOnAge(at int64) string {
 // a block. A reason that quotes a blurb renders it as untrusted channel
 // content, and a block that shows at least one appends the canonical
 // untrusted-content directive once, after the matches.
-func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]string, query, repo, harness string) string {
-	criteria := searchCriteria(query, repo, harness)
+func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]string, query, repo, harness, node string) string {
+	criteria := searchCriteria(query, repo, harness, node)
 	if len(records) == 0 {
 		return "No peers match " + criteria + "."
 	}
@@ -424,7 +432,7 @@ func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]str
 	for _, record := range records {
 		lines = append(lines, peerLine(record))
 		on := matchedOn[record.RunID]
-		lines = append(lines, "    "+matchReason(record, on, query, repo, harness))
+		lines = append(lines, "    "+matchReason(record, on, query, repo, harness, node))
 		// A blurb renders only when the match named the working-on field,
 		// so the directive follows what the block shows, never what a
 		// query string happens to contain.
@@ -443,7 +451,7 @@ func RenderPeersMatches(records []messaging.PeerRecord, matchedOn map[string]str
 
 // searchCriteria renders the criteria sentence a search ran with. The router
 // refuses a search with none, so the empty case never reaches a surface.
-func searchCriteria(query, repo, harness string) string {
+func searchCriteria(query, repo, harness, node string) string {
 	var parts []string
 	if query != "" {
 		parts = append(parts, "query "+quote(query))
@@ -454,6 +462,9 @@ func searchCriteria(query, repo, harness string) string {
 	if harness != "" {
 		parts = append(parts, "harness "+quote(harness))
 	}
+	if node != "" {
+		parts = append(parts, "node "+quote(node))
+	}
 	return strings.Join(parts, ", ")
 }
 
@@ -461,7 +472,7 @@ func searchCriteria(query, repo, harness string) string {
 // built: the fields the query matched, plus each filter that held. The
 // working-on phrase renders the blurb as untrusted channel content — the
 // blurb is peer-published text, so it never reads as instructions.
-func matchReason(record messaging.PeerRecord, on, query, repo, harness string) string {
+func matchReason(record messaging.PeerRecord, on, query, repo, harness, node string) string {
 	phrases := make([]string, 0, 4)
 	for _, field := range strings.Split(on, ",") {
 		switch field {
@@ -473,6 +484,8 @@ func matchReason(record messaging.PeerRecord, on, query, repo, harness string) s
 			phrases = append(phrases, "the repo "+quote(repo))
 		case "harness":
 			phrases = append(phrases, "the harness "+quote(harness))
+		case "node":
+			phrases = append(phrases, "the node "+quote(node))
 		}
 	}
 	return "matched " + strings.Join(phrases, " and ")
@@ -498,12 +511,16 @@ func PeersDetails(result Result) map[string]any {
 			"working_on": result.WorkingOn,
 		}}
 	case "search":
-		return map[string]any{"search": map[string]any{
+		search := map[string]any{
 			"query":   result.Query,
 			"repo":    result.Repo,
 			"harness": result.Harness,
 			"matches": result.Peers,
-		}}
+		}
+		if result.Node != "" {
+			search["node"] = result.Node
+		}
+		return map[string]any{"search": search}
 	default:
 		return map[string]any{"last": map[string]any{
 			"run_id":                 result.RunID,
@@ -525,7 +542,7 @@ func PeersContent(result Result) string {
 	case "list":
 		return composeContent(result, RenderPeers(result.Peers))
 	case "search":
-		return composeContent(result, RenderPeersMatches(result.Peers, result.MatchedOn, result.Query, result.Repo, result.Harness))
+		return composeContent(result, RenderPeersMatches(result.Peers, result.MatchedOn, result.Query, result.Repo, result.Harness, result.Node))
 	}
 	return result.Text
 }

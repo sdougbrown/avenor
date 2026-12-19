@@ -133,7 +133,7 @@ func (p *fakeProvider) Generation() string {
 
 func (p *fakeProvider) Close() error { return nil }
 
-func (p *fakeProvider) Resolve(_ context.Context, ref string) (messaging.Resolution, error) {
+func (p *fakeProvider) Resolve(_ context.Context, ref, node string) (messaging.Resolution, error) {
 	p.resolveRef = ref
 	return p.resolution, nil
 }

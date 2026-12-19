@@ -7,7 +7,7 @@ import http from "node:http";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { runTail, shortHost } from "../hooks/label.js";
+import { runTail } from "../hooks/label.js";
 import {
   defaultSessionLabel,
   framePeerMessage,
@@ -511,13 +511,13 @@ test("a directory outside a repository names the session by its own name and the
   assert.deepEqual(renames, ["codex-scratch-" + tail(record)]);
 });
 
-test("a broker on another machine puts this machine's hostname first", async () => {
+test("a remote broker receives the Codex repository label", async () => {
   const record = { broker_url: "https://broker.example.com", run_id: "codex-a001f5", run_token: "t" };
   const git = async () => "/work/avenor";
   const fetchGet = async () => ({ ok: true, body: { sessions: [] } });
   assert.equal(
     await defaultSessionLabel("/work/avenor", record, git, fetchGet),
-    shortHost(os.hostname()) + "-codex-avenor",
+    "codex-avenor",
   );
   assert.equal(
     await defaultSessionLabel("/work/avenor", { ...record, broker_url: "http://127.0.0.1:8787" }, git, fetchGet),

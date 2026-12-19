@@ -47,7 +47,7 @@ function renderPeersValue(value: unknown) {
     return [{ type: 'text' as const, text: listText }]
   }
   if (record.action === 'search' && Array.isArray(record.peers)) {
-    const search = (record.search ?? {}) as { query?: unknown; repo?: unknown; harness?: unknown }
+    const search = (record.search ?? {}) as { query?: unknown; repo?: unknown; harness?: unknown; node?: unknown }
     const matchedOn = (record.matched_on ?? {}) as Record<string, string>
     const searchText = [
       record.text,
@@ -57,6 +57,7 @@ function renderPeersValue(value: unknown) {
         typeof search.query === 'string' ? search.query : '',
         typeof search.repo === 'string' ? search.repo : '',
         typeof search.harness === 'string' ? search.harness : '',
+        typeof search.node === 'string' ? search.node : '',
       ),
     ]
       .filter(part => typeof part === 'string' && part !== '')

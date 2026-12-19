@@ -32,6 +32,7 @@ type PermissionArgs = { run_id?: string; option_id?: string; request_id?: string
 type MessageArgs = {
   action?: string
   target?: string
+  node?: string
   message?: string
   reply_to?: string
   message_id?: string
@@ -40,7 +41,7 @@ type MessageArgs = {
   idempotency_key?: string
   payload?: unknown
 }
-type PeersArgs = { action?: string; name?: string; session_id?: string; target?: string; working_on?: string; query?: string; repo?: string; harness?: string }
+type PeersArgs = { action?: string; name?: string; session_id?: string; target?: string; working_on?: string; query?: string; repo?: string; harness?: string; node?: string }
 type EventsArgs = { run_id?: string; types?: string[]; limit?: number; supervisor_id?: string }
 type ShutdownArgs = { supervisor_id?: string; force?: boolean }
 type WorkflowControllerStatusArgs = { controller_id?: string; supervisor_id?: string }
@@ -496,7 +497,7 @@ export function formatPeersOutput(args: PeersArgs, result: PeersRouterResult): R
   const text = result.action === 'list'
     ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
     : result.action === 'search'
-      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '', result.search?.node)].filter(part => part !== '').join('\n\n')
       : result.text
   return {
     title: `Avenor peers — ${result.action}`,

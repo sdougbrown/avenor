@@ -255,30 +255,30 @@ func TestMCPMessageProviderResolveLadder(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	self, err := p.Resolve(ctx, "supervisor")
+	self, err := p.Resolve(ctx, "supervisor", "")
 	if err != nil || self.Match != messaging.MatchUnique || self.RunID != "supervisor" {
 		t.Fatalf("self = %+v, %v", self, err)
 	}
 	if cl.peersCalls != 0 {
 		t.Fatalf("reserved alias issued %d peer listings, want none", cl.peersCalls)
 	}
-	publicID, err := p.Resolve(ctx, "run-a")
+	publicID, err := p.Resolve(ctx, "run-a", "")
 	if err != nil || publicID.RunID != "rt_a" || publicID.PublicRunID != "run-a" || publicID.Label != "alpha" {
 		t.Fatalf("public run id = %+v, %v", publicID, err)
 	}
-	label, err := p.Resolve(ctx, "alpha")
+	label, err := p.Resolve(ctx, "alpha", "")
 	if err != nil || label.RunID != "rt_a" || label.Label != "alpha" {
 		t.Fatalf("label = %+v, %v", label, err)
 	}
-	ambiguous, err := p.Resolve(ctx, "mesh")
+	ambiguous, err := p.Resolve(ctx, "mesh", "")
 	if err != nil || ambiguous.Match != messaging.MatchAmbiguous || len(ambiguous.Candidates) != 2 {
 		t.Fatalf("ambiguous = %+v, %v", ambiguous, err)
 	}
-	none, err := p.Resolve(ctx, "ghost")
+	none, err := p.Resolve(ctx, "ghost", "")
 	if err != nil || none.Match != messaging.MatchNone {
 		t.Fatalf("none = %+v, %v", none, err)
 	}
-	bare, err := p.Resolve(ctx, "rt_bare")
+	bare, err := p.Resolve(ctx, "rt_bare", "")
 	if err != nil || bare.Match != messaging.MatchUnique || bare.RunID != "rt_bare" || bare.Label != "rt_bare" {
 		t.Fatalf("bare peer row = %+v, %v", bare, err)
 	}
@@ -342,7 +342,7 @@ func TestResumeRegistersRunByLabelAndReadsEvents(t *testing.T) {
 	if !strings.HasPrefix(cl.resumeReq.SentinelFile, os.TempDir()) || cl.resumeReq.EventLog == "" {
 		t.Fatalf("resume minted paths = %+v", cl.resumeReq)
 	}
-	resolved, err := p.Resolve(context.Background(), "resumed")
+	resolved, err := p.Resolve(context.Background(), "resumed", "")
 	if err != nil || resolved.RunID != "rt_new" {
 		t.Fatalf("resolve by label = %+v, %v", resolved, err)
 	}
@@ -399,7 +399,7 @@ func TestResumeRegistrationFailureNamesBothIDs(t *testing.T) {
 	if info := s.registry.Lookup("sock", "run-new"); info != nil {
 		t.Fatalf("refused resume stored a registry entry: %+v", info)
 	}
-	addressable, err := p.Resolve(context.Background(), "rt_new")
+	addressable, err := p.Resolve(context.Background(), "rt_new", "")
 	if err != nil || addressable.RunID != "rt_new" {
 		t.Fatalf("runtime id is not addressable: %+v, %v", addressable, err)
 	}
@@ -634,7 +634,7 @@ func TestMCPMessageProviderResolvesPublicRunIDAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := p.Resolve(context.Background(), "11111111-1111-1111-1111-111111111111")
+	res, err := p.Resolve(context.Background(), "11111111-1111-1111-1111-111111111111", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +643,7 @@ func TestMCPMessageProviderResolvesPublicRunIDAfterRestart(t *testing.T) {
 	}
 	// The rehydrating rung resolves public ids only: a label still needs the
 	// broker's listing.
-	label, err := p.Resolve(context.Background(), "watched")
+	label, err := p.Resolve(context.Background(), "watched", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -144,13 +144,11 @@ export {
 } from './message.js'
 export type { MessageInput, PeersInput, PeersRouterResult } from './message.js'
 export {
-  brokerIsLocal,
   defaultHostLabel,
   gitToplevel,
   labelUsable,
   runTail,
   sanitizeSessionLabel,
-  shortHost,
   takenLabelsFromListing,
 } from './session-label.js'
 export type { DefaultHostLabelInput, GitReader } from './session-label.js'

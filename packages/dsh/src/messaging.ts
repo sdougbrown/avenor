@@ -1,4 +1,3 @@
-import { hostname as osHostname } from 'node:os'
 import {
   createBrokerChildBroker,
   createChildMessageProvider,
@@ -420,8 +419,6 @@ export async function publishBoundName(
   const taken = listing ? takenLabelsFromListing(listing, bound.runId) ?? null : null
   const label = defaultHostLabel({
     host: 'dsh',
-    hostname: osHostname(),
-    brokerUrl: bound.brokerUrl,
     dir,
     toplevel,
     runId: bound.runId,
