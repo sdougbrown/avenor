@@ -244,8 +244,10 @@ func (s *Supervisor) peerParentBrokerMatches(peerBrokerURL string) bool {
 
 // notifyParentLifecycle delivers a child lifecycle notification to the parent's
 // broker inbox asynchronously so event writes and teardown never block on
-// parent delivery.
-func (s *Supervisor) notifyParentLifecycle(n *parentLifecycleNotice) {
+// parent delivery. When child is non-nil, the goroutine is tracked on
+// child.parentNotifyWG so workflow teardown can wait before retiring the
+// child's broker run.
+func (s *Supervisor) notifyParentLifecycle(child *childRuntime, n *parentLifecycleNotice) {
 	if n == nil || n.parentRunID == "" || s.broker == nil {
 		return
 	}
@@ -264,7 +266,13 @@ func (s *Supervisor) notifyParentLifecycle(n *parentLifecycleNotice) {
 		Payload:       body,
 		CorrelationID: msgID,
 	}
+	if child != nil {
+		child.parentNotifyWG.Add(1)
+	}
 	go func() {
+		if child != nil {
+			defer child.parentNotifyWG.Done()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), parentNotifyTimeout)
 		defer cancel()
 		if err := s.broker.Tell(ctx, req); err != nil {
