@@ -202,7 +202,12 @@ func (r *Router) Execute(ctx context.Context, input json.RawMessage) (Result, er
 		return Result{}, denial
 	}
 	if res.Conversation != nil && res.RunID == "" {
-		return Result{}, unavailableTarget(typed.Target)
+		if action == actionResume {
+			res.RunID = messaging.ResumeTarget(res.Conversation)
+		}
+		if res.RunID == "" {
+			return Result{}, unavailableTarget(typed.Target)
+		}
 	}
 	// The authority checks idempotency before mutable run state. A replay must
 	// reach it even if the first resume has since changed that state.

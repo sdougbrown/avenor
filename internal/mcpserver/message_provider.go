@@ -227,6 +227,9 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref string) (messaging
 		return p.peerResolution(res.RunID, res.Label), nil
 	}
 	p.resolvedRun = p.peerTurn(res.RunID)
+	if p.resolvedRun == nil {
+		p.resolvedRun = p.peerTurn(messaging.ResumeTarget(res.Conversation))
+	}
 	if target := res.Conversation.LastMessageTarget; target != nil && *target != res.RunID {
 		p.resolvedLastRun = p.peerTurn(*target)
 	}

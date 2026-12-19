@@ -265,3 +265,83 @@ func TestSelectTargetProviderFallsBackToHealthyProjectedBroker(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectTargetProviderRoutesLocalOnlyAndLegacyTargets(t *testing.T) {
+	serve := func(sessionsBody, expectedTarget, output string) string {
+		b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/sessions":
+				_, _ = w.Write([]byte(sessionsBody))
+			case "/last_message":
+				if expectedTarget != "" && r.URL.Query().Get("target") != expectedTarget {
+					t.Errorf("last target = %q, want %q", r.URL.Query().Get("target"), expectedTarget)
+				}
+				_, _ = w.Write([]byte(`{"has_record":true,"final_output":"` + output + `"}`))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(b.Close)
+		return b.URL
+	}
+
+	t.Run("local-only projected conversation routes to local broker", func(t *testing.T) {
+		t.Setenv("AVENOR_HOME", t.TempDir())
+		localURL := serve(
+			`{"messaging_protocol":1,"generation":"gen","sessions":[],"conversations":[{"conversation_id":"conv-local-only","kind":"child","label":"local-peer","tell_target":"rt_local","last_message_target":"rt_local","run_ids":["rt_local"]}]}`,
+			"rt_local",
+			"local-only-output",
+		)
+		hubURL := serve(
+			`{"messaging_protocol":1,"generation":"gen","sessions":[],"conversations":[{"conversation_id":"conv-hub-only","kind":"native","label":"hub-peer","tell_target":"hub-peer","last_message_target":"hub-peer","run_ids":["hub-peer"]}]}`,
+			"",
+			"wrong-hub-output",
+		)
+		socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: localURL, RunID: boundRunID, RunToken: "local-token"}})
+		if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: hubURL, RunID: "hub-run", RunToken: "hub-token"}); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		if code := runDeclared(boundCommandArgs("peers", socket, "--action=last", "--target=local-peer"), &out, &stderr); code != 0 {
+			t.Fatalf("peers last failed (exit %d): stdout=%s stderr=%s", code, &out, &stderr)
+		}
+		var last struct {
+			Last struct {
+				Output string `json:"final_output"`
+			}
+		}
+		if err := json.Unmarshal(out.Bytes(), &last); err != nil || last.Last.Output != "local-only-output" {
+			t.Fatalf("last = %s (%v), want local-only-output", &out, err)
+		}
+	})
+
+	t.Run("legacy non-projected brokers route local-only run to local broker", func(t *testing.T) {
+		t.Setenv("AVENOR_HOME", t.TempDir())
+		localURL := serve(
+			`{"messaging_protocol":1,"generation":"gen","sessions":[{"run_id":"rt_legacy_local","label":"legacy-peer"}]}`,
+			"rt_legacy_local",
+			"legacy-local-output",
+		)
+		hubURL := serve(
+			`{"messaging_protocol":1,"generation":"gen","sessions":[{"run_id":"hub-peer","label":"other-peer"}]}`,
+			"",
+			"wrong-hub-output",
+		)
+		socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: localURL, RunID: boundRunID, RunToken: "local-token"}})
+		if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: hubURL, RunID: "hub-run", RunToken: "hub-token"}); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		if code := runDeclared(boundCommandArgs("peers", socket, "--action=last", "--target=legacy-peer"), &out, &stderr); code != 0 {
+			t.Fatalf("peers last failed (exit %d): stdout=%s stderr=%s", code, &out, &stderr)
+		}
+		var last struct {
+			Last struct {
+				Output string `json:"final_output"`
+			}
+		}
+		if err := json.Unmarshal(out.Bytes(), &last); err != nil || last.Last.Output != "legacy-local-output" {
+			t.Fatalf("last = %s (%v), want legacy-local-output", &out, err)
+		}
+	})
+}

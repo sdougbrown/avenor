@@ -163,20 +163,24 @@ func MatchPeerRecords(records []PeerRecord, ref string, self bool) Resolution {
 
 func matchesTarget(target *string, ref string) bool { return target != nil && *target == ref }
 
-// LabelCandidates collects the run ids in records whose broker label equals
-// ref, in the records' order (the broker listing order), together with the
-// matched label. Both resolution planes switch on the candidate count with
-// this one collection, so duplicate-label handling cannot land twice.
-
-func LabelCandidates(records []PeerRecord, ref string) (candidates []string, label string) {
-	for _, record := range records {
-		if record.Label != ref {
-			continue
-		}
-		candidates = append(candidates, record.RunID)
-		label = record.Label
+// ResumeTarget returns the broker runtime ID to pass to the resume authority
+// for a projected conversation. Live runs carry TellTarget; ended runs clear
+// TellTarget and fall back to LastMessageTarget, or to the sole member of
+// RunIDs when no final message was recorded.
+func ResumeTarget(c *Conversation) string {
+	if c == nil {
+		return ""
 	}
-	return candidates, label
+	if c.TellTarget != nil && *c.TellTarget != "" {
+		return *c.TellTarget
+	}
+	if c.LastMessageTarget != nil && *c.LastMessageTarget != "" {
+		return *c.LastMessageTarget
+	}
+	if len(c.RunIDs) == 1 && c.RunIDs[0] != "" {
+		return c.RunIDs[0]
+	}
+	return ""
 }
 
 // PeerRunFacts is the one peer-row-to-facts translation, so every surface

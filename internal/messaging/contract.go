@@ -212,10 +212,11 @@ func BindHostBackend(host string) (string, bool) {
 	return entry.Backend, ok
 }
 
-// PeerRecord is one peers `list` entry: the tool's projection of the broker's
-// SessionInfo. There is no name key — Label is the display name, so the list is
-// also the rename's read path — and last_seen is deliberately not part of the
-// tool contract.
+// PeerRecord is one peers `list` entry: either a projected Conversation from
+// the broker or a legacy SessionInfo row. There is no name key — Label is the
+// display name, so the list is also the rename's read path. Legacy rows omit
+// last_seen, while projected Conversation rows embed conversation_id, run_ids,
+// tell_target, last_message_target, activity_at, and last_seen.
 type PeerRecord struct {
 	*Conversation
 	RunID             string `json:"run_id"`

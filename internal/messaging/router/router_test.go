@@ -851,6 +851,64 @@ func TestResumePermissionPrecedesStateRead(t *testing.T) {
 	}
 }
 
+func TestResumeEndedConversationResolvesResumeTarget(t *testing.T) {
+	lastTarget := "rt_ended"
+	cases := []struct {
+		name string
+		conv *messaging.Conversation
+		want string
+	}{
+		{
+			name: "ended conversation with last_message_target",
+			conv: &messaging.Conversation{
+				ConversationID:    "conv-ended",
+				Kind:              "child",
+				Status:            "ended",
+				LastMessageTarget: &lastTarget,
+				RunIDs:            []string{"rt_ended"},
+			},
+			want: "rt_ended",
+		},
+		{
+			name: "ended conversation without last_message_target falls back to sole run_id",
+			conv: &messaging.Conversation{
+				ConversationID: "conv-quiet",
+				Kind:           "child",
+				Status:         "ended",
+				RunIDs:         []string{"rt_quiet"},
+			},
+			want: "rt_quiet",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := &fakeProvider{
+				caller:     messaging.Caller{Kind: messaging.CallerOwner, RunID: messaging.SupervisorRunID},
+				resolution: messaging.Resolution{RunID: "", Label: "worker", Match: messaging.MatchUnique, Conversation: tc.conv},
+				runFacts:   messaging.RunFacts{RunID: tc.want, Status: "done", Live: false, Resumable: true},
+				resumed:    messaging.ResumeResult{RunID: tc.want, Label: "worker"},
+			}
+			res, err := newTestRouter(t, provider).Execute(t.Context(), json.RawMessage(`{"action": "resume", "target": "worker", "message": "continue"}`))
+			if err != nil {
+				t.Fatalf("resume ended conversation: %v", err)
+			}
+			if res.RunID != tc.want {
+				t.Fatalf("resumed run = %q, want %q", res.RunID, tc.want)
+			}
+			if provider.resumeReq.Target != tc.want {
+				t.Fatalf("resumeReq.Target = %q, want %q", provider.resumeReq.Target, tc.want)
+			}
+
+			// Tell on the same ended conversation (nil TellTarget) must still refuse.
+			_, err = newTestRouter(t, provider).Execute(t.Context(), json.RawMessage(`{"action": "tell", "target": "worker", "message": "hi"}`))
+			var toolErr *ToolError
+			if !errors.As(err, &toolErr) || toolErr.Code != "target_unavailable" {
+				t.Fatalf("tell error = %v, want target_unavailable", err)
+			}
+		})
+	}
+}
+
 // TestKeyedResumeReachesTheAuthorityWithoutTheStateGate pins the resume
 // short-circuit: a keyed resume skips the RunState + stateDenial gate and
 // reaches the resume authority even when the state read fails, because the

@@ -447,3 +447,36 @@ func TestRenameAndLastTakeTheProtocolGate(t *testing.T) {
 		t.Fatalf("last error = %v, want ErrUnsupportedProtocol", err)
 	}
 }
+
+func TestResolveOwnRunIDThroughProjectedConversation(t *testing.T) {
+	provider, _ := newTestProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"messaging_protocol": 1,
+			"generation":         "gen-1",
+			"sessions":           []any{},
+			"conversations": []any{map[string]any{
+				"conversation_id":     "conv-self",
+				"kind":                "child",
+				"label":               "self-label",
+				"run_ids":             []string{"child_run", "child_run@branch"},
+				"tell_target":         "child_run",
+				"last_message_target": "child_run",
+			}},
+		})
+	})
+	ctx := context.Background()
+	if err := provider.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := provider.Resolve(ctx, "child_run")
+	if err != nil {
+		t.Fatalf("Resolve(self): %v", err)
+	}
+	if res.Match != messaging.MatchUnique || res.RunID != "child_run" || res.Conversation == nil || res.Conversation.ConversationID != "conv-self" {
+		t.Fatalf("Resolve(self) = %+v, want unique conv-self -> child_run", res)
+	}
+}
