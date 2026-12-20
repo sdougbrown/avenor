@@ -117,6 +117,11 @@ func PeersApplicabilityTable() map[string]ActionApplicability {
 	return cloneApplicability(peersApplicability)
 }
 
+// GroupApplicabilityTable returns the per-action fields from group.input.json.
+func GroupApplicabilityTable() map[string]ActionApplicability {
+	return cloneApplicability(groupApplicability)
+}
+
 func cloneApplicability(table map[string]ActionApplicability) map[string]ActionApplicability {
 	out := make(map[string]ActionApplicability, len(table))
 	for action, entry := range table {

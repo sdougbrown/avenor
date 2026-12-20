@@ -132,6 +132,21 @@ async function startFakeBroker(handler) {
   }
 }
 
+test("direct and lazy group calls replace spoofed paths only with the conversation record", async () => {
+  for (const toolName of ["avenor_group", "mcp__avenor__group", "call_mcp_tool"]) {
+    for (const bound of [true, false]) {
+      const lazy = toolName === "call_mcp_tool"
+      const input = { action: "list", claude_peer_file: "/a", codex_peer_file: "/b", agy_peer_file: "/c" }
+      const args = lazy ? { ServerName: "avenor", ToolName: "group", Arguments: input } : input
+      const { output, home } = await runPreToolUse({ toolName, args, bound })
+      const expected = bound ? { action: "list", agy_peer_file: recordPathFor(home, CONV) } : { action: "list" }
+      assert.deepEqual(output, { decision: "allow", overwrite: lazy ? { Arguments: expected } : expected })
+    }
+  }
+  const foreign = await runPreToolUse({ toolName: "group", args: { action: "list", claude_peer_file: "/a" }, bound: true })
+  assert.deepEqual(foreign.output, { decision: "ask" })
+})
+
 test("PreToolUse binds lazy call_mcp_tool calls for avenor message and peers", async () => {
   for (const serverName of ["avenor", "avenor_avenor", "plugin_avenor_avenor"]) {
     const { output, home } = await runPreToolUse({
@@ -326,11 +341,14 @@ test("server and direct tool matchers recognize avenor surfaces only", () => {
   assert.equal(parseDirectAvenorTool("mcp__avenor__peers"), "peers")
   assert.equal(parseDirectAvenorTool("avenor_avenor_message"), "message")
   assert.equal(parseDirectAvenorTool("mcp_avenor_spawn"), "spawn")
+  assert.equal(parseDirectAvenorTool("group"), "")
   assert.equal(parseDirectAvenorTool("mcp_avenor_status"), "")
 
   const hooksManifest = JSON.parse(readFileSync(new URL("../hooks.json", import.meta.url), "utf8"))
   const matcher = new RegExp(hooksManifest["avenor-peer"].PreToolUse[0].matcher)
   assert.equal(matcher.test("call_mcp_tool"), true)
+  assert.equal(matcher.test("group"), false)
+  for (const name of ["avenor_group", "mcp__avenor__group"]) assert.ok(matcher.test(name))
   assert.equal(matcher.test("mcp_avenor_message"), true)
   assert.equal(matcher.test("mcp_avenor_peers"), true)
   assert.equal(matcher.test("mcp_avenor_spawn"), true)

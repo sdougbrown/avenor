@@ -11,6 +11,7 @@
     "wrong_type_integer": "property {name} must be an integer",
     "wrong_type_object": "property {name} must be an object",
     "wrong_type_array": "property {name} must be an array",
+    "wrong_type_boolean": "property {name} must be a boolean",
     "array_item_type": "property {name} must contain only strings",
     "invalid_enum": "property {name} must be one of {values}",
     "string_too_short": "property {name} must be at least {min} characters",

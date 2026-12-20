@@ -20,6 +20,7 @@ type Conversation struct {
 	Label                string   `json:"label"`
 	Dir                  string   `json:"dir"`
 	Repo                 string   `json:"repo,omitempty"`
+	Groups               []string `json:"groups,omitempty"`
 	WorkingOn            string   `json:"working_on"`
 	WorkingOnAt          int64    `json:"working_on_updated_at"`
 	Status               string   `json:"status"`
@@ -67,6 +68,7 @@ func ProjectConversations(peers []Peer) []Conversation {
 		})
 		best := members[0].Source
 		c := best.Conversation
+		c.Groups = nil
 		if best.ParentRunID != "" {
 			c.ParentConversationID = ids[best.ParentRunID]
 		}
@@ -76,8 +78,11 @@ func ProjectConversations(peers []Peer) []Conversation {
 		c.RunIDs = make([]string, 0, len(members))
 		for _, p := range members {
 			c.RunIDs = append(c.RunIDs, p.RunID)
+			c.Groups = append(c.Groups, p.Source.Groups...)
 		}
 		slices.Sort(c.RunIDs)
+		slices.Sort(c.Groups)
+		c.Groups = slices.Compact(c.Groups)
 		c.TellTarget = nil
 		c.LastMessageTarget = nil
 		var last int64

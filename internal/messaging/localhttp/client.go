@@ -731,3 +731,7 @@ func (t *Transport) getBrokerJSON(ctx context.Context, method, path, query strin
 	}
 	return nil
 }
+
+func (t *Transport) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	return t.DoGroup(ctx, t.baseURL, r, t.creds.RunID, t.creds.Token, nil)
+}

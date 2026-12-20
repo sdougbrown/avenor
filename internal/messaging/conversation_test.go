@@ -1,6 +1,19 @@
 package messaging
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestConversationGroupsUnion(t *testing.T) {
+	source := func(groups ...string) *ConversationSource {
+		return &ConversationSource{Conversation: Conversation{ConversationID: "one", Groups: groups}}
+	}
+	rows := ProjectConversations([]Peer{{RunID: "a", Source: source("team", "alpha")}, {RunID: "b", Source: source("team", "local:team")}})
+	if len(rows) != 1 || !slices.Equal(rows[0].Groups, []string{"alpha", "local:team", "team"}) {
+		t.Fatal(rows)
+	}
+}
 
 func TestPeerRecordsUseFirstAvailableConversationModel(t *testing.T) {
 	member := func(id, model string, rank int) Peer {

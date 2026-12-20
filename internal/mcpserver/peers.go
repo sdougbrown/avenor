@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/toolerr"
 )
@@ -31,6 +32,31 @@ func (s *Server) handleAvenorPeers(ctx context.Context, req *mcp.CallToolRequest
 		Content:           []mcp.Content{&mcp.TextContent{Text: router.PeersContent(result)}},
 		StructuredContent: details,
 	}, nil
+}
+
+func (s *Server) handleAvenorGroup(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	raw, binding, err := splitPeerFile(toolArguments(req))
+	if err != nil {
+		return toolErrorResult(&router.ToolError{Code: "invalid_request", Message: err.Error()})
+	}
+	unbound := &router.ToolError{Code: "refused", Message: "Group calls require a bound broker peer."}
+	if binding.file == "" && s.hostBind == nil {
+		return toolErrorResult(unbound)
+	}
+	surface, err := s.messageSurfaceFor(ctx, raw, binding, true)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	defer surface.cleanup()
+	p, ok := surface.provider.(messaging.GroupProvider)
+	if !ok {
+		return toolErrorResult(unbound)
+	}
+	result, err := router.ExecuteGroup(ctx, p, raw)
+	if err != nil {
+		return toolErrorResult(err)
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: router.GroupContent(result)}}, StructuredContent: router.GroupDetails(result)}, nil
 }
 
 // handleAvenorMessage routes the merged message tool through the shared router.

@@ -151,7 +151,31 @@
       ],
       "output": {"mode": "raw"}
     },
-{{end}}    "avenor_peers": {
+{{end}}    "avenor_group": {
+      "description": "List, join, leave, post to, read, update or close a group.",
+      "command": {{json .GroupCommand}},
+      "env": {{json .MessageEnv}},
+      "inputSchema": {{json .GroupSchema}},
+      "bindings": [
+        {"property": "action", "style": "equals", "flag": "--action"},
+        {"property": "group", "style": "equals", "flag": "--group"},
+        {"property": "scope", "style": "equals", "flag": "--scope"},
+        {"property": "role", "style": "equals", "flag": "--role"},
+        {"property": "summary", "style": "equals", "flag": "--summary"},
+        {"property": "expected_version", "style": "equals", "flag": "--expected-version"},
+        {"property": "message", "style": "stdin", "flag": "--message-stdin"},
+        {"property": "notify", "style": "equals", "flag": "--notify"},
+        {"property": "notify_members", "style": "equals", "flag": "--notify-members"},
+        {"property": "node", "style": "equals", "flag": "--node"},
+        {"property": "after_seq", "style": "equals", "flag": "--after-seq"},
+        {"property": "limit", "style": "equals", "flag": "--limit"},
+        {"property": "cursor", "style": "equals", "flag": "--cursor"},
+        {"property": "include_closed", "style": "equals", "flag": "--include-closed"},
+        {"property": "reason", "style": "equals", "flag": "--reason"}
+      ],
+      "output": {"mode": "raw"}
+    },
+    "avenor_peers": {
       "description": "List or search for peers, read a peer's last recorded message, or publish your own display name or working-on blurb. Use the run IDs returned by list or search with avenor_message.",
       "command": {{json .PeersCommand}},
       "env": {{json .MessageEnv}},

@@ -239,7 +239,7 @@ func TestManifestCLIRegistryModelFacingSchemas(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"avenor_message", "avenor_peers"} {
+	for _, name := range []string{"avenor_group", "avenor_message", "avenor_peers"} {
 		schema := registry.Tools[name].Schema
 		for _, key := range []string{"$schema", "$id", "title", "description"} {
 			if _, ok := schema[key]; ok {
@@ -269,8 +269,8 @@ func TestManifestCLIRegistryModelFacingSchemas(t *testing.T) {
 
 func TestManifestCLIRegistryMessagingByDefault(t *testing.T) {
 	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--bind-host", "poo"))
-	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message", "avenor_peers"}) {
-		t.Fatalf("tools = %v, want avenor_message and avenor_peers", names)
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_group", "avenor_message", "avenor_peers"}) {
+		t.Fatalf("tools = %v, want group, message and peers", names)
 	}
 	message := registry.Tools["avenor_message"]
 	if want := []string{"avenor", "message"}; !reflect.DeepEqual(message.Command, want) {
@@ -292,7 +292,7 @@ func TestManifestCLIRegistryMessagingByDefault(t *testing.T) {
 func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 	data := renderManifest(t, "cli-registry", "--bind-host", "poo", "--delegation")
 	registry := decodeRegistry(t, data)
-	want := []string{"avenor_answer_permission", "avenor_await", "avenor_cancel", "avenor_message", "avenor_peers", "avenor_prompt", "avenor_result", "avenor_spawn", "avenor_status"}
+	want := []string{"avenor_answer_permission", "avenor_await", "avenor_cancel", "avenor_group", "avenor_message", "avenor_peers", "avenor_prompt", "avenor_result", "avenor_spawn", "avenor_status"}
 	if names := sortedToolNames(registry); !reflect.DeepEqual(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
@@ -419,8 +419,8 @@ func TestManifestCLIRegistryDelegationBound(t *testing.T) {
 
 func TestManifestCLIRegistryBrokerEnvironment(t *testing.T) {
 	registry := decodeRegistry(t, renderManifest(t, "cli-registry", "--broker-env"))
-	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_message", "avenor_peers"}) {
-		t.Fatalf("tools = %v, want avenor_message and avenor_peers", names)
+	if names := sortedToolNames(registry); !reflect.DeepEqual(names, []string{"avenor_group", "avenor_message", "avenor_peers"}) {
+		t.Fatalf("tools = %v, want group, message and peers", names)
 	}
 	wantEnv := map[string]string{
 		"AVENOR_BROKER_URL":   "env:AVENOR_BROKER_URL",

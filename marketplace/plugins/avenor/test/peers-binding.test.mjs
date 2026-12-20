@@ -86,6 +86,20 @@ test("the record is owner-only and carries the broker identity the MCP server re
   assert.ok(s.calls.every((c) => !JSON.stringify(c.argv).includes("tok-secret")), "the token rode in an argument")
 })
 
+test("group binds only the interactive session's own record and strips spoofed paths", async () => {
+  for (const provisioned of [false, true]) {
+    const env = provisioned ? { AVENOR_RUN_ID: "rt_child", AVENOR_BROKER_TOKEN: "grant" } : {}
+    const s = await session("group-" + provisioned, { env })
+    assert.equal(s.peersHooks.find((h) => h.tool === "group"), undefined)
+    for (const tool of ["avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) {
+      const { hook } = s.peersHooks.find((h) => h.tool === tool)
+      const args = { action: "list", claude_peer_file: "/a", codex_peer_file: "/b", agy_peer_file: "/c" }
+      const out = await hook(s.d, args, async (input) => input)
+      assert.deepEqual(out, provisioned ? { action: "list" } : { action: "list", claude_peer_file: file(s.home) })
+    }
+  }
+})
+
 test("a peers call is bound to the session's record on both tool names", async () => {
   const s = await session("bound")
   assert.deepEqual(s.peersHooks.map((h) => h.tool).filter((t) => t.endsWith("__peers")).sort(), ["mcp__avenor__peers", "mcp__plugin_avenor_avenor__peers"])

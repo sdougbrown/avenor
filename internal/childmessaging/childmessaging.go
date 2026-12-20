@@ -272,3 +272,7 @@ func toolErrorFor(status int, envelope brokerError) *router.ToolError {
 	}
 	return &router.ToolError{Code: code, Message: envelope.Error, Facts: map[string]string{}}
 }
+
+func (p *MessageProvider) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	return p.transport.Group(ctx, r)
+}

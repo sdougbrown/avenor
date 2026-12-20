@@ -23,19 +23,20 @@ import (
 // fields, so additive keys on a raw broker session can never allocate
 // PeerRecord.Conversation on the compatibility path.
 type rawSessionRecord struct {
-	RunID             string `json:"run_id"`
-	Label             string `json:"label,omitempty"`
-	Kind              string `json:"kind,omitempty"`
-	Status            string `json:"status,omitempty"`
-	Backend           string `json:"backend,omitempty"`
-	Model             string `json:"model,omitempty"`
-	Dir               string `json:"dir,omitempty"`
-	Repo              string `json:"repo,omitempty"`
-	SessionID         string `json:"session_id,omitempty"`
-	ParentRunID       string `json:"parent_run_id,omitempty"`
-	PendingPermission bool   `json:"pending_permission,omitempty"`
-	WorkingOn         string `json:"working_on,omitempty"`
-	WorkingOnAt       int64  `json:"working_on_updated_at,omitempty"`
+	RunID             string   `json:"run_id"`
+	Label             string   `json:"label,omitempty"`
+	Kind              string   `json:"kind,omitempty"`
+	Status            string   `json:"status,omitempty"`
+	Backend           string   `json:"backend,omitempty"`
+	Model             string   `json:"model,omitempty"`
+	Dir               string   `json:"dir,omitempty"`
+	Repo              string   `json:"repo,omitempty"`
+	SessionID         string   `json:"session_id,omitempty"`
+	ParentRunID       string   `json:"parent_run_id,omitempty"`
+	PendingPermission bool     `json:"pending_permission,omitempty"`
+	Groups            []string `json:"groups,omitempty"`
+	WorkingOn         string   `json:"working_on,omitempty"`
+	WorkingOnAt       int64    `json:"working_on_updated_at,omitempty"`
 }
 
 func decodePeerRecords(peers []Peer) ([]PeerRecord, error) {
@@ -63,8 +64,8 @@ func decodePeerRecords(peers []Peer) ([]PeerRecord, error) {
 				SessionID:         raw.SessionID,
 				ParentRunID:       raw.ParentRunID,
 				PendingPermission: raw.PendingPermission,
-				WorkingOn:         raw.WorkingOn,
-				WorkingOnAt:       raw.WorkingOnAt,
+				Groups:            raw.Groups, WorkingOn: raw.WorkingOn,
+				WorkingOnAt: raw.WorkingOnAt,
 			}
 		}
 		if peer.RunID != "" {
@@ -112,7 +113,7 @@ func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerReco
 		records = append(records, PeerRecord{
 			Conversation: c, RunID: c.ConversationID, Label: c.Label, Kind: c.Kind, Node: c.Node,
 			Status: c.Status, Backend: c.Backend, Model: c.Model, Dir: c.Dir, Repo: c.Repo, SessionID: c.SessionID,
-			WorkingOn: c.WorkingOn, WorkingOnAt: c.WorkingOnAt, PendingPermission: c.PendingPermission,
+			Groups: c.Groups, WorkingOn: c.WorkingOn, WorkingOnAt: c.WorkingOnAt, PendingPermission: c.PendingPermission,
 			Self: callerRunID != "" && slices.Contains(c.RunIDs, callerRunID),
 		})
 	}

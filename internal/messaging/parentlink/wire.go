@@ -45,6 +45,7 @@ type envelope struct {
 	Generation       string                   `json:"generation"`
 	Sessions         []json.RawMessage        `json:"sessions"`
 	Conversations    []messaging.Conversation `json:"conversations"`
+	BranchGroups     map[string][]string      `json:"branch_groups,omitempty"`
 	LastMessageTimes map[string]int64         `json:"last_message_times"`
 	PeersError       string                   `json:"peers_error"`
 	// RunKeys reports the run ID the parent addresses each claimed run by: the

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,15 +25,17 @@ func (b *Broker) registerGroupRoutes(mux *http.ServeMux) {
 	}
 }
 
-func (f *groupFailure) write(w http.ResponseWriter) {
-	if f.conflict != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(f.status)
-		_ = json.NewEncoder(w).Encode(f.conflict)
-		return
-	}
-	writeCodedError(w, f.status, f.message, f.code)
+func groupResponse(status int, body any) messaging.GroupResponse {
+	raw, _ := json.Marshal(body)
+	return messaging.GroupResponse{Status: status, Body: raw}
 }
+func (f *groupFailure) response() messaging.GroupResponse {
+	if f.conflict != nil {
+		return groupResponse(f.status, f.conflict)
+	}
+	return groupResponse(f.status, map[string]any{"error": f.message, "code": f.code, "outcome": messaging.WireOutcomeFor(f.code)})
+}
+
 func (g *groupState) scope(request string, list bool) (string, *groupFailure) {
 	if request == "all" && !list {
 		return "", &groupFailure{status: 400, code: "invalid-request", message: "scope all is for list only"}
@@ -48,7 +51,7 @@ func (g *groupState) scope(request string, list bool) (string, *groupFailure) {
 		return "hub", nil
 	case GroupRoleLinkedBranch:
 		if request == "hub" || request == "" {
-			return "", &groupFailure{status: 503, code: "hub-proxy-unconfigured", message: "hub proxy unconfigured"}
+			return "hub", nil
 		}
 	default:
 		if request == "hub" {
@@ -58,8 +61,22 @@ func (g *groupState) scope(request string, list bool) (string, *groupFailure) {
 	return "local", nil
 }
 
-func (b *Broker) groupListing(ctx context.Context) (groupView, messaging.PeersResult, error) {
-	listing, err := b.seam().Peers(ctx, messaging.PeersRequest{Generation: b.store.Generation()})
+// groupTargets resolves explicit targets in the post's scope. Hubs use the
+// caller-visible listing. Linked branches resolve local runs only because
+// hub peers cannot read a branch-local group.
+func (b *Broker) groupTargets(ctx context.Context, run string) ([]messaging.PeerRecord, error) {
+	source := b.seam()
+	if b.groups.role == GroupRoleLinkedBranch {
+		source = b.LocalMessenger()
+	}
+	listing, err := source.Peers(ctx, messaging.PeersRequest{Generation: b.store.Generation()})
+	return messaging.PeerRecords(listing, run, err)
+}
+
+// groupMemberView projects known members from the authority's full roster,
+// not the scope-specific listing used by groupTargets.
+func (b *Broker) groupMemberView(ctx context.Context) (groupView, error) {
+	listing, err := b.LocalMessenger().Peers(ctx, messaging.PeersRequest{Generation: b.store.Generation()})
 	if listing.Conversations == nil {
 		listing.Conversations = messaging.ProjectConversations(listing.Peers)
 	}
@@ -67,44 +84,29 @@ func (b *Broker) groupListing(ctx context.Context) (groupView, messaging.PeersRe
 	for _, c := range listing.Conversations {
 		view[c.ConversationID] = c
 	}
-	return view, listing, err
+	return view, err
 }
 func (b *Broker) handleGroupRead(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := r.PathValue("name")
 	list := name == ""
 	scope := q.Get("scope")
-	if _, fail := b.groups.scope(scope, list); fail != nil {
-		fail.write(w)
-		return
-	}
 	limit, e1 := strconv.Atoi(cmp.Or(q.Get("limit"), "50"))
 	after, e2 := strconv.ParseUint(cmp.Or(q.Get("after_seq"), "0"), 10, 64)
 	closed, e3 := strconv.ParseBool(cmp.Or(q.Get("include_closed"), "false"))
 	cursor := q.Get("cursor")
-	if e1 != nil || limit < 1 || limit > 100 || e2 != nil || e3 != nil || cursor != "" && !messaging.ValidGroupName(cursor) || !list && !messaging.ValidGroupName(name) {
-		writeCodedError(w, 400, "invalid group or pagination", "invalid-request")
+	if e1 != nil || e2 != nil || e3 != nil || limit == 0 {
+		writeCodedError(w, 400, "invalid pagination", "invalid-request")
 		return
 	}
-	view, _, _ := b.groupListing(r.Context())
+	action := "read"
 	if list {
-		body := b.groups.list(view, messaging.NormalizeGroupKey(cursor), limit, closed)
-		if scope == "all" && b.groups.role == GroupRoleLinkedBranch {
-			body["partial"] = true
-			body["hub_error"] = "hub-proxy-unconfigured"
-		}
-		writeJSONBody(w, 200, body)
-		return
+		action = "list"
 	}
-	body := b.groups.read(messaging.NormalizeGroupKey(name), view, after, limit)
-	if body == nil {
-		groupMissing.write(w)
-		return
-	}
-	writeJSONBody(w, 200, body)
+	b.serveGroup(w, r, messaging.GroupRequest{Action: action, Group: name, GroupMutation: groupMutation{Scope: scope}, Limit: limit, Cursor: cursor, IncludeClosed: closed, AfterSeq: after})
 }
 
-func (req *groupMutation) valid(action string) bool {
+func validMutation(req *groupMutation, action string) bool {
 	req.Body = strings.ReplaceAll(req.Body, "\r\n", "\n")
 	req.Reason = strings.ReplaceAll(req.Reason, "\r\n", "\n")
 	if req.Summary != nil {
@@ -132,44 +134,165 @@ func (b *Broker) commitGroup(run, name, action string, req groupMutation) (group
 	return b.groups.mutate(name, action, req, src.Conversation, run)
 }
 func (b *Broker) handleGroupMutation(w http.ResponseWriter, r *http.Request, action string) {
-	run := authenticatedCaller(r)
-	if run == "" {
-		groupCallerRequired.write(w)
+	name := r.PathValue("name")
+	if authenticatedCaller(r) == "" {
+		writeCodedError(w, groupCallerRequired.status, groupCallerRequired.message, groupCallerRequired.code)
 		return
 	}
-	name := r.PathValue("name")
 	var req groupMutation
 	raw, err := io.ReadAll(r.Body)
-	if err != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &req) != nil || !messaging.ValidGroupName(name) || !req.valid(action) {
+	if err != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &req) != nil {
 		writeCodedError(w, 400, "invalid group request", "invalid-request")
 		return
 	}
-	scope, fail := b.groups.scope(req.Scope, false)
-	if fail != nil {
-		fail.write(w)
-		return
+	b.serveGroup(w, r, messaging.GroupRequest{Group: name, Action: action, GroupMutation: req})
+}
+func (b *Broker) serveGroup(w http.ResponseWriter, r *http.Request, req messaging.GroupRequest) {
+	res := b.group(r.Context(), req)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(res.Status)
+	_, _ = w.Write(res.Body)
+}
+func (m localMessenger) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	return m.broker.group(ctx, r), nil
+}
+
+func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.GroupResponse {
+	run, _ := messaging.CallerRun(ctx)
+	list := r.Action == "list"
+	if !r.IsRead() && run == "" {
+		return groupCallerRequired.response()
 	}
+	invalid := &groupFailure{status: 400, code: "invalid-request", message: "invalid group request"}
+	if r.Limit == 0 {
+		r.Limit = 50
+	}
+	if r.Limit < 1 || r.Limit > 100 || r.Cursor != "" && !messaging.ValidGroupName(r.Cursor) || !list && !messaging.ValidGroupName(r.Group) {
+		return invalid.response()
+	}
+	switch r.Action {
+	case "list", "read":
+	case "join", "leave", "posts", "close", "summary":
+		if !validMutation(&r.GroupMutation, r.Action) {
+			return invalid.response()
+		}
+	default:
+		return invalid.response()
+	}
+	scope, fail := b.groups.scope(r.Scope, list)
+	if fail != nil {
+		return fail.response()
+	}
+	if b.groups.role == GroupRoleLinkedBranch && scope == "hub" {
+		return b.upstreamGroup(ctx, r)
+	}
+	if r.IsRead() {
+		view, _ := b.groupMemberView(ctx)
+		if list {
+			body := b.groups.list(view, messaging.NormalizeGroupKey(r.Cursor), r.Limit, r.IncludeClosed)
+			if r.Scope == "all" && b.groups.role == GroupRoleLinkedBranch {
+				mergeGroupLists(body, b.upstreamGroup(ctx, r), r.Limit)
+			}
+			return groupResponse(200, body)
+		}
+		body := b.groups.read(messaging.NormalizeGroupKey(r.Group), view, r.AfterSeq, r.Limit)
+		if body == nil {
+			return groupMissing.response()
+		}
+		return groupResponse(200, body)
+	}
+	req, name, action := r.GroupMutation, r.Group, r.Action
 	req.Scope = scope
 	result, fail := b.commitGroup(run, name, action, req)
 	if fail != nil {
-		fail.write(w)
-		return
+		return fail.response()
 	}
 	if action == "posts" {
 		defer b.groups.inflight.Done()
 	}
-	view, listing, listingErr := b.groupListing(r.Context())
+	view, memberErr := b.groupMemberView(ctx)
 	view.project(result.group)
 	body := map[string]any{"group": result.group}
 	switch action {
 	case "leave":
 		body["left"] = result.left
 	case "posts":
-		records, err := messaging.PeerRecords(listing, run, listingErr)
-		body["notify_results"] = b.notifyGroup(r.Context(), &result, req, records, err)
+		body["notify_results"] = b.notifyGroup(ctx, &result, req, memberErr)
 		body["post"] = result.post
+	case "close":
+		if result.reason != "" {
+			body["reason"] = result.reason
+		}
 	}
-	writeJSONBody(w, 200, body)
+	return groupResponse(200, body)
+}
+
+type groupUpstream interface {
+	UpstreamGroup(context.Context, messaging.GroupRequest) (messaging.GroupResponse, error)
+}
+
+func (b *Broker) upstreamGroup(ctx context.Context, r messaging.GroupRequest) messaging.GroupResponse {
+	b.mu.RLock()
+	up, ok := b.parentLink.(groupUpstream)
+	b.mu.RUnlock()
+	if !ok {
+		return (&groupFailure{status: 503, code: "hub-proxy-unconfigured", message: "hub proxy unconfigured"}).response()
+	}
+	r.Scope = "hub"
+	res, err := up.UpstreamGroup(ctx, r)
+	if err != nil || !json.Valid(res.Body) {
+		return (&groupFailure{status: 502, code: "hub-unavailable", message: "no confirmed hub response"}).response()
+	}
+	return res
+}
+
+func mergeGroupLists(body map[string]any, res messaging.GroupResponse, limit int) {
+	var hub struct {
+		Groups []messaging.GroupListItem `json:"groups"`
+		More   bool                      `json:"has_more"`
+		Code   string                    `json:"code"`
+	}
+	if json.Unmarshal(res.Body, &hub) != nil || res.Status != 200 || hub.Groups == nil {
+		body["partial"] = true
+		body["hub_error"] = cmp.Or(hub.Code, "hub-unavailable")
+		return
+	}
+	local := body["groups"].([]messaging.GroupListItem)
+	rows := slices.Concat(local, hub.Groups)
+	key := func(row messaging.GroupListItem) string { return messaging.NormalizeGroupKey(row.Name) }
+	slices.SortStableFunc(rows, func(a, b messaging.GroupListItem) int { return strings.Compare(key(a), key(b)) })
+	// A name cursor cannot split same-name rows across scopes. Keep ties
+	// together, and never advance beyond an authority's incomplete page.
+	more := body["has_more"].(bool) || hub.More
+	end := min(limit, len(rows))
+	for _, page := range []struct {
+		rows []messaging.GroupListItem
+		more bool
+	}{{local, body["has_more"].(bool)}, {hub.Groups, hub.More}} {
+		if page.more && len(page.rows) > 0 {
+			last := key(page.rows[len(page.rows)-1])
+			for end > 0 && key(rows[end-1]) > last {
+				end--
+			}
+		}
+	}
+	if end > 0 && end < len(rows) && key(rows[end]) == key(rows[end-1]) {
+		tie := key(rows[end])
+		if key(rows[0]) == tie {
+			for end < len(rows) && key(rows[end]) == tie {
+				end++
+			}
+		} else {
+			for key(rows[end-1]) == tie {
+				end--
+			}
+		}
+	}
+	body["groups"] = rows[:end]
+	body["has_more"] = more || end < len(rows)
+	if body["has_more"].(bool) && end > 0 {
+		body["next_cursor"] = rows[end-1].Name
+	}
 }
 
 func groupNotice(s messaging.GroupSummary, p messaging.GroupPost) string {
@@ -180,7 +303,12 @@ func groupNotice(s messaging.GroupSummary, p messaging.GroupPost) string {
 	}
 	return fmt.Sprintf("[group #%s%s · seq %d] from %s (%s):\n%s\nCall avenor_group(action=\"read\", group=%q, after_seq=%d%s) to catch up.", s.Name, header, p.Seq, cmp.Or(p.FromLabel, p.FromRunID), p.FromNode, groupPreview(p.Body), s.Name, p.Seq-1, arg)
 }
-func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req groupMutation, records []messaging.PeerRecord, listingErr error) []messaging.GroupNotifyResult {
+func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req groupMutation, memberErr error) []messaging.GroupNotifyResult {
+	var records []messaging.PeerRecord
+	var listingErr error
+	if len(req.Notify) > 0 {
+		records, listingErr = b.groupTargets(ctx, result.post.FromRunID)
+	}
 	p := &result.post
 	notice := groupNotice(result.group, *p)
 	seen := map[string]bool{}
@@ -236,7 +364,7 @@ func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req group
 			}
 			if m.Live {
 				send(m.ConversationID, m.RunID, "")
-			} else if listingErr != nil {
+			} else if memberErr != nil {
 				send(m.ConversationID, "", "incomplete_listing")
 			}
 		}

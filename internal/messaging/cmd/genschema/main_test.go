@@ -21,7 +21,7 @@ func TestGenerateKeepsADeclaredZeroMaximum(t *testing.T) {
 		"ask": {Permitted: []string{"action", "timeout_ms"}, Types: map[string]string{"action": "string", "timeout_ms": "integer"}},
 	}}
 
-	source, err := generate(messageSchema, peersSchema, nil, nil, conformance, outcomeFixture{})
+	source, err := generate(messageSchema, peersSchema, []byte(`{"oneOf":[]}`), nil, nil, nil, conformance, outcomeFixture{})
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}

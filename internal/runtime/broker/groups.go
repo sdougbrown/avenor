@@ -52,6 +52,25 @@ func (b *Broker) ConfigureGroups(role GroupBrokerRole, path string) {
 	}
 }
 
+func (g *groupState) memberships() map[string][]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make(map[string][]string)
+	for _, p := range g.byName {
+		if p.ClosedAt != 0 {
+			continue
+		}
+		name := p.Name
+		if g.role == GroupRoleLinkedBranch {
+			name = "local:" + name
+		}
+		for _, m := range p.Members {
+			out[m.ConversationID] = append(out[m.ConversationID], name)
+		}
+	}
+	return out
+}
+
 func (p *peerGroup) member(id string) int {
 	return slices.IndexFunc(p.Members, func(m messaging.GroupMember) bool { return m.ConversationID == id })
 }
@@ -161,22 +180,13 @@ func (g *groupState) read(key string, view groupView, after uint64, limit int) m
 	return map[string]any{"group": s, "posts": page, "truncated": truncated, "has_more": more, "next_seq": next}
 }
 
-type groupMutation struct {
-	Scope           string   `json:"scope"`
-	Role            *string  `json:"role"`
-	Summary         *string  `json:"summary"`
-	ExpectedVersion *uint64  `json:"expected_version"`
-	Reason          string   `json:"reason"`
-	Body            string   `json:"body"`
-	Notify          []string `json:"notify"`
-	NotifyMembers   bool     `json:"notify_members"`
-	Node            string   `json:"node"`
-}
+type groupMutation = messaging.GroupMutation
 type groupResult struct {
-	group messaging.GroupSummary
-	post  messaging.GroupPost
-	owner *peerGroup
-	left  bool
+	reason string
+	group  messaging.GroupSummary
+	post   messaging.GroupPost
+	owner  *peerGroup
+	left   bool
 }
 type groupFailure struct {
 	status        int
@@ -252,6 +262,7 @@ func (g *groupState) mutate(name, action string, req groupMutation, caller messa
 		changed = p.ClosedAt == 0
 		if changed {
 			if req.Reason != "" {
+				result.reason = req.Reason
 				p.appendPost(req.Reason, caller, run, now)
 			}
 			p.ClosedAt = now

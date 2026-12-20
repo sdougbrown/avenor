@@ -144,7 +144,7 @@ func WriteApplicability(b *strings.Builder, name, description string, table map[
 		entry := table[action]
 		for property, kind := range entry.Types {
 			switch kind {
-			case "string", "integer", "object", "array", "json":
+			case "string", "integer", "object", "array", "boolean", "json":
 			default:
 				panic(fmt.Sprintf("%s: property %q declares unsupported type %q", action, property, kind))
 			}

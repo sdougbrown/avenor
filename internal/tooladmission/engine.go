@@ -66,6 +66,8 @@ func (e *Engine) ValidateFields(fields map[string]json.RawMessage, entry ActionA
 		}
 		if !hasWireType(raw, kind) {
 			switch kind {
+			case "boolean":
+				return e.repair("wrong_type_boolean", map[string]string{"name": Quote(name)})
 			case "integer":
 				return e.repair("wrong_type_integer", map[string]string{"name": Quote(name)})
 			case "object":
@@ -210,6 +212,9 @@ func hasWireType(raw json.RawMessage, kind string) bool {
 	switch kind {
 	case "json":
 		return true
+	case "boolean":
+		_, ok := value.(bool)
+		return ok
 	case "string":
 		_, ok := value.(string)
 		return ok

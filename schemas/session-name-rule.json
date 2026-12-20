@@ -2,6 +2,24 @@
   "version": 1,
   "description": "Shared conformance fixture for the one session display-name rule and the canonical Git repo-name rule. This is NOT a wire schema: it pins the rule values and case tables that both the Go side (messaging.ValidSessionName and messaging.StripDisallowedIdentifierRunes in internal/messaging, the label sanitation and repoNameFromGitCommonDir in internal/stable) and the TypeScript/hook sides (packages/core/src/session-label.ts and marketplace/plugins/avenor/hooks/label.js) must reproduce, so a change on either side that the other does not follow fails a test instead of silently diverging. 'cases' holds names the rule accepts or refuses; 'disallowedRunes' marks the cases whose input holds runes no identifier may hold, which is what the strip path must remove. 'sanitizeCases' holds inputs mapped to the exact label the derivation must produce. Non-ascii runes are spelled as escapes so the fixture stays diffable. It also pins the work-derived default label: deriveCases (git top-level and branch to the bare label, the Go supervisor's derivation), hostLabelCases (host, directory, top-level, run id and taken labels to the <host>-<repo> label with an optional run-id tail), and repoCases (dir and git common-dir to the canonical repository name).",
   "limit": 64,
+  "groupNameCases": [
+    {"name":"slug","input":"taco-24","valid":true},
+    {"name":"mixed","input":"API_v2.sync","valid":true},
+    {"name":"maximum","input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","valid":true},
+    {"name":"overlong","input":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","valid":false},
+    {"name":"empty","input":"","valid":false},
+    {"name":"dot","input":".","valid":false},
+    {"name":"parent","input":"..","valid":false},
+    {"name":"all","input":"all","valid":false},
+    {"name":"uppercase-all","input":"ALL","valid":false},
+    {"name":"members","input":"members","valid":false},
+    {"name":"mixed-members","input":"Members","valid":false},
+    {"name":"slash","input":"a/b","valid":false},
+    {"name":"backslash","input":"a\\b","valid":false},
+    {"name":"space","input":"a b","valid":false},
+    {"name":"newline","input":"a\nb","valid":false},
+    {"name":"unicode","input":"\u00e9","valid":false}
+  ],
   "reservedReferences": [
     "self",
     "supervisor"

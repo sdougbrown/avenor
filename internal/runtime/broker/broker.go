@@ -1921,6 +1921,9 @@ func (b *Broker) handleSessions(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			body["last_message_times"] = stamps
+			if len(peers.BranchGroups) > 0 {
+				body["branch_groups"] = peers.BranchGroups
+			}
 		}
 	}
 	if listingErr != nil || unreadable > 0 {
@@ -3837,8 +3840,12 @@ func (m localMessenger) Receive(ctx context.Context, req messaging.ReceiveReques
 
 func (m localMessenger) Peers(ctx context.Context, req messaging.PeersRequest) (messaging.PeersResult, error) {
 	sessions := m.broker.sessions()
+	memberships := m.broker.groups.memberships()
 	peers := make([]messaging.Peer, 0, len(sessions))
 	for _, info := range sessions {
+		if info.source != nil {
+			info.source.Groups = memberships[info.source.ConversationID]
+		}
 		raw, err := json.Marshal(info)
 		if err != nil {
 			continue

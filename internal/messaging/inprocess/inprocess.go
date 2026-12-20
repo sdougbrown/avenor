@@ -262,3 +262,15 @@ func (t *Transport) key(sender messaging.Identity, messageID, generation string)
 }
 
 var _ messaging.Transport = (*Transport)(nil)
+
+func (t *Transport) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	child, cancel, ok := t.child(ctx)
+	if !ok {
+		return messaging.GroupResponse{}, messaging.ErrTransportClosed
+	}
+	defer cancel()
+	if p, ok := t.routed().(messaging.GroupProvider); ok {
+		return p.Group(child, r)
+	}
+	return messaging.GroupResponse{}, messaging.ErrTargetUnavailable
+}

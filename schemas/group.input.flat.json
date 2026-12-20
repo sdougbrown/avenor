@@ -1,0 +1,84 @@
+{
+  "$id": "https://avenor.dev/schemas/group.input.flat.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Generated from schemas/group.input.json. The router enforces per-action fields and scope.",
+  "properties": {
+    "action": {
+      "default": "list",
+      "description": "Action to perform: list — List groups (the default); join — Join or create a group; leave — Leave a group; post — Append a message and optionally notify peers; read — Read members, pinned summary and posts; update — Replace the pinned summary at the expected version; close — Close a group.",
+      "enum": [
+        "list",
+        "join",
+        "leave",
+        "post",
+        "read",
+        "update",
+        "close"
+      ],
+      "type": "string"
+    },
+    "after_seq": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "cursor": {
+      "type": "string"
+    },
+    "expected_version": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "group": {
+      "description": "",
+      "type": "string"
+    },
+    "include_closed": {
+      "type": "boolean"
+    },
+    "limit": {
+      "description": "",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "message": {
+      "type": "string"
+    },
+    "node": {
+      "type": "string"
+    },
+    "notify": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 32,
+      "type": "array"
+    },
+    "notify_members": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string"
+    },
+    "scope": {
+      "description": "Use all only for list.",
+      "enum": [
+        "hub",
+        "local",
+        "all"
+      ],
+      "type": "string"
+    },
+    "summary": {
+      "description": "",
+      "type": "string"
+    }
+  },
+  "required": [],
+  "title": "avenor_group flat input",
+  "type": "object"
+}

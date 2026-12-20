@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://avenor.dev/schemas/group.input.json",
+  "title": "avenor_group input",
+  "type": "object",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "list",
+          "description": "List groups.",
+          "default": "list"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list."
+        },
+        "include_closed": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "join",
+          "description": "Join or create a group."
+        },
+        "group": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list.",
+          "pattern": "^(hub|local)$"
+        },
+        "role": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "group"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "leave",
+          "description": "Leave a group."
+        },
+        "group": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list.",
+          "pattern": "^(hub|local)$"
+        }
+      },
+      "required": [
+        "action",
+        "group"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "post",
+          "description": "Append a message and optionally notify peers."
+        },
+        "group": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list.",
+          "pattern": "^(hub|local)$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "notify": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 32
+        },
+        "notify_members": {
+          "type": "boolean"
+        },
+        "node": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "group",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "read",
+          "description": "Read members, pinned summary and posts."
+        },
+        "group": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list.",
+          "pattern": "^(hub|local)$"
+        },
+        "after_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "action",
+        "group"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "update",
+          "description": "Replace the pinned summary at the expected version."
+        },
+        "group": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list.",
+          "pattern": "^(hub|local)$"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "action",
+        "group",
+        "summary",
+        "expected_version"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "close",
+          "description": "Close a group."
+        },
+        "group": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "hub",
+            "local",
+            "all"
+          ],
+          "description": "Use all only for list.",
+          "pattern": "^(hub|local)$"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "group"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

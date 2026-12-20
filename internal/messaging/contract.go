@@ -219,18 +219,19 @@ func BindHostBackend(host string) (string, bool) {
 // tell_target, last_message_target, activity_at, and last_seen.
 type PeerRecord struct {
 	*Conversation
-	RunID             string `json:"run_id"`
-	Node              string `json:"node,omitempty"`
-	Label             string `json:"label,omitempty"`
-	Kind              string `json:"kind,omitempty"` // "supervisor" | "agent", from the broker's SessionInfo
-	Status            string `json:"status,omitempty"`
-	Backend           string `json:"backend,omitempty"`
-	Model             string `json:"model,omitempty"`
-	Dir               string `json:"dir,omitempty"`
-	Repo              string `json:"repo,omitempty"`
-	SessionID         string `json:"session_id,omitempty"`
-	ParentRunID       string `json:"parent_run_id,omitempty"`
-	PendingPermission bool   `json:"pending_permission,omitempty"`
+	RunID             string   `json:"run_id"`
+	Node              string   `json:"node,omitempty"`
+	Label             string   `json:"label,omitempty"`
+	Kind              string   `json:"kind,omitempty"` // "supervisor" | "agent", from the broker's SessionInfo
+	Status            string   `json:"status,omitempty"`
+	Backend           string   `json:"backend,omitempty"`
+	Model             string   `json:"model,omitempty"`
+	Dir               string   `json:"dir,omitempty"`
+	Repo              string   `json:"repo,omitempty"`
+	SessionID         string   `json:"session_id,omitempty"`
+	ParentRunID       string   `json:"parent_run_id,omitempty"`
+	PendingPermission bool     `json:"pending_permission,omitempty"`
+	Groups            []string `json:"groups,omitempty"`
 	// WorkingOn is the peer's self-published blurb: what it is working on, in
 	// its own words. Empty when the peer published none, which is the normal
 	// state; discovery reads it as a search hint, never as presence.

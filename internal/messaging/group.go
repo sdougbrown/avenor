@@ -1,6 +1,8 @@
 package messaging
 
 import (
+	"context"
+	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -88,6 +90,39 @@ type GroupNotifyResult struct {
 	RunID   string `json:"run_id,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 }
+
+// GroupProvider returns authority responses (including CAS conflicts) intact.
+// An error means there is no confirmed response; never replay a mutation.
+type GroupProvider interface {
+	Group(context.Context, GroupRequest) (GroupResponse, error)
+}
+type GroupRequest struct {
+	Action, Group string
+	IncludeClosed bool
+	Cursor        string
+	Limit         int
+	AfterSeq      uint64
+	GroupMutation
+}
+
+func (r GroupRequest) IsRead() bool { return r.Action == "list" || r.Action == "read" }
+
+type GroupResponse struct {
+	Status int
+	Body   json.RawMessage
+}
+type GroupMutation struct {
+	Scope           string   `json:"scope"`
+	Role            *string  `json:"role"`
+	Summary         *string  `json:"summary"`
+	ExpectedVersion *uint64  `json:"expected_version"`
+	Reason          string   `json:"reason"`
+	Body            string   `json:"body"`
+	Notify          []string `json:"notify"`
+	NotifyMembers   bool     `json:"notify_members"`
+	Node            string   `json:"node"`
+}
+
 type GroupConflict struct {
 	Code             string `json:"code"`
 	Error            string `json:"error"`
