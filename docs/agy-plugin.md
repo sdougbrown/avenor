@@ -53,7 +53,7 @@ broker URL. See [Enrolling a node](messaging.md#enrolling-a-node).
 ## Known limits
 
 - **`agy` CLI idle wakeups**: Antigravity CLI (`1.6.x`) does not launch plugin sidecars and supplies `ANTIGRAVITY_LS_ADDRESS` / `ANTIGRAVITY_CSRF_TOKEN` only to `run_command` shells. Hook-based inbox drain works automatically during active turns and on the next user prompt; async idle wakeups require running `hooks/agy/watch.mjs --detach` once in a `run_command` shell (or once per shared `agy server` instance).
-- **Plugin skill reads outside the `avenor` repository**: `agy plugin install` registers the plugin under `~/.gemini/config/plugins/avenor`. Antigravity's config-directory protection can reject `read_file` on paths under `~/.gemini/config/` when working in other repositories. To make `avenor-orchestrate` and `avenor-workflow` readable from any workspace, symlink them into `~/.gemini/skills/` or `~/.agents/skills/`.
+- **Plugin skill reads outside the `avenor` repository**: `agy plugin install` registers the plugin under `~/.gemini/config/plugins/avenor`. Antigravity's config-directory protection can reject `read_file` on paths under `~/.gemini/config/` when working in other repositories. To make `avenor-orchestrate`, `avenor-workflow` and `avenor-groups` readable from any workspace, symlink them into `~/.gemini/skills/` or `~/.agents/skills/`.
 - **Unlinked supervisors**: when `spawn` targets a supervisor whose broker cannot reach this conversation's peer, `spawn` returns `parent_warning` and disables lifecycle pushes for that run. Supervise those runs with `result` using an explicit `timeout`, or run `spawn`'s `await_command` in a background shell when the sandbox allows `~/.avenor/sockets/`.
 
 ## Verification

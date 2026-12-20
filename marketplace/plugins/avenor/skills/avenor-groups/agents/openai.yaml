@@ -1,0 +1,10 @@
+interface:
+  display_name: "Avenor peer groups"
+  short_description: "Coordinate work across existing Avenor peers"
+  default_prompt: "Use $avenor-groups to coordinate this handoff with the other peers."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "avenor"
+      description: "Avenor agent orchestration MCP server"

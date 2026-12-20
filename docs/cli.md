@@ -375,6 +375,22 @@ missing required flags report `missing required flag --<name>`.
 The rules do not cover every validation: handlers also check configuration,
 environment variables, and some flag relationships.
 
+## avenor group
+
+Use the same broker attachment as `avenor message`. See [peer groups](groups.md) for examples.
+
+| `--action` | Options |
+| --- | --- |
+| `list` (default) | `--cursor`, `--include-closed`, `--limit` |
+| `join` | `--role`, initial `--summary` |
+| `leave` | No additional options |
+| `post` | `--message`, repeatable `--notify`, `--node`, `--notify-members` |
+| `read` | `--after-seq`, `--limit` |
+| `update` | `--summary`, `--expected-version` |
+| `close` | `--reason` |
+
+Specify `--group` except for `list`. Use `--scope hub` or `--scope local` (`all` for lists only). Page limits range from 1 to 100. Replace inline text with `--stdin` or `--body-file PATH` (UTF-8). `--message-stdin` selects a post body and `--summary-stdin` selects a join or update summary. Choose one source.
+
 ## avenor message
 
 Send broker messages as the current child run, not as the supervisor:

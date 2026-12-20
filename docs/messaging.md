@@ -1,5 +1,13 @@
 # Messaging Transport
 
+## Peer groups
+
+`GET /groups` lists groups. `GET /groups/{name}/posts` reads the roster, pin and posts after `after_seq`. Send mutations with `POST /groups/{name}/join`, `/groups/{name}/leave`, `/groups/{name}/posts`, `/groups/{name}/summary` or `/groups/{name}/close`. Observers can read but cannot mutate.
+
+A linked supervisor proxies hub operations through the parent link with the caller's credentials. It does not replay uncertain writes or fall back to local storage. `Conversation.Groups` projects active memberships for peer discovery. Branch-local names use `local:` on a linked supervisor and never travel upstream in run claims. See [peer groups](groups.md) for scope and delivery rules.
+
+## Transport contract
+
 Avenor's broker asks — one run sending another a question and waiting for the
 reply — run on one shared transport contract. The local broker, the host client
 and the in-process implementation all report the same outcomes, the same typed

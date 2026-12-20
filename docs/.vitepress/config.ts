@@ -66,6 +66,7 @@ export default defineConfig({
         items: [
           { text: 'Control Protocol', link: '/control-protocol' },
           { text: 'Messaging Transport', link: '/messaging' },
+          { text: 'Peer Groups', link: '/groups' },
           { text: 'Run Introspection', link: '/introspection' },
           { text: 'Stable', link: '/stable' },
         ],
