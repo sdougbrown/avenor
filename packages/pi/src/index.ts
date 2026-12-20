@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-c
 import { randomUUID } from 'node:crypto'
 import { combinePeerProviders } from './peer-provider.js'
 import { Box, Text } from '@earendil-works/pi-tui'
+import groupFlat from '../../../schemas/group.input.flat.json'
 import { Type } from 'typebox'
 import {
   BrokerHttpError,
@@ -51,6 +52,8 @@ import {
   observeRun,
   peersDetails,
   peersTool,
+  groupTool,
+  prepareGroupArguments,
   promptTool,
   renderPeerList,
   renderPeerMatches,
@@ -121,6 +124,9 @@ import {
   renderResultResult,
   renderShutdownCall,
   renderShutdownResult,
+  formatGroupOutput,
+  renderGroupCall,
+  renderGroupResult,
   renderStatusCall,
   renderStatusResult,
   renderWorkflowCall,
@@ -3493,6 +3499,19 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       },
       renderResult(result, { expanded, isPartial }, theme, context) {
         return renderMessageResumeResult(result, { expanded, isPartial }, theme, context.args)
+      },
+    })
+
+    pi.registerTool({
+      name: 'avenor_group',
+      label: 'Avenor Group',
+      description: 'List, join, leave, post to, read, update or close a group as the bound peer.',
+      parameters: Type.Unsafe<Record<string, unknown>>(groupFlat),
+      prepareArguments: prepareGroupArguments,
+      renderCall: renderGroupCall,
+      renderResult: renderGroupResult,
+      async execute(_toolCallId, params) {
+        return formatGroupOutput(await groupTool(params, await messageProvider(undefined)))
       },
     })
 

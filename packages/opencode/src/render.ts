@@ -1,4 +1,4 @@
-import { extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, resultOutput } from '@dougbots/avenor-core'
+import { renderGroup, type GroupResult, extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, resultOutput } from '@dougbots/avenor-core'
 import type {
   InspectResult,
   PeersRouterResult,
@@ -491,6 +491,11 @@ export function formatMessageOutput(args: MessageArgs, result: ProviderResult): 
     output: stringValue(result.text) ?? output(undefined, 'message'),
     metadata: resultOutput(result),
   }
+}
+
+export function formatGroupOutput(result: GroupResult): RichToolResult {
+  const { text, details } = renderGroup(result)
+  return { title: `Avenor group — ${result.action}`, output: text, metadata: details }
 }
 
 export function formatPeersOutput(args: PeersArgs, result: PeersRouterResult): RichToolResult {

@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { spawnInputShape } from './spawn-schema.js'
 import { routerAdmittedSchema } from './router-schema.js'
 import messageFlatContract from '../../../schemas/message.input.flat.json'
+import groupFlat from '../../../schemas/group.input.flat.json'
 import peersFlatContract from '../../../schemas/peers.input.flat.json'
 import workflowFlatContract from '../../../schemas/workflow.input.flat.json'
 import {
@@ -26,6 +27,7 @@ import {
   messageTool,
   peersDetails,
   peersTool,
+  groupTool, renderGroup, createBrokerChildBroker,
   renderPeerList,
   renderPeerMatches,
   resultOutput,
@@ -280,6 +282,21 @@ server.registerTool('message', {
   description: 'Tell, ask, reply to, resume or withdraw a message between agent runs, or deliver a control reply. Every action is explicit and the result states whether a failed ask can still be withdrawn. `reply` answers an inbound message: an ask this surface received is answered through its claim, and a tell is routed back to its sender by the broker. A message id with no route reports edge-absent. This tool is bound to the default supervisor and takes no `supervisor_id`.',
   inputSchema: messageInputSchema,
 }, async args => messageCall(args))
+
+server.registerTool('group', {
+  description: 'List, join, leave, post to, read, update or close a group as the bound peer.',
+  inputSchema: routerAdmittedSchema(groupFlat),
+}, async args => {
+  try {
+    const { AVENOR_BROKER_URL: brokerUrl, AVENOR_RUN_ID: runId, AVENOR_BROKER_TOKEN: token } = process.env
+    if (!brokerUrl || !runId || !token) throw new ToolError('refused', 'Group calls require a bound broker peer.')
+    const provider = createBrokerChildBroker({ brokerUrl, runId, token })
+    const { text, details } = renderGroup(await groupTool(args, provider))
+    return { content: [{ type: 'text' as const, text }], structuredContent: details }
+  } catch (error) {
+    return toolFailure(error)
+  }
+})
 
 server.registerTool('peers', {
   description: "List the visible agent sessions, rename a run, read a run's last agent message, publish this session's working-on blurb, or search peers by keyword. `last` returns the target's final text with its stop reason, or an empty result when the target has no completed turn yet. This tool is bound to the default supervisor and takes no `supervisor_id`.",

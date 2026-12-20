@@ -79,7 +79,7 @@ export interface MessageClient {
 }
 
 /** One route's answer from a child surface's inherited broker. */
-export interface ChildBroker {
+export interface ChildBroker extends Partial<import('../group.js').GroupProvider> {
   tell(targetRunId: string, message: string, messageId: string): Promise<ProviderResult>
   ask(
     targetRunId: string,
@@ -334,6 +334,7 @@ function peerListing(peers: MessagePeersResult): PeersProviderResult {
       if (typeof value === 'string' && value) record[key] = value
     }
     if (decoded?.pending_permission === true) record.pending_permission = true
+    if (Array.isArray(decoded?.groups) && decoded.groups.every(g => typeof g === 'string')) record.groups = decoded.groups
     if (typeof decoded?.working_on === 'string' && decoded.working_on) record.working_on = decoded.working_on
     if (typeof decoded?.working_on_updated_at === 'number' && decoded.working_on_updated_at > 0) {
       record.working_on_updated_at = decoded.working_on_updated_at
@@ -970,6 +971,7 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
       )
     },
     rename: req => broker.rename(req),
+    group: broker.group?.bind(broker),
     updateWorkingOn: workingOn => broker.updateWorkingOn(workingOn),
     last: runIdToRead => broker.last(runIdToRead),
     peers: () => broker.peers(),

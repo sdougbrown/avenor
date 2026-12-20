@@ -154,6 +154,8 @@ export {
   takenLabelsFromListing,
 } from './session-label.js'
 export type { DefaultHostLabelInput, GitReader } from './session-label.js'
+export * from './group.js'
+export { groupTool } from './tools/group.js'
 export { messageTool, createMessageTool } from './tools/message.js'
 export type {
   MessageProvider,

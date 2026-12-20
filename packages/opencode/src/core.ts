@@ -13,6 +13,7 @@ import {
   formatInspectOutput,
   formatMessageOutput,
   formatPeersOutput,
+  formatGroupOutput,
   formatResultOutput,
   formatShutdownOutput,
   formatKillOutput,
@@ -46,6 +47,7 @@ import {
   parsePromptMode,
   PEER_MESSAGE_NOTICE,
   peersTool,
+  groupTool,
   postBroker,
   publishHarnessName,
   publishLastTurn,
@@ -2725,6 +2727,30 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           const provider = await conversationToolProvider(context.sessionID)
           const result = await messageTool(args, provider, { signal: context.abort })
           return formatMessageOutput(args, result)
+        },
+      }),
+
+      avenor_group: tool({
+        description: 'List, join, leave, post to, read, update or close a group as the bound peer.',
+        args: {
+          action: tool.schema.enum(['list', 'join', 'leave', 'post', 'read', 'update', 'close']).optional(),
+          scope: tool.schema.enum(['hub', 'local', 'all']).optional().describe('Use all only for list.'),
+          group: tool.schema.string().optional(),
+          include_closed: tool.schema.boolean().optional(),
+          cursor: tool.schema.string().optional(),
+          limit: tool.schema.number().int().min(1).max(100).optional(),
+          after_seq: tool.schema.number().int().min(0).optional(),
+          role: tool.schema.string().optional(),
+          summary: tool.schema.string().optional(),
+          expected_version: tool.schema.number().int().min(0).optional(),
+          message: tool.schema.string().optional(),
+          notify: tool.schema.array(tool.schema.string()).max(32).optional(),
+          notify_members: tool.schema.boolean().optional(),
+          node: tool.schema.string().optional(),
+          reason: tool.schema.string().optional(),
+        },
+        async execute(args, context) {
+          return formatGroupOutput(await groupTool(args, await conversationToolProvider(context.sessionID)))
         },
       }),
 

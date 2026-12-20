@@ -123,7 +123,7 @@ describe('setupAvenor', () => {
     expect(typeof cleanup).toBe('function')
 
     expect(added.map((tool) => tool.name).sort()).toEqual([
-      'avenor_answer_permission', 'avenor_events', 'avenor_inspect', 'avenor_kill',
+      'avenor_answer_permission', 'avenor_events', 'avenor_group', 'avenor_inspect', 'avenor_kill',
       'avenor_message', 'avenor_peers', 'avenor_prompt', 'avenor_result', 'avenor_shutdown',
       'avenor_spawn', 'avenor_status', 'avenor_workflow',
     ])

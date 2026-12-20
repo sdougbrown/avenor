@@ -9,6 +9,8 @@
 
 import { extractReplyId, extractReplyMessage, normalizeAskTimeoutMs, type MessageOutcome } from './messaging-text.js'
 import type { PeerRecord, ProviderResult } from './tools/message.js'
+import { validGroupName, type GroupProvider } from './group.js'
+import { ToolError } from './message.js'
 import type { ChildBroker } from './tools/message-provider.js'
 
 /** Deadline for a cleanup call whose caller's own deadline has already expired. */
@@ -86,6 +88,17 @@ async function codedError(path: string, response: Response): Promise<BrokerHttpE
   return new BrokerHttpError(path, response.status, body, code)
 }
 
+function brokerRequest(env: SubAgentEnv, body?: Record<string, unknown>): RequestInit {
+  return body === undefined ? {
+    method: 'GET',
+    headers: { 'X-Avenor-Run-Id': env.runId, 'X-Avenor-Run-Token': env.token },
+  } : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, run_id: env.runId, token: env.token }),
+  }
+}
+
 export async function postBroker(
   env: SubAgentEnv,
   path: string,
@@ -94,10 +107,7 @@ export async function postBroker(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const res = await fetchImpl(`${env.brokerUrl}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // Spread the body first so a caller cannot override the credentials.
-    body: JSON.stringify({ ...body, run_id: env.runId, token: env.token }),
+    ...brokerRequest(env, body),
     ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await codedError(path, res)
@@ -200,11 +210,7 @@ async function getBroker(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const res = await fetchImpl(`${env.brokerUrl}${path}`, {
-    method: 'GET',
-    headers: {
-      'X-Avenor-Run-Id': env.runId,
-      'X-Avenor-Run-Token': env.token,
-    },
+    ...brokerRequest(env),
     ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await codedError(path, res)
@@ -560,6 +566,7 @@ export function decodePeerRecords(rows: unknown, projected: boolean, strict: boo
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }
+    if (Array.isArray(session.groups) && session.groups.every(g => typeof g === 'string')) record.groups = session.groups
     if (session.pending_permission === true) record.pending_permission = true
     if (typeof session.working_on === 'string' && session.working_on) record.working_on = session.working_on
     if (typeof session.working_on_updated_at === 'number' && session.working_on_updated_at > 0) {
@@ -632,7 +639,7 @@ export function createBrokerChildBroker(
   env: SubAgentEnv,
   fetchImpl: typeof fetch = fetch,
   options: { strictPeers?: boolean; requestTimeoutMs?: number } = {},
-): ChildBroker {
+): ChildBroker & GroupProvider {
   const requestTimeoutMs = options.requestTimeoutMs
   const transport: typeof fetch = requestTimeoutMs === undefined ? fetchImpl : Object.assign(
     (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -741,6 +748,27 @@ export function createBrokerChildBroker(
         }
         throw brokerToolError(error)
       }
+    },
+
+    async group({ action, group, ...fields }) {
+      if (action !== 'list' && (!group || !validGroupName(group))) throw new ToolError('invalid_request', 'Invalid group name.')
+      const read = action === 'list' || action === 'read'
+      let path = `/groups/${group}/${action}`
+      if (read) {
+        const query = new URLSearchParams({ scope: fields.scope ?? '' })
+        if (fields.limit) query.set('limit', String(fields.limit))
+        if (action === 'list') {
+          query.set('cursor', fields.cursor ?? '')
+          query.set('include_closed', String(fields.include_closed ?? false))
+        } else query.set('after_seq', String(fields.after_seq ?? 0))
+        query.sort()
+        path = `${action === 'list' ? '/groups' : `/groups/${group}/posts`}?${query}`
+      }
+      const init = brokerRequest(env, read ? undefined : fields)
+      const response = await transport(`${env.brokerUrl}${path}`, {
+        ...init, redirect: 'error', headers: { ...init.headers, Accept: 'application/json' },
+      })
+      return { status: response.status, body: await response.json() }
     },
 
     async peers(target) {

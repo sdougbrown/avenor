@@ -12,6 +12,7 @@ import { messageTool as realMessageTool } from '../../core/src/tools/message.js'
 import { peersTool as realPeersTool } from '../../core/src/tools/peers.js'
 import type { MessageProvider } from '../../core/src/tools/message.js'
 import messageFlatContract from '../../../schemas/message.input.flat.json'
+import groupFlat from '../../../schemas/group.input.flat.json'
 import peersFlatContract from '../../../schemas/peers.input.flat.json'
 import workflowFlatContract from '../../../schemas/workflow.input.flat.json'
 import resultFixture from '../../../schemas/message_route.result.json'
@@ -398,6 +399,7 @@ describe('avenor MCP messaging tools', () => {
       expect(names).toEqual([
         'answer_permission',
         'events',
+        'group',
         'kill',
         'message',
         'peers',
@@ -415,9 +417,23 @@ describe('avenor MCP messaging tools', () => {
     await withClient(async (client) => {
       const { tools } = await client.listTools()
       expect(listedTool(tools, 'message').inputSchema).toEqual(messageFlatContract)
+      expect(listedTool(tools, 'group').inputSchema).toEqual(groupFlat)
       expect(listedTool(tools, 'peers').inputSchema).toEqual(peersFlatContract)
       expect(listedTool(tools, 'workflow').inputSchema).toEqual(workflowFlatContract)
     })
+  })
+
+  it('refuses group calls without a bound broker identity', async () => {
+    const saved = process.env.AVENOR_RUN_ID
+    delete process.env.AVENOR_RUN_ID
+    try {
+      await withClient(async client => {
+        const result = await client.callTool({ name: 'group', arguments: {} })
+        expect(result).toMatchObject({ isError: true, structuredContent: { code: 'refused' } })
+      })
+    } finally {
+      if (saved !== undefined) process.env.AVENOR_RUN_ID = saved
+    }
   })
 
   it('lists peers when the call omits the arguments object', async () => {

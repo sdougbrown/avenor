@@ -4,8 +4,24 @@ import type {
   ToolRenderResultOptions,
 } from '@earendil-works/pi-coding-agent'
 import { Text } from '@earendil-works/pi-tui'
-import { extractEventText, isTerminalStatus } from '@dougbots/avenor-core'
+import { renderGroup, type GroupResult, extractEventText, isTerminalStatus } from '@dougbots/avenor-core'
 import { clipText, sanitizeText } from './watch.js'
+
+export function renderGroupCall(args: Record<string, unknown>, theme: Theme): Text {
+  return linesText([`avenor_group ${quoted(args.action ?? 'list')}${args.group ? ` ${quoted(args.group)}` : ''}`], theme)
+}
+
+export function renderGroupResult(result: ToolResult, options: ToolRenderResultOptions, theme: Theme): Text {
+  const first = result.content[0]
+  if (first?.type !== 'text') return linesText(['Group result unavailable.'], theme)
+  const lines = sanitizeText(first.text).split('\n')
+  return linesText(options.expanded ? lines : lines.slice(0, PREVIEW_LINES), theme)
+}
+
+export function formatGroupOutput(result: GroupResult) {
+  const { text, details } = renderGroup(result)
+  return { content: [{ type: 'text' as const, text }], details }
+}
 
 const FINAL_OUTPUT_CHARS = 600
 const SCALAR_CHARS = 240
