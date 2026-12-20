@@ -363,6 +363,11 @@ test("SessionStart registers once with mode-0600 record and PreInvocation reuses
     const mode = (await stat(recordPathFor(home, CONV))).mode & 0o777
     assert.equal(mode, 0o600)
 
+    const heartbeats = () => calls.filter((c) => c.url === "/heartbeat").map((c) => c.body)
+    const activity = { run_id: record.run_id, token: "tok_minted", backend: "agy", session_id: CONV, dir: home }
+    const idle = { ...activity, status: "idle", pending_permission: false }
+    assert.deepEqual(heartbeats(), [idle])
+
     // PreInvocation reuses the live record without re-registering or repeating injectSteps.
     const second = await runSessionStart({
       home,
@@ -371,6 +376,7 @@ test("SessionStart registers once with mode-0600 record and PreInvocation reuses
     })
     assert.deepEqual(second, {})
     assert.equal(calls.filter((c) => c.url === "/register").length, 1)
+    assert.deepEqual(heartbeats(), [idle, { ...activity, status: "running" }])
   } finally {
     await broker.close()
   }
@@ -381,6 +387,7 @@ test("SessionStart attaches with the launch's run id when a stale record is on d
   const calls = []
   const broker = await startFakeBroker((method, url, body) => {
     calls.push({ method, url, body })
+    if (url === "/heartbeat" && body.run_id === "rt_launch") return { body: { ok: true } }
     if (url === "/heartbeat") return { status: 404, body: { error: "run not found" } }
     if (url === "/attach") return { body: { run_id: "rt_launch", token: "run_own" } }
     if (url === "/poll-control") return { status: 401, body: { error: "stop test poller" } }
@@ -416,6 +423,10 @@ test("SessionStart attaches with the launch's run id when a stale record is on d
     assert.equal(record.run_id, "rt_launch")
     assert.equal(record.run_token, "run_own")
     assert.equal(record.provisioned, true)
+    await runSessionStart({ home, payload: { conversationId: CONV, hookEventName: "PreInvocation", cwd: home } })
+    await runStopHook({ home, payload: { conversationId: CONV, terminationReason: "USER_CANCELED" } })
+    const attached = calls.filter((c) => c.url === "/heartbeat" && c.body.run_id === "rt_launch")
+    assert.deepEqual(attached.map((c) => c.body), [{ run_id: "rt_launch", token: "run_own" }])
   } finally {
     await broker.close()
   }
@@ -800,7 +811,7 @@ test("PreInvocation skips mid-turn polling when broker does not advertise Avenor
   }
 })
 
-test("Stop hook drains queued messages on NO_TOOL_CALL and ignores canceled or poller-owned sessions", async () => {
+test("Stop publishes idle on cancellation or normal end and running when queued messages continue the turn", async () => {
   const home = await mkdtemp(join(tmpdir(), "agy-stop-hook-"))
   let queue = [
     {
@@ -815,7 +826,12 @@ test("Stop hook drains queued messages on NO_TOOL_CALL and ignores canceled or p
     },
   ]
   let pollCount = 0
-  const broker = await startFakeBroker((_method, url) => {
+  const heartbeats = []
+  const broker = await startFakeBroker((_method, url, body) => {
+    if (url === "/heartbeat") {
+      heartbeats.push(body)
+      return { body: { ok: true } }
+    }
     if (url === "/poll-control") {
       pollCount += 1
       const drained = queue
@@ -832,15 +848,17 @@ test("Stop hook drains queued messages on NO_TOOL_CALL and ignores canceled or p
       run_id: "agy-stop1",
       run_token: "tok_stop",
       label: "agy-stop",
+      provisioned: false,
     }, home)
 
     // USER_CANCELED must never poll or block stopping.
     const canceled = await runStopHook({
       home,
-      payload: { conversationId: CONV, hookEventName: "Stop", terminationReason: "USER_CANCELED" },
+      payload: { conversationId: CONV, hookEventName: "Stop", terminationReason: "USER_CANCELED", cwd: home },
     })
     assert.deepEqual(canceled, {})
     assert.equal(pollCount, 0)
+    assert.equal(heartbeats[0].dir, home)
 
     // NO_TOOL_CALL drains queued message and asks the loop to continue.
     const cont = await runStopHook({
@@ -867,6 +885,7 @@ test("Stop hook drains queued messages on NO_TOOL_CALL and ignores canceled or p
     })
     assert.deepEqual(locked, {})
     assert.equal(pollCount, 2)
+    assert.deepEqual(heartbeats.map((body) => body.status), ["idle", "running", "idle", "idle"])
   } finally {
     await broker.close()
   }

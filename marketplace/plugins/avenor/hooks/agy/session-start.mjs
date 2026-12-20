@@ -11,11 +11,13 @@ import {
   drainInbox,
   isPollerActive,
   logLine,
+  publishActivity,
   readHookInput,
   readRecord,
   recordIsLive,
   recordPathFor,
   registerAndWrite,
+  sessionActivity,
   withSessionLock,
 } from "./common.mjs";
 
@@ -33,8 +35,10 @@ if (conversationID === "" || recordPathFor(process.env.AVENOR_HOME || undefined,
   emit({});
 }
 
+const status = isPreInvocation ? "running" : "idle";
 const before = readRecord(conversationID);
-if (before !== null && (await recordIsLive(before))) {
+const activity = before?.provisioned === false ? sessionActivity(conversationID, status, cwd) : undefined;
+if (before !== null && (await recordIsLive(before, undefined, activity))) {
   if (isSessionStart) {
     logLine(conversationID, "peer layer on (reused run " + before.run_id + ", event " + eventName + ")");
     emit(stepsPayload([startupText(before)]));
@@ -52,12 +56,14 @@ try {
 if (outcome === undefined) {
   const recorded = readRecord(conversationID);
   if (recorded === null) emit({});
+  await publishActivity(recorded, status, cwd);
   const texts = [];
   if (isSessionStart) texts.push(startupText(recorded));
   if (isPreInvocation) texts.push(...(await drainMessages(recorded)));
   emit(stepsPayload(texts));
 }
 
+await publishActivity(outcome.record, status, cwd);
 logLine(conversationID, "peer layer on (" + (outcome.reused ? "reused" : "registered") + " run " + outcome.record.run_id + ", event " + eventName + ")");
 const texts = [];
 if (!outcome.reused || isSessionStart) texts.push(startupText(outcome.record));

@@ -36,6 +36,7 @@ import {
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
+  sessionActivityFor,
   withSessionLockFor,
   writeRecordFor,
 } from "../peer-common.mjs";
@@ -90,6 +91,23 @@ export function writeRecord(record, home = avenorHome()) {
 
 export function logLine(conversationID, text, home = avenorHome()) {
   return logLineFor(HOST, conversationID, text, home);
+}
+
+export function sessionActivity(conversationID, status, cwd) {
+  return sessionActivityFor(HOST, conversationID, status, cwd);
+}
+
+export async function publishActivity(record, status, cwd, pendingPermission = false, fetchPost = postAuthed) {
+  if (record === null || typeof record !== "object" || record.provisioned !== false ||
+      typeof record.session_id !== "string" || record.session_id === "") return;
+  try {
+    const result = await fetchPost(record.broker_url, "/heartbeat", record, {
+      ...sessionActivity(record.session_id, status, cwd), pending_permission: pendingPermission,
+    });
+    if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
+  } catch (err) {
+    logLine(record.session_id, "activity update failed: " + String(err));
+  }
 }
 
 export function identityPlan(env) {

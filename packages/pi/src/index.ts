@@ -12,9 +12,11 @@ import {
   formatInboundAskBody,
   inboundAskDisplay,
   isInvalidNameRefusal,
+  isValidBrokerSessionId,
   parseControlMessage,
   PEER_MESSAGE_CUSTOM_TYPE,
   postBroker,
+  publishBrokerActivity,
   publishHarnessName,
   publishLastTurn,
   readSubAgentEnv,
@@ -881,6 +883,9 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     const topLevelNodeToken = process.env.AVENOR_NODE_TOKEN
       || (clientConfig !== null && sameBrokerURL(topLevelBrokerUrl, clientConfig.broker_url) ? clientConfig.node_token : '')
     let topLevelEnv: SubAgentEnv | null = null
+    let topLevelSessionId = ''
+    let topLevelStatus: 'idle' | 'running' = 'idle'
+    let activityWrites = Promise.resolve()
     let centralSessionAbort: AbortController | null = null
     let centralTurnWrites: Promise<void> = Promise.resolve()
     let centralTurnSequence = 0
@@ -2249,14 +2254,38 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       }
     }
 
+    function harnessSessionId(ctx: ExtensionContext): string {
+      const id = ctx.sessionManager?.getSessionId?.()
+      if (typeof id !== 'string') return ''
+      const trimmed = id.trim()
+      return isValidBrokerSessionId(trimmed) ? trimmed : ''
+    }
+
+    function publishTopLevelActivity(status: 'idle' | 'running', dir?: string): void {
+      const env = topLevelEnv
+      const sessionId = topLevelSessionId
+      const signal = centralSessionAbort?.signal
+      if (!env || !sessionId || !signal || signal.aborted || topLevelTerminal) return
+      topLevelStatus = status
+      if (!topLevelRegistered || !dir) return
+      activityWrites = activityWrites.then(async () => {
+        if (env !== topLevelEnv || signal.aborted) return
+        await publishBrokerActivity(env, {
+          backend: 'pi', session_id: sessionId, dir, status, pending_permission: false,
+        }, fetch, signal)
+      }).catch(() => {})
+    }
+
     async function registerCentralPeer(signal: AbortSignal): Promise<void> {
       if (!topLevelEnv) return
       try {
-        await registerTopLevelPeer(topLevelEnv, fetch, AbortSignal.any([signal, AbortSignal.timeout(5000)]))
+        const identity = topLevelSessionId ? { backend: 'pi', sessionId: topLevelSessionId } : undefined
+        await registerTopLevelPeer(topLevelEnv, fetch, AbortSignal.any([signal, AbortSignal.timeout(5000)]), identity)
         if (signal.aborted) return
         topLevelRegistered = true
         topLevelError = null
         clearPeerFailure('register')
+        publishTopLevelActivity(topLevelStatus, sessionCtx?.cwd)
         if (sessionCtx) {
           await publishSessionName(sessionCtx)
           await publishDefaultLabel(sessionCtx, signal)
@@ -2589,6 +2618,12 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           if (options.topLevelBrokerUrl === undefined && (process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN)) {
             throw new Error('incomplete broker credentials; provide run ID and token together for child mode')
           }
+          const nextSessionId = harnessSessionId(ctx)
+          if (topLevelEnv && topLevelSessionId && nextSessionId && nextSessionId !== topLevelSessionId) {
+            await retireCentralPeer()
+            if (startingSessionGeneration !== sessionGeneration) return
+          }
+          topLevelSessionId = nextSessionId || topLevelSessionId
           topLevelEnv ??= createTopLevelPeerEnv(topLevelBrokerUrl, topLevelNodeToken || undefined)
           if (!centralProvider) {
             centralTurnWrites = Promise.resolve()
@@ -2618,9 +2653,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       void startSubAgentPoll()
     })
 
-    pi.on('session_shutdown', async () => {
-      // Invalidate broker work before the first await so late receives and failed replies cannot repopulate a closed session.
-      stopHostAskPoll()
+    async function retireCentralPeer(): Promise<void> {
       stopSubAgentPoll()
       centralSessionAbort?.abort()
       centralSessionAbort = null
@@ -2631,27 +2664,16 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       const shutdownNotices = topLevelEnv && sessionCtx ? sessionCtx : null
       peerFailureReported.clear()
       topLevelEnv = null
+      topLevelSessionId = ''
+      topLevelStatus = 'idle'
+      activityWrites = Promise.resolve()
       topLevelRegistered = false
       defaultLabelPosted = false
       topLevelTerminal = false
       topLevelError = null
       centralProvider = null
       combinedProvider = null
-      combinedLocalProvider = null
-      disposeHostProviders()
-      hostPendingAsks.clear()
       subAgentPendingAsks.clear()
-      peerFrames.clear()
-      sessionGeneration++
-      clearPendingNotices()
-      const stoppedPolling = stopPolling()
-      // Release any still-blocking waiters so their tool calls return instead
-      // of parking on a session that no longer exists.
-      for (const wait of [...pendingWaits]) {
-        pendingWaits.delete(wait)
-        wait.interrupt({ runId: '', status: 'shutdown', synthetic: true })
-      }
-      sessionCtx = null
       if (retiredEnv) {
         try { await postBroker(retiredEnv, '/retire', {}, fetch, AbortSignal.timeout(5000)) }
         catch (error) {
@@ -2663,7 +2685,27 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           })
         }
       }
-      await stoppedPolling
+    }
+
+    pi.on('session_shutdown', async () => {
+      // Invalidate broker work before the first await so late receives and failed replies cannot repopulate a closed session.
+      stopHostAskPoll()
+      const retirement = retireCentralPeer()
+      combinedLocalProvider = null
+      disposeHostProviders()
+      hostPendingAsks.clear()
+      peerFrames.clear()
+      sessionGeneration++
+      clearPendingNotices()
+      const stoppedPolling = stopPolling()
+      // Release any still-blocking waiters so their tool calls return instead
+      // of parking on a session that no longer exists.
+      for (const wait of [...pendingWaits]) {
+        pendingWaits.delete(wait)
+        wait.interrupt({ runId: '', status: 'shutdown', synthetic: true })
+      }
+      sessionCtx = null
+      await Promise.all([retirement, stoppedPolling])
     })
 
     // Delivery confirmation for idle completions. A send is only proven to
@@ -2727,6 +2769,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     })
 
     pi.on('before_agent_start', async (_event, ctx) => {
+      publishTopLevelActivity('running', ctx.cwd)
       // A session renamed between turns is picked up here, before the turn whose
       // messages will carry the old name any further.
       void publishSessionName(ctx)
@@ -2753,6 +2796,11 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           display: true,
         },
       }
+    })
+
+    pi.on('agent_end', (event) => {
+      if ((event as { willRetry?: boolean } | undefined)?.willRetry) return
+      publishTopLevelActivity('idle', sessionCtx?.cwd)
     })
 
     pi.on('agent_before_settle', async event => {

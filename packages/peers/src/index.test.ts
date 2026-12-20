@@ -30,7 +30,7 @@ test('readClientConfig reads broker_url and node_token from client.json', () => 
   }
 })
 
-test('createTopLevelPeerEnv and registerTopLevelPeer send the node token', async () => {
+test('registerTopLevelPeer sends the node token and only complete native identities', async () => {
   const env = createTopLevelPeerEnv('https://broker.test', 'node-tok', 'opencode')
   expect(env.runId.startsWith('opencode-')).toBe(true)
   const bodies: unknown[] = []
@@ -39,7 +39,13 @@ test('createTopLevelPeerEnv and registerTopLevelPeer send the node token', async
     return Response.json({ run_id: env.runId, token: env.token, peer: true })
   }) as typeof fetch
   await registerTopLevelPeer(env, fetchImpl)
-  expect(bodies[0]).toMatchObject({ peer: true, node_token: 'node-tok', run_id: env.runId, token: env.token })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: '' })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: 'dir/ses' })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: '..' })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: '😀'.repeat(51) })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: 'ses_1' })
+  const base = { peer: true, node_token: 'node-tok', run_id: env.runId, token: env.token }
+  expect(bodies).toEqual([base, base, base, base, base, { ...base, backend: 'opencode', session_id: 'ses_1' }])
 })
 
 test('combinePeerProviders merges listings without duplicating identical providers', async () => {

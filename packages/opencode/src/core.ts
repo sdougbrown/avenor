@@ -40,12 +40,14 @@ import {
   messageTool,
   normalizeTurnStopReason,
   isInvalidNameRefusal,
+  isValidBrokerSessionId,
   observeRun,
   parseLifecycleNotice,
   parsePromptMode,
   PEER_MESSAGE_NOTICE,
   peersTool,
   postBroker,
+  publishBrokerActivity,
   publishHarnessName,
   publishLastTurn,
   promptTool,
@@ -521,6 +523,7 @@ export function stepEndedInfo(
 export type AvenorCore = Hooks & {
   dispose(): void
   panelSnapshot(sessionID: string, runId?: string): PanelSnapshot
+  onSessionStatus(payload: unknown): void
   onSessionIdle(sessionID: string): Promise<void>
   onSessionAppeared(sessionID: string, directory?: string, executing?: boolean): Promise<void>
   onSessionRenamed(sessionID: string, title: string | undefined): Promise<void>
@@ -902,6 +905,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   type TopLevelPeer = {
     env: SubAgentEnv
     provider: MessageProvider
+    activityWrites: Promise<void>
+    lastActivity?: { status: 'idle' | 'running'; dir: string }
     feed?: ChildProcess
     recordPath?: string
   }
@@ -909,6 +914,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   const topLevelPeerInFlight = new Map<string, Promise<TopLevelPeer | null>>()
   const combinedConversationProviders = new Map<string, MessageProvider>()
   const topLevelPeerDirs = new Map<string, string>()
+  const topLevelPeerStatuses = new Map<string, 'idle' | 'running'>()
   const topLevelClientConfig: TopLevelClientConfig | null = options.nodeClientConfig !== undefined
     ? options.nodeClientConfig
     : process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN || process.env.AVENOR_RUNTIME_ID
@@ -1016,7 +1022,30 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     })
   }
 
+  function publishTopLevelActivity(sessionId: string, status: 'idle' | 'running'): void {
+    if (!topLevelClientConfig || disposed || !isValidBrokerSessionId(sessionId)) return
+    topLevelPeerStatuses.set(sessionId, status)
+    const peer = topLevelPeers.get(sessionId)
+    if (!peer) return
+    const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
+    const prev = peer.lastActivity
+    if (prev && prev.status === status && prev.dir === dir) return
+    const next = { status, dir }
+    peer.lastActivity = next
+    peer.activityWrites = peer.activityWrites.then(async () => {
+      if (topLevelPeers.get(sessionId) !== peer) return
+      try {
+        await publishBrokerActivity(peer.env, {
+          backend: 'opencode', session_id: sessionId, dir, status, pending_permission: false,
+        }, fetch)
+      } catch {
+        if (peer.lastActivity === next) peer.lastActivity = undefined
+      }
+    })
+  }
+
   function stopTopLevelPeer(sessionId: string): void {
+    topLevelPeerStatuses.delete(sessionId)
     const peer = topLevelPeers.get(sessionId)
     if (!peer) return
     topLevelPeers.delete(sessionId)
@@ -1034,15 +1063,23 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   async function ensureTopLevelPeer(sessionId: string): Promise<TopLevelPeer | null> {
     if (!topLevelClientConfig) return null
-    const existing = topLevelPeers.get(sessionId)
-    if (existing) return existing
     const inFlight = topLevelPeerInFlight.get(sessionId)
     if (inFlight) return inFlight
+    const existing = topLevelPeers.get(sessionId)
+    if (existing) return existing
     const promise = (async () => {
       try {
         const env = createTopLevelPeerEnv(topLevelClientConfig.broker_url, topLevelClientConfig.node_token, 'opencode')
-        await registerTopLevelPeer(env)
+        await registerTopLevelPeer(env, fetch, undefined, { backend: 'opencode', sessionId })
         if (disposed) return null
+        const provider = createChildMessageProvider({
+          surface: 'opencode',
+          runId: env.runId,
+          broker: createBrokerChildBroker(env),
+        })
+        const peer: TopLevelPeer = { env, provider, activityWrites: Promise.resolve() }
+        topLevelPeers.set(sessionId, peer)
+        publishTopLevelActivity(sessionId, topLevelPeerStatuses.get(sessionId) ?? 'idle')
         const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
         const toplevel = await readGitToplevel(dir).catch(() => '')
         const taken = await takenSessionLabels(sessionId, env.runId)
@@ -1051,17 +1088,12 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           await postBroker(env, '/rename', { name: label, default: true }, fetch, AbortSignal.timeout(5000))
             .catch(() => {})
         }
-        const provider = createChildMessageProvider({
-          surface: 'opencode',
-          runId: env.runId,
-          broker: createBrokerChildBroker(env),
-        })
-        const peer: TopLevelPeer = { env, provider }
+        if (topLevelPeers.get(sessionId) !== peer) return null
         peer.recordPath = writeTopLevelPeerRecord(sessionId, env, label)
-        topLevelPeers.set(sessionId, peer)
         startTopLevelFeed(sessionId, peer)
         return peer
       } catch (error) {
+        stopTopLevelPeer(sessionId)
         console.error(`[avenor] top-level peer registration failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
         return null
       } finally {
@@ -2046,7 +2078,15 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
   }
 
+  const onSessionStatus = (payload: unknown): void => {
+    const { sessionID, status } = (payload ?? {}) as { sessionID?: unknown; status?: { type?: unknown } }
+    if (typeof sessionID !== 'string' || !sessionID) return
+    if (status?.type === 'busy' || status?.type === 'retry') publishTopLevelActivity(sessionID, 'running')
+    else if (status?.type === 'idle') publishTopLevelActivity(sessionID, 'idle')
+  }
+
   const onSessionIdle = async (sessionID: string): Promise<void> => {
+    publishTopLevelActivity(sessionID, 'idle')
     const enrollment = enrolledSessions.get(sessionID)
     if (enrollment && enrollment.idleSince === undefined) enrollment.idleSince = now()
     await restartConversationFeed(sessionID)
@@ -2241,6 +2281,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
    */
   const onSessionAppeared = async (sessionID: string, directory?: string, executing = false): Promise<void> => {
     if (directory) topLevelPeerDirs.set(sessionID, directory)
+    if (executing) publishTopLevelActivity(sessionID, 'running')
     if (!disposed && executing && options.peerRecoveryIntervalMs !== undefined) {
       const enrollment = enrolledSessions.get(sessionID)
       if (enrollment) enrollment.idleSince = undefined
@@ -2316,6 +2357,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       // The bus event's type union predates session.renamed on some host
       // builds, so the event is read through the shape every generation shares.
       const event = busEvent as unknown as { type: string; properties?: unknown; data?: unknown }
+      if (event.type === 'session.status') return onSessionStatus(event.properties ?? event.data)
       // A native rename reaches this hook as session.updated with the session
       // record's current title on the installed V1 SDK; some host generations
       // emit the narrower session.renamed instead, and both carry the same
@@ -2365,6 +2407,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     },
 
     'chat.message': async (message: any, _output: any) => {
+      const sessionID = message?.sessionID ?? message?.info?.sessionID
+      if (topLevelPeers.has(sessionID)) publishTopLevelActivity(sessionID, 'running')
       onChatMessage(message)
     },
 
@@ -2852,6 +2896,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     // generations differ: V1 has no created event, so its hook binds on the
     // idle that ends a turn, and with no directory available the derived
     // default label is never published there.
+    onSessionStatus,
     onSessionIdle,
     onSessionAppeared,
     onSessionRenamed,

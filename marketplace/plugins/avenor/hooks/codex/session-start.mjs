@@ -11,6 +11,7 @@ import {
   recordIsLive,
   recordPathFor,
   registerAndWrite,
+  sessionActivity,
   withSessionLock,
 } from "./common.mjs";
 
@@ -30,7 +31,7 @@ if (sessionID === "" || recordPathFor(process.env.AVENOR_HOME || undefined, sess
 
 const before = readRecord(sessionID);
 const activity = before !== null && before.provisioned === false && (prompted || source !== "compact")
-  ? { backend: "codex", session_id: before.session_id, dir: cwd, status: prompted ? "running" : "idle" }
+  ? sessionActivity(before.session_id, prompted ? "running" : "idle", cwd)
   : undefined;
 if (before !== null && (await recordIsLive(before, undefined, activity))) {
   await reuse(before, "reused", activity !== undefined);

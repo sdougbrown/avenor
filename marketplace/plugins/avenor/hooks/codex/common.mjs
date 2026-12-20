@@ -34,6 +34,7 @@ import {
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
+  sessionActivityFor,
   withSessionLockFor,
   writeRecordFor,
 } from "../peer-common.mjs";
@@ -59,6 +60,10 @@ export const QUEUE_TIMEOUT_MS = 20000;
 
 const HOST = "codex";
 
+export function sessionActivity(sessionID, status, cwd) {
+  return sessionActivityFor(HOST, sessionID, status, cwd);
+}
+
 // publishActivity reports the thread's status and whether it waits on a
 // permission prompt. It alone writes the wait marker, so PostToolUse can tell
 // an answered prompt from an ordinary tool call without asking the broker.
@@ -71,7 +76,7 @@ export async function publishActivity(record, status, cwd, pendingPermission = f
   }
   try {
     const result = await postAuthed(record.broker_url, "/heartbeat", record, {
-      backend: HOST, session_id: record.session_id, dir: cwd, status,
+      ...sessionActivity(record.session_id, status, cwd),
       pending_permission: pendingPermission,
     });
     if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);

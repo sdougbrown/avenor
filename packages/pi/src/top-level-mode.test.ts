@@ -26,6 +26,66 @@ function broker() {
   return { calls, inbox, disconnect: () => { disconnected = true }, reconnect: () => { disconnected = false }, restore: () => { globalThis.fetch = previous } }
 }
 
+test('Pi publishes idle, running and idle for the native session across a whole agent loop', async () => {
+  const b = broker()
+  let h: Awaited<ReturnType<typeof startExtensionHarness>> | undefined
+  try {
+    h = await startExtensionHarness({
+      cwd: '/repo/pi', sessionManager: { getSessionId: () => 'native-1' },
+      extOptions: { topLevelBrokerUrl: 'https://broker.test' },
+    })
+    const registration = b.calls.find(c => c.path === '/register')!.body
+    expect(registration).toMatchObject({ peer: true, backend: 'pi', session_id: 'native-1' })
+    await h.eventHandlers.before_agent_start({}, h.ctx)
+    await h.eventHandlers.agent_end({ willRetry: true }, h.ctx)
+    await h.eventHandlers.agent_end({}, h.ctx)
+    const activity = () => b.calls.filter(c => c.path === '/heartbeat').map(c => c.body)
+    await waitFor(() => activity().length >= 3)
+    expect(activity()).toEqual(['idle', 'running', 'idle'].map(status => ({
+      run_id: registration.run_id, token: registration.token, backend: 'pi', session_id: 'native-1',
+      dir: '/repo/pi', status, pending_permission: false,
+    })))
+  } finally { await h?.eventHandlers.session_shutdown({}, {}); b.restore() }
+})
+
+test('Pi retires the pinned peer only when a different native session appears', async () => {
+  const b = broker()
+  let h: Awaited<ReturnType<typeof startExtensionHarness>> | undefined
+  let id = 'one'
+  try {
+    h = await startExtensionHarness({
+      sessionManager: { getSessionId: () => id }, extOptions: { topLevelBrokerUrl: 'https://broker.test' },
+    })
+    for (id of ['', 'one', 'two']) await h.eventHandlers.session_start({}, h.ctx)
+    const registrations = b.calls.filter(c => c.path === '/register').map(c => c.body)
+    const first = registrations[0]!.run_id
+    expect(registrations.map(r => r.session_id)).toEqual(['one', 'one', 'one', 'two'])
+    expect(registrations.slice(0, 3).map(r => r.run_id)).toEqual([first, first, first])
+    expect(registrations[3]!.run_id).not.toBe(first)
+    expect(b.calls.filter(c => c.path === '/retire').map(c => c.body.run_id)).toEqual([first])
+  } finally { await h?.eventHandlers.session_shutdown({}, {}); b.restore() }
+})
+
+test('Pi omits native identity and activity when the manager has no usable session ID', async () => {
+  const b = broker()
+  let h: Awaited<ReturnType<typeof startExtensionHarness>> | undefined
+  try {
+    h = await startExtensionHarness({ extOptions: { topLevelBrokerUrl: 'https://broker.test' } })
+    await h.eventHandlers.before_agent_start({}, h.ctx)
+    await h.eventHandlers.agent_end({}, h.ctx)
+    await h.eventHandlers.session_start({}, { ...h.ctx, sessionManager: { getSessionId: () => 'bad\u200bid' } })
+    await h.eventHandlers.session_start({}, { ...h.ctx, sessionManager: { getSessionId: () => 'dir/ses' } })
+    await h.eventHandlers.session_start({}, { ...h.ctx, sessionManager: { getSessionId: () => '😀'.repeat(51) } })
+    const registrations = b.calls.filter(c => c.path === '/register')
+    expect(registrations).toHaveLength(4)
+    for (const { body } of registrations) {
+      expect(body).not.toHaveProperty('session_id')
+      expect(body).not.toHaveProperty('backend')
+    }
+    expect(b.calls.some(c => c.path === '/heartbeat')).toBe(false)
+  } finally { await h?.eventHandlers.session_shutdown({}, {}); b.restore() }
+})
+
 test('top-level peer receives and replies centrally while local child tools keep their provider', async () => {
   const b = broker()
   const sent: string[] = []

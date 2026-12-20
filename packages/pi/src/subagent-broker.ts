@@ -21,7 +21,9 @@ export {
   BrokerHttpError,
   createBrokerChildBroker,
   isInvalidNameRefusal,
+  isValidBrokerSessionId,
   postBroker,
+  publishBrokerActivity,
   publishHarnessName,
   publishLastTurn,
 } from '@dougbots/avenor-core'
