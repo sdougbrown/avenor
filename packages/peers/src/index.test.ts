@@ -40,6 +40,25 @@ test('published activity preserves an explicit repository', async () => {
   }) as typeof fetch)
 })
 
+test('createActivityPublisher retries empty repo derivations and caches non-empty ones', async () => {
+  const env = createTopLevelPeerEnv('https://broker.test', 'node-tok', 'pi')
+  const answers = ['', 'avenor', 'should-not-run']
+  let calls = 0
+  const publish = createActivityPublisher(async () => answers[calls++] ?? '')
+  const seen: Array<string | undefined> = []
+  const fetchImpl = (async (_url: unknown, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).repo)
+    return new Response('ok')
+  }) as typeof fetch
+
+  await publish(env, { backend: 'pi', session_id: 'native', dir: '/work/wt', status: 'idle' }, fetchImpl)
+  await publish(env, { backend: 'pi', session_id: 'native', dir: '/work/wt', status: 'running' }, fetchImpl)
+  await publish(env, { backend: 'pi', session_id: 'native', dir: '/work/wt', status: 'idle' }, fetchImpl)
+
+  expect(seen).toEqual([undefined, 'avenor', 'avenor'])
+  expect(calls).toBe(2)
+})
+
 test('registerTopLevelPeer sends the node token and only complete native identities', async () => {
   const env = createTopLevelPeerEnv('https://broker.test', 'node-tok', 'opencode')
   expect(env.runId.startsWith('opencode-')).toBe(true)

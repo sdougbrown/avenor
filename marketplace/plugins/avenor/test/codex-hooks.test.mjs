@@ -321,6 +321,13 @@ test("cachedRepoName memoizes per directory on identity.json across hook invocat
   assert.equal(await cachedRepoName(reloaded, "/work/wt-b", { home, git }), "other");
   assert.equal(gitCalls, 2);
   assert.equal(readRecord("01a1-cache", home).repo, "other");
+
+  // A stale record from before a concurrent re-registration never clobbers the fresh credential.
+  const fresh = { ...reloaded, run_id: "codex-2", run_token: "fresh-tok", repo_dir: "/work/wt-b", repo: "other" };
+  writeRecord(fresh, home);
+  assert.equal(await cachedRepoName(record, "/work/wt-c", { home, git }), "other");
+  assert.equal(readRecord("01a1-cache", home).run_token, "fresh-tok");
+  assert.equal(readRecord("01a1-cache", home).run_id, "codex-2");
 });
 
 test("Codex reports turns without finishing the peer until SessionEnd", async (t) => {

@@ -738,10 +738,15 @@ async function publishActivity(d, status) {
   }
   try {
     const dir = await d.session.root()
-    if (dir && !repos.has(dir)) {
-      repos.set(dir, gitAnswer(d, dir, ["rev-parse", "--git-common-dir"]).then(common => repoNameFromGitCommonDir(dir, common)).catch(() => ""))
+    let pending = dir ? repos.get(dir) : undefined
+    if (dir && !pending) {
+      pending = gitAnswer(d, dir, ["rev-parse", "--git-common-dir"]).then(common => repoNameFromGitCommonDir(dir, common)).catch(() => "")
+      repos.set(dir, pending)
     }
-    const repo = await repos.get(dir)
+    const repo = pending ? await pending : ""
+    if (dir && !repo && repos.get(dir) === pending) {
+      repos.delete(dir)
+    }
     const activity = {
       status,
       pending_permission: waitingTools.size > 0,

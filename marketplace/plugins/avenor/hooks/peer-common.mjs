@@ -256,21 +256,29 @@ export async function gitRepoName(dir, git = gitAnswer) {
 
 /**
  * Resolve the canonical repo for `cwd`, reusing the memoized value on the
- * session's identity record when `cwd` matches and updating the record on a
- * miss so repeat hook invocations avoid spawning `git` on every heartbeat.
+ * session's identity record when `cwd` matches and updating only the repo
+ * fields under the session lock on a non-empty miss so repeat hook invocations
+ * avoid spawning `git` on every heartbeat without racing re-registration.
  */
 export async function cachedRepoNameFor(host, record, cwd, { home = avenorHome(), git = gitAnswer } = {}) {
   if (typeof cwd !== "string" || cwd === "") return "";
-  if (record !== null && typeof record === "object" && record.repo_dir === cwd && typeof record.repo === "string") {
+  if (record !== null && typeof record === "object" && record.repo_dir === cwd && typeof record.repo === "string" && record.repo !== "") {
     return record.repo;
   }
   const repo = await gitRepoName(cwd, git);
-  if (record !== null && typeof record === "object") {
+  if (repo !== "" && record !== null && typeof record === "object") {
     record.repo_dir = cwd;
     record.repo = repo;
     if (typeof record.session_id === "string" && record.session_id !== "") {
       try {
-        writeRecordFor(host, record, home);
+        await withSessionLockFor(host, record.session_id, () => {
+          const latest = readRecordFor(host, record.session_id, home);
+          if (latest !== null && latest.run_id === record.run_id && latest.run_token === record.run_token) {
+            latest.repo_dir = cwd;
+            latest.repo = repo;
+            writeRecordFor(host, latest, home);
+          }
+        }, home);
       } catch {
         // Caching on disk is best effort.
       }
@@ -458,7 +466,7 @@ export async function registerAndWriteFor(host, sessionID, {
     run_token: registered.run_token,
     label: registered.label,
     ...(registered.node ? { node: registered.node } : {}),
-    ...(!registered.provisioned && typeof cwd === "string" && cwd !== "" ? { repo_dir: cwd, repo } : {}),
+    ...(!registered.provisioned && repo !== "" ? { repo_dir: cwd, repo } : {}),
     provisioned: registered.provisioned,
     created_at: Date.now(),
   };

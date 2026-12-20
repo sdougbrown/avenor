@@ -18,14 +18,19 @@ import {
 
 export type { SubAgentEnv }
 
-export function createActivityPublisher() {
+export function createActivityPublisher(resolveRepo: (dir: string) => Promise<string> = gitRepoName) {
   const repos = new Map<string, Promise<string>>()
   return async (env: SubAgentEnv, activity: BrokerActivity, fetchImpl = fetch, signal?: AbortSignal) => {
     const { dir } = activity
     if (!activity.repo && dir) {
-      const repo = repos.get(dir) ?? gitRepoName(dir)
-      repos.set(dir, repo)
-      activity = { ...activity, repo: await repo }
+      let pending = repos.get(dir)
+      if (!pending) {
+        pending = resolveRepo(dir).catch(() => '')
+        repos.set(dir, pending)
+      }
+      const resolved = await pending
+      if (!resolved && repos.get(dir) === pending) repos.delete(dir)
+      activity = { ...activity, repo: resolved }
     }
     await publishBrokerActivity(env, activity, fetchImpl, signal)
   }
