@@ -3,8 +3,11 @@ package broker
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,6 +129,120 @@ func awaitRecordGone(t *testing.T, b *Broker, registry *parentlink.Registry, run
 			t.Fatalf("run %q was never retired: record=%v owned=%v", runID, b.GetRun(runID) != nil, registry.Owns(runID))
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestParentRegisterRejectsInvalidSummaryClaims(t *testing.T) {
+	b, _ := startParentBroker(t)
+	for _, claim := range []messaging.RunClaim{
+		{RunID: "deep", SummaryOnly: true, Token: "secret"},
+		{RunID: "run@other", SummaryOnly: true},
+	} {
+		resp := postParentRegister(t, b.Addr(), map[string]any{
+			"child_id": "branch", "endpoint": "http://branch", "generation": "g", "runs": []messaging.RunClaim{claim},
+		})
+		var body map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || resp.StatusCode != http.StatusBadRequest || body["code"] != "invalid-request" {
+			t.Fatalf("invalid summary %q: %d, %v, %v", claim.RunID, resp.StatusCode, body, err)
+		}
+	}
+}
+
+func TestParentRunClaimsForwardOnlyTokenlessActivity(t *testing.T) {
+	b, _ := startParentBroker(t)
+	var changes atomic.Int32
+	b.SetRunObserver(func() { changes.Add(1) })
+	run := messaging.RunClaim{RunID: "child", Token: "secret", Label: "title", HarnessNamed: true, LastMessageAt: 123, LastSeen: 100}
+	publish := func(want int32) messaging.RunClaim {
+		t.Helper()
+		resp := postParentRegister(t, b.Addr(), map[string]any{
+			"child_id": "branch", "endpoint": "http://branch", "generation": "g",
+			"runs": []messaging.RunClaim{run, {RunID: messaging.SupervisorRunID, Token: "infra"}},
+		})
+		if got := changes.Swap(0); resp.StatusCode != http.StatusOK || got != want {
+			t.Fatalf("registration: %d, %d notifications, want %d", resp.StatusCode, got, want)
+		}
+		claims := b.ParentRunClaims()
+		if len(claims) != 1 || !claims[0].SummaryOnly || claims[0].Token != "" || claims[0].LastMessageAt != 0 ||
+			!claims[0].HarnessNamed || claims[0].LastSeen != run.LastSeen || claims[0].RunID == "" || strings.Contains(claims[0].RunID, "@") {
+			t.Fatalf("unexpected forwarded claims: %+v", claims)
+		}
+		return claims[0]
+	}
+	first := publish(1)
+	run.LastSeen++
+	if next := publish(0); next.RunID != first.RunID {
+		t.Fatal("summary key changed across refreshes")
+	}
+	run.Model = "updated"
+	if next := publish(1); next.Model != run.Model {
+		t.Fatalf("model update lost: %+v", next)
+	}
+}
+
+func TestSummaryCannotAuthenticateRelayOrJoinNativeConversation(t *testing.T) {
+	b, link := startParentBroker(t)
+	if _, err := b.CreateRun("real", "real"); err != nil {
+		t.Fatal(err)
+	}
+	b.BindNativeSession("real", "codex", "session")
+	register := func(branch string, claim messaging.RunClaim) {
+		t.Helper()
+		resp := postParentRegister(t, b.Addr(), map[string]any{
+			"child_id": branch, "endpoint": "http://127.0.0.1:1", "generation": "g", "runs": []messaging.RunClaim{claim},
+		})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatal(resp.StatusCode)
+		}
+	}
+	register("b", messaging.RunClaim{RunID: "deep", SummaryOnly: true, Kind: "native", Backend: "codex", SessionID: "session",
+		Label: "summary", HarnessNamed: true, PendingPermission: true, ActivityAt: 123, LastMessageAt: 123})
+	key := parentlink.ParentRunKey("b", "deep")
+	if link.Reachable(key) {
+		t.Fatal("summary advertised as reachable")
+	}
+	if token, ok := b.runToken(key); !ok || token != "" || len(b.MatchLabel("summary")) != 0 {
+		t.Fatal("summary missing or has a credential or local label match")
+	}
+	for _, token := range []string{"", "secret"} {
+		if code, _ := peerGet(t, b, "/sessions", map[string]any{"run_id": key, "token": token}); code != http.StatusUnauthorized {
+			t.Fatalf("summary auth = %d", code)
+		}
+	}
+	rows := readRoster(t, b).Conversations
+	if len(rows) != 2 || rows[0].NodeID != rows[1].NodeID {
+		t.Fatalf("expected distinct conversations on the same node: %+v", rows)
+	}
+	for _, row := range rows {
+		switch row.Label {
+		case "real":
+			if row.PendingPermission || row.TellTarget == nil || *row.TellTarget != "real" {
+				t.Fatalf("native conversation changed: %+v", row)
+			}
+		case "summary":
+			if row.TellTarget != nil || row.LastMessageTarget != nil {
+				t.Fatalf("routable summary: %+v", row)
+			}
+		default:
+			t.Fatalf("unexpected conversation: %+v", row)
+		}
+	}
+	for _, tell := range []bool{false, true} {
+		res, err := link.Send(t.Context(), messaging.SendRequest{
+			From: messaging.Identity{RunID: "real", Sender: "real"}, To: messaging.Identity{RunID: key},
+			MessageID: mintMsgID(t, time.Minute), Generation: b.Store().Generation(), Body: `{}`, NoReply: tell,
+		})
+		if !errors.Is(err, messaging.ErrTargetUnavailable) || res.Outcome != messaging.OutcomeNotSent {
+			t.Fatalf("send (tell=%v): %+v, %v", tell, res, err)
+		}
+	}
+	if _, err := link.Last(t.Context(), key); !errors.Is(err, messaging.ErrTargetUnavailable) {
+		t.Fatalf("last: %v", err)
+	}
+	register("d", messaging.RunClaim{RunID: "sibling", Token: "other"})
+	code, listing := peerGet(t, b, "/sessions", map[string]any{"run_id": parentlink.ParentRunKey("d", "sibling"), "token": "other"})
+	if code != http.StatusOK || len(listing["conversations"].([]any)) != 1 || len(listing["sessions"].([]any)) != 1 {
+		t.Fatalf("sibling should see only the hub peer: %d %+v", code, listing)
 	}
 }
 

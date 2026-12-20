@@ -180,10 +180,12 @@ func (m *Messenger) Tell(ctx context.Context, req messaging.TellRequest) error {
 // carries the refusal back. A run the local broker holds a record for is a
 // local target whatever its peer lease says. It never leaves this broker.
 func (m *Messenger) Reachable(runID string) bool {
-	if m.local.Holds(runID) || m.registry.Owns(runID) {
-		return true
+	if m.registry.Owns(runID) {
+		// A summary has a local record for discovery but no relay hop.
+		_, ok := m.registry.Hop(runID)
+		return ok
 	}
-	return m.up != nil
+	return m.local.Holds(runID) || m.up != nil
 }
 
 // Holds reports whether the local seam holds a record for runID, whatever the

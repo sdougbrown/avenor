@@ -77,15 +77,15 @@ func startTestBranch(t *testing.T, parentBroker *broker.Broker, runs ...string) 
 		link *parentlink.Messenger
 		err  error
 	)
+	sup := &Supervisor{broker: b, brokerIdentity: parentlink.BranchID("test/"+b.Addr(), testHost())}
 	link, err = parentlink.New(parentlink.Options{
-		ParentURL:  "http://" + parentBroker.Addr(),
-		Token:      testLinkToken,
-		ChildID:    parentlink.BranchID("test/"+b.Addr(), testHost()),
-		Endpoint:   "http://" + b.Addr(),
-		Generation: b.Store().Generation,
-		Runs: func() []messaging.RunClaim {
-			return b.ParentRunClaims()
-		},
+		ParentURL:       "http://" + parentBroker.Addr(),
+		Token:           testLinkToken,
+		ChildID:         sup.brokerIdentity,
+		Endpoint:        "http://" + b.Addr(),
+		Generation:      b.Store().Generation,
+		Runs:            sup.parentRunClaims,
+		RefreshInterval: time.Hour, // Only change notifications can drive the test.
 		// A relay carries the asker's resolved name, which the receiving branch
 		// cannot resolve for itself.
 		DisplayName: b.DisplayName,
@@ -120,7 +120,7 @@ func awaitRegistryOwner(t *testing.T, what string, registry *parentlink.Registry
 // TestThreeTierBranchAttribution pins claim attribution across three tiers: a
 // grandchild's run is attributed to the child branch that registered it — at
 // the middle tier, which is the registry that saw the registration — and the
-// middle's claim to its own parent never carries the grandchild's run, so the
+// middle's claim to its own parent carries only a summary, so the
 // grandparent's registry records no route for it at all.
 func TestThreeTierBranchAttribution(t *testing.T) {
 	t.Parallel()
@@ -143,7 +143,7 @@ func TestThreeTierBranchAttribution(t *testing.T) {
 	// give the middle a run-set change of its own and wait for that change to
 	// reach the grandparent: once the grandparent has adopted the later run, a
 	// claim computed after the child registered has landed, and it must not
-	// carry the child's run.
+	// carry the child's routable key.
 	if _, err := middleBroker.CreateRun("mid-run-2", "mid-run-2"); err != nil {
 		t.Fatalf("create the middle branch's later run: %v", err)
 	}
@@ -151,6 +151,93 @@ func TestThreeTierBranchAttribution(t *testing.T) {
 	if grandparentLink.Registry().Owns(branchKey(childBroker, "child-run")) {
 		t.Fatal("the grandparent's registry holds the child's run in the middle branch's claim, want it left to the child branch alone")
 	}
+}
+
+func TestObserverSeesLiveDescendantSummaries(t *testing.T) {
+	t.Parallel()
+	hub, rootLink := startTestParentBroker(t)
+	hub.SetObserverToken("observer")
+	hub.SetNodeAuthenticator(func(token string) (string, bool) { return "branch-node", token == testLinkToken })
+	if _, err := hub.CreateRun("hub-peer", "hub-peer"); err != nil {
+		t.Fatal(err)
+	}
+	hub.BindNativeSession("hub-peer", "codex", "hub-session")
+	hub.UpdateSessionInfo("hub-peer", &broker.SessionInfo{Model: "hub-model"})
+	middle, _, _ := startTestBranch(t, hub, "middle")
+	middle.UpdateSessionInfo("middle", &broker.SessionInfo{Model: "direct-model"})
+	child, childLink, tokens := startTestBranch(t, middle, "grandchild", "hub-child", "nested", messaging.SupervisorRunID)
+	child.UpdateSessionInfo("grandchild", &broker.SessionInfo{Model: "deep-model"})
+	if err := child.SetLastAgentMessage("grandchild", "completed turn", "", false); err != nil {
+		t.Fatal(err)
+	}
+	activity := broker.RunActivity{Backend: "codex", SessionID: "thread", Dir: "/work", ParentRunID: "middle", Status: "running", PendingPermission: true}
+	if !child.SetRunActivity("grandchild", tokens["grandchild"], activity) ||
+		!child.SetRunActivity("hub-child", tokens["hub-child"], broker.RunActivity{ParentRunID: "hub-peer"}) ||
+		!child.SetRunActivity("nested", tokens["nested"], broker.RunActivity{ParentRunID: "grandchild", ParentLocal: true}) {
+		t.Fatal("child activity refused")
+	}
+	if _, err := child.SetWorkingOn("grandchild", "review"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() map[string]messaging.Conversation {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, hub.URL()+"/sessions", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer observer")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var listing messaging.PeersResult
+		if err := json.NewDecoder(res.Body).Decode(&listing); err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("observer listing: %d, %v", res.StatusCode, err)
+		}
+		peers, err := messaging.PeerRecords(listing, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := map[string]messaging.Conversation{}
+		for _, peer := range peers {
+			if peer.Conversation == nil || peer.Model != peer.Conversation.Model {
+				t.Fatalf("peer missing projected model: %+v", peer)
+			}
+			rows[peer.Label] = *peer.Conversation
+		}
+		return rows
+	}
+	var rows map[string]messaging.Conversation
+	waitFor(t, "grandchild activity on the hub", func() bool {
+		rows = read()
+		return rows["grandchild"].WorkingOn == "review"
+	})
+	deep, direct := rows["grandchild"], rows["middle"]
+	if len(rows) != 5 || direct.Model != "direct-model" || rows["hub-peer"].Model != "hub-model" || deep.Model != "deep-model" ||
+		deep.ParentConversationID != direct.ConversationID || rows["nested"].ParentConversationID != deep.ConversationID ||
+		rows["hub-child"].ParentConversationID != rows["hub-peer"].ConversationID {
+		t.Fatalf("projected delegation tree: %+v", rows)
+	}
+	if !deep.PendingPermission || deep.Status != "running" || deep.Backend != "codex" || deep.Dir != "/work" || deep.SessionID != "thread" ||
+		deep.Node != "branch-node" || deep.NodeID == "" || deep.NodeID != direct.NodeID || deep.LastSeen == 0 || deep.ActivityAt == 0 || deep.WorkingOnAt == 0 ||
+		deep.TellTarget != nil || deep.LastMessageTarget != nil || len(deep.RunIDs) != 1 {
+		t.Fatalf("grandchild summary: %+v", deep)
+	}
+	activity.PendingPermission = false
+	if !child.SetRunActivity("grandchild", tokens["grandchild"], activity) {
+		t.Fatal("permission clear refused")
+	}
+	waitFor(t, "permission clear without a refresh tick", func() bool {
+		current := read()["grandchild"]
+		return current.ConversationID == deep.ConversationID && !current.PendingPermission
+	})
+	if err := childLink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "summary retirement after child close", func() bool {
+		return len(read()) == 2 && !rootLink.Registry().Owns(deep.RunIDs[0]) && hub.GetRun(deep.RunIDs[0]) == nil
+	})
 }
 
 func TestLocalTargetsDuringParentOutage(t *testing.T) {

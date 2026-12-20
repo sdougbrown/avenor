@@ -199,12 +199,12 @@ type RunState struct {
 	claimedLastMessageAt int64
 	claimedGeneration    string
 	claimedHarnessName   bool
+	summaryOnly          bool
 
 	// descendant records that this broker holds only because a registered child
 	// broker claimed the run. Set when the record is adopted and read under the
 	// broker lock, it is the run record's own provenance: a descendant record is
-	// never one of this broker's own runs, so it publishes no claim and its
-	// removal is not a change to the run set this broker owns.
+	// never one of this broker's own runs, so only its summary travels upward.
 	descendant bool
 }
 
@@ -1943,11 +1943,7 @@ func (b *Broker) parentLinkAuthorized(r *http.Request) bool {
 	return ok
 }
 
-// handleParentRegister adopts one child broker's claim on the runs it owns. The
-// parent issues each descendant run's credential, so an ask forwarded upward
-// arrives as the run it came from and a reply can complete the edge at the hop
-// that admitted it. A registration replaces the child's previous claim, so the
-// runs it stopped owning are retired with it.
+// handleParentRegister replaces a branch's runs and descendant summaries.
 func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	link, _ := b.parentSeam()
 	if link == nil {
@@ -1991,6 +1987,9 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		case claim.RunID == "":
 			writeCodedError(w, http.StatusBadRequest, "every claimed run needs a run_id", "invalid-request")
 			return
+		case claim.SummaryOnly && claim.Token != "":
+			writeCodedError(w, http.StatusBadRequest, "summary-only claim cannot carry a token", "invalid-request")
+			return
 		case strings.Contains(claim.RunID, "@"):
 			// A run ID carrying "@" reads as a branch-namespaced key, so a child
 			// claiming one could forge another branch's supervisor identity.
@@ -2008,11 +2007,8 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusConflict, err.Error(), "invalid-request")
 		return
 	}
-	// The claim is applied: the runs the child owns now have records here and
-	// the runs it stopped owning lose theirs. Every touched record is one the
-	// broker adopted for a descendant's claim, so none of it is a change to the
-	// run set this broker owns and the run observer that publishes it stays
-	// silent — a refresh tick that re-registers an idle branch never fires it.
+	// Publish once after the whole registration lands, never on an idle refresh.
+	changed := len(claim.Retired) > 0 || len(claim.Adopted) > 0
 	for _, runID := range claim.Retired {
 		b.DeleteRun(runID)
 	}
@@ -2024,7 +2020,12 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		_, isNew := adopted[run.Key]
 		run.BranchID, run.NodeID, run.Generation = body.ChildID, body.NodeID, body.Generation
 		run.Node = body.Node
-		b.ownRun(run, isNew)
+		if b.ownRun(run, isNew) {
+			changed = true
+		}
+	}
+	if changed {
+		b.runSetChanged()
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
 	for _, run := range claim.Runs {
@@ -2106,6 +2107,9 @@ func (b *Broker) handleParentDeregister(w http.ResponseWriter, r *http.Request) 
 	// record a restarted run rotated is left to its owner.
 	for runID, token := range retired {
 		b.DeleteRunIfToken(runID, token)
+	}
+	if len(retired) > 0 {
+		b.runSetChanged()
 	}
 	writeJSONBody(w, http.StatusOK, map[string]any{
 		"deregistered": true,
@@ -2462,56 +2466,67 @@ func (b *Broker) runToken(runID string) (string, bool) {
 	return token, ok
 }
 
-// ParentRunClaims reports this broker's own runs, each with the credential its
-// run authenticates with. A run is this broker's own only if the record itself
-// says so: a record adopted for a registered child's claim is never published,
-// not even in the window where the child's claim moved on but the record has
-// not been retired yet, so no descendant credential can travel upward as a
-// local one. One builder serves every host that publishes a claim; the run set,
-// the credential and the provenance are read under one broker lock hold, and
-// the seam's ownership test stays as a second filter for a claim the records
-// alone cannot see.
+// summaryClaimID hides a namespaced key behind a branch-local ID. Use the
+// same mapping for the run and every reference to it as a parent.
+func summaryClaimID(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return fmt.Sprintf("desc:%x", sum[:16])
+}
+
+// activityClaimLocked selects the fields whose changes need immediate
+// publication. LastSeen advances on idle heartbeats and rides the next refresh.
+// The caller holds b.mu and st.Mu.
+func (st *RunState) activityClaimLocked() messaging.RunClaim {
+	claim := messaging.RunClaim{
+		Label: st.labelLocked(), Kind: st.kindLocked(), SummaryOnly: st.summaryOnly,
+		HarnessNamed: st.HarnessName != "" || st.claimedHarnessName,
+	}
+	if info := st.Info; info != nil {
+		claim.WorkingOn, claim.WorkingOnAt = info.WorkingOn, info.WorkingOnAt
+		claim.Backend, claim.Model = info.Backend, info.Model
+		claim.Dir, claim.SessionID = info.Dir, info.SessionID
+		claim.ParentRunID, claim.ParentLocal = info.ParentRunID, info.ParentLocal
+		claim.Status, claim.PendingPermission = info.Status, info.PendingPermission
+		claim.ActivityAt = info.ActivityAt
+	}
+	return claim
+}
+
+// ParentRunClaims publishes credentials only for this broker's own runs.
+// A live adopted record contributes a tokenless summary instead.
 func (b *Broker) ParentRunClaims() []messaging.RunClaim {
 	b.mu.RLock()
-	candidates := make([]messaging.RunClaim, 0, len(b.runs))
+	defer b.mu.RUnlock()
+	now := time.Now()
+	claims := make([]messaging.RunClaim, 0, len(b.runs))
 	for runID, st := range b.runs {
-		if st.descendant {
+		// Ignore retired descendants in the window before record deletion,
+		// and never publish a credential while a branch owns the key.
+		if seam := b.parentLink; seam != nil && seam.Owns(runID) != st.descendant {
 			continue
 		}
-		claim := messaging.RunClaim{RunID: runID, Token: st.Token}
 		st.Mu.Lock()
-		if st.peerUnavailableLocked(time.Now()) != "" {
+		if st.peerUnavailableLocked(now) != "" || (st.descendant && st.kindLocked() == "infrastructure") {
 			st.Mu.Unlock()
 			continue
 		}
-		claim.Label = st.labelLocked()
-		claim.Kind = st.kindLocked()
+		claim := st.activityClaimLocked()
 		claim.LastSeen = st.LastSeen.Unix()
-		claim.HarnessNamed = st.HarnessName != ""
-		if st.LastMessage != nil {
-			claim.LastMessageAt = st.LastMessage.At
-		}
-		if st.Info != nil {
-			claim.WorkingOn = st.Info.WorkingOn
-			claim.WorkingOnAt = st.Info.WorkingOnAt
-			claim.Backend = st.Info.Backend
-			claim.Dir = st.Info.Dir
-			claim.SessionID = st.Info.SessionID
-			claim.ParentRunID = st.Info.ParentRunID
-			claim.Status = st.Info.Status
-			claim.PendingPermission = st.Info.PendingPermission
-			claim.ActivityAt = st.Info.ActivityAt
-			claim.ParentLocal = st.Info.ParentLocal
+		if st.descendant {
+			claim.RunID = summaryClaimID(runID)
+			claim.SummaryOnly = true
+		} else {
+			claim.RunID, claim.Token = runID, st.Token
+			if st.LastMessage != nil {
+				claim.LastMessageAt = st.LastMessage.At
+			}
 		}
 		st.Mu.Unlock()
-		candidates = append(candidates, claim)
-	}
-	b.mu.RUnlock()
-	seam, _ := b.parentSeam()
-	claims := make([]messaging.RunClaim, 0, len(candidates))
-	for _, claim := range candidates {
-		if seam != nil && seam.Owns(claim.RunID) {
-			continue
+		if parent := b.runs[claim.ParentRunID]; parent != nil {
+			claim.ParentLocal = true
+			if parent.descendant {
+				claim.ParentRunID = summaryClaimID(claim.ParentRunID)
+			}
 		}
 		claims = append(claims, claim)
 	}
@@ -3084,30 +3099,31 @@ func (b *Broker) attachForget(runID string) {
 // broker's to provision from: a record the open `/register` route created keeps
 // its missing owner, because no launch of this supervisor's should carry a
 // credential its claimant still holds.
-func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
+func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st, exists := b.runs[claim.Key]
 	if !exists {
 		st = b.newRunState(claim.Key, claim.Label)
-		if claim.Token != "" {
-			st.Token = claim.Token
-		}
 		st.descendant = true
 		b.runs[claim.Key] = st
 	}
-	if !newlyAdopted && claim.Token != "" {
+	st.Mu.Lock()
+	defer st.Mu.Unlock()
+	before := st.activityClaimLocked()
+	st.summaryOnly = claim.SummaryOnly
+	if claim.SummaryOnly {
+		st.Token = ""
+		st.descendant = true
+	} else if (!exists || !newlyAdopted) && claim.Token != "" {
 		st.Token = claim.Token
 	}
 	if claim.Label != "" {
-		st.Mu.Lock()
 		st.setLabelLocked(claim.Key, claim.Label)
-		st.Mu.Unlock()
 	}
 	// The owning branch's record is the only authority for the run's blurb —
 	// a direct write here is refused as foreign-branch — so every claim
 	// adopts what it publishes, a clear included.
-	st.Mu.Lock()
 	st.nodeID = claim.NodeID
 	st.nodeLabel = claim.Node
 	st.localOrigin = false
@@ -3132,14 +3148,14 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	st.Info.WorkingOn = claim.WorkingOn
 	st.Info.WorkingOnAt = claim.WorkingOnAt
 	st.Info.Backend = claim.Backend
+	st.Info.Model = claim.Model
 	st.Info.Dir = claim.Dir
 	st.Info.SessionID = claim.SessionID
 	st.Info.ParentRunID = claim.ParentRunID
 	st.Info.Status = claim.Status
 	st.Info.PendingPermission = claim.PendingPermission
 	st.Info.ActivityAt = claim.ActivityAt
-	st.Mu.Unlock()
-	return st.Token
+	return before != st.activityClaimLocked()
 }
 
 // newRunState builds the record for a run this broker mints, stamped with the
@@ -3462,10 +3478,7 @@ func (b *Broker) SetWorkingOn(runID, text string) (messaging.WorkingOnResult, er
 	return messaging.WorkingOnResult{RunID: runID, WorkingOn: cleaned, UpdatedAt: updatedAt}, nil
 }
 
-// DeleteRun removes a run from the broker. Safe to call even if the run
-// does not exist. Removing a run the broker owns is a change to the run set
-// it publishes; removing a record the broker only adopted for a descendant's
-// claim is not, so that removal stays silent.
+// DeleteRun removes a run from the broker. Safe to call even if it does not exist.
 func (b *Broker) DeleteRun(runID string) {
 	b.mu.Lock()
 	st, ok := b.runs[runID]
@@ -3484,9 +3497,8 @@ func (b *Broker) DeleteRun(runID string) {
 
 // recordRemoved drops what a deleted record leaves behind: the run's ask edges,
 // and the run-set change a host publishes. It runs after the record left the
-// broker, outside the broker mutex. A removal of a record the broker only
-// adopted for a descendant's claim is not a change to the run set it publishes,
-// so that removal stays silent.
+// broker, outside the broker mutex. Registration handlers publish descendant
+// changes once per batch rather than once per record.
 func (b *Broker) recordRemoved(runID string, descendant bool) {
 	// No owner is left to wait for or cancel this run's asks, and asks
 	// addressed to it can never be answered.

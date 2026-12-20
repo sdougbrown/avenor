@@ -38,14 +38,14 @@ type child struct {
 	id         string
 	endpoint   string
 	generation string
-	// runs maps the run ID this broker addresses a claimed run by to the run ID
-	// the owning branch knows it by, so a namespaced claim still relays to the
-	// canonical run.
-	runs map[string]string
-	// tokens holds, per run, the credential the child handed the parent in its
-	// registration. The relay posts it to the child, so the credential the
-	// child's own runs already use is the one that travels.
-	tokens map[string]string
+	// runs maps each namespaced key to the identity the child registered.
+	runs map[string]registeredRun
+}
+
+type registeredRun struct {
+	id          string
+	token       string
+	summaryOnly bool
 }
 
 // ParentRunKey reports the run ID a parent broker addresses a descendant's run
@@ -112,6 +112,9 @@ func (r *Registry) Register(reg messaging.DescendantRegistration) (messaging.Des
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i, run := range reg.Runs {
+		if run.SummaryOnly && run.Token != "" {
+			return messaging.DescendantClaim{}, fmt.Errorf("%w: summary-only claim cannot carry a token", messaging.ErrInvalidRequest)
+		}
 		// A claimed run ID that itself contains "@" would mint a namespaced key
 		// the owning branch cannot relay to: the canonical ID the relay posts to
 		// would not exist there. Refuse the claim up front.
@@ -130,7 +133,7 @@ func (r *Registry) Register(reg messaging.DescendantRegistration) (messaging.Des
 		return messaging.DescendantClaim{}, fmt.Errorf("%w: branch belongs to another node", messaging.ErrInvalidRequest)
 	}
 	if !ok {
-		current = &child{nodeID: reg.NodeID, id: reg.ChildID, runs: map[string]string{}, tokens: map[string]string{}}
+		current = &child{nodeID: reg.NodeID, id: reg.ChildID, runs: map[string]registeredRun{}}
 		r.children[reg.ChildID] = current
 	}
 	current.endpoint = reg.Endpoint
@@ -144,8 +147,7 @@ func (r *Registry) Register(reg messaging.DescendantRegistration) (messaging.Des
 		}
 		adopted[key] = struct{}{}
 		r.owners[key] = reg.ChildID
-		current.runs[key] = run.RunID
-		current.tokens[key] = run.Token
+		current.runs[key] = registeredRun{run.RunID, run.Token, run.SummaryOnly}
 	}
 	for runID := range r.owners {
 		if r.owners[runID] != reg.ChildID {
@@ -156,7 +158,6 @@ func (r *Registry) Register(reg messaging.DescendantRegistration) (messaging.Des
 		}
 		delete(r.owners, runID)
 		delete(current.runs, runID)
-		delete(current.tokens, runID)
 		claim.Retired = append(claim.Retired, runID)
 	}
 	return claim, nil
@@ -208,9 +209,9 @@ func (r *Registry) Deregister(childID string, reg messaging.DescendantRegistrati
 func (r *Registry) retireRegistration(current *child) map[string]string {
 	delete(r.children, current.id)
 	retired := make(map[string]string, len(current.runs))
-	for key := range current.runs {
+	for key, run := range current.runs {
 		delete(r.owners, key)
-		retired[key] = current.tokens[key]
+		retired[key] = run.token
 	}
 	return retired
 }
@@ -230,12 +231,12 @@ func registrationMatches(current *child, reg messaging.DescendantRegistration) b
 	if current.nodeID != reg.NodeID || current.endpoint != reg.Endpoint || current.generation != reg.Generation {
 		return false
 	}
-	viewed := make(map[string]string, len(reg.Runs))
+	viewed := make(map[string]registeredRun, len(reg.Runs))
 	for _, run := range reg.Runs {
-		viewed[run.RunID] = run.Token
+		viewed[run.RunID] = registeredRun{run.RunID, run.Token, run.SummaryOnly}
 	}
-	for key, runID := range current.runs {
-		if token, ok := viewed[runID]; !ok || token != current.tokens[key] {
+	for _, run := range current.runs {
+		if prior, ok := viewed[run.id]; !ok || prior != run {
 			return false
 		}
 	}
@@ -251,8 +252,7 @@ func (r *Registry) claimMatchesHop(childID, runKey string, hop Hop) bool {
 	return ok &&
 		current.endpoint == hop.Endpoint &&
 		current.generation == hop.Generation &&
-		current.runs[runKey] == hop.RunID &&
-		current.tokens[runKey] == hop.Token
+		current.runs[runKey] == (registeredRun{id: hop.RunID, token: hop.Token})
 }
 
 // ForgetIfStale drops one run's claim, which is what a relay that found its
@@ -276,7 +276,6 @@ func (r *Registry) ForgetIfStale(runID string, hop Hop) bool {
 	current := r.children[owner]
 	delete(r.owners, runID)
 	delete(current.runs, runID)
-	delete(current.tokens, runID)
 	return true
 }
 
@@ -330,12 +329,16 @@ func (r *Registry) Hop(runID string) (Hop, bool) {
 	if current == nil || current.endpoint == "" {
 		return Hop{}, false
 	}
+	run, ok := current.runs[runID]
+	if !ok || run.summaryOnly {
+		return Hop{}, false
+	}
 	return Hop{
 		ChildID:    current.id,
 		Endpoint:   current.endpoint,
 		Generation: current.generation,
-		Token:      current.tokens[runID],
-		RunID:      current.runs[runID],
+		Token:      run.token,
+		RunID:      run.id,
 	}, true
 }
 

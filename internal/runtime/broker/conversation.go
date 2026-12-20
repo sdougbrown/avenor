@@ -45,13 +45,16 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localG
 		generation = localGeneration
 	}
 	id := conversationID("run", node, branch, generation, runID)
-	if kind == "native" && info.Backend != "" && info.SessionID != "" {
+	if st.summaryOnly {
+		// An unverified native session ID must not join a routable conversation.
+		id = conversationID("summary", node, branch, generation, runID)
+	} else if kind == "native" && info.Backend != "" && info.SessionID != "" {
 		id = conversationID(kind, node, info.Backend, info.SessionID)
 	}
 	src := &messaging.ConversationSource{
 		Conversation: messaging.Conversation{
 			ConversationID: id, Kind: kind, NodeID: node, Node: nodeName,
-			Backend: info.Backend, SessionID: info.SessionID, Label: info.Label, Dir: info.Dir,
+			Backend: info.Backend, Model: info.Model, SessionID: info.SessionID, Label: info.Label, Dir: info.Dir,
 			WorkingOn: info.WorkingOn, WorkingOnAt: info.WorkingOnAt,
 			Status: info.Status, ActivityAt: info.ActivityAt, LastSeen: info.LastSeen,
 			PendingPermission: info.PendingPermission,
@@ -65,7 +68,9 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localG
 	}
 	if st.descendant {
 		src.Authority = messaging.BranchRoute
-
+		if st.summaryOnly {
+			return src
+		}
 	} else if st.peer && st.owner == "" {
 		src.Authority = messaging.HubRoute
 	}

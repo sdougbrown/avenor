@@ -2,6 +2,21 @@ package messaging
 
 import "testing"
 
+func TestPeerRecordsUseFirstAvailableConversationModel(t *testing.T) {
+	member := func(id, model string, rank int) Peer {
+		return Peer{RunID: id, Source: &ConversationSource{
+			Conversation: Conversation{ConversationID: "one", Model: model}, Authority: rank,
+		}}
+	}
+	rows := ProjectConversations([]Peer{
+		member("branch", "branch-model", BranchRoute), member("hub", "", HubRoute), member("local", "local-model", LocalRoute),
+	})
+	records, err := PeerRecords(PeersResult{Conversations: rows}, "", nil)
+	if err != nil || len(records) != 1 || records[0].Model != "local-model" || rows[0].Model != "local-model" {
+		t.Fatalf("peers = %+v, %v", records, err)
+	}
+}
+
 func TestPeerRecordsUseFirstAvailableConversationNode(t *testing.T) {
 	member := func(id, node string, rank int) Peer {
 		return Peer{RunID: id, Source: &ConversationSource{

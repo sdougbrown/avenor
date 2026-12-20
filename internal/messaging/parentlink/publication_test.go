@@ -22,11 +22,7 @@ func awaitRecordGone(t *testing.T, parent *branch, runID string) {
 	}
 }
 
-// TestDescendantOnlyChangesDoNotPublishTheRunSet pins the publication boundary:
-// adopting, re-registering and retiring a child's runs leaves this broker's own
-// run set untouched, so none of it signals the run observer that publishes
-// upward. A change to a run the broker owns itself still publishes.
-func TestDescendantOnlyChangesDoNotPublishTheRunSet(t *testing.T) {
+func TestDescendantChangesPublishOnceButIdleRefreshStaysSilent(t *testing.T) {
 	parent := startBranch(t, "")
 	var publications atomic.Int64
 	parent.broker.SetRunObserver(func() { publications.Add(1) })
@@ -37,11 +33,11 @@ func TestDescendantOnlyChangesDoNotPublishTheRunSet(t *testing.T) {
 	if parent.broker.GetRun(key) == nil {
 		t.Fatal("the parent does not hold the adopted record")
 	}
-	if got := publications.Load(); got != 0 {
-		t.Fatalf("the child's registration published %d times, want none", got)
+	if got := publications.Swap(0); got != 1 {
+		t.Fatalf("the child's registration published %d times, want one", got)
 	}
 
-	// A re-registration that changes nothing is a descendant-only event too.
+	// Idle ticks must not trigger a chain of refreshes up the tree.
 	if err := child.link.up.Sync(testContext(t)); err != nil {
 		t.Fatalf("re-register: %v", err)
 	}
@@ -49,11 +45,14 @@ func TestDescendantOnlyChangesDoNotPublishTheRunSet(t *testing.T) {
 		t.Fatalf("the re-registration published %d times, want none", got)
 	}
 
-	// The child retiring its own run retires the adopted record here, quietly.
+	// Sync waits for the complete registration, including its notification.
 	child.broker.DeleteRun("run-x")
-	awaitRecordGone(t, parent, "run-x")
-	if got := publications.Load(); got != 0 {
-		t.Fatalf("the retirement published %d times, want none", got)
+	if err := child.link.up.Sync(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	awaitRecordGone(t, parent, key)
+	if got := publications.Swap(0); got != 1 {
+		t.Fatalf("the retirement published %d times, want one", got)
 	}
 
 	// A run this broker owns itself still publishes: its creation, its rename
@@ -132,6 +131,7 @@ func TestRelayRefusalRetiresTheAdoptedRecordQuietly(t *testing.T) {
 	// The child stops publishing, so its run disappears without the parent
 	// learning a new claim: the parent keeps routing a run the child no longer
 	// holds, which is what the next ask surfaces.
+	publications.Store(0)
 	child.broker.SetRunObserver(func() {})
 	child.broker.DeleteRun("run-x")
 
