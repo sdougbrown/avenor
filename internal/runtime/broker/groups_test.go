@@ -214,7 +214,7 @@ func TestGroupListEscapedBudget(t *testing.T) {
 func TestGroupIncompleteMemberListing(t *testing.T) {
 	b := New("")
 	r := groupResult{post: messaging.GroupPost{FromConversationID: "self"}, group: messaging.GroupSummary{Members: []messaging.GroupMember{{ConversationID: "self"}, {ConversationID: "other"}}}}
-	out := b.notifyGroup(t.Context(), &r, groupMutation{NotifyMembers: true}, nil, errors.New("partial"))
+	out := b.notifyGroup(t.Context(), &r, groupMutation{NotifyMembers: true}, errors.New("partial"))
 	if len(out) != 1 || out[0].Target != "other" || out[0].Outcome != "incomplete_listing" {
 		t.Fatal(out)
 	}

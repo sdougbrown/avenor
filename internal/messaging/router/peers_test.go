@@ -15,6 +15,13 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging"
 )
 
+func TestRenderPeersGroups(t *testing.T) {
+	rows := []messaging.PeerRecord{{Groups: []string{"local:dev", "team"}}, {}}
+	if got := RenderPeers(rows); strings.Count(got, "groups=") != 1 || !strings.Contains(got, "groups=local:dev,team") {
+		t.Fatal(got)
+	}
+}
+
 func TestPeersConformanceCases(t *testing.T) {
 	cases, err := messaging.LoadPeersConformanceCases(conformancePath)
 	if err != nil {

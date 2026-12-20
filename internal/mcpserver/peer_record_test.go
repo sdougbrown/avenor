@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -132,6 +133,63 @@ func TestSplitPeerFileNamesTheHost(t *testing.T) {
 	}
 	if strings.Contains(string(cleanedAgy), "peer_file") {
 		t.Fatalf("agy binding survived into the router input: %s", cleanedAgy)
+	}
+}
+
+func TestGroupHookBoundPeer(t *testing.T) {
+	b := broker.New("")
+	b.ConfigureGroups(broker.GroupRoleStandalone, "")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer b.Stop()
+	const id = "agy-a001f5"
+	token, _, err := b.EnsureRun(id, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	node := func(input any, args ...string) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "node", args...)
+		cmd.Dir = "../../marketplace/plugins/avenor/hooks/agy"
+		cmd.Env = []string{"AVENOR_HOME=" + home}
+		raw, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stdin = strings.NewReader(string(raw))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("hook: %v %s", err, out)
+		}
+		return out
+	}
+	node(peeridentity.Record{Version: 1, SessionID: testCodexSession, BrokerURL: "http://" + b.Addr(), RunID: id, RunToken: token, Label: "alice"}, "--input-type=module", "-e", `import {writeRecord} from './common.mjs'; import {readFileSync} from 'node:fs'; writeRecord(JSON.parse(readFileSync(0,'utf8')))`)
+	s := &Server{}
+	for _, session := range []string{"unbound", testCodexSession} {
+		args := map[string]any{"action": "join", "group": "team", "agy_peer_file": "spoof", "claude_peer_file": "spoof"}
+		out := node(map[string]any{"conversationId": session, "toolCall": map[string]any{"name": "group", "args": args}}, "pre-tool-use.mjs")
+		var hook struct{ Overwrite map[string]any }
+		if json.Unmarshal(out, &hook) != nil || hook.Overwrite["group"] != "team" || strings.Contains(string(out), "spoof") {
+			t.Fatal(string(out))
+		}
+		res, err := s.handleAvenorGroup(t.Context(), toolRequest(t, hook.Overwrite))
+		if err != nil || res.IsError != (session == "unbound") {
+			t.Fatalf("%s: %v %v", session, res, err)
+		}
+		if session == testCodexSession {
+			hook.Overwrite["action"] = "post"
+			hook.Overwrite["message"] = "hello"
+			res, err = s.handleAvenorGroup(t.Context(), toolRequest(t, hook.Overwrite))
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(res.StructuredContent)
+			if res.IsError || !strings.Contains(string(raw), `"from_run_id":"`+id+`"`) {
+				t.Fatal(string(raw))
+			}
+		}
 	}
 }
 

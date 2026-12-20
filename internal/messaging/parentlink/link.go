@@ -947,6 +947,8 @@ func (l *Link) Group(ctx context.Context, r messaging.GroupRequest) (messaging.G
 	caller, _ := messaging.CallerRun(ctx)
 	var key, token string
 	var err error
+	// Like Peers, only authenticated branch observers read with listing
+	// credentials. A named caller must route exactly, with no fallback.
 	if caller == "" && r.IsRead() {
 		var ok bool
 		key, token, ok = l.listingCredentials("")

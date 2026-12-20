@@ -182,10 +182,11 @@ func (g *groupState) read(key string, view groupView, after uint64, limit int) m
 
 type groupMutation = messaging.GroupMutation
 type groupResult struct {
-	group messaging.GroupSummary
-	post  messaging.GroupPost
-	owner *peerGroup
-	left  bool
+	reason string
+	group  messaging.GroupSummary
+	post   messaging.GroupPost
+	owner  *peerGroup
+	left   bool
 }
 type groupFailure struct {
 	status        int
@@ -261,6 +262,7 @@ func (g *groupState) mutate(name, action string, req groupMutation, caller messa
 		changed = p.ClosedAt == 0
 		if changed {
 			if req.Reason != "" {
+				result.reason = req.Reason
 				p.appendPost(req.Reason, caller, run, now)
 			}
 			p.ClosedAt = now

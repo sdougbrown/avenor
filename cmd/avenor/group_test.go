@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,6 +41,21 @@ func TestGroupCLI(t *testing.T) {
 	call("", "hello\\nworld", "--action=read", "--group=team", "--after-seq=0")
 	call("", "updated", "--action=update", "--group=team", "--summary=updated", "--expected-version=1")
 	call("", "version_conflict", "--action=update", "--group=team", "--summary=stale", "--expected-version=1")
+	path := filepath.Join(home, "body")
+	if err := os.WriteFile(path, []byte("file\nbody"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call("", "file\\nbody", "--action=post", "--group=team", "--body-file="+path)
+	call("stdin\npost", "stdin\\npost", "--action=post", "--group=team", "--stdin")
+	call("stdin\npin", "stdin\\npin", "--action=update", "--group=team", "--expected-version=2", "--stdin")
+	call("", "file\\nbody", "--action=join", "--group=other", "--body-file="+path)
+	call("", "untrusted_content_note", "--action=read", "--group=team")
+	for _, flag := range []string{"--message=x", "--summary=x", "--message-stdin", "--summary-stdin", "--body-file=" + path} {
+		cmd := exec.CommandContext(t.Context(), bin, "group", "--action=post", "--stdin", flag)
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "mutually exclusive") {
+			t.Fatalf("%s: %v %s", flag, err, out)
+		}
+	}
 	call("", "left", "--action=leave", "--group=team")
 	call("", "done", "--action=close", "--group=team", "--reason=done")
 }

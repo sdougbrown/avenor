@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	clicontract "github.com/sdougbrown/cli-contract"
@@ -36,6 +37,8 @@ func groupCommand() *clicontract.Command {
 		Name:  "group",
 		Short: "participate in peer groups",
 		Flags: append(flags,
+			clicontract.Flag{Name: "stdin", Kind: clicontract.Bool, Usage: "read post message or join/update summary from stdin"},
+			clicontract.Flag{Name: "body-file", Kind: clicontract.String, Usage: "read post message or join/update summary from a UTF-8 file"},
 			clicontract.Flag{Name: "message-stdin", Kind: clicontract.Bool, Usage: "read post from stdin"},
 			clicontract.Flag{Name: "summary-stdin", Kind: clicontract.Bool, Usage: "read summary from stdin"},
 		),
@@ -62,19 +65,44 @@ func handleGroup(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (
 			fields[key] = inv.Flags[name]
 		}
 	}
-	if inv.Bools["message-stdin"] && inv.Bools["summary-stdin"] {
-		return nil, fmt.Errorf("--message-stdin and --summary-stdin are mutually exclusive")
-	}
-	for _, name := range []string{"summary", "message"} {
-		if !inv.Bools[name+"-stdin"] {
+	var source string
+	for _, flag := range []string{"message", "summary", "message-stdin", "summary-stdin", "stdin", "body-file"} {
+		if !inv.Supplied[flag] {
 			continue
 		}
-		if inv.Supplied[name] {
-			return nil, fmt.Errorf("--%s and --%s-stdin are mutually exclusive", name, name)
+		if source != "" {
+			return nil, fmt.Errorf("--%s and --%s are mutually exclusive", source, flag)
 		}
-		body, err := readStdinText(name+" stdin", os.Stdin)
+		source = flag
+	}
+	if source == "stdin" || source == "body-file" || inv.Bools["message-stdin"] || inv.Bools["summary-stdin"] {
+		var name string
+		switch fields["action"] {
+		case "post":
+			name = "message"
+		case "join", "update":
+			name = "summary"
+		default:
+			return nil, fmt.Errorf("--%s requires post, join or update", source)
+		}
+		if strings.HasSuffix(source, "-stdin") && source != name+"-stdin" {
+			return nil, fmt.Errorf("use --%s-stdin for %s", name, fields["action"])
+		}
+		in := os.Stdin
+		if source == "body-file" {
+			file, err := os.Open(inv.Flags[source])
+			if err != nil {
+				return nil, err
+			}
+			defer file.Close()
+			in = file
+		}
+		body, err := readStdinText(source, in)
 		if err != nil {
 			return nil, err
+		}
+		if !utf8.ValidString(body) {
+			return nil, fmt.Errorf("--%s requires UTF-8 text", source)
 		}
 		fields[name] = body
 	}

@@ -354,6 +354,9 @@ func peerLine(record messaging.PeerRecord) string {
 			attrs = append(attrs, value)
 		}
 	}
+	if len(record.Groups) > 0 {
+		attrs = append(attrs, "groups="+strings.Join(record.Groups, ","))
+	}
 	if len(attrs) > 0 {
 		line += " [" + strings.Join(attrs, ", ") + "]"
 	}

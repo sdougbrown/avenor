@@ -61,12 +61,19 @@ func (g *groupState) scope(request string, list bool) (string, *groupFailure) {
 	return "local", nil
 }
 
-func (b *Broker) groupListing(ctx context.Context) (groupView, messaging.PeersResult, error) {
+func (b *Broker) groupTargets(ctx context.Context, run string) ([]messaging.PeerRecord, error) {
 	source := b.seam()
 	if b.groups.role == GroupRoleLinkedBranch {
 		source = b.LocalMessenger()
 	}
 	listing, err := source.Peers(ctx, messaging.PeersRequest{Generation: b.store.Generation()})
+	return messaging.PeerRecords(listing, run, err)
+}
+
+// Only project known members from the authority's full roster. Explicit
+// targets must resolve against the caller-visible listing instead.
+func (b *Broker) groupMemberView(ctx context.Context) (groupView, error) {
+	listing, err := b.LocalMessenger().Peers(ctx, messaging.PeersRequest{Generation: b.store.Generation()})
 	if listing.Conversations == nil {
 		listing.Conversations = messaging.ProjectConversations(listing.Peers)
 	}
@@ -74,7 +81,7 @@ func (b *Broker) groupListing(ctx context.Context) (groupView, messaging.PeersRe
 	for _, c := range listing.Conversations {
 		view[c.ConversationID] = c
 	}
-	return view, listing, err
+	return view, err
 }
 func (b *Broker) handleGroupRead(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -177,7 +184,7 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 		return b.upstreamGroup(ctx, r)
 	}
 	if r.IsRead() {
-		view, _, _ := b.groupListing(ctx)
+		view, _ := b.groupMemberView(ctx)
 		if list {
 			body := b.groups.list(view, messaging.NormalizeGroupKey(r.Cursor), r.Limit, r.IncludeClosed)
 			if r.Scope == "all" && b.groups.role == GroupRoleLinkedBranch {
@@ -200,16 +207,19 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 	if action == "posts" {
 		defer b.groups.inflight.Done()
 	}
-	view, listing, listingErr := b.groupListing(ctx)
+	view, memberErr := b.groupMemberView(ctx)
 	view.project(result.group)
 	body := map[string]any{"group": result.group}
 	switch action {
 	case "leave":
 		body["left"] = result.left
 	case "posts":
-		records, err := messaging.PeerRecords(listing, run, listingErr)
-		body["notify_results"] = b.notifyGroup(ctx, &result, req, records, err)
+		body["notify_results"] = b.notifyGroup(ctx, &result, req, memberErr)
 		body["post"] = result.post
+	case "close":
+		if result.reason != "" {
+			body["reason"] = result.reason
+		}
 	}
 	return groupResponse(200, body)
 }
@@ -263,8 +273,17 @@ func mergeGroupLists(body map[string]any, res messaging.GroupResponse, limit int
 			}
 		}
 	}
-	for end > 0 && end < len(rows) && key(rows[end]) == key(rows[end-1]) {
-		end++
+	if end > 0 && end < len(rows) && key(rows[end]) == key(rows[end-1]) {
+		tie := key(rows[end])
+		if key(rows[0]) == tie {
+			for end < len(rows) && key(rows[end]) == tie {
+				end++
+			}
+		} else {
+			for key(rows[end-1]) == tie {
+				end--
+			}
+		}
 	}
 	body["groups"] = rows[:end]
 	body["has_more"] = more || end < len(rows)
@@ -281,7 +300,12 @@ func groupNotice(s messaging.GroupSummary, p messaging.GroupPost) string {
 	}
 	return fmt.Sprintf("[group #%s%s · seq %d] from %s (%s):\n%s\nCall avenor_group(action=\"read\", group=%q, after_seq=%d%s) to catch up.", s.Name, header, p.Seq, cmp.Or(p.FromLabel, p.FromRunID), p.FromNode, groupPreview(p.Body), s.Name, p.Seq-1, arg)
 }
-func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req groupMutation, records []messaging.PeerRecord, listingErr error) []messaging.GroupNotifyResult {
+func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req groupMutation, memberErr error) []messaging.GroupNotifyResult {
+	var records []messaging.PeerRecord
+	var listingErr error
+	if len(req.Notify) > 0 {
+		records, listingErr = b.groupTargets(ctx, result.post.FromRunID)
+	}
 	p := &result.post
 	notice := groupNotice(result.group, *p)
 	seen := map[string]bool{}
@@ -337,7 +361,7 @@ func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req group
 			}
 			if m.Live {
 				send(m.ConversationID, m.RunID, "")
-			} else if listingErr != nil {
+			} else if memberErr != nil {
 				send(m.ConversationID, "", "incomplete_listing")
 			}
 		}

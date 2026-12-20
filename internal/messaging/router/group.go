@@ -137,11 +137,9 @@ func ExecuteGroup(ctx context.Context, p messaging.GroupProvider, rawArgs json.R
 		}
 		return GroupResult{}, &ToolError{Code: strings.ReplaceAll(failure.Code, "-", "_"), Message: failure.Error, Facts: map[string]string{"action": action, "code": failure.Code}}
 	}
-	if json.Unmarshal(resp.Body, &res) != nil || action != "list" && res.Group == nil || action == "post" && res.Post == nil {
+	if json.Unmarshal(resp.Body, &res) != nil || action == "list" && res.Groups == nil ||
+		action != "list" && res.Group == nil || action == "post" && res.Post == nil {
 		return GroupResult{}, malformed
-	}
-	if action == "close" && res.Reason == "" {
-		res.Reason = req.Reason
 	}
 	return res, nil
 }
@@ -234,6 +232,7 @@ func renderGroup(res GroupResult) (map[string]any, string) {
 		}
 	}
 	if framed {
+		d["untrusted_content_note"] = strings.TrimSpace(channelwrap.UntrustedInstruction())
 		b.WriteString(channelwrap.UntrustedInstruction())
 	}
 	return d, b.String()

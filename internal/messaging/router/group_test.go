@@ -57,6 +57,15 @@ func TestGroupAdmission(t *testing.T) {
 	}
 }
 
+func TestGroupMalformedList(t *testing.T) {
+	for _, body := range []string{`{}`, `null`} {
+		_, err := ExecuteGroup(t.Context(), &groupStub{status: 200, body: body}, json.RawMessage(`{}`))
+		if e, ok := err.(*ToolError); !ok || e.Code != "invalid_response" {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
 func TestGroupActions(t *testing.T) {
 	for _, tc := range []struct {
 		wire, input, response, expected string
@@ -66,7 +75,8 @@ func TestGroupActions(t *testing.T) {
 		{"join", `{"action":"join","group":"x","role":"dev"}`, `{"group":{"summary":"pin"}}`, "pin", 1},
 		{"leave", `{"action":"leave","group":"x"}`, `{"group":{},"left":true}`, "left=true", 0},
 		{"read", `{"action":"read","group":"x","after_seq":2}`, `{"group":{"summary":"pin","members":[{"working_on":"work"}]},"posts":[{"body":"reply"}],"next_seq":3}`, "next_seq=3", 3},
-		{"close", `{"action":"close","group":"x","reason":"done"}`, `{"group":{"summary":"pin"}}`, "done", 2},
+		{"close", `{"action":"close","group":"x","reason":"done"}`, `{"group":{"summary":"pin"},"reason":"done"}`, "done", 2},
+		{"close", `{"action":"close","group":"x","reason":"again"}`, `{"group":{"summary":"pin"}}`, "pin", 1},
 	} {
 		t.Run(tc.wire, func(t *testing.T) {
 			s := &groupStub{status: 200, body: tc.response}
@@ -87,6 +97,9 @@ func checkGroupFrames(t *testing.T, res GroupResult, n int) {
 	t.Helper()
 	s := GroupContent(res)
 	directive := channelwrap.UntrustedInstruction()
+	if note, ok := GroupDetails(res)["untrusted_content_note"]; ok != (n > 0) || ok && note != strings.TrimSpace(directive) {
+		t.Fatalf("unexpected directive: %v", note)
+	}
 	if strings.Count(s, directive) != min(n, 1) || n > 0 && !strings.HasSuffix(s, directive) {
 		t.Fatal(s)
 	}

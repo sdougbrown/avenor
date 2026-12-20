@@ -61,8 +61,13 @@ func TestMessagingManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(group.Argv, []string{exe, "group", "--action=post", "--group=team", "--message=-a\nb", "--notify=one", "--notify=two", "--notify-members"}) {
+	if group.Stdin == nil || *group.Stdin != "-a\nb" || !slices.Equal(group.Argv, []string{exe, "group", "--action=post", "--group=team", "--message-stdin", "--notify=one", "--notify=two", "--notify-members"}) {
 		t.Fatalf("group plan: %+v", group)
+	}
+	// The registry accepts only one stdin binding per tool.
+	join, err := catalog.Plan("avenor_group", map[string]any{"action": "join", "group": "team", "summary": "a\nb"})
+	if err != nil || join.Stdin != nil || !slices.Contains(join.Argv, "--summary=a\nb") {
+		t.Fatalf("join plan: %+v %v", join, err)
 	}
 	// The message binding rides stdin: a present message — even an explicitly
 	// empty one — emits --message-stdin and carries the text off argv, while an

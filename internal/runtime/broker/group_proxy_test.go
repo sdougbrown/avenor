@@ -42,6 +42,25 @@ func TestGroupSiblingProxy(t *testing.T) {
 	for _, br := range []*Broker{a, b} {
 		groupCall(t, br, run, "/shared/join", `"role":"reader"`, 200)
 	}
+	read := groupCall(t, a, run, "/shared/posts", "", 200)
+	var snapshot struct{ Group messaging.GroupSummary }
+	if err := json.Unmarshal([]byte(read), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]bool{}
+	for _, m := range snapshot.Group.Members {
+		live[m.RunID] = m.Live
+	}
+	if !live["rt_1@first"] || !live["rt_1@second"] {
+		t.Error(read)
+	}
+	for _, path := range []string{"", "/shared/posts"} {
+		groupCall(t, a, "", path, "", 200)
+		if got := groupCall(t, a, "alice", path, "", 403); !strings.Contains(got, "unroutable-caller") {
+			t.Fatal(got)
+		}
+	}
+	groupCall(t, a, "", "/shared/join", `{"scope":"hub"}`, 401)
 	groupCall(t, a, run, "/private/join", `"scope":"local"`, 200)
 	groupCall(t, hub, "bob", "/private/posts", "", 404)
 	got := groupCall(t, a, "", "?scope=all", "", 200)
@@ -63,6 +82,14 @@ func TestGroupSiblingProxy(t *testing.T) {
 	if msgs, err := hub.DrainAgentMessages("bob", 2); err != nil || len(msgs) != 1 {
 		t.Fatal(got, err)
 	}
+	got = groupCall(t, a, run, "/shared/posts", `"body":"direct","notify":["rt_1@second"]`, 200)
+	if !strings.Contains(got, `"outcome":"unavailable"`) {
+		t.Fatal(got)
+	}
+	got = groupCall(t, a, run, "/shared/posts", `"body":"wake","notify_members":true`, 200)
+	if msgs, err := b.DrainAgentMessages(run, 2); err != nil || len(msgs) != 1 || !strings.Contains(string(msgs[0].Payload), "[group #shared") || !strings.Contains(string(msgs[0].Payload), "wake") {
+		t.Fatal(got, err)
+	}
 	groupCall(t, b, run, "/shared/posts", `"body":"reply"`, 200)
 	got = groupCall(t, b, run, "/shared/posts", "", 200)
 	for _, name := range []string{"rt_1@first", "rt_1@second", "hello"} {
@@ -75,7 +102,12 @@ func TestGroupSiblingProxy(t *testing.T) {
 		t.Fatal(got)
 	}
 	groupCall(t, b, run, "/shared/leave", `"scope":"hub"`, 200)
-	groupCall(t, a, run, "/shared/close", `"reason":"done"`, 200)
+	if got := groupCall(t, a, run, "/shared/close", `"reason":"done"`, 200); !strings.Contains(got, `"reason":"done"`) {
+		t.Fatal(got)
+	}
+	if got := groupCall(t, a, run, "/shared/close", `"reason":"again"`, 200); strings.Contains(got, `"reason"`) {
+		t.Fatal(got)
+	}
 	hub.DeleteRun("rt_1@first")
 	if got := groupCall(t, a, run, "/other/join", `"scope":"hub"`, 403); !strings.Contains(got, "unroutable-caller") {
 		t.Fatal(got)
@@ -85,5 +117,22 @@ func TestGroupSiblingProxy(t *testing.T) {
 	}
 	if got := groupCall(t, a, run, "?scope=all", "", 200); !strings.Contains(got, `"partial":true`) || !strings.Contains(got, "private") {
 		t.Fatal(got)
+	}
+}
+
+func TestMergeGroupListsTies(t *testing.T) {
+	for _, tc := range []struct {
+		limit, count int
+		cursor       string
+	}{{2, 1, "a"}, {1, 2, "B"}} {
+		local := []messaging.GroupListItem{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+		if tc.limit == 1 {
+			local = local[1:]
+		}
+		body := map[string]any{"groups": local, "has_more": false}
+		mergeGroupLists(body, messaging.GroupResponse{Status: 200, Body: json.RawMessage(`{"groups":[{"name":"B"}]}`)}, tc.limit)
+		if len(body["groups"].([]messaging.GroupListItem)) != tc.count || body["next_cursor"] != tc.cursor || body["has_more"] != true {
+			t.Fatal(body)
+		}
 	}
 }
