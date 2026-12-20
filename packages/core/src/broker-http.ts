@@ -9,6 +9,8 @@
 
 import { extractReplyId, extractReplyMessage, normalizeAskTimeoutMs, type MessageOutcome } from './messaging-text.js'
 import type { PeerRecord, ProviderResult } from './tools/message.js'
+import { validGroupName, type GroupConflict, type GroupProvider } from './group.js'
+import { ToolError } from './message.js'
 import type { ChildBroker } from './tools/message-provider.js'
 
 /** Deadline for a cleanup call whose caller's own deadline has already expired. */
@@ -29,6 +31,8 @@ export class BrokerHttpError extends Error {
   readonly status: number
   readonly code: string
   readonly body: string
+  conflict?: GroupConflict
+  detail?: string
 
   constructor(path: string, status: number, body: string, code = '') {
     super(`broker ${path}: ${status} ${body}`)
@@ -80,6 +84,16 @@ async function codedError(path: string, response: Response): Promise<BrokerHttpE
   try {
     const parsed = JSON.parse(body) as Record<string, unknown>
     if (typeof parsed.code === 'string') code = parsed.code
+    const error = new BrokerHttpError(path, response.status, body, code)
+    if (typeof parsed.error === 'string') error.detail = parsed.error
+    if (response.status === 409 && code === 'version-conflict' && typeof parsed.current_version === 'number' && typeof parsed.current_summary === 'string') {
+      error.conflict = {
+        code, current_version: parsed.current_version, current_summary: parsed.current_summary,
+        summary_updated_by: typeof parsed.summary_updated_by === 'string' ? parsed.summary_updated_by : '',
+        summary_updated_at: typeof parsed.summary_updated_at === 'number' ? parsed.summary_updated_at : 0,
+      }
+    }
+    return error
   } catch {
     // A non-JSON body carries no wire code.
   }
@@ -560,6 +574,7 @@ export function decodePeerRecords(rows: unknown, projected: boolean, strict: boo
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }
+    if (Array.isArray(session.groups) && session.groups.every(g => typeof g === 'string')) record.groups = session.groups
     if (session.pending_permission === true) record.pending_permission = true
     if (typeof session.working_on === 'string' && session.working_on) record.working_on = session.working_on
     if (typeof session.working_on_updated_at === 'number' && session.working_on_updated_at > 0) {
@@ -632,7 +647,7 @@ export function createBrokerChildBroker(
   env: SubAgentEnv,
   fetchImpl: typeof fetch = fetch,
   options: { strictPeers?: boolean; requestTimeoutMs?: number } = {},
-): ChildBroker {
+): ChildBroker & GroupProvider {
   const requestTimeoutMs = options.requestTimeoutMs
   const transport: typeof fetch = requestTimeoutMs === undefined ? fetchImpl : Object.assign(
     (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -740,6 +755,32 @@ export function createBrokerChildBroker(
           }
         }
         throw brokerToolError(error)
+      }
+    },
+
+    async group({ action, group, ...fields }) {
+      if (action !== 'list' && (!group || !validGroupName(group))) throw new ToolError('invalid_request', 'Invalid group name.')
+      try {
+        if (action === 'list' || action === 'read') {
+          const query = new URLSearchParams({ scope: fields.scope ?? '' })
+          if (fields.limit) query.set('limit', String(fields.limit))
+          if (action === 'list') {
+            query.set('cursor', fields.cursor ?? '')
+            query.set('include_closed', String(fields.include_closed ?? false))
+          } else query.set('after_seq', String(fields.after_seq ?? 0))
+          query.sort()
+          const path = action === 'list' ? '/groups' : `/groups/${group}/posts`
+          return await getBroker(env, `${path}?${query}`, transport)
+        }
+        return await postBroker(env, `/groups/${group}/${action}`, fields, transport)
+      } catch (error) {
+        if (error instanceof BrokerHttpError) {
+          if (error.conflict) return error.conflict
+          if (error.code && error.code !== 'version-conflict') {
+            throw new ToolError(error.code.replaceAll('-', '_'), error.detail ?? error.code, { action, code: error.code })
+          }
+        } else if (!(error instanceof SyntaxError)) throw error
+        throw new ToolError('invalid_response', 'Invalid group response.')
       }
     },
 

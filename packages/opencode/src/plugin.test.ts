@@ -634,6 +634,7 @@ describe('AvenorPlugin', () => {
     expect(Object.keys(hooks.tool ?? {}).sort()).toEqual([
       'avenor_answer_permission',
       'avenor_events',
+      'avenor_group',
       'avenor_inspect',
       'avenor_kill',
       'avenor_message',
@@ -3609,7 +3610,17 @@ function toolContext(sessionID: string) {
   }
 }
 
+import groupFlat from '../../../schemas/group.input.flat.json'
+import groupContract from '../../../schemas/group.input.json'
+
 describe('OpenCode message tool parity', () => {
+  it('publishes the group union as a flat tool', async () => {
+    const args = toolArgs(await AvenorPlugin(makeCtx() as any), 'avenor_group')
+    expect(Object.keys(args).sort()).toEqual(Object.keys(groupFlat.properties).sort())
+    expect(enumValues(args.action)).toEqual(groupContract.oneOf.map(b => b.properties.action.const).sort())
+    expect(enumValues(args.scope)).toEqual([...groupFlat.properties.scope.enum].sort())
+  })
+
   it('registers avenor_message and avenor_peers with the contract field sets', async () => {
     const hooks = await AvenorPlugin(makeCtx() as any)
     const message = toolArgs(hooks, 'avenor_message')

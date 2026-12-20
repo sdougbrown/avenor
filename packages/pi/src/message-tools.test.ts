@@ -101,7 +101,18 @@ function registered(schema: unknown): { fields: string[], actions: string[] } {
   }
 }
 
+import groupFlat from '../../../schemas/group.input.flat.json'
+import groupContract from '../../../schemas/group.input.json'
+
 describe('Pi message tool parity', () => {
+  it('publishes the group union as a flat tool', async () => {
+    const harness = await startHarness({})
+    const schema = harness.registeredTools.avenor_group.parameters
+    expect(schema.properties).toEqual(groupFlat.properties)
+    expect(schema.properties.action.enum).toEqual(groupContract.oneOf.map(b => b.properties.action.const))
+    await harness.eventHandlers.session_shutdown({}, {})
+  })
+
   it('registers avenor_message with the contract field set in host mode', async () => {
     const harness = await startHarness({})
     const tool = harness.registeredTools.avenor_message
