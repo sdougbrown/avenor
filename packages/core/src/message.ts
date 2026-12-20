@@ -435,7 +435,7 @@ function invalidAction(): ToolError {
   return new ToolError('invalid_action', invalidActionReason)
 }
 
-function invalidRequest(action: string, detail: string): ToolError {
+export function invalidRequest(action: string, detail: string): ToolError {
   const facts = { action: quote(action), detail }
   return new ToolError('invalid_request', repair('invalid_request', facts), facts)
 }
@@ -1216,7 +1216,7 @@ export function peersDetails(result: PeersRouterResult): Record<string, unknown>
         const record: Record<string, unknown> = { run_id: peer.run_id }
         for (const name of ['label', 'kind', 'status', 'backend', 'model', 'node', 'dir', 'repo', 'groups', 'working_on', 'working_on_updated_at'] as const) {
           const value = peer[name]
-          if (value) record[name] = value
+          if (Array.isArray(value) ? value.length > 0 : Boolean(value)) record[name] = value
         }
         if (peer.self) record.self = true
         return record

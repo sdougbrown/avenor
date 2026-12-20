@@ -9,7 +9,7 @@
 
 import { extractReplyId, extractReplyMessage, normalizeAskTimeoutMs, type MessageOutcome } from './messaging-text.js'
 import type { PeerRecord, ProviderResult } from './tools/message.js'
-import { validGroupName, type GroupConflict, type GroupProvider } from './group.js'
+import { validGroupName, type GroupProvider } from './group.js'
 import { ToolError } from './message.js'
 import type { ChildBroker } from './tools/message-provider.js'
 
@@ -31,8 +31,6 @@ export class BrokerHttpError extends Error {
   readonly status: number
   readonly code: string
   readonly body: string
-  conflict?: GroupConflict
-  detail?: string
 
   constructor(path: string, status: number, body: string, code = '') {
     super(`broker ${path}: ${status} ${body}`)
@@ -84,20 +82,21 @@ async function codedError(path: string, response: Response): Promise<BrokerHttpE
   try {
     const parsed = JSON.parse(body) as Record<string, unknown>
     if (typeof parsed.code === 'string') code = parsed.code
-    const error = new BrokerHttpError(path, response.status, body, code)
-    if (typeof parsed.error === 'string') error.detail = parsed.error
-    if (response.status === 409 && code === 'version-conflict' && typeof parsed.current_version === 'number' && typeof parsed.current_summary === 'string') {
-      error.conflict = {
-        code, current_version: parsed.current_version, current_summary: parsed.current_summary,
-        summary_updated_by: typeof parsed.summary_updated_by === 'string' ? parsed.summary_updated_by : '',
-        summary_updated_at: typeof parsed.summary_updated_at === 'number' ? parsed.summary_updated_at : 0,
-      }
-    }
-    return error
   } catch {
     // A non-JSON body carries no wire code.
   }
   return new BrokerHttpError(path, response.status, body, code)
+}
+
+function brokerRequest(env: SubAgentEnv, body?: Record<string, unknown>): RequestInit {
+  return body === undefined ? {
+    method: 'GET',
+    headers: { 'X-Avenor-Run-Id': env.runId, 'X-Avenor-Run-Token': env.token },
+  } : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, run_id: env.runId, token: env.token }),
+  }
 }
 
 export async function postBroker(
@@ -108,10 +107,7 @@ export async function postBroker(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const res = await fetchImpl(`${env.brokerUrl}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // Spread the body first so a caller cannot override the credentials.
-    body: JSON.stringify({ ...body, run_id: env.runId, token: env.token }),
+    ...brokerRequest(env, body),
     ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await codedError(path, res)
@@ -214,11 +210,7 @@ async function getBroker(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const res = await fetchImpl(`${env.brokerUrl}${path}`, {
-    method: 'GET',
-    headers: {
-      'X-Avenor-Run-Id': env.runId,
-      'X-Avenor-Run-Token': env.token,
-    },
+    ...brokerRequest(env),
     ...(signal ? { signal } : {}),
   })
   if (!res.ok) throw await codedError(path, res)
@@ -760,28 +752,23 @@ export function createBrokerChildBroker(
 
     async group({ action, group, ...fields }) {
       if (action !== 'list' && (!group || !validGroupName(group))) throw new ToolError('invalid_request', 'Invalid group name.')
-      try {
-        if (action === 'list' || action === 'read') {
-          const query = new URLSearchParams({ scope: fields.scope ?? '' })
-          if (fields.limit) query.set('limit', String(fields.limit))
-          if (action === 'list') {
-            query.set('cursor', fields.cursor ?? '')
-            query.set('include_closed', String(fields.include_closed ?? false))
-          } else query.set('after_seq', String(fields.after_seq ?? 0))
-          query.sort()
-          const path = action === 'list' ? '/groups' : `/groups/${group}/posts`
-          return await getBroker(env, `${path}?${query}`, transport)
-        }
-        return await postBroker(env, `/groups/${group}/${action}`, fields, transport)
-      } catch (error) {
-        if (error instanceof BrokerHttpError) {
-          if (error.conflict) return error.conflict
-          if (error.code && error.code !== 'version-conflict') {
-            throw new ToolError(error.code.replaceAll('-', '_'), error.detail ?? error.code, { action, code: error.code })
-          }
-        } else if (!(error instanceof SyntaxError)) throw error
-        throw new ToolError('invalid_response', 'Invalid group response.')
+      const read = action === 'list' || action === 'read'
+      let path = `/groups/${group}/${action}`
+      if (read) {
+        const query = new URLSearchParams({ scope: fields.scope ?? '' })
+        if (fields.limit) query.set('limit', String(fields.limit))
+        if (action === 'list') {
+          query.set('cursor', fields.cursor ?? '')
+          query.set('include_closed', String(fields.include_closed ?? false))
+        } else query.set('after_seq', String(fields.after_seq ?? 0))
+        query.sort()
+        path = `${action === 'list' ? '/groups' : `/groups/${group}/posts`}?${query}`
       }
+      const init = brokerRequest(env, read ? undefined : fields)
+      const response = await transport(`${env.brokerUrl}${path}`, {
+        ...init, redirect: 'error', headers: { ...init.headers, Accept: 'application/json' },
+      })
+      return { status: response.status, body: await response.json() }
     },
 
     async peers(target) {

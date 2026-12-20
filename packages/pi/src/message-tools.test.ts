@@ -105,6 +105,16 @@ import groupFlat from '../../../schemas/group.input.flat.json'
 import groupContract from '../../../schemas/group.input.json'
 
 describe('Pi message tool parity', () => {
+  it('rejects explicit null scope before Pi normalizes a group close', async () => {
+    const harness = await startHarness({})
+    try {
+      const tool = harness.registeredTools.avenor_group
+      expect(() => tool.prepareArguments({ action: 'close', group: 'x', scope: null })).toThrow(
+        expect.objectContaining({ code: 'invalid_request', facts: { action: '"close"', detail: 'unexpected or invalid field "scope"' } }),
+      )
+    } finally { await harness.eventHandlers.session_shutdown({}, {}) }
+  })
+
   it('publishes the group union as a flat tool', async () => {
     const harness = await startHarness({})
     const schema = harness.registeredTools.avenor_group.parameters

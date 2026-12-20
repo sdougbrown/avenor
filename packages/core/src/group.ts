@@ -1,5 +1,5 @@
 import contract from '../../../schemas/group.input.json'
-import { escapeXML, ToolError, UNTRUSTED_INSTRUCTION } from './message.js'
+import { escapeXML, invalidRequest, ToolError, UNTRUSTED_INSTRUCTION } from './message.js'
 import { quote } from './text.js'
 
 export type GroupAction = 'list' | 'join' | 'leave' | 'post' | 'read' | 'update' | 'close'
@@ -21,7 +21,7 @@ export interface GroupRequest {
   reason?: string
 }
 export interface GroupProvider {
-  group(request: GroupRequest): Promise<unknown>
+  group(request: GroupRequest): Promise<{ status: number; body: unknown }>
 }
 export interface GroupConflict {
   code: 'version-conflict'
@@ -75,11 +75,11 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-function admit(input: unknown) {
-  const invalid = (detail: string): never => { throw new ToolError('invalid_request', detail) }
-  if (!object(input)) return invalid('expected an object')
+export function prepareGroupArguments(input: unknown): Record<string, unknown> {
+  if (!object(input)) throw invalidRequest('list', 'expected an object')
   const { action = 'list', message, ...fields } = input
-  if (typeof action !== 'string') return invalid('expected a string action')
+  if (typeof action !== 'string') throw invalidRequest('', 'expected a string action')
+  const invalid = (detail: string): never => { throw invalidRequest(action, detail) }
   const branch = contract.oneOf.find(b => b.properties.action.const === action)
   if (!branch) throw new ToolError('invalid_action', 'Expected list, join, leave, post, read, update or close.')
   for (const [key, value] of Object.entries(input)) {
@@ -96,29 +96,97 @@ function admit(input: unknown) {
   if (typeof fields.limit === 'number' && (fields.limit < 1 || fields.limit > 100)) return invalid('limit must be 1..100')
   if (action === 'update' && (fields.summary === undefined || fields.expected_version === undefined)) return invalid('summary and expected_version are required')
   if (action === 'post' && !message) return invalid('message is required')
-  const wire = action === 'post' ? 'posts' : action === 'update' ? 'summary' : action
-  return { action: action as GroupAction, request: { ...fields, action: wire, ...(message ? { body: message } : {}) } as GroupRequest }
+  return input
+}
+
+function invalidResponse(): never { throw new ToolError('invalid_response', 'Invalid group response.') }
+const string = (v: unknown) => typeof v === 'string' ? v : invalidResponse()
+const boolean = (v: unknown) => typeof v === 'boolean' ? v : invalidResponse()
+const integer = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : invalidResponse()
+const array = <T>(decode: (v: unknown) => T) => (v: unknown): T[] => Array.isArray(v) ? v.map(decode) : invalidResponse()
+
+// Decode only declared fields; unknown peer content must never bypass framing.
+function project<T extends Record<string, (v: unknown) => unknown>>(row: Record<string, unknown>, fields: T) {
+  const result: Record<string, unknown> = {}
+  for (const [key, decode] of Object.entries(fields)) {
+    if (Object.hasOwn(row, key)) result[key] = decode(row[key])
+  }
+  return result as { [K in keyof T]?: ReturnType<T[K]> }
+}
+
+function groupRow(row: Record<string, unknown>) {
+  return {
+    name: string(row.name), scope: string(row.scope),
+    summary_version: integer(row.summary_version === undefined ? 0 : row.summary_version),
+    post_count: integer(row.post_count === undefined ? 0 : row.post_count),
+    ...project(row, { latest_seq: integer, updated_at: integer, closed_at: integer }),
+  }
+}
+function listItem(row: unknown) {
+  if (!object(row)) return invalidResponse()
+  return { ...groupRow(row), member_count: integer(row.member_count === undefined ? 0 : row.member_count),
+    ...project(row, { summary_preview: string, member_labels: array(string) }) }
+}
+function member(row: unknown) {
+  if (!object(row)) return invalidResponse()
+  return { conversation_id: string(row.conversation_id), live: boolean(row.live),
+    ...project(row, { run_id: string, label: string, node: string, repo: string, status: string, model: string,
+      working_on: string, pending_permission: boolean, role: string, joined_at: integer }) }
+}
+function summary(row: unknown) {
+  if (!object(row)) return invalidResponse()
+  return { ...groupRow(row), ...project(row, { summary: string, summary_updated_by: string, summary_updated_at: integer,
+    created_at: integer, earliest_seq: integer, members: array(member) }) }
+}
+function post(row: unknown) {
+  if (!object(row)) return invalidResponse()
+  return { seq: integer(row.seq), from_conversation_id: string(row.from_conversation_id),
+    from_run_id: string(row.from_run_id), body: string(row.body),
+    ...project(row, { at: integer, from_label: string, from_node: string, notified: array(string) }) }
+}
+function notifyResult(row: unknown) {
+  if (!object(row)) return invalidResponse()
+  return { target: string(row.target), outcome: string(row.outcome), ...project(row, { run_id: string, detail: string }) }
 }
 
 export async function executeGroup(provider: Partial<GroupProvider>, input: unknown): Promise<GroupResult> {
-  const { action, request } = admit(input)
+  const { action = 'list', message, ...fields } = prepareGroupArguments(input) as Omit<GroupRequest, 'action' | 'body'> & { message?: string; action?: GroupAction }
+  const wire = action === 'post' ? 'posts' : action === 'update' ? 'summary' : action
+  const request: GroupRequest = { ...fields, action: wire, ...(message ? { body: message } : {}) }
   if (!provider.group) throw new ToolError('refused', 'Group calls require a bound broker peer.')
-  let res: unknown
+  let res: Awaited<ReturnType<GroupProvider['group']>>
   try {
     res = await provider.group(request)
   } catch (error) {
     if (error instanceof ToolError) throw error
     throw new ToolError('refused', error instanceof Error ? error.message : String(error))
   }
-  if (object(res) && res.code === 'version-conflict' && typeof res.current_version === 'number' && typeof res.current_summary === 'string') {
-    return { action, outcome: 'version_conflict', conflict: res as unknown as GroupConflict }
+  const { status, body } = res
+  if (!object(body)) return invalidResponse()
+  if (status !== 200) {
+    const { code } = body
+    if (typeof code !== 'string') return invalidResponse()
+    if (status === 409 && action !== 'list' && code === 'version-conflict') {
+      return { action, outcome: 'version_conflict', conflict: {
+        code, current_version: integer(body.current_version), current_summary: string(body.current_summary),
+        ...project(body, { summary_updated_at: integer, summary_updated_by: string }),
+      } }
+    }
+    throw new ToolError(code.replaceAll('-', '_'), typeof body.error === 'string' ? body.error : code, { action, code })
   }
-  const rows = (v: unknown) => Array.isArray(v) && v.every(object)
-  if (!object(res) || (action === 'list' ? !rows(res.groups) : !object(res.group) || (res.group.members != null && !rows(res.group.members))) ||
-      (action === 'post' && !object(res.post)) || (res.posts != null && !rows(res.posts)) || (res.notify_results != null && !rows(res.notify_results))) {
-    throw new ToolError('invalid_response', 'Invalid group response.')
+  if (body.code !== undefined) return invalidResponse()
+  if (action === 'list') return {
+    action, outcome: 'ok', groups: array(listItem)(body.groups),
+    ...project(body, { has_more: boolean, next_cursor: string, partial: boolean, hub_error: string }),
   }
-  return { ...res, action, outcome: 'ok', conflict: undefined }
+  const result: GroupResult = { action, outcome: 'ok', group: summary(body.group) }
+  switch (action) {
+    case 'post': return { ...result, post: post(body.post), ...project(body, { notify_results: array(notifyResult) }) }
+    case 'read': return { ...result, ...project(body, { posts: array(post), next_seq: integer, has_more: boolean, truncated: boolean }) }
+    case 'leave': return { ...result, ...project(body, { left: boolean }) }
+    case 'close': return { ...result, ...project(body, { reason: string }) }
+    default: return result
+  }
 }
 
 export function renderGroup(res: GroupResult) {

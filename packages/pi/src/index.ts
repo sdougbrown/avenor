@@ -53,6 +53,7 @@ import {
   peersDetails,
   peersTool,
   groupTool,
+  prepareGroupArguments,
   promptTool,
   renderPeerList,
   renderPeerMatches,
@@ -3506,6 +3507,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       label: 'Avenor Group',
       description: 'List, join, leave, post to, read, update or close a group as the bound peer.',
       parameters: Type.Unsafe<Record<string, unknown>>(groupFlat),
+      prepareArguments: prepareGroupArguments,
       renderCall: renderGroupCall,
       renderResult: renderGroupResult,
       async execute(_toolCallId, params) {
