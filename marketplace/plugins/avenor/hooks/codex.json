@@ -21,7 +21,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(mcp__(avenor(_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(message|peers|spawn|group|avenor_group)|group|avenor_group)$",
+        "matcher": "^(mcp__(avenor(_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(message|peers|spawn|group|avenor_group)|avenor_group)$",
         "hooks": [
           {
             "type": "command",

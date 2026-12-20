@@ -169,7 +169,7 @@ func TestGroupHookBoundPeer(t *testing.T) {
 	s := &Server{}
 	for _, session := range []string{"unbound", testCodexSession} {
 		args := map[string]any{"action": "join", "group": "team", "agy_peer_file": "spoof", "claude_peer_file": "spoof"}
-		out := node(map[string]any{"conversationId": session, "toolCall": map[string]any{"name": "group", "args": args}}, "pre-tool-use.mjs")
+		out := node(map[string]any{"conversationId": session, "toolCall": map[string]any{"name": "mcp__avenor__group", "args": args}}, "pre-tool-use.mjs")
 		var hook struct{ Overwrite map[string]any }
 		if json.Unmarshal(out, &hook) != nil || hook.Overwrite["group"] != "team" || strings.Contains(string(out), "spoof") {
 			t.Fatal(string(out))

@@ -345,10 +345,9 @@ export function isAvenorServerName(serverName) {
   return /^(plugin_avenor_)?avenor(_[0-9]+)?$/.test(serverName) || serverName === "avenor_avenor";
 }
 
-/** Whether a direct MCP tool name names Avenor's message, peers, or spawn tool. */
+/** Whether a direct MCP tool name names Avenor's message, peers, group, or spawn tool. */
 export function parseDirectAvenorTool(toolName) {
   if (typeof toolName !== "string") return "";
-  if (toolName === "group") return "group";
   const match = /(?:^|__|_)avenor(?:_[0-9]+)?(?:__|_)((?:message|peers|spawn|group|avenor_group))$/.exec(toolName);
   return match ? match[1] : "";
 }

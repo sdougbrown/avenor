@@ -33,13 +33,14 @@ async function run({ tool = "mcp__avenor__peers", args, bound }) {
 }
 
 test("group uses only the thread record, dropping all supplied paths even when unbound", async () => {
-  for (const tool of ["group", "avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) {
+  for (const tool of ["avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) {
     for (const bound of [true, false]) {
       const args = { action: "list", claude_peer_file: "/a", codex_peer_file: "/b", agy_peer_file: "/c" }
       const { output, home } = await run({ tool, args, bound })
       assert.deepEqual(output.hookSpecificOutput.updatedInput, bound ? { action: "list", codex_peer_file: recordPathFor(home, SESSION) } : { action: "list" })
     }
   }
+  assert.deepEqual((await run({ tool: "group", args: { action: "list", claude_peer_file: "/a" }, bound: true })).output, {})
 })
 
 test("a bound call gets the thread's record path", async () => {
@@ -99,7 +100,8 @@ test("the spawn tool is bound and refuses spoofed peer bindings", async () => {
 
   const codexHooks = JSON.parse(readFileSync(new URL("../hooks/codex.json", import.meta.url), "utf8"))
   const matcher = new RegExp(codexHooks.hooks.PreToolUse[0].matcher)
-  for (const name of ["group", "avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) assert.ok(matcher.test(name))
+  assert.equal(matcher.test("group"), false)
+  for (const name of ["avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) assert.ok(matcher.test(name))
   assert.equal(matcher.test("mcp__avenor__message"), true)
   assert.equal(matcher.test("mcp__avenor__peers"), true)
   assert.equal(matcher.test("mcp__avenor__spawn"), true)

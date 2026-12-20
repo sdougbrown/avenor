@@ -7,7 +7,7 @@ const input = await readHookInput();
 const sessionID = typeof input.session_id === "string" ? input.session_id : "";
 const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
 
-if (!/^(?:mcp__(?:avenor(?:_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(?:message|peers|spawn|group|avenor_group)|group|avenor_group)$/.test(toolName)) {
+if (!/^(?:mcp__(?:avenor(?:_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(?:message|peers|spawn|group|avenor_group)|avenor_group)$/.test(toolName)) {
   passThrough();
 }
 

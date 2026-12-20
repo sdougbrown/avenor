@@ -90,7 +90,8 @@ test("group binds only the interactive session's own record and strips spoofed p
   for (const provisioned of [false, true]) {
     const env = provisioned ? { AVENOR_RUN_ID: "rt_child", AVENOR_BROKER_TOKEN: "grant" } : {}
     const s = await session("group-" + provisioned, { env })
-    for (const tool of ["group", "avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) {
+    assert.equal(s.peersHooks.find((h) => h.tool === "group"), undefined)
+    for (const tool of ["avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) {
       const { hook } = s.peersHooks.find((h) => h.tool === tool)
       const args = { action: "list", claude_peer_file: "/a", codex_peer_file: "/b", agy_peer_file: "/c" }
       const out = await hook(s.d, args, async (input) => input)
