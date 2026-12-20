@@ -2,10 +2,41 @@ package messaging
 
 import (
 	"encoding/json"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sdougbrown/avenor/internal/flatgen/genschema"
 )
+
+func TestGroupApplicability(t *testing.T) {
+	raw, err := os.ReadFile("../../schemas/group.input.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema genschema.InputSchema
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	table := GroupApplicabilityTable()
+	if len(table) != len(schema.OneOf) {
+		t.Fatal("group action count differs from schema")
+	}
+	for _, branch := range schema.OneOf {
+		action := branch.Properties["action"].Const
+		entry := table[action]
+		if !slices.Equal(entry.Permitted, genschema.SortedKeys(branch.Properties)) || !slices.Equal(entry.Required, branch.Required) {
+			t.Errorf("%s fields differ from schema: %+v", action, entry)
+		}
+		for name, prop := range branch.Properties {
+			if entry.Types[name] != prop.Type || !slices.Equal(entry.Enums[name], prop.Enum) {
+				t.Errorf("%s.%s type or enum differs from schema", action, name)
+			}
+		}
+	}
+}
 
 func TestRepairTemplates(t *testing.T) {
 	cases := []struct {
@@ -67,6 +98,11 @@ func TestRepairTemplates(t *testing.T) {
 			code:  "wrong_type_object",
 			facts: map[string]string{"name": `"payload"`},
 			want:  `property "payload" must be an object`,
+		},
+		{
+			code:  "wrong_type_boolean",
+			facts: map[string]string{"name": `"include_closed"`},
+			want:  `property "include_closed" must be a boolean`,
 		},
 		{
 			code:  "wrong_type_array",

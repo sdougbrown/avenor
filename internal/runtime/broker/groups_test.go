@@ -17,10 +17,15 @@ import (
 
 func groupBroker(t *testing.T, role GroupBrokerRole, path string) *Broker {
 	t.Helper()
+	return groupBrokerWithRuns(t, role, path, "alice", "bob", messaging.SupervisorRunID)
+}
+
+func groupBrokerWithRuns(t *testing.T, role GroupBrokerRole, path string, runs ...string) *Broker {
+	t.Helper()
 	b := New("")
 	b.ConfigureGroups(role, path)
 	b.SetObserverToken("observer")
-	for _, id := range []string{"alice", "bob", messaging.SupervisorRunID} {
+	for _, id := range runs {
 		if _, err := b.CreateRun(id, id); err != nil {
 			t.Fatal(err)
 		}

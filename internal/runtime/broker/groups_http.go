@@ -61,6 +61,9 @@ func (g *groupState) scope(request string, list bool) (string, *groupFailure) {
 	return "local", nil
 }
 
+// groupTargets resolves explicit targets in the post's scope. Hubs use the
+// caller-visible listing. Linked branches resolve local runs only because
+// hub peers cannot read a branch-local group.
 func (b *Broker) groupTargets(ctx context.Context, run string) ([]messaging.PeerRecord, error) {
 	source := b.seam()
 	if b.groups.role == GroupRoleLinkedBranch {
@@ -70,8 +73,8 @@ func (b *Broker) groupTargets(ctx context.Context, run string) ([]messaging.Peer
 	return messaging.PeerRecords(listing, run, err)
 }
 
-// Only project known members from the authority's full roster. Explicit
-// targets must resolve against the caller-visible listing instead.
+// groupMemberView projects known members from the authority's full roster,
+// not the scope-specific listing used by groupTargets.
 func (b *Broker) groupMemberView(ctx context.Context) (groupView, error) {
 	listing, err := b.LocalMessenger().Peers(ctx, messaging.PeersRequest{Generation: b.store.Generation()})
 	if listing.Conversations == nil {

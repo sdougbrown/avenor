@@ -48,6 +48,7 @@ var repairsTemplates = map[string]string{
 	"unknown_target":            "no run matches {target}",
 	"wrong_action_for_state":    "run {run_id} is {status}; {repair}",
 	"wrong_type_array":          "property {name} must be an array",
+	"wrong_type_boolean":        "property {name} must be a boolean",
 	"wrong_type_integer":        "property {name} must be an integer",
 	"wrong_type_object":         "property {name} must be an object",
 	"wrong_type_string":         "property {name} must be a string",
@@ -70,6 +71,17 @@ var peersApplicability = map[string]ActionApplicability{
 	"rename": {Permitted: []string{"action", "name", "session_id"}, Required: []string{"action", "name"}, Types: map[string]string{"action": "string", "name": "string", "session_id": "string"}, Constraints: map[string]PropertyConstraints{"name": {MinLength: 1, MaxLength: 64, Pattern: "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+$"}}},
 	"search": {Permitted: []string{"action", "query", "repo", "harness", "node"}, Required: []string{"action"}, Types: map[string]string{"action": "string", "harness": "string", "node": "string", "query": "string", "repo": "string"}},
 	"update": {Permitted: []string{"action", "working_on"}, Required: []string{"action"}, Types: map[string]string{"action": "string", "working_on": "string"}, Constraints: map[string]PropertyConstraints{"working_on": {MaxLength: 512, Pattern: "^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]*$"}}},
+}
+
+// groupApplicability is compiled from schemas/group.input.json.
+var groupApplicability = map[string]ActionApplicability{
+	"close":  {Permitted: []string{"action", "group", "reason", "scope"}, Required: []string{"action", "group"}, Types: map[string]string{"group": "string", "reason": "string", "scope": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"scope": {Pattern: "^(hub|local)$"}}},
+	"join":   {Permitted: []string{"action", "group", "role", "scope", "summary"}, Required: []string{"action", "group"}, Types: map[string]string{"group": "string", "role": "string", "scope": "string", "summary": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"scope": {Pattern: "^(hub|local)$"}}},
+	"leave":  {Permitted: []string{"action", "group", "scope"}, Required: []string{"action", "group"}, Types: map[string]string{"group": "string", "scope": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"scope": {Pattern: "^(hub|local)$"}}},
+	"list":   {Permitted: []string{"action", "cursor", "include_closed", "limit", "scope"}, Required: nil, Types: map[string]string{"cursor": "string", "include_closed": "boolean", "limit": "integer", "scope": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"limit": {Minimum: 1, HasMinimum: true, Maximum: 100, HasMaximum: true}}},
+	"post":   {Permitted: []string{"action", "group", "message", "node", "notify", "notify_members", "scope"}, Required: []string{"action", "group", "message"}, Types: map[string]string{"group": "string", "message": "string", "node": "string", "notify": "array", "notify_members": "boolean", "scope": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"notify": {ItemType: "string"}, "scope": {Pattern: "^(hub|local)$"}}},
+	"read":   {Permitted: []string{"action", "after_seq", "group", "limit", "scope"}, Required: []string{"action", "group"}, Types: map[string]string{"after_seq": "integer", "group": "string", "limit": "integer", "scope": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"after_seq": {Minimum: 0, HasMinimum: true}, "limit": {Minimum: 1, HasMinimum: true, Maximum: 100, HasMaximum: true}, "scope": {Pattern: "^(hub|local)$"}}},
+	"update": {Permitted: []string{"action", "expected_version", "group", "scope", "summary"}, Required: []string{"action", "group", "summary", "expected_version"}, Types: map[string]string{"expected_version": "integer", "group": "string", "scope": "string", "summary": "string"}, Enums: map[string][]string{"scope": []string{"hub", "local", "all"}}, Constraints: map[string]PropertyConstraints{"expected_version": {Minimum: 0, HasMinimum: true}, "scope": {Pattern: "^(hub|local)$"}}},
 }
 
 // outcomeRows is the outcome contract in declaration order.

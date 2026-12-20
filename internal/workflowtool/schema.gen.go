@@ -26,6 +26,7 @@ var repairsTemplates = map[string]string{
 	"unknown_property":          "unknown property {name}",
 	"workflow_invalid_action":   "not a known action (status, inspect, events, wait, ready, controller_status, gate, complete, cancel)",
 	"wrong_type_array":          "property {name} must be an array",
+	"wrong_type_boolean":        "property {name} must be a boolean",
 	"wrong_type_integer":        "property {name} must be an integer",
 	"wrong_type_object":         "property {name} must be an object",
 	"wrong_type_string":         "property {name} must be a string",

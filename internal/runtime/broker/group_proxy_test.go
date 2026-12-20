@@ -17,7 +17,7 @@ func TestGroupSiblingProxy(t *testing.T) {
 	hub.InstallParentLink(registry, testLinkToken, nil)
 	hub.SetMessenger(registry)
 	branch := func(id string) *Broker {
-		b := groupBroker(t, GroupRoleLinkedBranch, "")
+		b := groupBrokerWithRuns(t, GroupRoleLinkedBranch, "", "alice", messaging.SupervisorRunID)
 		if _, err := b.CreateRun("rt_1", "runner"); err != nil {
 			t.Fatal(err)
 		}
@@ -63,6 +63,13 @@ func TestGroupSiblingProxy(t *testing.T) {
 	groupCall(t, a, "", "/shared/join", `{"scope":"hub"}`, 401)
 	groupCall(t, a, run, "/private/join", `"scope":"local"`, 200)
 	groupCall(t, hub, "bob", "/private/posts", "", 404)
+	local := groupCall(t, a, run, "/private/posts", `"scope":"local","body":"local-only","notify":["bob"]`, 200)
+	if !strings.Contains(local, `"outcome":"unavailable"`) {
+		t.Fatal(local)
+	}
+	if msgs, err := hub.DrainAgentMessages("bob", 2); err != nil || len(msgs) != 0 {
+		t.Fatalf("branch-local notice reached hub: %v, err=%v", msgs, err)
+	}
 	got := groupCall(t, a, "", "?scope=all", "", 200)
 	if !strings.Contains(got, "private") || !strings.Contains(got, "shared") {
 		t.Fatal(got)

@@ -43,66 +43,32 @@ func groupRequest(raw json.RawMessage) (messaging.GroupRequest, error) {
 		}
 	}
 	action := r.Action
-	delete(fields, "action")
-	allowed := map[string]any{"scope": &r.Scope}
-	if action != "list" {
-		allowed["group"] = &r.Group
-	}
-	var targets []*string
-	switch action {
-	case "list":
-		allowed["include_closed"] = &r.IncludeClosed
-		allowed["cursor"] = &r.Cursor
-		allowed["limit"] = &r.Limit
-	case "join":
-		allowed["role"] = &r.Role
-		allowed["summary"] = &r.Summary
-	case "leave":
-	case "read":
-		allowed["after_seq"] = &r.AfterSeq
-		allowed["limit"] = &r.Limit
-	case "post":
-		allowed["message"] = &r.Body
-		allowed["notify"] = &targets
-		allowed["notify_members"] = &r.NotifyMembers
-		allowed["node"] = &r.Node
-	case "update":
-		allowed["summary"] = &r.Summary
-		allowed["expected_version"] = &r.ExpectedVersion
-	case "close":
-		allowed["reason"] = &r.Reason
-	default:
+	entry, known := messaging.GroupApplicabilityTable()[action]
+	if !known {
 		return r, &ToolError{Code: "invalid_action", Message: "Expected list, join, leave, post, read, update or close."}
 	}
-	for k, v := range fields {
-		dst, ok := allowed[k]
-		if !ok || string(v) == "null" || json.Unmarshal(v, dst) != nil {
-			return r, invalidRequest(action, "unexpected or invalid field "+quote(k))
-		}
+	if detail := engine.ValidateFields(fields, entry); detail != "" {
+		return r, invalidRequest(action, detail)
 	}
+	var input struct {
+		*messaging.GroupRequest
+		IncludeClosed bool   `json:"include_closed"`
+		AfterSeq      uint64 `json:"after_seq"`
+		Message       string `json:"message"`
+	}
+	input.GroupRequest = &r
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return r, invalidRequest(action, "input is not a valid request object")
+	}
+	r.IncludeClosed, r.AfterSeq, r.Body = input.IncludeClosed, input.AfterSeq, input.Message
 	if action != "list" && !messaging.ValidGroupName(r.Group) {
 		return r, invalidRequest(action, "a valid group name is required")
-	}
-	if _, ok := fields["scope"]; ok && r.Scope != "hub" && r.Scope != "local" && !(action == "list" && r.Scope == "all") {
-		return r, invalidRequest(action, "invalid scope")
-	}
-	if _, ok := fields["limit"]; ok && (r.Limit < 1 || r.Limit > 100) {
-		return r, invalidRequest(action, "limit must be 1..100")
-	}
-	if action == "update" && (r.ExpectedVersion == nil || r.Summary == nil) {
-		return r, invalidRequest(action, "summary and expected_version are required")
 	}
 	if action == "post" && r.Body == "" {
 		return r, invalidRequest(action, "message is required")
 	}
-	if len(targets) > 32 {
+	if len(r.Notify) > 32 {
 		return r, invalidRequest(action, "at most 32 notify targets")
-	}
-	for _, v := range targets {
-		if v == nil {
-			return r, invalidRequest(action, "notify targets must be strings")
-		}
-		r.Notify = append(r.Notify, *v)
 	}
 	return r, nil
 }
