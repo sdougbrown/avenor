@@ -32,6 +32,21 @@ func TestPeerRecordsUseFirstAvailableConversationNode(t *testing.T) {
 	}
 }
 
+func TestPeerRecordsUseFirstAvailableConversationRepo(t *testing.T) {
+	member := func(id, repo string, rank int) Peer {
+		return Peer{RunID: id, Source: &ConversationSource{
+			Conversation: Conversation{ConversationID: "one", Repo: repo}, Authority: rank,
+		}}
+	}
+	rows := ProjectConversations([]Peer{
+		member("branch", "branch-repo", BranchRoute), member("hub", "", HubRoute), member("local", "avenor", LocalRoute),
+	})
+	records, err := PeerRecords(PeersResult{Conversations: rows}, "", nil)
+	if err != nil || len(records) != 1 || records[0].Repo != "avenor" || rows[0].Repo != "avenor" {
+		t.Fatalf("peers = %+v, %v", records, err)
+	}
+}
+
 func TestConversationPresenceAndActivityDoNotSelectAnInbox(t *testing.T) {
 	live, ended := "hub", "branch"
 	a := &ConversationSource{Conversation: Conversation{ConversationID: "one", TellTarget: &live, Status: "running", ActivityAt: 1}, Authority: HubRoute}

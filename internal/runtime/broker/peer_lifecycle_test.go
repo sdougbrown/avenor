@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -76,7 +77,7 @@ func TestNativeActivitySurvivesPlainHeartbeatAndReachesParentClaim(t *testing.T)
 	for _, status := range []string{"idle", "running", "idle", "ended", "running"} {
 		resp, body := peerPost(t, b, "/heartbeat", map[string]any{
 			"run_id": creds["run_id"], "token": creds["token"],
-			"status": status, "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+			"status": status, "repo": "avenor", "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
 		})
 		if resp != 200 {
 			t.Fatalf("activity: %d %v", resp, body)
@@ -86,7 +87,10 @@ func TestNativeActivitySurvivesPlainHeartbeatAndReachesParentClaim(t *testing.T)
 			t.Fatalf("status %s: sessions show %+v", status, got)
 		}
 		claims := b.ParentRunClaims()
-		if len(claims) != 1 || !sameClaim(claims[0], status, "thread-1", "codex", "/work/repo") {
+		if rows := readRoster(t, b).Conversations; len(rows) != 1 || rows[0].Repo != "avenor" {
+			t.Fatalf("conversations: %+v", rows)
+		}
+		if len(claims) != 1 || claims[0].Repo != "avenor" || !sameClaim(claims[0], status, "thread-1", "codex", "/work/repo") {
 			t.Fatalf("status %s: parent claim %+v", status, claims)
 		}
 	}
@@ -101,6 +105,12 @@ func TestHeartbeatRejectsInvalidActivityAndLeavesRosterUnchanged(t *testing.T) {
 	}
 	if code, body := peerPost(t, b, "/heartbeat", valid); code != 200 {
 		t.Fatalf("valid heartbeat = %d %v", code, body)
+	}
+	for _, repo := range []string{"a\x00", "a\r", "a\n", strings.Repeat("é", 129)} {
+		valid["repo"] = repo
+		if code, _ := peerPost(t, b, "/heartbeat", valid); code != 400 {
+			t.Fatalf("repo %q: %d", repo, code)
+		}
 	}
 	cases := []struct {
 		name string
@@ -136,7 +146,7 @@ func TestActivityAtMovesOnlyWhenActivityChanges(t *testing.T) {
 		t.Helper()
 		if code, body := peerPost(t, b, "/heartbeat", map[string]any{
 			"run_id": creds["run_id"], "token": creds["token"],
-			"status": status, "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
+			"status": status, "repo": "avenor", "session_id": "thread-1", "backend": "codex", "dir": "/work/repo",
 		}); code != 200 {
 			t.Fatalf("heartbeat %s: %d %v", status, code, body)
 		}

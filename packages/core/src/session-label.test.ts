@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'bun:test'
 
+import { testWorktree } from '../../test-worktree.js'
 import fixture from '../../../schemas/session-name-rule.json'
 import { MAX_SESSION_NAME_RUNES, stripDisallowedSessionNameRunes } from './message.js'
-import { defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromListing } from './session-label.js'
+import { gitRepoName, repoNameFromGitCommonDir, defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromListing } from './session-label.js'
+
+it('resolves main and linked checkouts to the same repository', async () => {
+  const tree = testWorktree()
+  try {
+    expect(await gitRepoName(tree.main)).toBe('avenor')
+    expect(await gitRepoName(tree.cwd)).toBe('avenor')
+    expect(await gitRepoName(tree.root)).toBe('')
+  } finally { tree.cleanup() }
+})
 
 type NameRuleFixture = {
   limit: number
@@ -18,6 +28,7 @@ type NameRuleFixture = {
     taken: string[] | null
     label: string
   }>
+  repoCases: Array<{ name: string; dir: string; commonDir: string; repo: string }>
 }
 
 const rule = fixture as NameRuleFixture
@@ -70,6 +81,12 @@ describe('session name rule conformance', () => {
     it(`derives host label case: ${c.name}`, () => {
       const { name: _name, label, taken, ...input } = c
       expect(defaultHostLabel({ ...input, taken: taken === null ? null : new Set(taken) })).toBe(label)
+    })
+  }
+
+  for (const c of rule.repoCases) {
+    it(`derives repo name case: ${c.name}`, () => {
+      expect(repoNameFromGitCommonDir(c.dir, c.commonDir)).toBe(c.repo)
     })
   }
 })

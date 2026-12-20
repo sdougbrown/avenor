@@ -8,6 +8,7 @@
 import { fileURLToPath } from "node:url";
 
 import {
+  cachedRepoName,
   drainInbox,
   isPollerActive,
   logLine,
@@ -37,7 +38,7 @@ if (conversationID === "" || recordPathFor(process.env.AVENOR_HOME || undefined,
 
 const status = isPreInvocation ? "running" : "idle";
 const before = readRecord(conversationID);
-const activity = before?.provisioned === false ? sessionActivity(conversationID, status, cwd) : undefined;
+const activity = before?.provisioned === false ? sessionActivity(conversationID, status, cwd, await cachedRepoName(before, cwd)) : undefined;
 if (before !== null && (await recordIsLive(before, undefined, activity))) {
   if (isSessionStart) {
     logLine(conversationID, "peer layer on (reused run " + before.run_id + ", event " + eventName + ")");
@@ -83,12 +84,13 @@ function disabled(reason) {
 }
 
 function startupText(record) {
+  const node = typeof record.node === "string" && record.node !== "" ? " on node `" + record.node + "`" : "";
   const name = typeof record.label === "string" && record.label !== "" ? record.label : record.run_id;
   if (isPollerActive(conversationID)) {
-    return "Avenor peer layer on: this session is broker peer `" + name + "` (run `" + record.run_id + "`). " +
+    return "Avenor peer layer on: this session is broker peer `" + name + "`" + node + " (run `" + record.run_id + "`). " +
       "Peers reach it with the avenor message tool; inbound peer messages arrive automatically as push messages.";
   }
-  return "Avenor peer layer on: this session is broker peer `" + name + "` (run `" + record.run_id + "`). " +
+  return "Avenor peer layer on: this session is broker peer `" + name + "`" + node + " (run `" + record.run_id + "`). " +
     "Peers reach it with the avenor message tool; inbound peer messages drain automatically on turns. " +
     "No Antigravity App sidecar is active; for live async wakeups while idle (such as delegated spawn completions), " +
     "run `node " + WATCH_SCRIPT + " --detach` once via run_command (outside the sandbox).";

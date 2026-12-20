@@ -134,6 +134,37 @@ func joinWorkLabel(toplevel, branch string) string {
 	return label
 }
 
+func gitRepoName(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return repoNameFromGitCommonDir(dir, gitOutput(dir, "rev-parse", "--git-common-dir"))
+}
+
+func repoNameFromGitCommonDir(dir, commonDir string) string {
+	if dir == "" || commonDir == "" {
+		return ""
+	}
+	if !filepath.IsAbs(commonDir) {
+		base, err := filepath.Abs(dir)
+		if err != nil {
+			return ""
+		}
+		commonDir = filepath.Join(base, commonDir)
+	}
+	commonDir = filepath.Clean(commonDir)
+	name := filepath.Base(commonDir)
+	if name == ".git" {
+		name = filepath.Base(filepath.Dir(commonDir))
+	} else {
+		name = strings.TrimSuffix(name, ".git")
+	}
+	if name == "." || name == ".." || name == string(filepath.Separator) || len(name) > 256 || strings.ContainsAny(name, "\x00\r\n") {
+		return ""
+	}
+	return name
+}
+
 // gitTimeout bounds each git invocation the label derivation makes, so a
 // wedged git binary can delay run registration by at most this long.
 const gitTimeout = 5 * time.Second

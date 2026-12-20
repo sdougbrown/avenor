@@ -4,6 +4,7 @@
 // registered twice; a fork arrives with a new id and mints its own peer.
 
 import {
+  cachedRepoName,
   logLine,
   publishActivity,
   readHookInput,
@@ -31,7 +32,7 @@ if (sessionID === "" || recordPathFor(process.env.AVENOR_HOME || undefined, sess
 
 const before = readRecord(sessionID);
 const activity = before !== null && before.provisioned === false && (prompted || source !== "compact")
-  ? sessionActivity(before.session_id, prompted ? "running" : "idle", cwd)
+  ? sessionActivity(before.session_id, prompted ? "running" : "idle", cwd, await cachedRepoName(before, cwd))
   : undefined;
 if (before !== null && (await recordIsLive(before, undefined, activity))) {
   await reuse(before, "reused", activity !== undefined);
@@ -73,8 +74,9 @@ function disabled(reason) {
 }
 
 function describe(r) {
+  const node = typeof r.node === "string" && r.node !== "" ? " on node `" + r.node + "`" : "";
   const name = typeof r.label === "string" && r.label !== "" ? r.label : r.run_id;
-  return "this session is broker peer `" + name + "` (run `" + r.run_id + "`). " +
+  return "this session is broker peer `" + name + "`" + node + " (run `" + r.run_id + "`). " +
     "Peers reach it with the avenor message tool; inbound peer messages arrive as Codex-queued turns.";
 }
 

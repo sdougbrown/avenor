@@ -99,6 +99,7 @@ type SessionInfo struct {
 	Backend           string `json:"backend,omitempty"`
 	Model             string `json:"model,omitempty"`
 	Dir               string `json:"dir,omitempty"`
+	Repo              string `json:"repo,omitempty"`
 	Status            string `json:"status,omitempty"`
 	LastSeen          int64  `json:"last_seen"`
 	SessionID         string `json:"session_id,omitempty"`
@@ -1074,11 +1075,15 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		// its place in the mesh 60 seconds later, with a successful re-register on
 		// the record.
 		st.renewPeerLeaseLocked(time.Now())
+		node := b.resolvedNodeLocked(st)
 		st.Mu.Unlock()
 		respToken := st.Token
 		b.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		answer := map[string]any{"token": respToken, "run_id": st.RunID}
+		if node != "" {
+			answer["node"] = node
+		}
 		if body.Peer {
 			answer["peer"] = true
 			answer["lease_ms"] = peerLease.Milliseconds()
@@ -1109,12 +1114,18 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		st.Info = &SessionInfo{RunID: body.RunID, Backend: body.Backend, SessionID: body.SessionID}
 	}
 	st.renewPeerLeaseLocked(time.Now())
+	st.Mu.Lock()
+	node := b.resolvedNodeLocked(st)
+	st.Mu.Unlock()
 	b.runs[body.RunID] = st
 	b.mu.Unlock()
 	b.runSetChanged()
 
 	w.Header().Set("Content-Type", "application/json")
 	answer := map[string]any{"token": token, "run_id": st.RunID}
+	if node != "" {
+		answer["node"] = node
+	}
 	if body.Peer {
 		answer["peer"] = true
 		answer["lease_ms"] = peerLease.Milliseconds()
@@ -1174,14 +1185,28 @@ func (b *Broker) handleAttach(w http.ResponseWriter, r *http.Request) {
 	delete(b.attachCreds, body.Token)
 	delete(b.attachByRun, body.RunID)
 	b.attachConsumed[body.RunID] = body.Token
+	st.Mu.Lock()
+	node := b.resolvedNodeLocked(st)
 	runToken := st.Token
+	st.Mu.Unlock()
 	b.mu.Unlock()
-
+	answer := map[string]string{"run_id": body.RunID, "token": runToken}
+	if node != "" {
+		answer["node"] = node
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{
-		"run_id": body.RunID,
-		"token":  runToken,
-	})
+	_ = json.NewEncoder(w).Encode(answer)
+}
+
+// resolvedNodeLocked requires b.mu and st.Mu.
+func (b *Broker) resolvedNodeLocked(st *RunState) string {
+	if st.nodeLabel != "" {
+		return st.nodeLabel
+	}
+	if st.localOrigin {
+		return b.localNode
+	}
+	return ""
 }
 
 func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
@@ -1189,6 +1214,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		Token     string `json:"token"`
 		Backend   string `json:"backend"`
 		Dir       string `json:"dir"`
+		Repo      string `json:"repo"`
 		SessionID string `json:"session_id"`
 		Status    string `json:"status"`
 		// PendingPermission rides the activity snapshot: a native harness
@@ -1202,6 +1228,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if body.Status != "" {
 		if (body.Status != "idle" && body.Status != "running" && body.Status != "ended") ||
 			!messaging.ValidSessionID(body.SessionID) || !messaging.ValidSessionID(body.Backend) ||
+			len(body.Repo) > 256 || strings.ContainsAny(body.Repo, "\x00\r\n") ||
 			len(body.Dir) > 4096 || strings.ContainsAny(body.Dir, "\x00\r\n") {
 			http.Error(w, "invalid session activity", http.StatusBadRequest)
 			return
@@ -1210,7 +1237,7 @@ func (b *Broker) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var activity *RunActivity
 	if body.Status != "" {
 		activity = &RunActivity{
-			Backend: body.Backend, Dir: body.Dir, SessionID: body.SessionID, Status: body.Status,
+			Backend: body.Backend, Dir: body.Dir, Repo: body.Repo, SessionID: body.SessionID, Status: body.Status,
 			PendingPermission: body.PendingPermission,
 		}
 	}
@@ -2484,6 +2511,7 @@ func (st *RunState) activityClaimLocked() messaging.RunClaim {
 	if info := st.Info; info != nil {
 		claim.WorkingOn, claim.WorkingOnAt = info.WorkingOn, info.WorkingOnAt
 		claim.Backend, claim.Model = info.Backend, info.Model
+		claim.Repo = info.Repo
 		claim.Dir, claim.SessionID = info.Dir, info.SessionID
 		claim.ParentRunID, claim.ParentLocal = info.ParentRunID, info.ParentLocal
 		claim.Status, claim.PendingPermission = info.Status, info.PendingPermission
@@ -2717,6 +2745,7 @@ func (b *Broker) BindNativeSession(runID, backend, session string) {
 type RunActivity struct {
 	Backend           string
 	Dir               string
+	Repo              string `json:"repo,omitempty"`
 	SessionID         string
 	ParentRunID       string
 	Status            string
@@ -2730,7 +2759,7 @@ func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 	}
 	previousStatus, previousPending := st.Info.Status, st.Info.PendingPermission
 	changed := st.Info.Backend != activity.Backend ||
-		st.Info.Dir != activity.Dir ||
+		st.Info.Dir != activity.Dir || st.Info.Repo != activity.Repo ||
 		st.Info.SessionID != activity.SessionID ||
 		st.Info.ParentRunID != activity.ParentRunID ||
 		st.Info.Status != activity.Status ||
@@ -2738,6 +2767,7 @@ func setRunActivityLocked(st *RunState, activity RunActivity) bool {
 		st.Info.ParentLocal != activity.ParentLocal
 	st.Info.Backend = activity.Backend
 	st.Info.Dir = activity.Dir
+	st.Info.Repo = activity.Repo
 	st.Info.SessionID = activity.SessionID
 	st.Info.ParentRunID = activity.ParentRunID
 	st.Info.Status = activity.Status
@@ -2854,6 +2884,9 @@ func (st *RunState) updateSessionInfoLocked(info *SessionInfo) {
 		}
 		if info.Model != "" {
 			st.Info.Model = info.Model
+		}
+		if info.Repo != "" {
+			st.Info.Repo = info.Repo
 		}
 		if info.Dir != "" {
 			st.Info.Dir = info.Dir
@@ -3150,6 +3183,7 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) bool {
 	st.Info.Backend = claim.Backend
 	st.Info.Model = claim.Model
 	st.Info.Dir = claim.Dir
+	st.Info.Repo = claim.Repo
 	st.Info.SessionID = claim.SessionID
 	st.Info.ParentRunID = claim.ParentRunID
 	st.Info.Status = claim.Status

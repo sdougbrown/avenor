@@ -68,7 +68,7 @@ func TestPeerListingKeepsThePeersItRead(t *testing.T) {
 func TestDecodePeerRecordsKeepsActivityFields(t *testing.T) {
 	records, err := decodePeerRecords([]Peer{{
 		RunID:   "rt-live",
-		Session: []byte(`{"run_id":"rt-live","status":"running","session_id":"thread-1","parent_run_id":"parent@branch","pending_permission":true}`),
+		Session: []byte(`{"run_id":"rt-live","status":"running","repo":"avenor","session_id":"thread-1","parent_run_id":"parent@branch","pending_permission":true}`),
 	}})
 	if err != nil {
 		t.Fatalf("decodePeerRecords: %v", err)
@@ -77,7 +77,7 @@ func TestDecodePeerRecordsKeepsActivityFields(t *testing.T) {
 		t.Fatalf("records = %+v, want one", records)
 	}
 	r := records[0]
-	if r.Status != "running" || r.SessionID != "thread-1" || r.ParentRunID != "parent@branch" || !r.PendingPermission {
+	if r.Status != "running" || r.Repo != "avenor" || r.SessionID != "thread-1" || r.ParentRunID != "parent@branch" || !r.PendingPermission {
 		t.Fatalf("activity fields = %+v", r)
 	}
 }

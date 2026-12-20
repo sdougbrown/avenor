@@ -12,7 +12,12 @@ import { gitToplevel, sanitizeSessionLabel } from '@dougbots/avenor-core'
 const execFileMock = mock((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string) => void) => {
   callback(new Error('git missing'), '')
 })
-mock.module('node:child_process', () => ({ ...nodeChildProcess, execFile: execFileMock }))
+const realExecFile = nodeChildProcess.execFile
+mock.module('node:child_process', () => ({
+  ...nodeChildProcess,
+  execFile: (file: string, args: string[], options: nodeChildProcess.ExecFileOptionsWithStringEncoding, callback: (error: Error | null, stdout: string) => void) =>
+    args.includes('--show-toplevel') ? execFileMock(file, args, options, callback) : realExecFile(file, args, options, callback),
+}))
 
 function makeV2Ctx() {
   const added: Array<Record<string, any>> = []

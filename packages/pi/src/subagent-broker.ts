@@ -23,7 +23,6 @@ export {
   isInvalidNameRefusal,
   isValidBrokerSessionId,
   postBroker,
-  publishBrokerActivity,
   publishHarnessName,
   publishLastTurn,
 } from '@dougbots/avenor-core'
@@ -43,6 +42,7 @@ export {
   createTopLevelPeerEnv,
   readClientConfig,
   registerTopLevelPeer,
+  createActivityPublisher,
   type TopLevelClientConfig,
 } from '@dougbots/avenor-peers'
 

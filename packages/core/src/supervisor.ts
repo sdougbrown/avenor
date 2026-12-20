@@ -147,6 +147,7 @@ export interface RunInfo {
   rosterEntry?: string
   thinking?: ThinkingLevel
   dir?: string
+  repo?: string
   brokerUrl?: string
   parentToken?: string
   autoApprove?: boolean

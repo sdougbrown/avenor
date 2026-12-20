@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-import { defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromBody } from "../hooks/label.js"
+import { defaultHostLabel, labelUsable, repoNameFromGitCommonDir, sanitizeSessionLabel, takenLabelsFromBody } from "../hooks/label.js"
 
 const rule = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../schemas/session-name-rule.json", import.meta.url)), "utf8"))
 
@@ -22,6 +22,19 @@ for (const c of rule.hostLabelCases) {
     assert.equal(defaultHostLabel({ ...c, taken }), c.label)
   })
 }
+
+for (const c of rule.repoCases) {
+  test("repo name: " + c.name, () => {
+    assert.equal(repoNameFromGitCommonDir(c.dir, c.commonDir), c.repo)
+  })
+}
+
+test("repo name handles Windows backslash paths", () => {
+  assert.equal(repoNameFromGitCommonDir("C:\\work\\avenor", ".git"), "avenor")
+  assert.equal(repoNameFromGitCommonDir("C:\\work\\_wt\\slug", "C:\\work\\avenor\\.git"), "avenor")
+  assert.equal(repoNameFromGitCommonDir("C:\\work\\_wt\\slug", "..\\..\\avenor\\.git"), "avenor")
+  assert.equal(repoNameFromGitCommonDir("C:\\", ".git"), "")
+})
 
 test("the name rule agrees with the fixture's accepts and refusals", () => {
   for (const c of rule.cases) {

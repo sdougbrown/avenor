@@ -2,6 +2,8 @@
 // transcript's title to the broker as the harness name, and a resumed session
 // publishes the title it already has.
 
+import { execFileSync } from "node:child_process"
+import { linkedWorktree } from "./worktree.mjs"
 import assert from "node:assert/strict"
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
 import { readFile } from "node:fs/promises"
@@ -27,10 +29,11 @@ async function fixture(tag, transcript, options = {}) {
   const env = { AVENOR_BROKER_URL: "http://broker.test", HOME: home, ...(options.env ?? {}) }
   const d = {
     env: { get: async (name) => env[name] },
+    process: options.process,
     session: {
       version: async () => ({ version: "2.1.311", base: "2.1.311" }),
       id: async () => SESSION,
-      root: async () => ROOT,
+      root: async () => options.cwd ?? ROOT,
     },
     fs: { read: async (path) => readFile(path, "utf8") },
     clock: { now: async () => Date.now(), sleep: () => new Promise(() => {}) },
@@ -70,6 +73,15 @@ async function fixture(tag, transcript, options = {}) {
   const published = () => posts.filter((p) => p.path === "/session_name").map((p) => p.body.name)
   return { d, hooks, home, posts, published, activity }
 }
+
+test("Claude reports the main checkout from a linked worktree", async t => {
+  const cwd = linkedWorktree(t)
+  const { activity } = await fixture("repo", null, {
+    cwd,
+    process: { run: async ([cmd, ...args]) => ({ exitCode: 0, stdout: execFileSync(cmd, args, { encoding: "utf8" }) }) },
+  })
+  assert.equal(activity.body.repo, "avenor")
+})
 
 test("only the main Claude conversation changes the roster's activity", async () => {
   const { d, hooks, activity } = await fixture("activity", null)

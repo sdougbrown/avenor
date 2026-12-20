@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test'
+import { testWorktree } from '../../test-worktree.js'
 import { messageTool } from '@dougbots/avenor-core'
 import { makeMessageProvider, scaleMs, startExtensionHarness, waitFor } from './test-fixtures.js'
 import { CHANNEL_PEER_ERROR } from './events.js'
@@ -29,9 +30,10 @@ function broker() {
 test('Pi publishes idle, running and idle for the native session across a whole agent loop', async () => {
   const b = broker()
   let h: Awaited<ReturnType<typeof startExtensionHarness>> | undefined
+  const tree = testWorktree()
   try {
     h = await startExtensionHarness({
-      cwd: '/repo/pi', sessionManager: { getSessionId: () => 'native-1' },
+      cwd: tree.cwd, sessionManager: { getSessionId: () => 'native-1' },
       extOptions: { topLevelBrokerUrl: 'https://broker.test' },
     })
     const registration = b.calls.find(c => c.path === '/register')!.body
@@ -43,9 +45,9 @@ test('Pi publishes idle, running and idle for the native session across a whole 
     await waitFor(() => activity().length >= 3)
     expect(activity()).toEqual(['idle', 'running', 'idle'].map(status => ({
       run_id: registration.run_id, token: registration.token, backend: 'pi', session_id: 'native-1',
-      dir: '/repo/pi', status, pending_permission: false,
+      dir: tree.cwd, repo: 'avenor', status, pending_permission: false,
     })))
-  } finally { await h?.eventHandlers.session_shutdown({}, {}); b.restore() }
+  } finally { tree.cleanup(); await h?.eventHandlers.session_shutdown({}, {}); b.restore() }
 })
 
 test('Pi retires the pinned peer only when a different native session appears', async () => {

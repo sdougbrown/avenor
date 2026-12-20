@@ -53,8 +53,9 @@ func TestConversationNodeFromVerifiedRegistration(t *testing.T) {
 			}
 			return "", false
 		})
-		if code, _ := peerPost(t, b, "/register", body); code != http.StatusOK {
-			t.Fatal(code)
+		code, answer := peerPost(t, b, "/register", body)
+		if node, ok := answer["node"]; code != 200 || ok != (label != "") || ok && node != label {
+			t.Fatalf("register %q: %d %+v", label, code, answer)
 		}
 		if lookups != 1 {
 			t.Fatalf("registration with label %q performed %d credential lookups, want 1", label, lookups)
@@ -63,6 +64,31 @@ func TestConversationNodeFromVerifiedRegistration(t *testing.T) {
 		if len(rows) != 1 || rows[0].Node != label || rows[0].NodeID != enrollmentID(testLinkToken) {
 			t.Fatalf("registration with label %q: %+v", label, rows)
 		}
+	}
+}
+
+func TestRegistrationAndAttachLocalNode(t *testing.T) {
+	for _, label := range []string{"", "hub"} {
+		b := peerBroker(t)
+		b.SetLocalNode(label)
+		check := func(route string, body map[string]any) {
+			t.Helper()
+			code, answer := peerPost(t, b, route, body)
+			if node, ok := answer["node"]; code != 200 || ok != (label != "") || ok && node != label {
+				t.Fatalf("%s: %d %+v", route, code, answer)
+			}
+		}
+		for range 2 {
+			check("/register", map[string]any{"run_id": "direct", "token": "secret", "node": "forged"})
+		}
+		if _, err := b.CreateRun("child", "child"); err != nil {
+			t.Fatal(err)
+		}
+		grant, ok := b.MintAttach("child")
+		if !ok {
+			t.Fatal("no grant")
+		}
+		check("/attach", map[string]any{"run_id": "child", "token": grant})
 	}
 }
 

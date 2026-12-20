@@ -30,6 +30,7 @@ type rawSessionRecord struct {
 	Backend           string `json:"backend,omitempty"`
 	Model             string `json:"model,omitempty"`
 	Dir               string `json:"dir,omitempty"`
+	Repo              string `json:"repo,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
 	ParentRunID       string `json:"parent_run_id,omitempty"`
 	PendingPermission bool   `json:"pending_permission,omitempty"`
@@ -58,6 +59,7 @@ func decodePeerRecords(peers []Peer) ([]PeerRecord, error) {
 				Backend:           raw.Backend,
 				Model:             raw.Model,
 				Dir:               raw.Dir,
+				Repo:              raw.Repo,
 				SessionID:         raw.SessionID,
 				ParentRunID:       raw.ParentRunID,
 				PendingPermission: raw.PendingPermission,
@@ -109,7 +111,7 @@ func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerReco
 		c := &listing.Conversations[i]
 		records = append(records, PeerRecord{
 			Conversation: c, RunID: c.ConversationID, Label: c.Label, Kind: c.Kind, Node: c.Node,
-			Status: c.Status, Backend: c.Backend, Model: c.Model, Dir: c.Dir, SessionID: c.SessionID,
+			Status: c.Status, Backend: c.Backend, Model: c.Model, Dir: c.Dir, Repo: c.Repo, SessionID: c.SessionID,
 			WorkingOn: c.WorkingOn, WorkingOnAt: c.WorkingOnAt, PendingPermission: c.PendingPermission,
 			Self: callerRunID != "" && slices.Contains(c.RunIDs, callerRunID),
 		})

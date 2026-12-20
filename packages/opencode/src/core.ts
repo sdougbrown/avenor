@@ -47,7 +47,6 @@ import {
   PEER_MESSAGE_NOTICE,
   peersTool,
   postBroker,
-  publishBrokerActivity,
   publishHarnessName,
   publishLastTurn,
   promptTool,
@@ -78,6 +77,7 @@ import {
   createTopLevelPeerEnv,
   readClientConfig,
   registerTopLevelPeer,
+  createActivityPublisher,
   type SubAgentEnv,
   type TopLevelClientConfig,
 } from '@dougbots/avenor-peers'
@@ -1022,6 +1022,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     })
   }
 
+  const publishActivity = createActivityPublisher()
   function publishTopLevelActivity(sessionId: string, status: 'idle' | 'running'): void {
     if (!topLevelClientConfig || disposed || !isValidBrokerSessionId(sessionId)) return
     topLevelPeerStatuses.set(sessionId, status)
@@ -1035,7 +1036,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     peer.activityWrites = peer.activityWrites.then(async () => {
       if (topLevelPeers.get(sessionId) !== peer) return
       try {
-        await publishBrokerActivity(peer.env, {
+        await publishActivity(peer.env, {
           backend: 'opencode', session_id: sessionId, dir, status, pending_permission: false,
         }, fetch)
       } catch {

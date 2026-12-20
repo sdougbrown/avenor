@@ -6277,6 +6277,25 @@ func withFakeExec(t *testing.T, fake func(name string, arg ...string) *exec.Cmd)
 	t.Cleanup(func() { httpExecCommand = old })
 }
 
+func TestSupervisorAndChildPublishRepo(t *testing.T) {
+	root := gitRepoWithBranch(t, "main")
+	child := gitRepoWithBranch(t, "main")
+	sup := newTestSupervisor(t, Config{WorkingDir: root, MaxRuntimes: 1, ControlSocket: newStableSocketPath(t, "repo")})
+	provider := &stableFakeProvider{events: make(chan events.Event, 1)}
+	sup.newProviderFunc = func(runtime.StartOptions, string) (runtime.Provider, error) { return provider, nil }
+	result, err := sup.spawn(SpawnParams{Prompt: "Do work.", Dir: child})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "supervisor and child repos", func() bool {
+		repos := map[string]string{}
+		for _, claim := range sup.broker.ParentRunClaims() {
+			repos[claim.RunID] = claim.Repo
+		}
+		return repos["supervisor"] == filepath.Base(root) && repos[result.RuntimeID] == filepath.Base(child)
+	})
+}
+
 func TestSpawnParentNoteIsBackendNeutral(t *testing.T) {
 	t.Parallel()
 	sup := newTestSupervisor(t, Config{

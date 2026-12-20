@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 
-import { defaultHostLabel, takenLabelsFromBody } from "./label.js";
+import { defaultHostLabel, repoNameFromGitCommonDir, takenLabelsFromBody } from "./label.js";
 import { MESSAGE_ID, escapeNonPrintable } from "./wire.js";
 
 export const RECORD_VERSION = 1;
@@ -242,6 +242,51 @@ export async function defaultSessionLabelFor(host, dir, record, git = gitAnswer,
   }
 }
 
+export { repoNameFromGitCommonDir };
+
+export async function gitRepoName(dir, git = gitAnswer) {
+  if (!dir) return "";
+  try {
+    const common = await git(dir, ["rev-parse", "--git-common-dir"]);
+    return repoNameFromGitCommonDir(path.resolve(dir), common);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Resolve the canonical repo for `cwd`, reusing the memoized value on the
+ * session's identity record when `cwd` matches and updating only the repo
+ * fields under the session lock on a non-empty miss so repeat hook invocations
+ * avoid spawning `git` on every heartbeat without racing re-registration.
+ */
+export async function cachedRepoNameFor(host, record, cwd, { home = avenorHome(), git = gitAnswer } = {}) {
+  if (typeof cwd !== "string" || cwd === "") return "";
+  if (record !== null && typeof record === "object" && record.repo_dir === cwd && typeof record.repo === "string" && record.repo !== "") {
+    return record.repo;
+  }
+  const repo = await gitRepoName(cwd, git);
+  if (repo !== "" && record !== null && typeof record === "object") {
+    record.repo_dir = cwd;
+    record.repo = repo;
+    if (typeof record.session_id === "string" && record.session_id !== "") {
+      try {
+        await withSessionLockFor(host, record.session_id, () => {
+          const latest = readRecordFor(host, record.session_id, home);
+          if (latest !== null && latest.run_id === record.run_id && latest.run_token === record.run_token) {
+            latest.repo_dir = cwd;
+            latest.repo = repo;
+            writeRecordFor(host, latest, home);
+          }
+        }, home);
+      } catch {
+        // Caching on disk is best effort.
+      }
+    }
+  }
+  return repo;
+}
+
 function gitAnswer(dir, args) {
   return new Promise((resolve) => {
     execFile("git", ["-C", dir, ...args], { timeout: 5000 }, (error, stdout) => {
@@ -301,6 +346,7 @@ export async function registerOrAttachFor(host, plan, fetchPost = postJSON) {
       broker_url: plan.url,
       run_id: plan.runID,
       run_token: token,
+      node: typeof answer.body?.node === "string" ? answer.body.node : "",
       label: plan.label,
       provisioned: true,
     };
@@ -319,6 +365,7 @@ export async function registerOrAttachFor(host, plan, fetchPost = postJSON) {
         broker_url: plan.url,
         run_id: runID,
         run_token: token,
+        node: typeof answer.body?.node === "string" ? answer.body.node : "",
         label: plan.label,
         provisioned: false,
       };
@@ -337,9 +384,9 @@ function randomSuffix() {
 }
 
 /** Build one /heartbeat activity payload, dropping any dir the broker would reject. */
-export function sessionActivityFor(host, sessionID, status, cwd) {
+export function sessionActivityFor(host, sessionID, status, cwd, repo = "") {
   const validDir = typeof cwd === "string" && cwd !== "" && !/[\0\r\n]/.test(cwd) && Buffer.byteLength(cwd) <= 4096;
-  return { backend: host, session_id: sessionID, ...(validDir ? { dir: cwd } : {}), status };
+  return { backend: host, session_id: sessionID, ...(validDir ? { dir: cwd } : {}), ...(repo ? { repo } : {}), status };
 }
 
 /** A record that still authenticates can be reused after resume, clear or
@@ -410,6 +457,7 @@ export async function registerAndWriteFor(host, sessionID, {
     derived = registered.label !== "";
     if (!derived) logLineFor(host, sessionID, "no default label derived; keeping " + registered.run_id, home);
   }
+  const repo = !registered.provisioned && typeof cwd === "string" && cwd !== "" ? await gitRepoName(cwd) : "";
   const record = {
     version: RECORD_VERSION,
     session_id: sessionID,
@@ -417,6 +465,8 @@ export async function registerAndWriteFor(host, sessionID, {
     run_id: registered.run_id,
     run_token: registered.run_token,
     label: registered.label,
+    ...(registered.node ? { node: registered.node } : {}),
+    ...(!registered.provisioned && repo !== "" ? { repo_dir: cwd, repo } : {}),
     provisioned: registered.provisioned,
     created_at: Date.now(),
   };

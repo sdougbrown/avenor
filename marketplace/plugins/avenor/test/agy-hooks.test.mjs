@@ -4,6 +4,7 @@
 // agentapi outcome / liveness / poller push delivery.
 
 import assert from "node:assert/strict"
+import { linkedWorktree } from "./worktree.mjs"
 import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { chmod, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
@@ -336,12 +337,12 @@ test("server and direct tool matchers recognize avenor surfaces only", () => {
   assert.equal(matcher.test("mcp_avenor_status"), false)
 })
 
-test("SessionStart registers once with mode-0600 record and PreInvocation reuses quietly", async () => {
-  const home = await mkdtemp(join(tmpdir(), "agy-start-"))
+test("SessionStart registers once with mode-0600 record and PreInvocation reuses quietly", async (t) => {
+  const home = linkedWorktree(t)
   const calls = []
   const broker = await startFakeBroker((method, url, body) => {
     calls.push({ method, url, body })
-    if (url === "/register") return { body: { token: "tok_minted" } }
+    if (url === "/register") return { body: { token: "tok_minted", node: "hub" } }
     if (url === "/rename") return { body: { ok: true } }
     if (url === "/heartbeat") return { body: { ok: true } }
     if (url === "/poll-control") return { status: 401, body: { error: "stop test poller" } }
@@ -354,17 +355,18 @@ test("SessionStart registers once with mode-0600 record and PreInvocation reuses
       payload: { conversationId: CONV, hookEventName: "SessionStart", cwd: home },
     })
     assert.equal(Array.isArray(first.injectSteps), true)
-    assert.match(first.injectSteps[0].systemMessage.systemMessage, /agy-test/)
+    assert.match(first.injectSteps[0].systemMessage.systemMessage, /agy-test` on node `hub`/)
 
     const record = readRecord(CONV, home)
     assert.equal(record.run_token, "tok_minted")
+    assert.equal(record.node, "hub")
     assert.equal(record.label, "agy-test")
     assert.match(record.run_id, /^agy-[0-9a-f]{6}$/)
     const mode = (await stat(recordPathFor(home, CONV))).mode & 0o777
     assert.equal(mode, 0o600)
 
     const heartbeats = () => calls.filter((c) => c.url === "/heartbeat").map((c) => c.body)
-    const activity = { run_id: record.run_id, token: "tok_minted", backend: "agy", session_id: CONV, dir: home }
+    const activity = { run_id: record.run_id, token: "tok_minted", repo: "avenor", backend: "agy", session_id: CONV, dir: home }
     const idle = { ...activity, status: "idle", pending_permission: false }
     assert.deepEqual(heartbeats(), [idle])
 
@@ -405,7 +407,7 @@ test("SessionStart attaches with the launch's run id when a stale record is on d
       created_at: Date.now(),
     }, home)
 
-    await runSessionStart({
+    const startup = await runSessionStart({
       home,
       env: {
         AVENOR_BROKER_URL: broker.url,
@@ -415,6 +417,7 @@ test("SessionStart attaches with the launch's run id when a stale record is on d
       payload: { conversationId: CONV, hookEventName: "SessionStart", cwd: home },
     })
 
+    assert.doesNotMatch(startup.injectSteps[0].systemMessage.systemMessage, /on node/)
     const attach = calls.filter((c) => c.url === "/attach")
     assert.equal(attach.length, 1, JSON.stringify(calls))
     assert.deepEqual(attach[0].body, { run_id: "rt_launch", token: "launch_grant" })

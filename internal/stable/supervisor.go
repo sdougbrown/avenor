@@ -539,6 +539,7 @@ type childRuntime struct {
 	permissionDeciderExhausted bool
 	runID                      string
 	dir                        string
+	repo                       string
 	onEvent                    string
 	sentinelFile               string
 	lifecycleCtx               context.Context
@@ -623,9 +624,9 @@ type childRuntime struct {
 	// (runtime_lifecycle.go) and committed field by field by the adapter
 	// (runtime_lifecycle_apply.go). Read it through the field-specific
 	// predicates under the locks each reader already holds.
-	lc                lifecycleState
-	mu                sync.Mutex
-	writeMu           sync.Mutex
+	lc                 lifecycleState
+	mu                 sync.Mutex
+	writeMu            sync.Mutex
 	fanoutWriter       *runtimeFanoutWriter
 	providerLifecycle  *permissionProviderLifecycle
 	brokerToken        string // broker token for this run (mirrors StartOptions.BrokerToken)
@@ -2122,6 +2123,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		permClaimTimeout:         s.config.PermissionClaimTimeout,
 		runID:                    s.runID,
 		dir:                      params.Dir,
+		repo:                     gitRepoName(params.Dir),
 		onEvent:                  onEvent,
 		sentinelFile:             sentinelFile,
 		startedAt:                time.Now().UnixMilli(),
@@ -2718,7 +2720,8 @@ func (s *Supervisor) registerBrokerRun() (string, string) {
 	}
 	// Metadata only: the label was fixed by EnsureRun and only RenameRun
 	// changes it, so this write can never undo a rename.
-	s.broker.UpdateSessionInfo(messaging.SupervisorRunID, &broker.SessionInfo{Kind: "supervisor", Status: "running"})
+	dir, _ := s.workingDir()
+	s.broker.UpdateSessionInfo(messaging.SupervisorRunID, &broker.SessionInfo{Kind: "supervisor", Status: "running", Dir: dir, Repo: gitRepoName(dir)})
 	s.brokerRunID = messaging.SupervisorRunID
 	s.brokerToken = token
 	return s.brokerRunID, token
@@ -2746,6 +2749,7 @@ func (s *Supervisor) syncRunActivityLocked(child *childRuntime) {
 	s.broker.SetRunActivity(child.id, child.brokerToken, broker.RunActivity{
 		Backend:           child.effectiveBackend,
 		Dir:               child.dir,
+		Repo:              child.repo,
 		SessionID:         child.session.SessionID,
 		ParentRunID:       child.parentRunID,
 		ParentLocal:       child.parentLocal,
@@ -2782,7 +2786,7 @@ func (s *Supervisor) ensureChildBrokerRun(child *childRuntime) string {
 	// Metadata only: EnsureRun already recorded the launch label.
 	s.broker.UpdateSessionInfoIfToken(child.id, token, &broker.SessionInfo{
 		Kind:  "agent",
-		Model: model,
+		Model: model, Dir: child.dir, Repo: child.repo,
 	})
 	child.mu.Lock()
 	s.syncRunActivityLocked(child)

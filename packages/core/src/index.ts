@@ -146,6 +146,8 @@ export type { MessageInput, PeersInput, PeersRouterResult } from './message.js'
 export {
   defaultHostLabel,
   gitToplevel,
+  gitRepoName,
+  repoNameFromGitCommonDir,
   labelUsable,
   runTail,
   sanitizeSessionLabel,

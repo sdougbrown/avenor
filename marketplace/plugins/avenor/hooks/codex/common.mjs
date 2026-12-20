@@ -34,6 +34,7 @@ import {
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
+  cachedRepoNameFor,
   sessionActivityFor,
   withSessionLockFor,
   writeRecordFor,
@@ -60,8 +61,12 @@ export const QUEUE_TIMEOUT_MS = 20000;
 
 const HOST = "codex";
 
-export function sessionActivity(sessionID, status, cwd) {
-  return sessionActivityFor(HOST, sessionID, status, cwd);
+export function sessionActivity(sessionID, status, cwd, repo) {
+  return sessionActivityFor(HOST, sessionID, status, cwd, repo);
+}
+
+export function cachedRepoName(record, cwd, options) {
+  return cachedRepoNameFor(HOST, record, cwd, options);
 }
 
 // publishActivity reports the thread's status and whether it waits on a
@@ -76,7 +81,7 @@ export async function publishActivity(record, status, cwd, pendingPermission = f
   }
   try {
     const result = await postAuthed(record.broker_url, "/heartbeat", record, {
-      ...sessionActivity(record.session_id, status, cwd),
+      ...sessionActivity(record.session_id, status, cwd, await cachedRepoName(record, cwd)),
       pending_permission: pendingPermission,
     });
     if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);

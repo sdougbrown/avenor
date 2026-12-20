@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Shared conformance fixture for the one session display-name rule. This is NOT a wire schema: it pins the rule values and case tables that both the Go side (messaging.ValidSessionName and messaging.StripDisallowedIdentifierRunes in internal/messaging, the label sanitation in internal/stable) and the TypeScript side (the label pipeline in packages/core/src/session-label.ts plus the core rune helpers it imports) must reproduce, so a change on either side that the other does not follow fails a test instead of leaving conversations silently unnamed. 'cases' holds names the rule accepts or refuses; 'disallowedRunes' marks the cases whose input holds runes no identifier may hold, which is what the strip path must remove. 'sanitizeCases' holds inputs mapped to the exact label the derivation must produce. Non-ascii runes are spelled as escapes so the fixture stays diffable. It also pins the work-derived default label: deriveCases (git top-level and branch to the bare label, the Go supervisor's derivation) and, for the harness defaults, hostLabelCases (host, directory, top-level, run id and taken labels to the <host>-<repo> label with an optional run-id tail).",
+  "description": "Shared conformance fixture for the one session display-name rule and the canonical Git repo-name rule. This is NOT a wire schema: it pins the rule values and case tables that both the Go side (messaging.ValidSessionName and messaging.StripDisallowedIdentifierRunes in internal/messaging, the label sanitation and repoNameFromGitCommonDir in internal/stable) and the TypeScript/hook sides (packages/core/src/session-label.ts and marketplace/plugins/avenor/hooks/label.js) must reproduce, so a change on either side that the other does not follow fails a test instead of silently diverging. 'cases' holds names the rule accepts or refuses; 'disallowedRunes' marks the cases whose input holds runes no identifier may hold, which is what the strip path must remove. 'sanitizeCases' holds inputs mapped to the exact label the derivation must produce. Non-ascii runes are spelled as escapes so the fixture stays diffable. It also pins the work-derived default label: deriveCases (git top-level and branch to the bare label, the Go supervisor's derivation), hostLabelCases (host, directory, top-level, run id and taken labels to the <host>-<repo> label with an optional run-id tail), and repoCases (dir and git common-dir to the canonical repository name).",
   "limit": 64,
   "reservedReferences": [
     "self",
@@ -457,6 +457,98 @@
       "runId": "claude-a001f5",
       "taken": [],
       "label": "claude-my-repo"
+    }
+  ],
+  "repoCases": [
+    {
+      "name": "main checkout relative .git",
+      "dir": "/home/u/Code/avenor",
+      "commonDir": ".git",
+      "repo": "avenor"
+    },
+    {
+      "name": "nested subdirectory relative common dir",
+      "dir": "/home/u/Code/avenor/internal/messaging",
+      "commonDir": "../../.git",
+      "repo": "avenor"
+    },
+    {
+      "name": "linked worktree absolute common dir",
+      "dir": "/home/u/Code/_wt/unrelated-slug",
+      "commonDir": "/home/u/Code/avenor/.git",
+      "repo": "avenor"
+    },
+    {
+      "name": "linked worktree relative common dir",
+      "dir": "/home/u/Code/_wt/unrelated-slug",
+      "commonDir": "../avenor/.git",
+      "repo": "avenor"
+    },
+    {
+      "name": "bare repository current dir",
+      "dir": "/srv/repos/avenor.git",
+      "commonDir": ".",
+      "repo": "avenor"
+    },
+    {
+      "name": "bare repository absolute path",
+      "dir": "/work",
+      "commonDir": "/srv/repos/avenor.git",
+      "repo": "avenor"
+    },
+    {
+      "name": "root .git yields empty",
+      "dir": "/",
+      "commonDir": "/.git",
+      "repo": ""
+    },
+    {
+      "name": "dot-dot after stripping .git is rejected",
+      "dir": "/work",
+      "commonDir": "...git",
+      "repo": ""
+    },
+    {
+      "name": "newline control rune is rejected",
+      "dir": "/work",
+      "commonDir": "bad\nname.git",
+      "repo": ""
+    },
+    {
+      "name": "carriage return control rune is rejected",
+      "dir": "/work",
+      "commonDir": "bad\rname.git",
+      "repo": ""
+    },
+    {
+      "name": "nul control rune is rejected",
+      "dir": "/work",
+      "commonDir": "bad\u0000name.git",
+      "repo": ""
+    },
+    {
+      "name": "256-byte utf-8 name is accepted",
+      "dir": "/work",
+      "commonDir": "/srv/\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9.git",
+      "repo": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+    },
+    {
+      "name": "258-byte utf-8 name is rejected",
+      "dir": "/work",
+      "commonDir": "/srv/\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9.git",
+      "repo": ""
+    },
+    {
+      "name": "empty dir yields empty",
+      "dir": "",
+      "commonDir": ".git",
+      "repo": ""
+    },
+    {
+      "name": "empty common dir yields empty",
+      "dir": "/home/u/Code/avenor",
+      "commonDir": "",
+      "repo": ""
     }
   ]
 }

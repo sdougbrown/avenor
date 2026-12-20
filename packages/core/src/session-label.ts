@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { sameNode, MAX_SESSION_NAME_RUNES, RESERVED_SESSION_REFERENCES, stripDisallowedSessionNameRunes } from './message.js'
 import type { PeerRecord, PeersProviderResult } from './message.js'
@@ -14,6 +15,23 @@ const GIT_TIMEOUT_MS = 5_000
 
 /** Read one git answer for dir, or an empty string when git fails or hangs. */
 export type GitReader = (dir: string, args: string[]) => Promise<string>
+
+export function repoNameFromGitCommonDir(dir: string, commonDir: string): string {
+  if (!dir || !commonDir) return ''
+  const common = path.resolve(dir, commonDir)
+  const base = path.basename(common)
+  const name = base === '.git' ? path.basename(path.dirname(common)) : base.replace(/\.git$/, '')
+  return name === '.' || name === '..' || /[\0\r\n]/.test(name) || Buffer.byteLength(name) > 256 ? '' : name
+}
+
+export async function gitRepoName(dir: string, git: GitReader = defaultGitReader): Promise<string> {
+  if (!dir) return ''
+  try {
+    return repoNameFromGitCommonDir(dir, await git(dir, ['rev-parse', '--git-common-dir']))
+  } catch {
+    return ''
+  }
+}
 
 function defaultGitReader(dir: string, args: string[]): Promise<string> {
   return new Promise(resolve => {

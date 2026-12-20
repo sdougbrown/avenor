@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  createActivityPublisher,
   clientConfigPath,
   combinePeerProviders,
   createTopLevelPeerEnv,
@@ -28,6 +29,34 @@ test('readClientConfig reads broker_url and node_token from client.json', () => 
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('published activity preserves an explicit repository', async () => {
+  const env = createTopLevelPeerEnv('https://broker.test', 'node-tok', 'opencode')
+  const publish = createActivityPublisher()
+  await publish(env, { backend: 'pi', session_id: 'native', status: 'idle', repo: 'avenor' }, (async (_url: unknown, init: RequestInit) => {
+    expect(JSON.parse(String(init.body)).repo).toBe('avenor')
+    return new Response('ok')
+  }) as typeof fetch)
+})
+
+test('createActivityPublisher retries empty repo derivations and caches non-empty ones', async () => {
+  const env = createTopLevelPeerEnv('https://broker.test', 'node-tok', 'pi')
+  const answers = ['', 'avenor', 'should-not-run']
+  let calls = 0
+  const publish = createActivityPublisher(async () => answers[calls++] ?? '')
+  const seen: Array<string | undefined> = []
+  const fetchImpl = (async (_url: unknown, init: RequestInit) => {
+    seen.push(JSON.parse(String(init.body)).repo)
+    return new Response('ok')
+  }) as typeof fetch
+
+  await publish(env, { backend: 'pi', session_id: 'native', dir: '/work/wt', status: 'idle' }, fetchImpl)
+  await publish(env, { backend: 'pi', session_id: 'native', dir: '/work/wt', status: 'running' }, fetchImpl)
+  await publish(env, { backend: 'pi', session_id: 'native', dir: '/work/wt', status: 'idle' }, fetchImpl)
+
+  expect(seen).toEqual([undefined, 'avenor', 'avenor'])
+  expect(calls).toBe(2)
 })
 
 test('registerTopLevelPeer sends the node token and only complete native identities', async () => {

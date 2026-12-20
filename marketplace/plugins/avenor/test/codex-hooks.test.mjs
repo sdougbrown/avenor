@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { linkedWorktree } from "./worktree.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { runTail } from "../hooks/label.js";
 import {
+  cachedRepoName,
   defaultSessionLabel,
   framePeerMessage,
   identityPlan,
@@ -230,7 +232,8 @@ test("a stale session lock is reclaimed", async () => {
 const SESSION_START = fileURLToPath(new URL("../hooks/codex/session-start.mjs", import.meta.url));
 
 /** Run the real SessionStart hook against a stub broker; returns what it renamed to. */
-async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing = { sessions: [] }, sessions }) {
+async function renamedTo({ cwd, node, payload = { cwd }, spawnCwd, env = {}, listing = { sessions: [] }, sessions }) {
+  const beats = [];
   const renames = [];
   const bodies = [];
   const broker = http.createServer((req, res) => {
@@ -238,7 +241,8 @@ async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing =
     req.on("data", (chunk) => { raw += chunk; });
     req.on("end", () => {
       const reply = (body) => res.end(JSON.stringify(body));
-      if (req.url === "/register") return reply({ run_id: JSON.parse(raw).run_id, token: "tok" });
+      if (req.url === "/heartbeat") { beats.push(JSON.parse(raw)); return reply({}); }
+      if (req.url === "/register") return reply({ node, run_id: JSON.parse(raw).run_id, token: "tok" });
       if (req.url === "/attach") return reply({ run_id: "rt_child", token: "own" });
       if (req.url === "/rename") {
         const body = JSON.parse(raw);
@@ -268,15 +272,63 @@ async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing =
         ...env,
       },
       cwd: spawnCwd,
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
     });
+    let startup = "";
+    child.stdout.on("data", chunk => { startup += chunk; });
     child.stdin.end(JSON.stringify({ session_id: "01a1-label", hook_event_name: "SessionStart", source: "startup", ...payload }));
     await new Promise((resolve) => child.on("close", resolve));
-    return { renames, bodies, record: readRecord("01a1-label", home) };
+    return { renames, bodies, beats, startup, record: readRecord("01a1-label", home) };
   } finally {
     broker.close();
   }
 }
+
+test("Codex shows the registered node and reports the main checkout from a linked worktree", async t => {
+  const cwd = linkedWorktree(t);
+  const { record, startup, beats } = await renamedTo({ cwd, node: "hub" });
+  assert.equal(record.node, "hub");
+  assert.equal(record.repo_dir, cwd);
+  assert.equal(record.repo, "avenor");
+  assert.match(startup, /on node `hub`/);
+  assert.equal(beats[0].repo, "avenor");
+  const legacy = await renamedTo({ cwd });
+  assert.match(legacy.startup, /broker peer/);
+  assert.doesNotMatch(legacy.startup, /on node/);
+});
+
+test("cachedRepoName memoizes per directory on identity.json across hook invocations", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-repo-cache-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const record = { version: 1, session_id: "01a1-cache", broker_url: "http://127.0.0.1:4242", run_id: "codex-1", run_token: "tok", provisioned: false };
+  writeRecord(record, home);
+
+  let gitCalls = 0;
+  const git = async (dir) => {
+    gitCalls += 1;
+    return dir === "/work/wt-a" ? "/work/avenor/.git" : "/work/other/.git";
+  };
+
+  assert.equal(await cachedRepoName(record, "/work/wt-a", { home, git }), "avenor");
+  assert.equal(gitCalls, 1);
+
+  // Fresh process reading identity.json gets a cache hit with zero git spawns.
+  const reloaded = readRecord("01a1-cache", home);
+  assert.equal(await cachedRepoName(reloaded, "/work/wt-a", { home, git }), "avenor");
+  assert.equal(gitCalls, 1);
+
+  // Changing cwd refreshes the cached repo and persists it.
+  assert.equal(await cachedRepoName(reloaded, "/work/wt-b", { home, git }), "other");
+  assert.equal(gitCalls, 2);
+  assert.equal(readRecord("01a1-cache", home).repo, "other");
+
+  // A stale record from before a concurrent re-registration never clobbers the fresh credential.
+  const fresh = { ...reloaded, run_id: "codex-2", run_token: "fresh-tok", repo_dir: "/work/wt-b", repo: "other" };
+  writeRecord(fresh, home);
+  assert.equal(await cachedRepoName(record, "/work/wt-c", { home, git }), "other");
+  assert.equal(readRecord("01a1-cache", home).run_token, "fresh-tok");
+  assert.equal(readRecord("01a1-cache", home).run_id, "codex-2");
+});
 
 test("Codex reports turns without finishing the peer until SessionEnd", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-activity-"));
@@ -314,10 +366,7 @@ test("Codex reports turns without finishing the peer until SessionEnd", async (t
   await runHook("Stop");
   assert.deepEqual(observed, ["heartbeat:idle", "heartbeat:running", "heartbeat:idle"]);
   await runHook("SessionEnd");
-  assert.deepEqual(observed, [
-    "heartbeat:idle", "heartbeat:running", "heartbeat:idle",
-    "heartbeat:ended", "finish:ended",
-  ]);
+  assert.deepEqual(observed.slice(3).sort(), ["finish:ended", "heartbeat:ended"]);
 });
 
 test("Codex SessionEnd sends finish without waiting on a slow activity heartbeat", async (t) => {

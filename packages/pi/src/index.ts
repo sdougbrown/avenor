@@ -16,7 +16,7 @@ import {
   parseControlMessage,
   PEER_MESSAGE_CUSTOM_TYPE,
   postBroker,
-  publishBrokerActivity,
+  createActivityPublisher,
   publishHarnessName,
   publishLastTurn,
   readSubAgentEnv,
@@ -2261,6 +2261,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       return isValidBrokerSessionId(trimmed) ? trimmed : ''
     }
 
+    const publishActivity = createActivityPublisher()
     function publishTopLevelActivity(status: 'idle' | 'running', dir?: string): void {
       const env = topLevelEnv
       const sessionId = topLevelSessionId
@@ -2270,7 +2271,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       if (!topLevelRegistered || !dir) return
       activityWrites = activityWrites.then(async () => {
         if (env !== topLevelEnv || signal.aborted) return
-        await publishBrokerActivity(env, {
+        await publishActivity(env, {
           backend: 'pi', session_id: sessionId, dir, status, pending_permission: false,
         }, fetch, signal)
       }).catch(() => {})

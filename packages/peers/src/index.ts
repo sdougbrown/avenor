@@ -3,6 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import {
+  gitRepoName,
+  publishBrokerActivity,
+  type BrokerActivity,
   isValidBrokerSessionId,
   matchPeerRows,
   postBroker,
@@ -14,6 +17,24 @@ import {
 } from '@dougbots/avenor-core'
 
 export type { SubAgentEnv }
+
+export function createActivityPublisher(resolveRepo: (dir: string) => Promise<string> = gitRepoName) {
+  const repos = new Map<string, Promise<string>>()
+  return async (env: SubAgentEnv, activity: BrokerActivity, fetchImpl = fetch, signal?: AbortSignal) => {
+    const { dir } = activity
+    if (!activity.repo && dir) {
+      let pending = repos.get(dir)
+      if (!pending) {
+        pending = resolveRepo(dir).catch(() => '')
+        repos.set(dir, pending)
+      }
+      const resolved = await pending
+      if (!resolved && repos.get(dir) === pending) repos.delete(dir)
+      activity = { ...activity, repo: resolved }
+    }
+    await publishBrokerActivity(env, activity, fetchImpl, signal)
+  }
+}
 
 export interface TopLevelClientConfig {
   broker_url: string

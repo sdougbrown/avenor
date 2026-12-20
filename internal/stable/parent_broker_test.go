@@ -170,7 +170,7 @@ func TestObserverSeesLiveDescendantSummaries(t *testing.T) {
 	if err := child.SetLastAgentMessage("grandchild", "completed turn", "", false); err != nil {
 		t.Fatal(err)
 	}
-	activity := broker.RunActivity{Backend: "codex", SessionID: "thread", Dir: "/work", ParentRunID: "middle", Status: "running", PendingPermission: true}
+	activity := broker.RunActivity{Backend: "codex", SessionID: "thread", Dir: "/work", Repo: "avenor", ParentRunID: "middle", Status: "running", PendingPermission: true}
 	if !child.SetRunActivity("grandchild", tokens["grandchild"], activity) ||
 		!child.SetRunActivity("hub-child", tokens["hub-child"], broker.RunActivity{ParentRunID: "hub-peer"}) ||
 		!child.SetRunActivity("nested", tokens["nested"], broker.RunActivity{ParentRunID: "grandchild", ParentLocal: true}) {
@@ -219,7 +219,7 @@ func TestObserverSeesLiveDescendantSummaries(t *testing.T) {
 		rows["hub-child"].ParentConversationID != rows["hub-peer"].ConversationID {
 		t.Fatalf("projected delegation tree: %+v", rows)
 	}
-	if !deep.PendingPermission || deep.Status != "running" || deep.Backend != "codex" || deep.Dir != "/work" || deep.SessionID != "thread" ||
+	if !deep.PendingPermission || deep.Status != "running" || deep.Backend != "codex" || deep.Dir != "/work" || deep.Repo != "avenor" || deep.SessionID != "thread" ||
 		deep.Node != "branch-node" || deep.NodeID == "" || deep.NodeID != direct.NodeID || deep.LastSeen == 0 || deep.ActivityAt == 0 || deep.WorkingOnAt == 0 ||
 		deep.TellTarget != nil || deep.LastMessageTarget != nil || len(deep.RunIDs) != 1 {
 		t.Fatalf("grandchild summary: %+v", deep)

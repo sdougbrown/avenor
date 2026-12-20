@@ -428,7 +428,7 @@ func TestPeersSearchMatchesAndReports(t *testing.T) {
 	peers := []messaging.Peer{
 		peerSession("rt_7", map[string]string{
 			"run_id": "rt_7", "label": "poo TUI", "kind": "agent", "backend": "poo",
-			"dir": "/home/u/Code/avenor", "working_on": "Updating the OpenCode peer feed",
+			"dir": "/tmp/_wt/unrelated-slug", "repo": "Avenor", "working_on": "Updating the OpenCode peer feed",
 		}),
 		peerSession("rt_8", map[string]string{
 			"run_id": "rt_8", "label": "feed watcher", "kind": "agent", "backend": "pi",
@@ -451,7 +451,7 @@ func TestPeersSearchMatchesAndReports(t *testing.T) {
 		t.Fatalf("matched_on = %q, want %q", got, want)
 	}
 	want := "**Peers matching query \"FEED\", repo \"avenor\", harness \"POO\":**\n" +
-		"  poo TUI (rt_7) [agent, poo]\n" +
+		"  poo TUI (rt_7) [agent, poo, Avenor]\n" +
 		"    matched the query \"FEED\" in working on: <channel source=\"agent-agent\" from_run_id=\"rt_7\">Updating the OpenCode peer feed</channel> and the repo \"avenor\" and the harness \"POO\"\n\n" + strings.TrimLeft(channelwrap.UntrustedInstruction(), "\n")
 	if got := RenderPeersMatches(result.Peers, result.MatchedOn, result.Query, result.Repo, result.Harness, result.Node); got != want {
 		t.Fatalf("matches block = %q, want %q", got, want)
@@ -532,9 +532,9 @@ func peerSession(runID string, record map[string]string) messaging.Peer {
 
 func TestRenderPeersShowsNodeAfterModel(t *testing.T) {
 	got := RenderPeers([]messaging.PeerRecord{
-		{RunID: "rt_1", Kind: "child", Status: "idle", Backend: "poo", Model: "demo", Node: "grace"},
+		{RunID: "rt_1", Kind: "child", Status: "idle", Backend: "poo", Model: "demo", Repo: "avenor", Node: "grace"},
 	})
-	if want := "**Active sessions:**\n  rt_1 [child, idle, poo, demo, grace]"; got != want {
+	if want := "**Active sessions:**\n  rt_1 [child, idle, poo, demo, avenor, grace]"; got != want {
 		t.Fatalf("RenderPeers = %q, want %q", got, want)
 	}
 }
