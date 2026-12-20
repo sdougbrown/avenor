@@ -105,6 +105,17 @@ export async function postBroker(
   return path === '/heartbeat' ? res.text() : res.json()
 }
 
+const MAX_BROKER_SESSION_ID_BYTES = 200
+const DISALLOWED_SESSION_ID_RUNES = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
+/** Mirrors internal/messaging.ValidSessionID: 1-200 UTF-8 bytes, single path component, no disallowed runes. */
+export function isValidBrokerSessionId(id: string): boolean {
+  if (id === '' || id === '.' || id === '..' || /[/\\]/.test(id)) return false
+  if (Buffer.byteLength(id, 'utf8') > MAX_BROKER_SESSION_ID_BYTES) return false
+  if (typeof id.isWellFormed === 'function' && !id.isWellFormed()) return false
+  return !DISALLOWED_SESSION_ID_RUNES.test(id)
+}
+
 export interface BrokerActivity {
   backend: string
   session_id: string

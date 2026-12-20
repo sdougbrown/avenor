@@ -40,9 +40,12 @@ test('registerTopLevelPeer sends the node token and only complete native identit
   }) as typeof fetch
   await registerTopLevelPeer(env, fetchImpl)
   await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: '' })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: 'dir/ses' })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: '..' })
+  await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: '😀'.repeat(51) })
   await registerTopLevelPeer(env, fetchImpl, undefined, { backend: 'opencode', sessionId: 'ses_1' })
   const base = { peer: true, node_token: 'node-tok', run_id: env.runId, token: env.token }
-  expect(bodies).toEqual([base, base, { ...base, backend: 'opencode', session_id: 'ses_1' }])
+  expect(bodies).toEqual([base, base, base, base, base, { ...base, backend: 'opencode', session_id: 'ses_1' }])
 })
 
 test('combinePeerProviders merges listings without duplicating identical providers', async () => {

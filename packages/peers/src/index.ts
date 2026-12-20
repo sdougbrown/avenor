@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import {
+  isValidBrokerSessionId,
   matchPeerRows,
   postBroker,
   type MessageProvider,
@@ -80,13 +81,16 @@ export async function registerTopLevelPeer(
   signal?: AbortSignal,
   identity?: { backend?: string; sessionId?: string },
 ): Promise<void> {
+  const validIdentity = identity?.backend && identity.sessionId
+    && isValidBrokerSessionId(identity.backend)
+    && isValidBrokerSessionId(identity.sessionId)
   const result = await postBroker(
     env,
     '/register',
     {
       peer: true,
       ...(env.nodeToken ? { node_token: env.nodeToken } : {}),
-      ...(identity?.backend && identity.sessionId ? { backend: identity.backend, session_id: identity.sessionId } : {}),
+      ...(validIdentity ? { backend: identity.backend, session_id: identity.sessionId } : {}),
     },
     fetchImpl,
     signal,

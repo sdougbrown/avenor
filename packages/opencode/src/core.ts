@@ -40,6 +40,7 @@ import {
   messageTool,
   normalizeTurnStopReason,
   isInvalidNameRefusal,
+  isValidBrokerSessionId,
   observeRun,
   parseLifecycleNotice,
   parsePromptMode,
@@ -1021,7 +1022,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   }
 
   function publishTopLevelActivity(sessionId: string, status: 'idle' | 'running', pendingPermission = false): void {
-    if (!topLevelClientConfig || disposed) return
+    if (!topLevelClientConfig || disposed || !isValidBrokerSessionId(sessionId)) return
     topLevelPeerStatuses.set(sessionId, status)
     const peer = topLevelPeers.get(sessionId)
     if (!peer) return

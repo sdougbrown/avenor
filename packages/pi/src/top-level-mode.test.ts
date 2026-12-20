@@ -37,6 +37,7 @@ test('Pi publishes idle, running and idle for the native session across a whole 
     const registration = b.calls.find(c => c.path === '/register')!.body
     expect(registration).toMatchObject({ peer: true, backend: 'pi', session_id: 'native-1' })
     await h.eventHandlers.before_agent_start({}, h.ctx)
+    await h.eventHandlers.agent_end({ willRetry: true }, h.ctx)
     await h.eventHandlers.agent_end({}, h.ctx)
     const activity = () => b.calls.filter(c => c.path === '/heartbeat').map(c => c.body)
     await waitFor(() => activity().length >= 3)
@@ -73,8 +74,10 @@ test('Pi omits native identity and activity when the manager has no usable sessi
     await h.eventHandlers.before_agent_start({}, h.ctx)
     await h.eventHandlers.agent_end({}, h.ctx)
     await h.eventHandlers.session_start({}, { ...h.ctx, sessionManager: { getSessionId: () => 'bad\u200bid' } })
+    await h.eventHandlers.session_start({}, { ...h.ctx, sessionManager: { getSessionId: () => 'dir/ses' } })
+    await h.eventHandlers.session_start({}, { ...h.ctx, sessionManager: { getSessionId: () => '😀'.repeat(51) } })
     const registrations = b.calls.filter(c => c.path === '/register')
-    expect(registrations).toHaveLength(2)
+    expect(registrations).toHaveLength(4)
     for (const { body } of registrations) {
       expect(body).not.toHaveProperty('session_id')
       expect(body).not.toHaveProperty('backend')

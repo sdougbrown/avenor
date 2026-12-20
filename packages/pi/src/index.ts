@@ -12,6 +12,7 @@ import {
   formatInboundAskBody,
   inboundAskDisplay,
   isInvalidNameRefusal,
+  isValidBrokerSessionId,
   parseControlMessage,
   PEER_MESSAGE_CUSTOM_TYPE,
   postBroker,
@@ -2257,7 +2258,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       const id = ctx.sessionManager?.getSessionId?.()
       if (typeof id !== 'string') return ''
       const trimmed = id.trim()
-      return /[\s\p{Cc}\p{Cf}]/u.test(trimmed) || [...trimmed].length > 128 ? '' : trimmed
+      return isValidBrokerSessionId(trimmed) ? trimmed : ''
     }
 
     function publishTopLevelActivity(status: 'idle' | 'running', dir?: string): void {
@@ -2797,7 +2798,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       }
     })
 
-    pi.on('agent_end', () => publishTopLevelActivity('idle', sessionCtx?.cwd))
+    pi.on('agent_end', (event) => {
+      if ((event as { willRetry?: boolean } | undefined)?.willRetry) return
+      publishTopLevelActivity('idle', sessionCtx?.cwd)
+    })
 
     pi.on('agent_before_settle', async event => {
       // Escape/abort and errors must not force a continuation. Notices stay

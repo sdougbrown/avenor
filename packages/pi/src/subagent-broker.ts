@@ -21,6 +21,7 @@ export {
   BrokerHttpError,
   createBrokerChildBroker,
   isInvalidNameRefusal,
+  isValidBrokerSessionId,
   postBroker,
   publishBrokerActivity,
   publishHarnessName,
