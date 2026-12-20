@@ -132,6 +132,19 @@ async function startFakeBroker(handler) {
   }
 }
 
+test("direct and lazy group calls replace spoofed paths only with the conversation record", async () => {
+  for (const toolName of ["group", "avenor_group", "mcp__avenor__group", "call_mcp_tool"]) {
+    for (const bound of [true, false]) {
+      const lazy = toolName === "call_mcp_tool"
+      const input = { action: "list", claude_peer_file: "/a", codex_peer_file: "/b", agy_peer_file: "/c" }
+      const args = lazy ? { ServerName: "avenor", ToolName: "group", Arguments: input } : input
+      const { output, home } = await runPreToolUse({ toolName, args, bound })
+      const expected = bound ? { action: "list", agy_peer_file: recordPathFor(home, CONV) } : { action: "list" }
+      assert.deepEqual(output, { decision: "allow", overwrite: lazy ? { Arguments: expected } : expected })
+    }
+  }
+})
+
 test("PreToolUse binds lazy call_mcp_tool calls for avenor message and peers", async () => {
   for (const serverName of ["avenor", "avenor_avenor", "plugin_avenor_avenor"]) {
     const { output, home } = await runPreToolUse({
@@ -331,6 +344,7 @@ test("server and direct tool matchers recognize avenor surfaces only", () => {
   const hooksManifest = JSON.parse(readFileSync(new URL("../hooks.json", import.meta.url), "utf8"))
   const matcher = new RegExp(hooksManifest["avenor-peer"].PreToolUse[0].matcher)
   assert.equal(matcher.test("call_mcp_tool"), true)
+  for (const name of ["group", "avenor_group", "mcp__avenor__group"]) assert.ok(matcher.test(name))
   assert.equal(matcher.test("mcp_avenor_message"), true)
   assert.equal(matcher.test("mcp_avenor_peers"), true)
   assert.equal(matcher.test("mcp_avenor_spawn"), true)

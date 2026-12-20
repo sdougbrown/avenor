@@ -1,6 +1,5 @@
-// PreToolUse: bind Avenor's message, peers, and spawn tools to this Antigravity
-// conversation's broker record. Refuses any call where the model supplied a
-// peer binding argument, covering both `call_mcp_tool` and direct MCP names.
+// Group calls replace model-supplied bindings; message, peers and spawn
+// refuse them. This applies to both lazy and direct MCP calls.
 
 import {
   PEER_BINDINGS,
@@ -28,7 +27,7 @@ if (toolName === "call_mcp_tool") {
   const innerTool = typeof rawArgs.ToolName === "string" ? rawArgs.ToolName : "";
   if (isAvenorServerName(serverName)) {
     isAvenorCall = true;
-    if (innerTool === "message" || innerTool === "peers" || innerTool === "spawn") {
+    if (innerTool === "message" || innerTool === "peers" || innerTool === "spawn" || innerTool === "group" || innerTool === "avenor_group") {
       isLazyWrapper = true;
       avenorTool = innerTool;
       toolArgs = rawArgs.Arguments !== null && typeof rawArgs.Arguments === "object" ? rawArgs.Arguments : {};
@@ -47,16 +46,22 @@ if (avenorTool === "" || toolArgs === null) {
   isAvenorCall ? allowUntouched() : passThrough();
 }
 
-if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(toolArgs, name))) {
+const group = avenorTool === "group" || avenorTool === "avenor_group";
+const clean = { ...toolArgs };
+if (group) {
+  for (const key of PEER_BINDINGS) delete clean[key];
+} else if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(toolArgs, name))) {
   emit({
     decision: "deny",
     reason: "The avenor plugin sets the peer binding arguments itself; remove them from the call.",
   });
 }
 
-if (peerDirFor(undefined, conversationID) === "") allowUntouched();
-
-const record = readRecord(conversationID);
+const record = peerDirFor(undefined, conversationID) === "" ? null : readRecord(conversationID);
+if (group) {
+  if (record !== null) clean.agy_peer_file = recordPathFor(process.env.AVENOR_HOME || undefined, conversationID);
+  emit({ decision: "allow", overwrite: isLazyWrapper ? { Arguments: clean } : clean });
+}
 if (record === null) allowUntouched();
 
 // Resume is the supervisor's own authority; a broker-authenticated run cannot

@@ -1,5 +1,5 @@
 {
-  "description": "Avenor Codex peer layer: registers each interactive Codex session as a broker peer, binds the avenor message/peers/spawn tools to that identity, and delivers inbound peer messages through Codex's own queue.",
+  "description": "Avenor Codex peer layer: registers each interactive Codex session as a broker peer, binds the avenor message/peers/group/spawn tools to that identity, and delivers inbound peer messages through Codex's own queue.",
   "hooks": {
     "SessionStart": [
       {
@@ -21,7 +21,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^mcp__(avenor(_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(message|peers|spawn)$",
+        "matcher": "^(mcp__(avenor(_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(message|peers|spawn|group|avenor_group)|group|avenor_group)$",
         "hooks": [
           {
             "type": "command",

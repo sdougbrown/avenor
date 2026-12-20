@@ -105,6 +105,9 @@ export async function register(on) {
   await on("tool.call", { tool: "mcp__avenor__message" }, async (d, e) => serveMessageHook(d, e))
   await on("tool.call", { tool: "mcp__plugin_avenor_avenor__message" }, async (d, e) => serveMessageHook(d, e))
 
+  for (const tool of ["group", "avenor_group", "mcp__avenor__group", "mcp__plugin_avenor_avenor__group"]) {
+    await on("tool.call", { tool }, async (d, e, next) => bindPeers(d, e, next))
+  }
   await on("tool.call", { tool: "mcp__avenor__peers" }, async (d, e, next) => bindPeers(d, e, next))
   await on("tool.call", { tool: "mcp__plugin_avenor_avenor__peers" }, async (d, e, next) => bindPeers(d, e, next))
   await on("tool.call", { tool: "mcp__avenor__spawn" }, async (d, e, next) => bindPeers(d, e, next))

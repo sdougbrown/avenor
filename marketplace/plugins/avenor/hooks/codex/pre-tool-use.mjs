@@ -1,9 +1,5 @@
-// PreToolUse: bind the avenor message, peers, and spawn tools to this Codex thread.
-// The model's own arguments are passed through untouched; the added record path
-// is the only thing the MCP server reads, and it is not a credential. A peer
-// binding argument is the plugins' alone, whichever host owns it: a call that
-// carries one the model supplied is refused, so a model cannot point the server
-// at another session's record.
+// Only the plugin may supply a peer record. Group calls replace model-supplied
+// bindings; message, peers and spawn refuse them.
 
 import { PEER_BINDINGS, peerDirFor, readHookInput, readRecord, recordPathFor } from "./common.mjs";
 
@@ -11,12 +7,16 @@ const input = await readHookInput();
 const sessionID = typeof input.session_id === "string" ? input.session_id : "";
 const toolName = typeof input.tool_name === "string" ? input.tool_name : "";
 
-if (!/__(message|peers|spawn)$/.test(toolName)) {
+if (!/^(?:mcp__(?:avenor(?:_[0-9]+)?|plugin_avenor_[a-z0-9]+)__(?:message|peers|spawn|group|avenor_group)|group|avenor_group)$/.test(toolName)) {
   passThrough();
 }
 
 const args = input.tool_input !== null && typeof input.tool_input === "object" ? input.tool_input : {};
-if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(args, name))) {
+const group = /(?:^|__)(?:avenor_)?group$/.test(toolName);
+const clean = { ...args };
+if (group) {
+  for (const key of PEER_BINDINGS) delete clean[key];
+} else if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(args, name))) {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
@@ -27,10 +27,8 @@ if (PEER_BINDINGS.some((name) => Object.prototype.hasOwnProperty.call(args, name
   process.exit(0);
 }
 
-if (peerDirFor(undefined, sessionID) === "") passThrough();
-
-const record = readRecord(sessionID);
-if (record === null) passThrough();
+const record = peerDirFor(undefined, sessionID) === "" ? null : readRecord(sessionID);
+if (record === null && (!group || !PEER_BINDINGS.some((key) => Object.hasOwn(args, key)))) passThrough();
 
 // Resume is the supervisor's own authority; a broker-authenticated run cannot
 // continue a run it did not spawn, so the unbound surface keeps serving it.
@@ -40,7 +38,7 @@ process.stdout.write(JSON.stringify({
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
     permissionDecision: "allow",
-    updatedInput: { ...args, codex_peer_file: recordPathFor(process.env.AVENOR_HOME || undefined, sessionID) },
+    updatedInput: record === null ? clean : { ...clean, codex_peer_file: recordPathFor(process.env.AVENOR_HOME || undefined, sessionID) },
   },
 }));
 

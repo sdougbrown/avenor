@@ -23,7 +23,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "call_mcp_tool|.*avenor.*(message|peers|spawn)",
+        "matcher": "call_mcp_tool|^group$|.*avenor.*(message|peers|spawn|group)",
         "hooks": [
           {
             "type": "command",
