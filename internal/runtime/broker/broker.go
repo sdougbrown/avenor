@@ -397,6 +397,7 @@ func (st *RunState) signalLocked() {
 // communication between agent harnesses and their orchestrators.
 // It owns run-scoped state, message queuing, and lifecycle event ingestion.
 type Broker struct {
+	groups   *groupState
 	addr     string
 	listener net.Listener
 	mu       sync.RWMutex
@@ -497,6 +498,7 @@ type Broker struct {
 // The resulting addr is available after Start.
 func New(globalToken string) *Broker {
 	b := &Broker{
+		groups:         newGroupState(),
 		runs:           make(map[string]*RunState),
 		identity:       "broker:" + MakeToken(),
 		httpToken:      globalToken,
@@ -771,6 +773,11 @@ func (b *Broker) StartOn(addr string) error {
 		return fmt.Errorf("broker address %q is a wildcard bind (%s); bind a concrete interface address (e.g. 127.0.0.1:8787 or 192.0.2.10:8787) because children on this host are told to reach the bound address, which a wildcard does not name", addr, tcpAddr)
 	}
 	b.mu.Lock()
+	if err := b.groups.Load(); err != nil {
+		b.mu.Unlock()
+		_ = l.Close()
+		return fmt.Errorf("load broker groups: %w", err)
+	}
 	b.listener = l
 	b.mu.Unlock()
 
@@ -854,8 +861,11 @@ func (b *Broker) Stop() error {
 		defer cancel()
 		err = b.server.Shutdown(ctx)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	flushErr := b.groups.Stop(ctx)
 	b.store.Reset()
-	return err
+	return errors.Join(err, flushErr)
 }
 
 // --- HTTP helpers ---
@@ -2725,6 +2735,7 @@ func (st *RunState) kindLocked() string {
 // BindNativeSession publishes the owner-confirmed native identity even when
 // the harness has no activity stream.
 func (b *Broker) BindNativeSession(runID, backend, session string) {
+	generation := b.store.Generation()
 	b.mu.RLock()
 	st := b.runs[runID]
 	if st == nil || !b.ownsRecord(st) {
@@ -2732,8 +2743,14 @@ func (b *Broker) BindNativeSession(runID, backend, session string) {
 		return
 	}
 	st.Mu.Lock()
+	old := b.groupSourceLocked(st, generation)
 	st.conversationKind = "native"
 	st.updateSessionInfoLocked(&SessionInfo{Backend: backend, SessionID: session})
+	if current := b.groupSourceLocked(st, generation); old != nil && current != nil && old.ConversationID != current.ConversationID {
+		b.groups.mu.Lock()
+		b.groups.migrateLocked(old.ConversationID, current.ConversationID)
+		b.groups.mu.Unlock()
+	}
 	st.Mu.Unlock()
 	b.mu.RUnlock()
 	b.runSetChanged()
@@ -3527,6 +3544,7 @@ func (b *Broker) DeleteRun(runID string) {
 		return
 	}
 	b.recordRemoved(runID, descendant)
+	b.pruneRetiredConversationGroups(st)
 }
 
 // recordRemoved drops what a deleted record leaves behind: the run's ask edges,
@@ -3562,6 +3580,7 @@ func (b *Broker) DeleteRunIfToken(runID, token string) bool {
 	b.attachForget(runID)
 	b.mu.Unlock()
 	b.recordRemoved(runID, descendant)
+	b.pruneRetiredConversationGroups(st)
 	return true
 }
 
