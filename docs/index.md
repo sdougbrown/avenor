@@ -46,6 +46,8 @@ Archives, `.deb`, and `.rpm` packages on [GitHub Releases](https://github.com/sd
 
 ## Join a hub
 
+Use [peer groups](groups.md) to share a plan and hand off work across nodes.
+
 A hub broker connects top-level sessions on different machines and includes local supervisors in the same peer view.
 
 On the hub host:

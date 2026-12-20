@@ -1,5 +1,7 @@
 # Avenor: Team Run
 
+If the peers are already running, coordinate them with [peer groups](groups.md).
+
 You need a team run when the work fans out — multiple agents that can run independently, then a single phase to collect and reconcile their output. Not a loop, not a single agent grinding through a list: parallel agents, each owning their own task, all racing to completion.
 
 ## The problem team runs solve

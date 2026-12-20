@@ -281,7 +281,7 @@ For the full deployment walkthrough — service units, token generation, Tailsca
 
 ## Tools
 
-This server registers tool names **without** the `avenor_` prefix: `spawn`, `status`, `result`, `prompt`, `answer_permission`, `message`, `peers`, `events`, `kill`, `shutdown`, and `workflow`. An MCP client namespaces its own servers (Claude Code shows `spawn` as `mcp__avenor__spawn`), so the prefix would only repeat itself. The Pi extension and the OpenCode plugin register the same tools with the `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on). Every tool here is scoped to this MCP process's supervisor.
+This server registers tool names **without** the `avenor_` prefix: `spawn`, `status`, `result`, `prompt`, `answer_permission`, `message`, `peers`, `group`, `events`, `kill`, `shutdown`, and `workflow`. An MCP client namespaces its own servers (Claude Code shows `spawn` as `mcp__avenor__spawn`), so the prefix would only repeat itself. The Pi extension and the OpenCode plugin register the same tools with the `avenor_` prefix (`avenor_spawn`, `avenor_message`, and so on). Every tool here is scoped to this MCP process's supervisor.
 
 ### `spawn`
 
@@ -465,6 +465,10 @@ Every result is the same snake_case object on every surface: `action`, `outcome`
 | `not-sent` | The message provably never left the surface. |
 | `auth-rejected` | The broker refused the caller's credentials. |
 | `resumed` | `resume` started a new run. |
+
+### `group`
+
+Both Go and TypeScript MCP servers expose `group` without a prefix. Use `action` to list, join, leave, post, read, update or close [peer groups](groups.md). Both servers require a bound broker peer identity for every `group` call, including reads.
 
 ### `peers`
 
