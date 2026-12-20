@@ -127,6 +127,8 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 	switch name {
 	case "avenor_message":
 		return s.message(ctx, args)
+	case "avenor_group":
+		return s.group(ctx, args)
 	case "avenor_peers":
 		return s.peers(ctx, args)
 	default:
@@ -163,8 +165,18 @@ func (s *Server) peers(ctx context.Context, args json.RawMessage) (any, error) {
 	)
 }
 
+func (s *Server) group(ctx context.Context, args json.RawMessage) (any, error) {
+	if err := s.provider.Prepare(ctx); err != nil {
+		return nil, err
+	}
+	return childsurface.Route(func() (router.GroupResult, error) { return router.ExecuteGroup(ctx, s.provider, args) }, func(result router.GroupResult) (map[string]any, string) {
+		return router.GroupDetails(result), router.GroupContent(result)
+	})
+}
+
 func toolSchemas() []map[string]any {
 	return []map[string]any{
+		{"name": "avenor_group", "description": "List, join, leave, post to, read, update or close a group.", "inputSchema": messaging.GroupInputFlatSchema()},
 		{
 			"name":        "avenor_message",
 			"description": "Tell, ask or withdraw a message between agent runs; reply, resume and control replies are not available on this surface",

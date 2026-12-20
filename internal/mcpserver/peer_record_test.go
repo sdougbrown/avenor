@@ -135,6 +135,51 @@ func TestSplitPeerFileNamesTheHost(t *testing.T) {
 	}
 }
 
+func TestGroupBoundPeer(t *testing.T) {
+	b := broker.New("")
+	b.ConfigureGroups(broker.GroupRoleStandalone, "")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer b.Stop()
+	const id = "agy-a001f5"
+	token, _, err := b.EnsureRun(id, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := writeHostPeerRecord(t, "agy", "http://"+b.Addr(), id, token)
+	s := &Server{}
+	res, err := s.handleAvenorGroup(t.Context(), toolRequest(t, map[string]any{"action": "join", "group": "team"}))
+	if err != nil || !res.IsError {
+		t.Fatalf("unbound join: %v %v", res, err)
+	}
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{}, "groups"},
+		{map[string]any{"action": "join", "summary": "one"}, "one"},
+		{map[string]any{"action": "post", "message": "hello"}, id},
+		{map[string]any{"action": "read"}, "hello"},
+		{map[string]any{"action": "update", "summary": "two", "expected_version": 1}, "two"},
+		{map[string]any{"action": "update", "summary": "three", "expected_version": 1}, "version_conflict"},
+		{map[string]any{"action": "close", "reason": "done"}, "done"},
+	} {
+		if tc.args["action"] != nil {
+			tc.args["group"] = "team"
+		}
+		tc.args["agy_peer_file"] = file
+		res, err := s.handleAvenorGroup(t.Context(), toolRequest(t, tc.args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := json.Marshal(res.StructuredContent)
+		if res.IsError || len(res.Content) == 0 || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%v: %s", tc.args, out)
+		}
+	}
+}
+
 func TestPeerSurfaceSpeaksAsTheAgySession(t *testing.T) {
 	var sentFrom string
 	var listedAs string

@@ -320,6 +320,7 @@ func NewServer(opts Options) (*Server, error) {
 			"answer_permission",
 			"message",
 			"peers",
+			"group",
 			"events",
 			"kill",
 			"workflow",
@@ -417,6 +418,7 @@ func NewServer(opts Options) (*Server, error) {
 		Description: "List connected agent sessions, rename a run's display name, read a peer's last agent message, publish this session's working-on blurb, or search peers by keyword. A peer on a non-default supervisor is addressable only once this server has registered a run there (call status with that supervisor_id).",
 		InputSchema: messaging.PeersInputFlatSchema(),
 	}, s.handleAvenorPeers)
+	mcpServer.AddTool(&mcp.Tool{Name: "group", Description: "List, join, leave, post to, read, update or close a group as the bound peer.", InputSchema: messaging.GroupInputFlatSchema()}, s.handleAvenorGroup)
 
 	// The merged workflow tool publishes the flat object schema compiled from
 	// the shared contract's per-action union and registers through the

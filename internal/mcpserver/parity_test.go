@@ -28,6 +28,7 @@ var tsToolNames = []string{
 	"answer_permission",
 	"message",
 	"peers",
+	"group",
 	"events",
 	"kill",
 	"prompt",
@@ -554,12 +555,13 @@ func TestMergedSchemaPublished(t *testing.T) {
 	published := map[string]any{}
 	for _, tool := range tools.Tools {
 		switch tool.Name {
-		case "message", "peers", "spawn", "workflow":
+		case "message", "peers", "group", "spawn", "workflow":
 			published[tool.Name] = tool.InputSchema
 		}
 	}
 	for name, want := range map[string][]string{
 		"message": {"action", "idempotency_key", "label", "message", "message_id", "node", "payload", "reply_to", "target", "timeout_ms"},
+		"group":   {"action", "after_seq", "cursor", "expected_version", "group", "include_closed", "limit", "message", "node", "notify", "notify_members", "reason", "role", "scope", "summary"},
 		"peers":   {"action", "harness", "name", "node", "query", "repo", "session_id", "target", "working_on"},
 		"spawn": {"agent", "auto_approve", "backend", "idempotency_key", "label", "launch_wrapper",
 			"messaging", "delegation", "model", "park", "persist_sessions", "prompt", "prompt_file", "dir",

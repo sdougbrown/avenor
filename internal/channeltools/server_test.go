@@ -81,7 +81,7 @@ func toolContent(t *testing.T, response map[string]any) (string, map[string]any,
 	return text, structured, isError
 }
 
-func TestToolsListIncludesMessageAndPeersOnly(t *testing.T) {
+func TestToolsListIncludesMessagePeersAndGroup(t *testing.T) {
 	input := bytes.NewBufferString(
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}` + "\n" +
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` + "\n",
@@ -99,13 +99,13 @@ func TestToolsListIncludesMessageAndPeersOnly(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.(map[string]any)["name"].(string)] = true
 	}
-	for _, want := range []string{"avenor_message", "avenor_peers"} {
+	for _, want := range []string{"avenor_message", "avenor_peers", "avenor_group"} {
 		if !names[want] {
 			t.Fatalf("tools/list missing %s: %#v", want, names)
 		}
 	}
-	if len(names) != 2 {
-		t.Fatalf("tools/list advertises %d tools, want exactly message and peers: %#v", len(names), names)
+	if len(names) != 3 {
+		t.Fatalf("tools/list advertises %d tools, want exactly message, peers and group: %#v", len(names), names)
 	}
 	assertFlatSchemas(t, tools)
 }
@@ -411,6 +411,24 @@ func TestChildPeersRenameReportsBothLabelsWithoutName(t *testing.T) {
 	}
 	if !strings.Contains(text, "child-a-2") {
 		t.Fatalf("rename text = %q", text)
+	}
+}
+
+func TestChildGroupList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			io.WriteString(w, `{"messaging_protocol":1,"generation":"g1","sessions":[]}`)
+		case "/groups":
+			io.WriteString(w, `{"groups":[{"name":"team"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	text, details, failed := toolContent(t, runTool(t, srv.URL, srv.Client(), "avenor_group", map[string]any{}))
+	if failed || !strings.Contains(text, "list: ok") || details["groups"].([]any)[0].(map[string]any)["name"] != "team" {
+		t.Fatalf("%s %+v", text, details)
 	}
 }
 

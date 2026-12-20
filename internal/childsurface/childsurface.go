@@ -44,7 +44,7 @@ func Router(ctx context.Context, provider Provider) (*router.Router, error) {
 // an isError result carrying the router's output and message, any other error
 // goes back to the JSON-RPC layer, and render turns a successful result into
 // the structured object and its rendered text.
-func Route(call func() (router.Result, error), render func(router.Result) (map[string]any, string)) (any, error) {
+func Route[T any](call func() (T, error), render func(T) (map[string]any, string)) (any, error) {
 	result, err := call()
 	if err != nil {
 		if object, text, ok := router.ToolFailure(err); ok {
