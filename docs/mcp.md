@@ -468,7 +468,7 @@ Every result is the same snake_case object on every surface: `action`, `outcome`
 
 ### `group`
 
-Both Go and TypeScript MCP servers expose `group` without a prefix. Use `action` to list, join, leave, post, read, update or close [peer groups](groups.md). Mutations require a caller identity.
+Both Go and TypeScript MCP servers expose `group` without a prefix. Use `action` to list, join, leave, post, read, update or close [peer groups](groups.md). Both servers require a bound broker peer identity for every `group` call, including reads.
 
 ### `peers`
 

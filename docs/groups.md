@@ -48,7 +48,7 @@ avenor group --action update --group orders-v2 --expected-version 1 --body-file 
 avenor group --action update --group orders-v2 --expected-version 2 --summary 'Alice: schema shipped; Bob: client'
 ```
 
-Bob leaves when his part ends. Alice closes the group after both repos ship. Use `list` with `include_closed: true` to find archived work.
+Bob leaves when his part ends. Alice closes the group after both repos ship. Closed groups remain readable for 2 hours before they expire. Use `list` with `include_closed: true` to find them.
 
 ```js
 avenor_group({action: 'leave', group: 'orders-v2'})
