@@ -2724,11 +2724,8 @@ func (s *Supervisor) registerBrokerRun() (string, string) {
 	return s.brokerRunID, token
 }
 
-// parentRunClaims publishes the broker's owned runs to the parent broker. It
-// namespaces each local parent reference with this branch's identity, so the
-// parent can address a parent run it also holds. The child records the
-// parent's origin, so a parent that left the live listing keeps this branch's
-// key. The root does not see a hub peer's ID.
+// parentRunClaims namespaces references to local runs and descendant summaries
+// just as the parent broker will namespace their claims. Hub IDs pass through.
 func (s *Supervisor) parentRunClaims() []messaging.RunClaim {
 	claims := s.broker.ParentRunClaims()
 	for i := range claims {

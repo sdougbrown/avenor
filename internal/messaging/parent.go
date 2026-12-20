@@ -33,13 +33,9 @@ type ParentLink interface {
 	RecordRelay(route RelayRoute) error
 }
 
-// RunClaim is one run a branch owns: the display name that branch knows it by,
-// the credential that branch authenticates it with, and the working-on blurb
-// the run last published. A branch hands its parent the credentials its own
-// runs already use, so a forwarded ask arrives as the run that asked and a
-// reply can complete the edge at the hop that admitted it. The blurb rides
-// every claim so a parent-level roster and search read a child-branch peer's
-// published work; an empty blurb with a zero stamp clears the adopted record's.
+// RunClaim publishes a run to a parent broker. Only the branch's own runs
+// carry credentials. An adopted descendant travels as a tokenless summary
+// for the roster, never as another relay hop.
 type RunClaim struct {
 	Kind              string `json:"kind,omitempty"`
 	LastMessageAt     int64  `json:"last_message_at,omitempty"`
@@ -48,9 +44,11 @@ type RunClaim struct {
 	RunID             string `json:"run_id"`
 	Label             string `json:"label,omitempty"`
 	Token             string `json:"token,omitempty"`
+	SummaryOnly       bool   `json:"summary_only,omitempty"`
 	WorkingOn         string `json:"working_on,omitempty"`
 	WorkingOnAt       int64  `json:"working_on_at,omitempty"`
 	Backend           string `json:"backend,omitempty"`
+	Model             string `json:"model,omitempty"`
 	Dir               string `json:"dir,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
 	ParentRunID       string `json:"parent_run_id,omitempty"`

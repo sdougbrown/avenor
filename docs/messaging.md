@@ -662,6 +662,16 @@ A native conversation groups routes by enrolled node, backend and native
 session ID. A delegated child keeps its own branch-scoped identity, even if
 it shares those fields. `parent_conversation_id` names the visible spawning
 conversation, never a broker link. An empty value means no visible parent.
+Each conversation includes `model` when a run reports it.
+
+To follow a delegation tree beyond the hub's direct branches, read
+`parent_conversation_id` on each conversation. Linked branches forward
+summary-only entries for deeper descendants to their parent broker. The hub
+and its observers see `status`, `pending_permission`, `working_on`, `dir`,
+`backend` and `model` without receiving the descendants' credentials. These
+summaries have `tell_target: null` and `last_message_target: null`. They
+cannot receive messages or relay last turns, and sibling branches cannot
+see them.
 
 Group conversations by `node_id`, the opaque enrollment identity. Use the
 optional `node` field in `avenor peers` and `GET /sessions` to show where a

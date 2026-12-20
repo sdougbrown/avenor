@@ -14,6 +14,7 @@ type Conversation struct {
 	NodeID               string   `json:"node_id"`
 	Node                 string   `json:"node,omitempty"`
 	Backend              string   `json:"backend"`
+	Model                string   `json:"model,omitempty"`
 	SessionID            string   `json:"session_id"`
 	ParentConversationID string   `json:"parent_conversation_id"`
 	Label                string   `json:"label"`
@@ -92,6 +93,9 @@ func ProjectConversations(peers []Peer) []Conversation {
 			}
 			if c.Node == "" {
 				c.Node = s.Node
+			}
+			if c.Model == "" {
+				c.Model = s.Model
 			}
 			if c.Dir == "" {
 				c.Dir = s.Dir

@@ -7,6 +7,49 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging"
 )
 
+func TestRegistryRefusesInvalidSummaryClaims(t *testing.T) {
+	r := NewRegistry()
+	for _, invalid := range []messaging.RunClaim{
+		{RunID: "summary", SummaryOnly: true, Token: "secret"},
+		{RunID: "run@other", SummaryOnly: true},
+	} {
+		_, err := r.Register(messaging.DescendantRegistration{
+			ChildID: "b", Endpoint: "http://b", Generation: "gen",
+			Runs: []messaging.RunClaim{{RunID: "valid"}, invalid},
+		})
+		if !errors.Is(err, messaging.ErrInvalidRequest) || r.Owns(ParentRunKey("b", "valid")) {
+			t.Fatalf("invalid summary %q did not reject the whole registration: %v", invalid.RunID, err)
+		}
+	}
+}
+
+func TestRegistrySummaryIsVisibleOnlyAtHubAndRetiresWithMatchingView(t *testing.T) {
+	r := NewRegistry()
+	reg := messaging.DescendantRegistration{ChildID: "b", Endpoint: "http://b", Generation: "gen",
+		Runs: []messaging.RunClaim{{RunID: "direct", Token: "token"}, {RunID: "deep", SummaryOnly: true}}}
+	if _, err := r.Register(reg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Register(messaging.DescendantRegistration{ChildID: "d", Endpoint: "http://d", Generation: "gen",
+		Runs: []messaging.RunClaim{{RunID: "sibling", Token: "other"}}}); err != nil {
+		t.Fatal(err)
+	}
+	key := ParentRunKey("b", "deep")
+	if _, ok := r.Hop(key); ok || !r.Visible("hub", key) || !r.Visible("", key) ||
+		r.Visible(ParentRunKey("b", "direct"), key) || r.Visible(ParentRunKey("d", "sibling"), key) {
+		t.Fatal("summary has a hop or incorrect visibility")
+	}
+	reg.Runs[1].SummaryOnly = false
+	if _, err := r.Deregister("b", reg); !errors.Is(err, messaging.ErrGenerationMismatch) || !r.Owns(key) {
+		t.Fatalf("stale tokenless view: %v", err)
+	}
+	reg.Runs[1].SummaryOnly = true
+	retired, err := r.Deregister("b", reg)
+	if token, ok := retired[key]; err != nil || !ok || token != "" || r.Owns(key) {
+		t.Fatalf("summary retirement: %v, %v", retired, err)
+	}
+}
+
 func TestBranchRegistrationStaysWithItsEnrolledNode(t *testing.T) {
 	r := NewRegistry()
 	reg := messaging.DescendantRegistration{ChildID: "branch", NodeID: "one", Endpoint: "http://one", Generation: "g", Runs: []messaging.RunClaim{{RunID: "peer"}}}
