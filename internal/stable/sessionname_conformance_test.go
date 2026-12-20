@@ -33,6 +33,12 @@ type sessionLabelSanitizeFixture struct {
 		Input string `json:"input"`
 		Label string `json:"label"`
 	} `json:"sanitizeCases"`
+	RepoCases []struct {
+		Name      string `json:"name"`
+		Dir       string `json:"dir"`
+		CommonDir string `json:"commonDir"`
+		Repo      string `json:"repo"`
+	} `json:"repoCases"`
 }
 
 // loadSessionLabelSanitizeFixture reads the shared fixture relative to this
@@ -106,6 +112,22 @@ func TestSessionLabelPickConformance(t *testing.T) {
 			}
 			if got := pickSessionLabel(c.Base, func(label string) bool { return held[label] }); got != c.Label {
 				t.Fatalf("pickSessionLabel(%q, taken %v) = %q, want %q", c.Base, c.Taken, got, c.Label)
+			}
+		})
+	}
+}
+
+// TestRepoNameConformance drives repoNameFromGitCommonDir over the shared
+// fixture so Go, TypeScript, and hook JS stay one rule apart.
+func TestRepoNameConformance(t *testing.T) {
+	cases := loadSessionLabelSanitizeFixture(t).RepoCases
+	if len(cases) == 0 {
+		t.Fatal("session-name-rule fixture has no repo cases")
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			if got := repoNameFromGitCommonDir(c.Dir, c.CommonDir); got != c.Repo {
+				t.Fatalf("repoNameFromGitCommonDir(%q, %q) = %q, want %q", c.Dir, c.CommonDir, got, c.Repo)
 			}
 		})
 	}

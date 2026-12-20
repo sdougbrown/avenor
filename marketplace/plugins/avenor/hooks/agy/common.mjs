@@ -36,7 +36,7 @@ import {
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
-  gitRepoName,
+  cachedRepoNameFor,
   sessionActivityFor,
   withSessionLockFor,
   writeRecordFor,
@@ -98,12 +98,16 @@ export function sessionActivity(conversationID, status, cwd, repo) {
   return sessionActivityFor(HOST, conversationID, status, cwd, repo);
 }
 
+export function cachedRepoName(record, cwd, options) {
+  return cachedRepoNameFor(HOST, record, cwd, options);
+}
+
 export async function publishActivity(record, status, cwd, pendingPermission = false, fetchPost = postAuthed) {
   if (record === null || typeof record !== "object" || record.provisioned !== false ||
       typeof record.session_id !== "string" || record.session_id === "") return;
   try {
     const result = await fetchPost(record.broker_url, "/heartbeat", record, {
-      ...sessionActivity(record.session_id, status, cwd, await gitRepoName(cwd)), pending_permission: pendingPermission,
+      ...sessionActivity(record.session_id, status, cwd, await cachedRepoName(record, cwd)), pending_permission: pendingPermission,
     });
     if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
   } catch (err) {

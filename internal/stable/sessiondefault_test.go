@@ -33,11 +33,6 @@ func TestGitRepoName(t *testing.T) {
 			t.Errorf("%q: %q want %q", dir, got, want)
 		}
 	}
-	for _, common := range []string{"bad\nname.git", strings.Repeat("é", 129), "...git"} {
-		if got := repoNameFromGitCommonDir(root, common); got != "" {
-			t.Errorf("accepted %q", got)
-		}
-	}
 }
 
 // gitRepoWithBranch creates a git repository with the named branch checked

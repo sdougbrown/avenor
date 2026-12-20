@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-import { defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromBody } from "../hooks/label.js"
+import { defaultHostLabel, labelUsable, repoNameFromGitCommonDir, sanitizeSessionLabel, takenLabelsFromBody } from "../hooks/label.js"
 
 const rule = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../schemas/session-name-rule.json", import.meta.url)), "utf8"))
 
@@ -20,6 +20,12 @@ for (const c of rule.hostLabelCases) {
   test("host label: " + c.name, () => {
     const taken = c.taken === null ? null : new Set(c.taken)
     assert.equal(defaultHostLabel({ ...c, taken }), c.label)
+  })
+}
+
+for (const c of rule.repoCases) {
+  test("repo name: " + c.name, () => {
+    assert.equal(repoNameFromGitCommonDir(c.dir, c.commonDir), c.repo)
   })
 }
 

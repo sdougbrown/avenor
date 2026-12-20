@@ -5,10 +5,10 @@
 // When no App sidecar or CLI watcher holds poller.lock, PreInvocation also
 // drains queued peer messages into injectSteps.
 
-import { gitRepoName } from "../peer-common.mjs";
 import { fileURLToPath } from "node:url";
 
 import {
+  cachedRepoName,
   drainInbox,
   isPollerActive,
   logLine,
@@ -38,7 +38,7 @@ if (conversationID === "" || recordPathFor(process.env.AVENOR_HOME || undefined,
 
 const status = isPreInvocation ? "running" : "idle";
 const before = readRecord(conversationID);
-const activity = before?.provisioned === false ? sessionActivity(conversationID, status, cwd, await gitRepoName(cwd)) : undefined;
+const activity = before?.provisioned === false ? sessionActivity(conversationID, status, cwd, await cachedRepoName(before, cwd)) : undefined;
 if (before !== null && (await recordIsLive(before, undefined, activity))) {
   if (isSessionStart) {
     logLine(conversationID, "peer layer on (reused run " + before.run_id + ", event " + eventName + ")");

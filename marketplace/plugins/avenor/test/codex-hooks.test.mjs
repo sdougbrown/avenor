@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { runTail } from "../hooks/label.js";
 import {
+  cachedRepoName,
   defaultSessionLabel,
   framePeerMessage,
   identityPlan,
@@ -287,11 +288,39 @@ test("Codex shows the registered node and reports the main checkout from a linke
   const cwd = linkedWorktree(t);
   const { record, startup, beats } = await renamedTo({ cwd, node: "hub" });
   assert.equal(record.node, "hub");
+  assert.equal(record.repo_dir, cwd);
+  assert.equal(record.repo, "avenor");
   assert.match(startup, /on node `hub`/);
   assert.equal(beats[0].repo, "avenor");
   const legacy = await renamedTo({ cwd });
   assert.match(legacy.startup, /broker peer/);
   assert.doesNotMatch(legacy.startup, /on node/);
+});
+
+test("cachedRepoName memoizes per directory on identity.json across hook invocations", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-repo-cache-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const record = { version: 1, session_id: "01a1-cache", broker_url: "http://127.0.0.1:4242", run_id: "codex-1", run_token: "tok", provisioned: false };
+  writeRecord(record, home);
+
+  let gitCalls = 0;
+  const git = async (dir) => {
+    gitCalls += 1;
+    return dir === "/work/wt-a" ? "/work/avenor/.git" : "/work/other/.git";
+  };
+
+  assert.equal(await cachedRepoName(record, "/work/wt-a", { home, git }), "avenor");
+  assert.equal(gitCalls, 1);
+
+  // Fresh process reading identity.json gets a cache hit with zero git spawns.
+  const reloaded = readRecord("01a1-cache", home);
+  assert.equal(await cachedRepoName(reloaded, "/work/wt-a", { home, git }), "avenor");
+  assert.equal(gitCalls, 1);
+
+  // Changing cwd refreshes the cached repo and persists it.
+  assert.equal(await cachedRepoName(reloaded, "/work/wt-b", { home, git }), "other");
+  assert.equal(gitCalls, 2);
+  assert.equal(readRecord("01a1-cache", home).repo, "other");
 });
 
 test("Codex reports turns without finishing the peer until SessionEnd", async (t) => {

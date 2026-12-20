@@ -254,6 +254,31 @@ export async function gitRepoName(dir, git = gitAnswer) {
   }
 }
 
+/**
+ * Resolve the canonical repo for `cwd`, reusing the memoized value on the
+ * session's identity record when `cwd` matches and updating the record on a
+ * miss so repeat hook invocations avoid spawning `git` on every heartbeat.
+ */
+export async function cachedRepoNameFor(host, record, cwd, { home = avenorHome(), git = gitAnswer } = {}) {
+  if (typeof cwd !== "string" || cwd === "") return "";
+  if (record !== null && typeof record === "object" && record.repo_dir === cwd && typeof record.repo === "string") {
+    return record.repo;
+  }
+  const repo = await gitRepoName(cwd, git);
+  if (record !== null && typeof record === "object") {
+    record.repo_dir = cwd;
+    record.repo = repo;
+    if (typeof record.session_id === "string" && record.session_id !== "") {
+      try {
+        writeRecordFor(host, record, home);
+      } catch {
+        // Caching on disk is best effort.
+      }
+    }
+  }
+  return repo;
+}
+
 function gitAnswer(dir, args) {
   return new Promise((resolve) => {
     execFile("git", ["-C", dir, ...args], { timeout: 5000 }, (error, stdout) => {
@@ -424,6 +449,7 @@ export async function registerAndWriteFor(host, sessionID, {
     derived = registered.label !== "";
     if (!derived) logLineFor(host, sessionID, "no default label derived; keeping " + registered.run_id, home);
   }
+  const repo = !registered.provisioned && typeof cwd === "string" && cwd !== "" ? await gitRepoName(cwd) : "";
   const record = {
     version: RECORD_VERSION,
     session_id: sessionID,
@@ -432,6 +458,7 @@ export async function registerAndWriteFor(host, sessionID, {
     run_token: registered.run_token,
     label: registered.label,
     ...(registered.node ? { node: registered.node } : {}),
+    ...(!registered.provisioned && typeof cwd === "string" && cwd !== "" ? { repo_dir: cwd, repo } : {}),
     provisioned: registered.provisioned,
     created_at: Date.now(),
   };

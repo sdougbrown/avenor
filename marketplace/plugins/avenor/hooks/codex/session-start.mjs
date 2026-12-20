@@ -3,8 +3,8 @@
 // re-enter here with the same thread id, so a live record is reused instead of
 // registered twice; a fork arrives with a new id and mints its own peer.
 
-import { gitRepoName } from "../peer-common.mjs";
 import {
+  cachedRepoName,
   logLine,
   publishActivity,
   readHookInput,
@@ -32,7 +32,7 @@ if (sessionID === "" || recordPathFor(process.env.AVENOR_HOME || undefined, sess
 
 const before = readRecord(sessionID);
 const activity = before !== null && before.provisioned === false && (prompted || source !== "compact")
-  ? sessionActivity(before.session_id, prompted ? "running" : "idle", cwd, await gitRepoName(cwd))
+  ? sessionActivity(before.session_id, prompted ? "running" : "idle", cwd, await cachedRepoName(before, cwd))
   : undefined;
 if (before !== null && (await recordIsLive(before, undefined, activity))) {
   await reuse(before, "reused", activity !== undefined);
