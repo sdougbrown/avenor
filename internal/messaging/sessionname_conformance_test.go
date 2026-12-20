@@ -14,6 +14,10 @@ import (
 // StripDisallowedIdentifierRunes must reproduce, together with the label
 // sanitation internal/stable applies on top of the strip path.
 type sessionNameRuleFixture struct {
+	GroupNameCases []struct {
+		Name, Input string
+		Valid       bool
+	} `json:"groupNameCases"`
 	Limit              int      `json:"limit"`
 	ReservedReferences []string `json:"reservedReferences"`
 	Cases              []struct {
@@ -44,6 +48,20 @@ func loadSessionNameRuleFixture(t *testing.T) sessionNameRuleFixture {
 		t.Fatal("session-name-rule fixture has no cases")
 	}
 	return f
+}
+
+func TestGroupNameConformance(t *testing.T) {
+	cases := loadSessionNameRuleFixture(t).GroupNameCases
+	if len(cases) == 0 {
+		t.Fatal("missing groupNameCases")
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			if got := ValidGroupName(c.Input); got != c.Valid {
+				t.Errorf("ValidGroupName(%q) = %t, want %t", c.Input, got, c.Valid)
+			}
+		})
+	}
 }
 
 // TestSessionNameRuleConformance drives ValidSessionName and the strip path

@@ -41,8 +41,10 @@ func main() {
 	var (
 		messageInput   = flag.String("message-input", "", "path to schemas/message.input.json")
 		peersInput     = flag.String("peers-input", "", "path to schemas/peers.input.json")
+		groupInput     = flag.String("group-input", "", "path to schemas/group.input.json")
 		messageFlatOut = flag.String("message-flat-out", "", "path to write the flat message input schema")
 		peersFlatOut   = flag.String("peers-flat-out", "", "path to write the flat peers input schema")
+		groupFlatOut   = flag.String("group-flat-out", "", "path to write the flat group input schema")
 		conformance    = flag.String("conformance", "", "path to schemas/message_route.conformance.json")
 		repairsBase    = flag.String("repairs-base", "", "path to schemas/repairs.json")
 		outcome        = flag.String("outcome", "", "path to schemas/message.outcome.json")
@@ -52,8 +54,10 @@ func main() {
 	for name, value := range map[string]string{
 		"-message-input":    *messageInput,
 		"-peers-input":      *peersInput,
+		"-group-input":      *groupInput,
 		"-message-flat-out": *messageFlatOut,
 		"-peers-flat-out":   *peersFlatOut,
+		"-group-flat-out":   *groupFlatOut,
 		"-conformance":      *conformance,
 		"-repairs-base":     *repairsBase,
 		"-outcome":          *outcome,
@@ -66,6 +70,7 @@ func main() {
 
 	messageSchema := genschema.ReadFile(*messageInput)
 	peersSchema := genschema.ReadFile(*peersInput)
+	groupSchema := genschema.ReadFile(*groupInput)
 	var messageFlatSchemaMeta = flatgen.Meta{
 		Title: "avenor_message flat input",
 		ID:    "https://avenor.dev/schemas/message.input.flat.json",
@@ -106,13 +111,22 @@ func main() {
 		genschema.Fail("write %s: %v", *peersFlatOut, err)
 	}
 
+	groupFlat, err := flatgen.Flatten(groupSchema, flatgen.Meta{
+		Title: "avenor_group flat input", ID: "https://avenor.dev/schemas/group.input.flat.json", Description: "Generated from schemas/group.input.json. The router enforces per-action fields and scope.",
+	})
+	if err != nil {
+		genschema.Fail("flatten %s: %v", *groupInput, err)
+	}
+	if err := os.WriteFile(*groupFlatOut, groupFlat, 0o644); err != nil {
+		genschema.Fail("write %s: %v", *groupFlatOut, err)
+	}
 	var conformanceDoc genschema.ConformanceFixture
 	genschema.MustDecode(*conformance, &conformanceDoc)
 	genschema.MergeRepairs(&conformanceDoc, genschema.ReadFile(*repairsBase))
 	var outcomeDoc outcomeFixture
 	genschema.MustDecode(*outcome, &outcomeDoc)
 
-	source, err := generate(messageSchema, peersSchema, messageFlat, peersFlat, conformanceDoc, outcomeDoc)
+	source, err := generate(messageSchema, peersSchema, groupSchema, messageFlat, peersFlat, groupFlat, conformanceDoc, outcomeDoc)
 	if err != nil {
 		genschema.Fail("%v", err)
 	}
@@ -126,7 +140,7 @@ func main() {
 	fmt.Fprintf(os.Stderr, "generated %s\n", *out)
 }
 
-func generate(messageSchema, peersSchema, messageFlat, peersFlat []byte, conformance genschema.ConformanceFixture, outcome outcomeFixture) (string, error) {
+func generate(messageSchema, peersSchema, groupSchema, messageFlat, peersFlat, groupFlat []byte, conformance genschema.ConformanceFixture, outcome outcomeFixture) (string, error) {
 	messageConstraints, messageEnums, err := genschema.ConstraintsFromSchema(messageSchema)
 	if err != nil {
 		return "", err
@@ -141,9 +155,13 @@ func generate(messageSchema, peersSchema, messageFlat, peersFlat []byte, conform
 
 	fmt.Fprintf(&b, "// messageInputSchemaJSON is schemas/message.input.json verbatim.\nconst messageInputSchemaJSON = %s\n\n", strconv.Quote(string(messageSchema)))
 	fmt.Fprintf(&b, "// peersInputSchemaJSON is schemas/peers.input.json verbatim.\nconst peersInputSchemaJSON = %s\n\n", strconv.Quote(string(peersSchema)))
+	fmt.Fprintf(&b, "// groupInputSchemaJSON is schemas/group.input.json verbatim.\nconst groupInputSchemaJSON = %s\n\n", strconv.Quote(string(groupSchema)))
 	fmt.Fprintf(&b, "// messageInputFlatSchemaJSON is schemas/message.input.flat.json verbatim: the flat\n// object schema MCP surfaces publish, compiled from the per-action union.\nconst messageInputFlatSchemaJSON = %s\n\n", strconv.Quote(string(messageFlat)))
 	fmt.Fprintf(&b, "// peersInputFlatSchemaJSON is schemas/peers.input.flat.json verbatim: the flat\n// object schema MCP surfaces publish, compiled from the per-action union.\nconst peersInputFlatSchemaJSON = %s\n\n", strconv.Quote(string(peersFlat)))
+	fmt.Fprintf(&b, "// groupInputFlatSchemaJSON is schemas/group.input.flat.json verbatim: the flat\n// object schema MCP surfaces publish, compiled from the per-action union.\nconst groupInputFlatSchemaJSON = %s\n\n", strconv.Quote(string(groupFlat)))
 
+	b.WriteString("func GroupInputSchema() map[string]any { return decodeSchema(groupInputSchemaJSON) }\n\n")
+	b.WriteString("func GroupInputFlatSchema() map[string]any { return decodeSchema(groupInputFlatSchemaJSON) }\n\n")
 	b.WriteString("// repairsTemplates is the per-error-code render template table.\nvar repairsTemplates = map[string]string{\n")
 	for _, code := range genschema.SortedKeys(conformance.Repairs) {
 		fmt.Fprintf(&b, "\t%s: %s,\n", strconv.Quote(code), strconv.Quote(conformance.Repairs[code]))
