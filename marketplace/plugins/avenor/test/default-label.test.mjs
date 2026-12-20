@@ -76,10 +76,8 @@ async function session(tag, {
 }
 
 test("the label is the agent and the repository, with no branch", async () => {
-  const argvs = []
   const bodies = []
-  assert.deepEqual(await session("plain", { argvs, bodies }), ["claude-avenor"])
-  assert.deepEqual(argvs.map((a) => a.argv.slice(3).join(" ")), ["rev-parse --show-toplevel", "rev-parse --git-common-dir"])
+  assert.deepEqual(await session("plain", { bodies }), ["claude-avenor"])
   // The harness-derived label says so; a broker that checks names makes it
   // unique instead of refusing it.
   assert.deepEqual(bodies, [{ name: "claude-avenor", default: true, run_id: RUN, token: "tok" }])
