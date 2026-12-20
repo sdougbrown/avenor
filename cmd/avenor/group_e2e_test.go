@@ -154,7 +154,7 @@ func TestGroupHubRestart(t *testing.T) {
 		case <-done:
 			t.Fatal("branch exited before publishing URL")
 		case <-ctx.Done():
-			t.Fatal(err)
+			t.Fatalf("waiting for branch URL: %v (last read: %v)", ctx.Err(), err)
 		case <-tick.C:
 		}
 	}
