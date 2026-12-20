@@ -25,6 +25,7 @@ type Spec struct {
 	MessageCommand []string
 	MessageEnv     map[string]string
 	PeersCommand   []string
+	GroupCommand   []string
 
 	// Delegation includes the spawn, status, await, result, prompt, cancel and answer
 	// entries. DelegationEnv is their shared environment; a run-scoped child
@@ -69,6 +70,9 @@ func RenderRegistry(spec Spec) ([]byte, error) {
 	if len(spec.MessageCommand) == 0 {
 		return nil, fmt.Errorf("message command is required")
 	}
+	if len(spec.GroupCommand) == 0 {
+		return nil, fmt.Errorf("group command is required")
+	}
 	if len(spec.PeersCommand) == 0 {
 		return nil, fmt.Errorf("peers command is required")
 	}
@@ -97,16 +101,38 @@ func execute(spec Spec, name string) ([]byte, error) {
 		Timeout         string
 		MessageSchema   map[string]any
 		PeersSchema     map[string]any
+		GroupSchema     map[string]any
 		PlacementSchema map[string]any
 	}{Spec: spec, Timeout: MessageTimeout().String()}
 	if name == "registry.json.tmpl" {
 		// resume is owner-only, and control_reply has no supported surface.
 		data.MessageSchema = messaging.MessageInputFlatSchemaFor("tell", "ask", "reply", "withdraw")
 		data.PeersSchema = messaging.PeersInputFlatSchema()
-		for _, schema := range []map[string]any{data.MessageSchema, data.PeersSchema} {
+		data.GroupSchema = messaging.GroupInputFlatSchema()
+		for _, schema := range []map[string]any{data.MessageSchema, data.PeersSchema, data.GroupSchema} {
 			for _, key := range []string{"$schema", "$id", "title", "description"} {
 				delete(schema, key)
 			}
+		}
+		groupProperties := data.GroupSchema["properties"].(map[string]any)
+		delete(groupProperties["action"].(map[string]any), "default")
+		for key, description := range map[string]string{
+			"group":            "Group name",
+			"after_seq":        "Read posts after this sequence number",
+			"cursor":           "Continue a previous list page",
+			"expected_version": "Current summary version required for update",
+			"include_closed":   "Include closed groups in list",
+			"limit":            "List or read page size (1–100)",
+			"message":          "Post body",
+			"node":             "Node for notification targets",
+			"notify":           "Peers to notify",
+			"notify_members":   "Notify group members",
+			"reason":           "Reason for closing",
+			"role":             "Role when joining",
+			"summary":          "Initial or replacement pinned summary",
+			"scope":            "hub, local or all (list only)",
+		} {
+			groupProperties[key].(map[string]any)["description"] = description
 		}
 		messageProperties := data.MessageSchema["properties"].(map[string]any)
 		messageProperties["action"].(map[string]any)["description"] = "Action to perform: tell — Deliver a message without creating a reply edge; ask — Deliver a message and wait for one reply; reply — Answer an inbound message; withdraw — Retract an ask this caller sent."

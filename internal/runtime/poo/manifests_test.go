@@ -57,6 +57,13 @@ func TestMessagingManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	group, err := catalog.Plan("avenor_group", map[string]any{"action": "post", "group": "team", "message": "-a\nb", "notify": []any{"one", "two"}, "notify_members": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(group.Argv, []string{exe, "group", "--action=post", "--group=team", "--message=-a\nb", "--notify=one", "--notify=two", "--notify-members"}) {
+		t.Fatalf("group plan: %+v", group)
+	}
 	// The message binding rides stdin: a present message — even an explicitly
 	// empty one — emits --message-stdin and carries the text off argv, while an
 	// absent message (withdraw, a message-less ask) emits no flag at all.
@@ -428,8 +435,8 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := leafCatalog.Names(); !slices.Equal(names, []string{"avenor_message", "avenor_peers"}) {
-		t.Fatalf("leaf tools = %v, want avenor_message and avenor_peers", names)
+	if names := leafCatalog.Names(); !slices.Equal(names, []string{"avenor_group", "avenor_message", "avenor_peers"}) {
+		t.Fatalf("leaf tools = %v, want group, message and peers", names)
 	}
 	if _, err := renderManifests(root, "http://example.com:80", "rt_leaf", "", true); err == nil {
 		t.Fatal("a delegating manifest rendered without the supervisor socket its tools address")
@@ -450,7 +457,7 @@ func TestDelegationManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"avenor_message", "avenor_peers", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_prompt", "avenor_answer_permission"} {
+	for _, name := range []string{"avenor_group", "avenor_message", "avenor_peers", "avenor_spawn", "avenor_status", "avenor_await", "avenor_result", "avenor_prompt", "avenor_answer_permission"} {
 		if !slices.Contains(catalog.Names(), name) {
 			t.Fatalf("delegating tools = %v, missing %s", catalog.Names(), name)
 		}

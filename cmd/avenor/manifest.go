@@ -123,6 +123,7 @@ func handleManifestCLIRegistry(ctx context.Context, inv clicontract.Invocation, 
 		MessageCommand: message,
 		MessageEnv:     env,
 		PeersCommand:   appendManifestFlag([]string{executable, "peers"}, socketFlag),
+		GroupCommand:   appendManifestFlag([]string{executable, "group"}, socketFlag),
 		Delegation:     inv.Bools["delegation"],
 		DelegationEnv:  env,
 	}

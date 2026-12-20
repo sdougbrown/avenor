@@ -55,6 +55,7 @@ func renderManifests(stateHome, brokerURL, runID, controlSocket string, delegati
 		MessageCommand: []string{executable, "message", "--asks-dir=" + asks},
 		MessageEnv:     brokerEnv,
 		PeersCommand:   []string{executable, "peers"},
+		GroupCommand:   []string{executable, "group"},
 		Delegation:     delegation,
 	}
 	if delegation {

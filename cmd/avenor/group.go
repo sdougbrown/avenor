@@ -1,0 +1,106 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/sdougbrown/avenor/internal/messaging/router"
+	clicontract "github.com/sdougbrown/cli-contract"
+)
+
+var groupInputFlags = []clicontract.Flag{
+	{Name: "action", Kind: clicontract.String, Usage: "list (default), join, leave, post, read, update or close"},
+	{Name: "after-seq", Kind: clicontract.Int, Usage: "Read posts after this sequence number"},
+	{Name: "cursor", Kind: clicontract.String, Usage: "Continue a previous list page"},
+	{Name: "expected-version", Kind: clicontract.Int, Usage: "Current summary version required for update"},
+	{Name: "group", Kind: clicontract.String, Usage: "Group name"},
+	{Name: "include-closed", Kind: clicontract.Bool, Usage: "Include closed groups in list"},
+	{Name: "limit", Kind: clicontract.Int, Usage: "List or read page size (1–100)"},
+	{Name: "message", Kind: clicontract.String, Usage: "Post body"},
+	{Name: "node", Kind: clicontract.String, Usage: "Node for notification targets"},
+	{Name: "notify", Kind: clicontract.Repeat, Usage: "peer to notify (repeatable)"},
+	{Name: "notify-members", Kind: clicontract.Bool, Usage: "Notify group members"},
+	{Name: "reason", Kind: clicontract.String, Usage: "Reason for closing"},
+	{Name: "role", Kind: clicontract.String, Usage: "Role when joining"},
+	{Name: "scope", Kind: clicontract.String, Usage: "hub, local or all (list only)"},
+	{Name: "summary", Kind: clicontract.String, Usage: "Initial or replacement pinned summary"},
+}
+
+func groupCommand() *clicontract.Command {
+	flags := append(messageAttachmentFlags(), groupInputFlags...)
+	return &clicontract.Command{
+		Name:  "group",
+		Short: "participate in peer groups",
+		Flags: append(flags,
+			clicontract.Flag{Name: "message-stdin", Kind: clicontract.Bool, Usage: "read post from stdin"},
+			clicontract.Flag{Name: "summary-stdin", Kind: clicontract.Bool, Usage: "read summary from stdin"},
+		),
+		Handle: handleGroup,
+	}
+}
+
+func handleGroup(ctx context.Context, inv clicontract.Invocation, _ io.Writer) (any, error) {
+	fields := map[string]any{}
+	for _, flag := range groupInputFlags {
+		name := flag.Name
+		if !inv.Supplied[name] {
+			continue
+		}
+		key := strings.ReplaceAll(name, "-", "_")
+		switch flag.Kind {
+		case clicontract.Int:
+			fields[key] = inv.Ints[name]
+		case clicontract.Bool:
+			fields[key] = inv.Bools[name]
+		case clicontract.Repeat:
+			fields[key] = inv.Repeated[name]
+		default:
+			fields[key] = inv.Flags[name]
+		}
+	}
+	if inv.Bools["message-stdin"] && inv.Bools["summary-stdin"] {
+		return nil, fmt.Errorf("--message-stdin and --summary-stdin are mutually exclusive")
+	}
+	for _, name := range []string{"summary", "message"} {
+		if !inv.Bools[name+"-stdin"] {
+			continue
+		}
+		if inv.Supplied[name] {
+			return nil, fmt.Errorf("--%s and --%s-stdin are mutually exclusive", name, name)
+		}
+		body, err := readStdinText(name+" stdin", os.Stdin)
+		if err != nil {
+			return nil, err
+		}
+		fields[name] = body
+	}
+	input, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := messageAttachment(ctx, inv, "avenor group")
+	if err != nil {
+		return nil, err
+	}
+	opts := identity.Local
+	if identity.Peer != nil && fields["scope"] != "local" && fields["scope"] != "all" {
+		opts = hubOptions(identity.Peer)
+	}
+	provider, err := newPreparedProvider(ctx, opts)
+	if err != nil {
+		return nil, fmt.Errorf("avenor group: %w", err)
+	}
+	defer provider.Close()
+	result, err := router.ExecuteGroup(ctx, provider, input)
+	if err != nil {
+		if object, _, ok := router.ToolFailure(err); ok {
+			return failureResult(object), nil
+		}
+		return nil, fmt.Errorf("avenor group: %w", err)
+	}
+	return router.GroupDetails(result), nil
+}
