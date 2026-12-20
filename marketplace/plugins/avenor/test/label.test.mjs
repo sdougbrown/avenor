@@ -29,6 +29,13 @@ for (const c of rule.repoCases) {
   })
 }
 
+test("repo name handles Windows backslash paths", () => {
+  assert.equal(repoNameFromGitCommonDir("C:\\work\\avenor", ".git"), "avenor")
+  assert.equal(repoNameFromGitCommonDir("C:\\work\\_wt\\slug", "C:\\work\\avenor\\.git"), "avenor")
+  assert.equal(repoNameFromGitCommonDir("C:\\work\\_wt\\slug", "..\\..\\avenor\\.git"), "avenor")
+  assert.equal(repoNameFromGitCommonDir("C:\\", ".git"), "")
+})
+
 test("the name rule agrees with the fixture's accepts and refusals", () => {
   for (const c of rule.cases) {
     assert.equal(labelUsable(c.input), c.valid, c.name)

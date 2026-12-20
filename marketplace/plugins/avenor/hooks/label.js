@@ -11,15 +11,18 @@ const MAX_NAME_RUNES = 64
 // against the session root before choosing the main checkout's name.
 export function repoNameFromGitCommonDir(dir, commonDir) {
   if (!dir || !commonDir) return ""
+  const normDir = dir.replace(/\\/g, "/")
+  const normCommon = commonDir.replace(/\\/g, "/")
+  const isAbs = normCommon.startsWith("/") || /^[A-Za-z]:\//.test(normCommon)
+  const full = isAbs ? normCommon : normDir + "/" + normCommon
   const parts = []
-  const full = commonDir.startsWith("/") ? commonDir : dir + "/" + commonDir
   for (const part of full.split("/")) {
     if (part === "..") parts.pop()
     else if (part && part !== ".") parts.push(part)
   }
   const base = parts.pop() || ""
   const name = base === ".git" ? parts.pop() || "" : base.replace(/\.git$/, "")
-  if (name === "." || name === ".." || /[\0\r\n]/.test(name)) return ""
+  if (!name || name === "." || name === ".." || /^[A-Za-z]:$/.test(name) || /[\0\r\n]/.test(name)) return ""
   return encodeURIComponent(name).replace(/%../g, "x").length <= 256 ? name : ""
 }
 const TAIL_RUNES = 6
