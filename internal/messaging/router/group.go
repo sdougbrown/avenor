@@ -54,11 +54,17 @@ func groupRequest(raw json.RawMessage) (messaging.GroupRequest, error) {
 		*messaging.GroupRequest
 		IncludeClosed bool   `json:"include_closed"`
 		AfterSeq      uint64 `json:"after_seq"`
+		BeforeSeq     uint64 `json:"before_seq"`
+		OmitPosts     bool   `json:"omit_posts"`
 		Message       string `json:"message"`
 	}
 	input.GroupRequest = &r
 	if err := json.Unmarshal(raw, &input); err != nil {
 		return r, invalidRequest(action, "input is not a valid request object")
+	}
+	r.BeforeSeq, r.OmitPosts = input.BeforeSeq, input.OmitPosts
+	if !r.ValidFilters() {
+		return r, invalidRequest(action, "invalid from or query filter")
 	}
 	r.IncludeClosed, r.AfterSeq, r.Body = input.IncludeClosed, input.AfterSeq, input.Message
 	if action != "list" && !messaging.ValidGroupName(r.Group) {

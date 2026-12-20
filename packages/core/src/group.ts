@@ -11,6 +11,11 @@ export interface GroupRequest {
   cursor?: string
   include_closed?: boolean
   after_seq?: number
+  before_seq?: number
+  from?: string
+  query?: string
+  tail?: boolean
+  omit_posts?: boolean
   role?: string
   summary?: string
   expected_version?: number
@@ -89,6 +94,10 @@ export function prepareGroupArguments(input: unknown): Record<string, unknown> {
       ? typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
       : rule.type === 'array' ? Array.isArray(value) && value.length <= 32 && value.every(v => typeof v === 'string')
       : typeof value === rule.type)
+    if ((key === 'from' || key === 'query') && typeof value === 'string' &&
+      (new TextEncoder().encode(value).length > (key === 'from' ? 128 : 256) || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))) {
+      return invalid(`invalid filter ${quote(key)}`)
+    }
     if (!valid) return invalid(`unexpected or invalid field ${quote(key)}`)
   }
   if (action !== 'list' && (typeof fields.group !== 'string' || !validGroupName(fields.group))) return invalid('a valid group name is required')

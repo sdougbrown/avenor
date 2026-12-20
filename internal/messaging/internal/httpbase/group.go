@@ -36,6 +36,21 @@ func (c *Client) DoGroup(ctx context.Context, base string, r messaging.GroupRequ
 		} else {
 			path += "posts"
 			q.Set("after_seq", strconv.FormatUint(r.AfterSeq, 10))
+			if r.BeforeSeq > 0 {
+				q.Set("before_seq", strconv.FormatUint(r.BeforeSeq, 10))
+			}
+			if r.From != "" {
+				q.Set("from", r.From)
+			}
+			if r.Query != "" {
+				q.Set("query", r.Query)
+			}
+			if r.Tail {
+				q.Set("tail", "true")
+			}
+			if r.OmitPosts {
+				q.Set("omit_posts", "true")
+			}
 		}
 		req, err = http.NewRequest(http.MethodGet, path+"?"+q.Encode(), nil)
 	case "join", "leave", "posts", "summary", "close":

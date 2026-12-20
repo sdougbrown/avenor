@@ -64,6 +64,10 @@ func TestMessagingManifests(t *testing.T) {
 	if group.Stdin == nil || *group.Stdin != "-a\nb" || !slices.Equal(group.Argv, []string{exe, "group", "--action=post", "--group=team", "--message-stdin", "--notify=one", "--notify=two", "--notify-members"}) {
 		t.Fatalf("group plan: %+v", group)
 	}
+	read, err := catalog.Plan("avenor_group", map[string]any{"action": "read", "group": "team", "before_seq": 9, "from": "Alice", "query": "a b", "tail": true, "omit_posts": true})
+	if err != nil || !slices.Equal(read.Argv, []string{exe, "group", "--action=read", "--before-seq=9", "--from=Alice", "--group=team", "--omit-posts", "--query=a b", "--tail"}) {
+		t.Fatalf("read plan: %+v %v", read, err)
+	}
 	// The registry accepts only one stdin binding per tool.
 	join, err := catalog.Plan("avenor_group", map[string]any{"action": "join", "group": "team", "summary": "a\nb"})
 	if err != nil || join.Stdin != nil || !slices.Contains(join.Argv, "--summary=a\nb") {

@@ -163,6 +163,28 @@
           "type": "integer",
           "minimum": 0
         },
+        "before_seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Read posts before this sequence number (0 means unbounded)."
+        },
+        "from": {
+          "type": "string",
+          "description": "Match author label (case-insensitive), run ID or conversation ID (128 bytes max)."
+        },
+        "query": {
+          "type": "string",
+          "description": "Search post bodies for a case-insensitive substring (256 bytes max)."
+        },
+        "tail": {
+          "type": "boolean",
+          "description": "Read the latest matches in chronological order."
+        },
+        "omit_posts": {
+          "type": "boolean",
+          "default": false,
+          "description": "Omit posts and return only the group summary and live roster."
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,

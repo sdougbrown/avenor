@@ -22,12 +22,21 @@
       "minimum": 0,
       "type": "integer"
     },
+    "before_seq": {
+      "description": "Read posts before this sequence number (0 means unbounded).",
+      "minimum": 0,
+      "type": "integer"
+    },
     "cursor": {
       "type": "string"
     },
     "expected_version": {
       "minimum": 0,
       "type": "integer"
+    },
+    "from": {
+      "description": "Match author label (case-insensitive), run ID or conversation ID (128 bytes max).",
+      "type": "string"
     },
     "group": {
       "description": "",
@@ -58,6 +67,15 @@
     "notify_members": {
       "type": "boolean"
     },
+    "omit_posts": {
+      "default": false,
+      "description": "Omit posts and return only the group summary and live roster.",
+      "type": "boolean"
+    },
+    "query": {
+      "description": "Search post bodies for a case-insensitive substring (256 bytes max).",
+      "type": "string"
+    },
     "reason": {
       "type": "string"
     },
@@ -76,6 +94,10 @@
     "summary": {
       "description": "",
       "type": "string"
+    },
+    "tail": {
+      "description": "Read the latest matches in chronological order.",
+      "type": "boolean"
     }
   },
   "required": [],

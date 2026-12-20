@@ -39,6 +39,7 @@ func TestGroupCLI(t *testing.T) {
 	call("", "team", "--scope=all", "--limit=5")
 	call("hello\nworld", "hello\\nworld", "--action=post", "--group=team", "--message-stdin", "--notify=a", "--notify=b")
 	call("", "hello\\nworld", "--action=read", "--group=team", "--after-seq=0")
+	call("", "first\\nsummary", "--action=read", "--group=team", "--before-seq=2", "--from=alice", "--query=HELLO", "--tail", "--omit-posts")
 	call("", "updated", "--action=update", "--group=team", "--summary=updated", "--expected-version=1")
 	call("", "version_conflict", "--action=update", "--group=team", "--summary=stale", "--expected-version=1")
 	path := filepath.Join(home, "body")

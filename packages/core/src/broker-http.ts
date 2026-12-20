@@ -760,7 +760,14 @@ export function createBrokerChildBroker(
         if (action === 'list') {
           query.set('cursor', fields.cursor ?? '')
           query.set('include_closed', String(fields.include_closed ?? false))
-        } else query.set('after_seq', String(fields.after_seq ?? 0))
+        } else {
+          query.set('after_seq', String(fields.after_seq ?? 0))
+          if (fields.before_seq !== undefined && fields.before_seq > 0) query.set('before_seq', String(fields.before_seq))
+          if (fields.from) query.set('from', fields.from)
+          if (fields.query) query.set('query', fields.query)
+          if (fields.tail) query.set('tail', 'true')
+          if (fields.omit_posts) query.set('omit_posts', 'true')
+        }
         query.sort()
         path = `${action === 'list' ? '/groups' : `/groups/${group}/posts`}?${query}`
       }
