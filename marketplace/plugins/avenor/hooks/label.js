@@ -6,6 +6,22 @@
 // hostLabelCases pin this derivation to the TypeScript one.
 
 const MAX_NAME_RUNES = 64
+
+// Claude hooks cannot import node:path. Resolve Git's relative common dir
+// against the session root before choosing the main checkout's name.
+export function repoNameFromGitCommonDir(dir, commonDir) {
+  if (!dir || !commonDir) return ""
+  const parts = []
+  const full = commonDir.startsWith("/") ? commonDir : dir + "/" + commonDir
+  for (const part of full.split("/")) {
+    if (part === "..") parts.pop()
+    else if (part && part !== ".") parts.push(part)
+  }
+  const base = parts.pop() || ""
+  const name = base === ".git" ? parts.pop() || "" : base.replace(/\.git$/, "")
+  if (name === "." || name === ".." || /[\0\r\n]/.test(name)) return ""
+  return encodeURIComponent(name).replace(/%../g, "x").length <= 256 ? name : ""
+}
 const TAIL_RUNES = 6
 const RESERVED = ["self", "supervisor"]
 const DISALLOWED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu

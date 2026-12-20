@@ -282,7 +282,7 @@ func matchPeers(records []messaging.PeerRecord, input peersInput) ([]messaging.P
 			}
 		}
 		if ok && input.Repo != "" {
-			if containsFold(record.Dir, input.Repo) {
+			if containsFold(record.Repo, input.Repo) || containsFold(record.Dir, input.Repo) {
 				on = append(on, "repo")
 			} else {
 				ok = false
@@ -349,7 +349,7 @@ func peerLine(record messaging.PeerRecord) string {
 		line += " (self)"
 	}
 	var attrs []string
-	for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model, record.Node} {
+	for _, value := range []string{record.Kind, record.Status, record.Backend, record.Model, record.Repo, record.Node} {
 		if value != "" {
 			attrs = append(attrs, value)
 		}

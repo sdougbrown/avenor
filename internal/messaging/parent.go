@@ -50,6 +50,7 @@ type RunClaim struct {
 	Backend           string `json:"backend,omitempty"`
 	Model             string `json:"model,omitempty"`
 	Dir               string `json:"dir,omitempty"`
+	Repo              string `json:"repo,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
 	ParentRunID       string `json:"parent_run_id,omitempty"`
 	Status            string `json:"status,omitempty"`

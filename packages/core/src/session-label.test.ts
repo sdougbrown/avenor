@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'bun:test'
 
+import { testWorktree } from '../../test-worktree.js'
 import fixture from '../../../schemas/session-name-rule.json'
 import { MAX_SESSION_NAME_RUNES, stripDisallowedSessionNameRunes } from './message.js'
-import { defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromListing } from './session-label.js'
+import { gitRepoName, repoNameFromGitCommonDir, defaultHostLabel, labelUsable, sanitizeSessionLabel, takenLabelsFromListing } from './session-label.js'
+
+it('resolves main and linked checkouts to the same repository', async () => {
+  const tree = testWorktree()
+  try {
+    expect(await gitRepoName(tree.main)).toBe('avenor')
+    expect(await gitRepoName(tree.cwd)).toBe('avenor')
+    expect(await gitRepoName(tree.root)).toBe('')
+    expect(repoNameFromGitCommonDir('/work/avenor/sub', '../.git')).toBe('avenor')
+    expect(repoNameFromGitCommonDir('/work', '/srv/avenor.git')).toBe('avenor')
+    for (const common of ['bad\nname', 'é'.repeat(129), '...git']) {
+      expect(repoNameFromGitCommonDir('/work', common)).toBe('')
+    }
+  } finally { tree.cleanup() }
+})
 
 type NameRuleFixture = {
   limit: number

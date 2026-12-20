@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
+  createActivityPublisher,
   clientConfigPath,
   combinePeerProviders,
   createTopLevelPeerEnv,
@@ -28,6 +29,15 @@ test('readClientConfig reads broker_url and node_token from client.json', () => 
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
+})
+
+test('published activity preserves an explicit repository', async () => {
+  const env = createTopLevelPeerEnv('https://broker.test', 'node-tok', 'opencode')
+  const publish = createActivityPublisher()
+  await publish(env, { backend: 'pi', session_id: 'native', status: 'idle', repo: 'avenor' }, (async (_url: unknown, init: RequestInit) => {
+    expect(JSON.parse(String(init.body)).repo).toBe('avenor')
+    return new Response('ok')
+  }) as typeof fetch)
 })
 
 test('registerTopLevelPeer sends the node token and only complete native identities', async () => {

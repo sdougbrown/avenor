@@ -84,7 +84,7 @@ describe('runAvenorCommand stdin', () => {
 
   it('kills a child that outlives its abort and reports the uncertainty', async () => {
     const controller = new AbortController()
-    const pending = runAvenorCommand(['/bin/sh', '-c', 'sleep 5'], {}, controller.signal, 'text')
+    const pending = runAvenorCommand(['/bin/sh', '-c', 'exec sleep 5'], {}, controller.signal, 'text')
     setTimeout(() => controller.abort(), 50)
 
     expect((await pending).code).toBeNull()

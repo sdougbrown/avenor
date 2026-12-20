@@ -18,10 +18,7 @@ func conversationID(parts ...string) string {
 // snapshot that crosses the branch visibility filter, never a second roster.
 func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localGeneration string) *messaging.ConversationSource {
 	node, branch := st.nodeID, st.branchID
-	nodeName := st.nodeLabel
-	if nodeName == "" && st.localOrigin {
-		nodeName = b.localNode
-	}
+	nodeName := b.resolvedNodeLocked(st)
 	if branch == "" {
 		branch = b.identity
 	}
@@ -54,7 +51,7 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localG
 	src := &messaging.ConversationSource{
 		Conversation: messaging.Conversation{
 			ConversationID: id, Kind: kind, NodeID: node, Node: nodeName,
-			Backend: info.Backend, Model: info.Model, SessionID: info.SessionID, Label: info.Label, Dir: info.Dir,
+			Backend: info.Backend, Model: info.Model, SessionID: info.SessionID, Label: info.Label, Dir: info.Dir, Repo: info.Repo,
 			WorkingOn: info.WorkingOn, WorkingOnAt: info.WorkingOnAt,
 			Status: info.Status, ActivityAt: info.ActivityAt, LastSeen: info.LastSeen,
 			PendingPermission: info.PendingPermission,

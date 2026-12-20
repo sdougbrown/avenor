@@ -120,6 +120,7 @@ export interface BrokerActivity {
   backend: string
   session_id: string
   dir?: string
+  repo?: string
   status: 'idle' | 'running' | 'ended'
   pending_permission?: boolean
 }
@@ -131,6 +132,7 @@ export async function publishBrokerActivity(
   signal?: AbortSignal,
 ): Promise<void> {
   const body = { ...activity }
+  if (!body.repo || /[\0\r\n]/.test(body.repo) || Buffer.byteLength(body.repo) > 256) delete body.repo
   if (body.dir && (/[\0\r\n]/.test(body.dir) || Buffer.byteLength(body.dir) > 4096)) delete body.dir
   await postBroker(env, '/heartbeat', body, fetchImpl, combineSignals(signal, AbortSignal.timeout(5000)))
 }
@@ -554,7 +556,7 @@ export function decodePeerRecords(rows: unknown, projected: boolean, strict: boo
     }
     if (projected && seen.has(id)) continue
     const record: PeerRecord = { run_id: id }
-    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id', 'node_id', 'node', 'parent_conversation_id'] as const) {
+    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'repo', 'session_id', 'parent_run_id', 'node_id', 'node', 'parent_conversation_id'] as const) {
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }

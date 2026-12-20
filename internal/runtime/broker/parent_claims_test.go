@@ -174,6 +174,10 @@ func TestParentRunClaimsForwardOnlyTokenlessActivity(t *testing.T) {
 	if next := publish(0); next.RunID != first.RunID {
 		t.Fatal("summary key changed across refreshes")
 	}
+	run.Repo = "avenor"
+	if next := publish(1); next.Repo != run.Repo {
+		t.Fatalf("repo update lost: %+v", next)
+	}
 	run.Model = "updated"
 	if next := publish(1); next.Model != run.Model {
 		t.Fatalf("model update lost: %+v", next)

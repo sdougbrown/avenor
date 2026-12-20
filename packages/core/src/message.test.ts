@@ -614,8 +614,8 @@ describe('last text', () => {
 
 describe('peers list text', () => {
   it('shows the node after the model', () => {
-    const peer: PeerRecord = { run_id: 'rt_1', kind: 'child', status: 'idle', backend: 'poo', model: 'demo', node: 'grace' }
-    expect(renderPeerList([peer])).toBe('**Active sessions:**\n  rt_1 [child, idle, poo, demo, grace]')
+    const peer: PeerRecord = { run_id: 'rt_1', kind: 'child', status: 'idle', backend: 'poo', model: 'demo', repo: 'avenor', node: 'grace' }
+    expect(renderPeerList([peer])).toBe('**Active sessions:**\n  rt_1 [child, idle, poo, demo, avenor, grace]')
     expect(peersDetails({ action: 'list', peers: [peer], text: '' })).toEqual({ peers: [peer] })
   })
 
@@ -1024,6 +1024,18 @@ describe('the shared surface result objects', () => {
     message: Record<string, Record<string, unknown>>
     peers: Record<string, Record<string, unknown>>
   }
+
+  it('matches the canonical repository and legacy directories', async () => {
+    const provider = surfaceProvider()
+    provider.peers = async () => ({ peers: [
+      { run_id: 'one', dir: '/tmp/_wt/unrelated-slug', repo: 'Avenor' },
+      { run_id: 'two', dir: '/work/avenor' },
+      { run_id: 'three', dir: '/other' },
+    ] })
+    const result = await executePeers(provider, { action: 'search', repo: 'avenor' })
+    expect(result.matched_on).toEqual({ one: 'repo', two: 'repo' })
+    expect(peersDetails(result).search).toMatchObject({ matches: [{ repo: 'Avenor' }, { dir: '/work/avenor' }] })
+  })
 
   it('filters list and search by node and explains the matching criteria', async () => {
     const provider = surfaceProvider()

@@ -17,8 +17,11 @@ function waitUntilAborted(init: RequestInit | undefined): Promise<Response> {
 
 it('publishes activity with a plain-text heartbeat acknowledgement and honors cancellation', async () => {
   const activity = { backend: 'pi', session_id: 'native', status: 'idle' } as const
-  const acknowledge = Object.assign(async () => new Response('ok'), { preconnect() {} })
-  await publishBrokerActivity(env, activity, acknowledge)
+  const acknowledge = Object.assign(async (_url: unknown, init?: RequestInit) => {
+    expect(JSON.parse(String(init?.body)).repo).toBe('avenor')
+    return new Response('ok')
+  }, { preconnect() {} })
+  await publishBrokerActivity(env, { ...activity, repo: 'avenor' }, acknowledge)
   const controller = new AbortController()
   const pending = publishBrokerActivity(env, activity, ((_url, init) => waitUntilAborted(init)) as typeof fetch, controller.signal)
   controller.abort(new Error('session retired'))
@@ -420,7 +423,7 @@ describe('child broker routes', () => {
   })
 
   it('preserves the conversation node separately from its opaque node ID', async () => {
-    const conversation = { conversation_id: 'conv-a', node_id: 'node:abc', node: 'grace' }
+    const conversation = { conversation_id: 'conv-a', node_id: 'node:abc', node: 'grace', repo: 'avenor' }
     const { fetchImpl } = stubFetch({
       '/sessions': () => Response.json({ conversations: [conversation] }),
     })

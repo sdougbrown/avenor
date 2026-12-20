@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import type { ChildProcess } from 'node:child_process'
 
+import { testWorktree } from '../../test-worktree.js'
 import { observeRun } from '../../core/src/run-observer.js'
 import { createRunSnapshot } from '../../core/src/run-reducer.js'
 import { extractEventText } from '../../core/src/run-events.js'
@@ -3125,11 +3126,12 @@ describe('AvenorPlugin', () => {
     const v2 = createV2EventHandler(core)
     const sessionID = 'native-session'
     const v1 = (type: string, properties: unknown) => core.event!({ event: { type, properties } as never })
+    const tree = testWorktree()
     const heartbeats = () => postBrokerCalls.filter(c => c.path === '/heartbeat')
     try {
       await v1('session.status', { sessionID: 'unbound', status: { type: 'busy' } })
       await v2({ type: 'session.idle', data: { sessionID: 'unbound' } })
-      await v2({ type: 'session.created', data: { sessionID, location: { directory: '/repo/project' } } })
+      await v2({ type: 'session.created', data: { sessionID, location: { directory: tree.cwd } } })
       await waitFor(() => heartbeats().length > 0, 'the initial top-level heartbeat')
       const registrations = postBrokerCalls.filter(c => c.path === '/register')
       expect(registrations).toHaveLength(1)
@@ -3148,9 +3150,9 @@ describe('AvenorPlugin', () => {
       expect(heartbeats().map(c => c.body.status)).toEqual(['idle', 'running', 'idle', 'running', 'idle', 'running', 'idle'])
       for (const call of heartbeats()) {
         expect(call.env.runId).toBe(registration.env.runId)
-        expect(call.body).toMatchObject({ backend: 'opencode', session_id: sessionID, dir: '/repo/project', pending_permission: false })
+        expect(call.body).toMatchObject({ backend: 'opencode', session_id: sessionID, dir: tree.cwd, repo: 'avenor', pending_permission: false })
       }
-    } finally { core.dispose() }
+    } finally { tree.cleanup(); core.dispose() }
   })
 
   it('uses a top-level hub peer when the conversation bind fails', async () => {

@@ -54,6 +54,7 @@ export interface PeerRecord {
   backend?: string
   model?: string
   dir?: string
+  repo?: string
   session_id?: string
   parent_run_id?: string
   pending_permission?: boolean
@@ -1011,7 +1012,7 @@ function peerLine(record: PeerRecord): string {
   let line = `  ${record.run_id}`
   if (record.label) line = `  ${record.label} (${record.run_id})`
   if (record.self) line += ' (self)'
-  const attrs = [record.kind, record.status, record.backend, record.model, record.node].filter(
+  const attrs = [record.kind, record.status, record.backend, record.model, record.repo, record.node].filter(
     (value): value is string => typeof value === 'string' && value !== '',
   )
   if (attrs.length > 0) line += ` [${attrs.join(', ')}]`
@@ -1123,7 +1124,7 @@ function matchPeers(
       else on.push(...queryOn)
     }
     if (ok && repo !== '') {
-      if (containsFold(record.dir ?? '', repo)) on.push('repo')
+      if (containsFold(record.repo ?? '', repo) || containsFold(record.dir ?? '', repo)) on.push('repo')
       else ok = false
     }
     if (ok && harness !== '') {
@@ -1211,7 +1212,7 @@ export function peersDetails(result: PeersRouterResult): Record<string, unknown>
     return {
       peers: result.peers.map(peer => {
         const record: Record<string, unknown> = { run_id: peer.run_id }
-        for (const name of ['label', 'kind', 'status', 'backend', 'model', 'node', 'dir', 'working_on', 'working_on_updated_at'] as const) {
+        for (const name of ['label', 'kind', 'status', 'backend', 'model', 'node', 'dir', 'repo', 'working_on', 'working_on_updated_at'] as const) {
           const value = peer[name]
           if (value) record[name] = value
         }

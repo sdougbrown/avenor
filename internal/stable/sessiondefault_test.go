@@ -12,6 +12,34 @@ import (
 	"github.com/sdougbrown/avenor/internal/workflow"
 )
 
+func TestGitRepoName(t *testing.T) {
+	root := gitRepoWithBranch(t, "main")
+	gitCommit(t, root)
+	tmp := t.TempDir()
+	wt := filepath.Join(tmp, "unrelated-slug")
+	bare := filepath.Join(tmp, "avenor.git")
+	nested := filepath.Join(root, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"-C", root, "worktree", "add", "--detach", wt}, {"init", "--bare", bare}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+	}
+	name := filepath.Base(root)
+	for dir, want := range map[string]string{root: name, nested: name, wt: name, bare: "avenor", tmp: "", "": ""} {
+		if got := gitRepoName(dir); got != want {
+			t.Errorf("%q: %q want %q", dir, got, want)
+		}
+	}
+	for _, common := range []string{"bad\nname.git", strings.Repeat("é", 129), "...git"} {
+		if got := repoNameFromGitCommonDir(root, common); got != "" {
+			t.Errorf("accepted %q", got)
+		}
+	}
+}
+
 // gitRepoWithBranch creates a git repository with the named branch checked
 // out and returns its path. No commit is made: the label derivation reads
 // only the checked-out branch and the top-level path.

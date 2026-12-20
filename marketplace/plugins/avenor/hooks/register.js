@@ -54,7 +54,7 @@
 // top-level function declarations; pass-through is returning undefined,
 // never calling `next`.
 
-import { defaultHostLabel, takenLabelsFromBody } from "./label.js"
+import { defaultHostLabel, repoNameFromGitCommonDir, takenLabelsFromBody } from "./label.js"
 import { parseAvenorAddress, parseMessageTarget, parseTellTarget, matchSession } from "./addresses.js"
 import {
   mintMessageID,
@@ -730,17 +730,25 @@ async function toolRan(d, e) {
   return undefined
 }
 
+const repos = new Map()
+
 async function publishActivity(d, status) {
   if (!layer.enabled || broker === null || provisionedRun) {
     return
   }
   try {
+    const dir = await d.session.root()
+    if (dir && !repos.has(dir)) {
+      repos.set(dir, gitAnswer(d, dir, ["rev-parse", "--git-common-dir"]).then(common => repoNameFromGitCommonDir(dir, common)).catch(() => ""))
+    }
+    const repo = await repos.get(dir)
     const activity = {
       status,
       pending_permission: waitingTools.size > 0,
       backend: "claude",
       session_id: await d.session.id(),
-      dir: await d.session.root(),
+      dir,
+      ...(repo ? { repo } : {}),
     }
     await brokerPost(d, "/heartbeat", activity)
   } catch (err) {

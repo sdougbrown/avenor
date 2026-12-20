@@ -36,6 +36,7 @@ import {
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
+  gitRepoName,
   sessionActivityFor,
   withSessionLockFor,
   writeRecordFor,
@@ -93,8 +94,8 @@ export function logLine(conversationID, text, home = avenorHome()) {
   return logLineFor(HOST, conversationID, text, home);
 }
 
-export function sessionActivity(conversationID, status, cwd) {
-  return sessionActivityFor(HOST, conversationID, status, cwd);
+export function sessionActivity(conversationID, status, cwd, repo) {
+  return sessionActivityFor(HOST, conversationID, status, cwd, repo);
 }
 
 export async function publishActivity(record, status, cwd, pendingPermission = false, fetchPost = postAuthed) {
@@ -102,7 +103,7 @@ export async function publishActivity(record, status, cwd, pendingPermission = f
       typeof record.session_id !== "string" || record.session_id === "") return;
   try {
     const result = await fetchPost(record.broker_url, "/heartbeat", record, {
-      ...sessionActivity(record.session_id, status, cwd), pending_permission: pendingPermission,
+      ...sessionActivity(record.session_id, status, cwd, await gitRepoName(cwd)), pending_permission: pendingPermission,
     });
     if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
   } catch (err) {

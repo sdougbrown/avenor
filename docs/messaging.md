@@ -36,6 +36,15 @@ display label.
 | Supervisor | `supervisor` | Eagerly at supervisor start, before any child exists. |
 | Spawned child | its runtime ID (`rt_N`) | Before the child's backend starts, so it can poll and reply. |
 
+`/register` and `/attach` return `node` when the broker knows the run's verified
+node or its local origin. Codex and Antigravity show it at startup. An unknown
+node is omitted.
+
+Activity on `/heartbeat` can include `repo`, the repository name derived from
+Git's common directory. `Conversation` and `PeerRecord` carry it alongside
+`dir`, so `peers search(repo="avenor")` finds linked worktrees even when the
+path doesn't contain `avenor`. Search also matches `dir` for older peers.
+
 The supervisor's default display label is `<repo>[@branch]`. It uses the git
 root's base name and omits the branch on `main`, `master` or detached HEAD.
 The supervisor sanitizes the label, truncates it to 64 runes and adds `-2`…`-9`

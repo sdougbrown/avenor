@@ -329,7 +329,7 @@ function peerListing(peers: MessagePeersResult): PeersProviderResult {
     const record: PeerRecord = {
       run_id: typeof decoded?.run_id === 'string' && decoded.run_id ? decoded.run_id : peer.run_id,
     }
-    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id'] as const) {
+    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'repo', 'session_id', 'parent_run_id'] as const) {
       const value = decoded?.[key]
       if (typeof value === 'string' && value) record[key] = value
     }
@@ -824,6 +824,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
           retainLiveIdentity(info, status)
           const value = (key: string) => (typeof status[key] === 'string' && status[key] ? status[key] as string : undefined)
           info.dir = value('dir')
+          info.repo = value('repo')
           info.thinking = value('thinking') as RunInfo['thinking']
           if (typeof status.auto_approve === 'boolean') info.autoApprove = status.auto_approve
         } catch {

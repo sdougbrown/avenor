@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 
-import { defaultHostLabel, takenLabelsFromBody } from "./label.js";
+import { defaultHostLabel, repoNameFromGitCommonDir, takenLabelsFromBody } from "./label.js";
 import { MESSAGE_ID, escapeNonPrintable } from "./wire.js";
 
 export const RECORD_VERSION = 1;
@@ -242,6 +242,18 @@ export async function defaultSessionLabelFor(host, dir, record, git = gitAnswer,
   }
 }
 
+export { repoNameFromGitCommonDir };
+
+export async function gitRepoName(dir, git = gitAnswer) {
+  if (!dir) return "";
+  try {
+    const common = await git(dir, ["rev-parse", "--git-common-dir"]);
+    return repoNameFromGitCommonDir(path.resolve(dir), common);
+  } catch {
+    return "";
+  }
+}
+
 function gitAnswer(dir, args) {
   return new Promise((resolve) => {
     execFile("git", ["-C", dir, ...args], { timeout: 5000 }, (error, stdout) => {
@@ -301,6 +313,7 @@ export async function registerOrAttachFor(host, plan, fetchPost = postJSON) {
       broker_url: plan.url,
       run_id: plan.runID,
       run_token: token,
+      node: typeof answer.body?.node === "string" ? answer.body.node : "",
       label: plan.label,
       provisioned: true,
     };
@@ -319,6 +332,7 @@ export async function registerOrAttachFor(host, plan, fetchPost = postJSON) {
         broker_url: plan.url,
         run_id: runID,
         run_token: token,
+        node: typeof answer.body?.node === "string" ? answer.body.node : "",
         label: plan.label,
         provisioned: false,
       };
@@ -337,9 +351,9 @@ function randomSuffix() {
 }
 
 /** Build one /heartbeat activity payload, dropping any dir the broker would reject. */
-export function sessionActivityFor(host, sessionID, status, cwd) {
+export function sessionActivityFor(host, sessionID, status, cwd, repo = "") {
   const validDir = typeof cwd === "string" && cwd !== "" && !/[\0\r\n]/.test(cwd) && Buffer.byteLength(cwd) <= 4096;
-  return { backend: host, session_id: sessionID, ...(validDir ? { dir: cwd } : {}), status };
+  return { backend: host, session_id: sessionID, ...(validDir ? { dir: cwd } : {}), ...(repo ? { repo } : {}), status };
 }
 
 /** A record that still authenticates can be reused after resume, clear or
@@ -417,6 +431,7 @@ export async function registerAndWriteFor(host, sessionID, {
     run_id: registered.run_id,
     run_token: registered.run_token,
     label: registered.label,
+    ...(registered.node ? { node: registered.node } : {}),
     provisioned: registered.provisioned,
     created_at: Date.now(),
   };

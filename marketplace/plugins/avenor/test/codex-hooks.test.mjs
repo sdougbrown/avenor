@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { linkedWorktree } from "./worktree.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -230,7 +231,8 @@ test("a stale session lock is reclaimed", async () => {
 const SESSION_START = fileURLToPath(new URL("../hooks/codex/session-start.mjs", import.meta.url));
 
 /** Run the real SessionStart hook against a stub broker; returns what it renamed to. */
-async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing = { sessions: [] }, sessions }) {
+async function renamedTo({ cwd, node, payload = { cwd }, spawnCwd, env = {}, listing = { sessions: [] }, sessions }) {
+  const beats = [];
   const renames = [];
   const bodies = [];
   const broker = http.createServer((req, res) => {
@@ -238,7 +240,8 @@ async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing =
     req.on("data", (chunk) => { raw += chunk; });
     req.on("end", () => {
       const reply = (body) => res.end(JSON.stringify(body));
-      if (req.url === "/register") return reply({ run_id: JSON.parse(raw).run_id, token: "tok" });
+      if (req.url === "/heartbeat") { beats.push(JSON.parse(raw)); return reply({}); }
+      if (req.url === "/register") return reply({ node, run_id: JSON.parse(raw).run_id, token: "tok" });
       if (req.url === "/attach") return reply({ run_id: "rt_child", token: "own" });
       if (req.url === "/rename") {
         const body = JSON.parse(raw);
@@ -268,15 +271,28 @@ async function renamedTo({ cwd, payload = { cwd }, spawnCwd, env = {}, listing =
         ...env,
       },
       cwd: spawnCwd,
-      stdio: ["pipe", "ignore", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
     });
+    let startup = "";
+    child.stdout.on("data", chunk => { startup += chunk; });
     child.stdin.end(JSON.stringify({ session_id: "01a1-label", hook_event_name: "SessionStart", source: "startup", ...payload }));
     await new Promise((resolve) => child.on("close", resolve));
-    return { renames, bodies, record: readRecord("01a1-label", home) };
+    return { renames, bodies, beats, startup, record: readRecord("01a1-label", home) };
   } finally {
     broker.close();
   }
 }
+
+test("Codex shows the registered node and reports the main checkout from a linked worktree", async t => {
+  const cwd = linkedWorktree(t);
+  const { record, startup, beats } = await renamedTo({ cwd, node: "hub" });
+  assert.equal(record.node, "hub");
+  assert.match(startup, /on node `hub`/);
+  assert.equal(beats[0].repo, "avenor");
+  const legacy = await renamedTo({ cwd });
+  assert.match(legacy.startup, /broker peer/);
+  assert.doesNotMatch(legacy.startup, /on node/);
+});
 
 test("Codex reports turns without finishing the peer until SessionEnd", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "avenor-codex-activity-"));
@@ -314,10 +330,7 @@ test("Codex reports turns without finishing the peer until SessionEnd", async (t
   await runHook("Stop");
   assert.deepEqual(observed, ["heartbeat:idle", "heartbeat:running", "heartbeat:idle"]);
   await runHook("SessionEnd");
-  assert.deepEqual(observed, [
-    "heartbeat:idle", "heartbeat:running", "heartbeat:idle",
-    "heartbeat:ended", "finish:ended",
-  ]);
+  assert.deepEqual(observed.slice(3).sort(), ["finish:ended", "heartbeat:ended"]);
 });
 
 test("Codex SessionEnd sends finish without waiting on a slow activity heartbeat", async (t) => {
