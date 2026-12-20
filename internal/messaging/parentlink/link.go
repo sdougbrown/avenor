@@ -942,3 +942,37 @@ func payloadForSender(body, runID, sender string) (json.RawMessage, error) {
 	}
 	return rendered, nil
 }
+
+func (l *Link) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	caller, _ := messaging.CallerRun(ctx)
+	var key, token string
+	var err error
+	if caller == "" && r.IsRead() {
+		var ok bool
+		key, token, ok = l.listingCredentials("")
+		if !ok {
+			if err = l.Sync(ctx); err == nil {
+				key, token, _ = l.listingCredentials("")
+			}
+		}
+	} else if caller != "" {
+		key, token, _, err = l.credentials(ctx, caller)
+	}
+	if err != nil && !errors.Is(err, messaging.ErrTargetUnavailable) {
+		return messaging.GroupResponse{}, err
+	}
+	denied := messaging.GroupResponse{Status: 403, Body: json.RawMessage(`{"code":"unroutable-caller","error":"caller has no accepted parent credential"}`)}
+	if key == "" || token == "" {
+		return denied, nil
+	}
+	headers := http.Header{}
+	if l.opts.Token != "" {
+		headers.Set("Authorization", "Bearer "+l.opts.Token)
+	}
+	r.Scope = "hub"
+	res, err := l.client.DoGroup(ctx, l.opts.ParentURL, r, key, token, headers)
+	if res.Status == 401 || res.Status == 410 {
+		return denied, nil
+	}
+	return res, err
+}

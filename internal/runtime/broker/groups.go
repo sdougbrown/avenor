@@ -180,17 +180,7 @@ func (g *groupState) read(key string, view groupView, after uint64, limit int) m
 	return map[string]any{"group": s, "posts": page, "truncated": truncated, "has_more": more, "next_seq": next}
 }
 
-type groupMutation struct {
-	Scope           string   `json:"scope"`
-	Role            *string  `json:"role"`
-	Summary         *string  `json:"summary"`
-	ExpectedVersion *uint64  `json:"expected_version"`
-	Reason          string   `json:"reason"`
-	Body            string   `json:"body"`
-	Notify          []string `json:"notify"`
-	NotifyMembers   bool     `json:"notify_members"`
-	Node            string   `json:"node"`
-}
+type groupMutation = messaging.GroupMutation
 type groupResult struct {
 	group messaging.GroupSummary
 	post  messaging.GroupPost

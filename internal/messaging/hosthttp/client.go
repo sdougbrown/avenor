@@ -357,3 +357,10 @@ func (e envelope) err() error {
 }
 
 var _ messaging.Transport = (*Transport)(nil)
+
+func (t *Transport) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	h := http.Header{}
+	h.Set(messaging.HeaderCapability, t.desc.CapabilityID)
+	h.Set(messaging.HeaderSecret, t.desc.CapabilitySecret)
+	return t.DoGroup(ctx, t.baseURL, r, "", "", h)
+}

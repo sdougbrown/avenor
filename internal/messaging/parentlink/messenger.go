@@ -343,3 +343,16 @@ var (
 	_ messaging.Seam       = (*Messenger)(nil)
 	_ messaging.ParentLink = (*Messenger)(nil)
 )
+
+func (m *Messenger) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	if p, ok := m.local.(messaging.GroupProvider); ok {
+		return p.Group(ctx, r)
+	}
+	return messaging.GroupResponse{}, messaging.ErrTargetUnavailable
+}
+func (m *Messenger) UpstreamGroup(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {
+	if m.up == nil {
+		return messaging.GroupResponse{}, messaging.ErrTargetUnavailable
+	}
+	return m.up.Group(ctx, r)
+}
