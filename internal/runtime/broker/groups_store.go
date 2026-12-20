@@ -52,6 +52,26 @@ func (g *groupState) Load() error {
 	if s == nil {
 		return nil
 	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		return err
+	}
+	unlock, held, err := durablefile.TryLock(s.path + ".lock")
+	if err != nil {
+		return err
+	}
+	if held {
+		return fmt.Errorf("groups snapshot %q already owned by another broker", s.path)
+	}
+	if err := g.restoreSnapshot(); err != nil {
+		return errors.Join(err, unlock())
+	}
+	s.done = make(chan struct{})
+	go g.flushLoop(unlock)
+	return nil
+}
+
+func (g *groupState) restoreSnapshot() error {
+	s := g.store
 	data, err := os.ReadFile(s.path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -76,7 +96,7 @@ func (g *groupState) Load() error {
 			}
 			until := g.now().Add(g.restoreGrace)
 			for key, p := range snap.Groups {
-				if p == nil || p.Scope != "hub" || !messaging.ValidGroupName(p.Name) || key != messaging.NormalizeGroupKey(p.Name) || len(p.Members) > 64 || len(p.Posts) > 200 || len(p.Posts) != p.PostCount || p.LatestSeq != p.EarliestSeq+uint64(len(p.Posts))-1 && len(p.Posts) > 0 {
+				if p == nil || p.Scope != "hub" || !messaging.ValidGroupName(p.Name) || key != messaging.NormalizeGroupKey(p.Name) || len(p.Members) > 64 || !p.validPosts() {
 					return fmt.Errorf("invalid group snapshot entry %q", key)
 				}
 				for i, m := range p.Members {
@@ -87,10 +107,28 @@ func (g *groupState) Load() error {
 			g.byName = snap.Groups
 		}
 	}
-	s.done = make(chan struct{})
-	go g.flushLoop()
 	return nil
 }
+
+func (p *peerGroup) validPosts() bool {
+	n := len(p.Posts)
+	if n > 200 || n != p.PostCount {
+		return false
+	}
+	if n == 0 {
+		return p.EarliestSeq == 0
+	}
+	if p.EarliestSeq == 0 || p.LatestSeq < p.EarliestSeq || p.LatestSeq-p.EarliestSeq != uint64(n-1) {
+		return false
+	}
+	for i, post := range p.Posts {
+		if post.Seq != p.EarliestSeq+uint64(i) {
+			return false
+		}
+	}
+	return true
+}
+
 func writeGroupSnapshot(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -99,11 +137,11 @@ func writeGroupSnapshot(path string, data []byte) error {
 	if err := durablefile.WriteFileAtomic(path, durablefile.TempPattern(path), data, 0600); err != nil {
 		return err
 	}
-	if f, err := os.Open(dir); err == nil {
-		_ = f.Sync()
-		_ = f.Close()
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
 	}
-	return nil
+	return errors.Join(f.Sync(), f.Close())
 }
 func (g *groupState) flush() error {
 	s := g.store
@@ -137,9 +175,10 @@ func (g *groupState) flush() error {
 	g.mu.Unlock()
 	return nil
 }
-func (g *groupState) flushLoop() {
+func (g *groupState) flushLoop(unlock func() error) {
 	s := g.store
 	defer close(s.done)
+	defer func() { s.err = errors.Join(s.err, unlock()) }()
 	ticker := time.NewTicker(s.period)
 	defer ticker.Stop()
 	var quiet, deadline, retry <-chan time.Time
@@ -173,14 +212,28 @@ func (g *groupState) flushLoop() {
 	}
 }
 func (g *groupState) Stop(ctx context.Context) error {
-	if g == nil || g.store == nil || g.store.done == nil {
+	if g == nil {
 		return nil
 	}
+	g.mu.Lock()
+	g.stopping = true
+	g.mu.Unlock()
 	s := g.store
-	s.once.Do(func() { close(s.stop) })
+	// Keep draining and retain ownership even if the caller's deadline expires.
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.inflight.Wait()
+		if s != nil && s.done != nil {
+			s.once.Do(func() { close(s.stop) })
+			<-s.done
+			err = s.err
+		}
+	}()
 	select {
-	case <-s.done:
-		return s.err
+	case <-done:
+		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	}

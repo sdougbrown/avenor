@@ -155,6 +155,9 @@ func (b *Broker) handleGroupMutation(w http.ResponseWriter, r *http.Request, act
 		fail.write(w)
 		return
 	}
+	if action == "posts" {
+		defer b.groups.inflight.Done()
+	}
 	view, listing, listingErr := b.groupListing(r.Context())
 	view.project(result.group)
 	body := map[string]any{"group": result.group}
@@ -228,8 +231,13 @@ func (b *Broker) notifyGroup(ctx context.Context, result *groupResult, req group
 	}
 	if req.NotifyMembers {
 		for _, m := range result.group.Members {
-			if m.Live && m.ConversationID != p.FromConversationID {
+			if m.ConversationID == p.FromConversationID {
+				continue
+			}
+			if m.Live {
 				send(m.ConversationID, m.RunID, "")
+			} else if listingErr != nil {
+				send(m.ConversationID, "", "incomplete_listing")
 			}
 		}
 	}

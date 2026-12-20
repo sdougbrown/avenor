@@ -55,6 +55,14 @@ func brokerConfigPath(inv clicontract.Invocation) string {
 	return brokeradmin.DefaultConfigPath()
 }
 
+func brokerGroupsSnapshotPath(inv clicontract.Invocation) string {
+	home := strings.TrimSpace(os.Getenv("AVENOR_HOME"))
+	if home == "" || strings.TrimSpace(inv.Flags["config"]) != "" || strings.TrimSpace(os.Getenv(brokeradmin.EnvConfig)) != "" {
+		home = filepath.Dir(brokerConfigPath(inv))
+	}
+	return filepath.Join(home, "groups", "snapshot.json")
+}
+
 func brokerClientConfigPath(inv clicontract.Invocation) string {
 	if explicit := strings.TrimSpace(inv.Flags["client-config"]); explicit != "" {
 		return explicit
@@ -193,10 +201,6 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 	if maxTreeBudget <= 0 {
 		maxTreeBudget = admission.DefaultTreeBudget
 	}
-	statePath := cfg.LinkStateFile
-	if statePath == "" {
-		statePath = path
-	}
 	supCfg := stable.Config{
 		ControlSocket:              cfg.ControlSocket,
 		TombstoneFile:              startup.TombstoneFile,
@@ -213,7 +217,7 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 		BrokerObserverToken:        cfg.ObserverToken,
 		BrokerAdminToken:           cfg.AdminToken,
 		BrokerLinkStatePath:        cfg.LinkStateFile,
-		BrokerGroupsSnapshotPath:   filepath.Join(filepath.Dir(statePath), "groups-snapshot.json"),
+		BrokerGroupsSnapshotPath:   brokerGroupsSnapshotPath(inv),
 		Stderr:                     stderr,
 	}
 	sup := newSupervisorFn(supCfg)

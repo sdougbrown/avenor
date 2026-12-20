@@ -23,6 +23,8 @@ const (
 // Each role serves just one scope here. A linked branch never owns hub state.
 type groupState struct {
 	mu           sync.Mutex
+	stopping     bool
+	inflight     sync.WaitGroup
 	role         GroupBrokerRole
 	byName       map[string]*peerGroup
 	now          func() time.Time
@@ -92,17 +94,13 @@ func (g *groupState) list(view groupView, cursor string, limit int, closed bool)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	rows := make([]messaging.GroupListItem, 0, limit)
+	size := 2
 	next := ""
 	more := false
 	for _, key := range slices.Sorted(maps.Keys(g.byName)) {
 		p := g.byName[key]
 		if key <= cursor || p.ClosedAt != 0 && !closed {
 			continue
-		}
-		if len(rows) == limit {
-			more = true
-			next = rows[len(rows)-1].Name
-			break
 		}
 		row := messaging.GroupListItem{Name: p.Name, Scope: p.Scope, SummaryPreview: groupPreview(p.Summary), SummaryVersion: p.SummaryVersion, MemberCount: len(p.Members), PostCount: p.PostCount, LatestSeq: p.LatestSeq, UpdatedAt: p.UpdatedAt, ClosedAt: p.ClosedAt}
 		for _, m := range p.Members {
@@ -112,6 +110,13 @@ func (g *groupState) list(view groupView, cursor string, limit int, closed bool)
 					break
 				}
 			}
+		}
+		encoded, _ := json.Marshal(row)
+		size += len(encoded) + 1
+		if len(rows) == limit || len(rows) > 0 && size > 256<<10 {
+			more = true
+			next = rows[len(rows)-1].Name
+			break
 		}
 		rows = append(rows, row)
 	}
@@ -184,6 +189,9 @@ var groupMissing = &groupFailure{status: 404, code: "group-not-found", message: 
 func (g *groupState) mutate(name, action string, req groupMutation, caller messaging.Conversation, run string) (groupResult, *groupFailure) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.stopping {
+		return groupResult{}, &groupFailure{status: 503, code: "broker-stopping", message: "broker stopping"}
+	}
 	now := g.now().Unix()
 	key := messaging.NormalizeGroupKey(name)
 	p := g.byName[key]
@@ -205,11 +213,13 @@ func (g *groupState) mutate(name, action string, req groupMutation, caller messa
 	changed := true
 	switch action {
 	case "join", "posts":
-		if action == "join" && req.Summary != nil && *req.Summary != "" {
+		if action == "join" && req.Summary != nil {
 			if g.byName[key] != nil {
 				return result, &groupFailure{status: 400, code: "invalid-request", message: "use /summary with expected_version to update an existing group's summary"}
 			}
-			p.setSummary(*req.Summary, label, now)
+			if *req.Summary != "" {
+				p.setSummary(*req.Summary, label, now)
+			}
 		}
 		if i < 0 {
 			if len(p.Members) >= 64 {
@@ -224,6 +234,7 @@ func (g *groupState) mutate(name, action string, req groupMutation, caller messa
 		if action == "posts" {
 			result.post = p.appendPost(req.Body, caller, run, now)
 			result.owner = p
+			g.inflight.Add(1)
 		}
 		g.byName[key] = p
 	case "leave":
@@ -278,13 +289,16 @@ func (g *groupState) recordNotifications(result groupResult) {
 	post := result.post
 	// A slow tell can outlive eviction or even name reuse. Published slices are immutable.
 	if p == result.owner && post.Seq >= p.EarliestSeq {
-		p.Posts[post.Seq-p.EarliestSeq].Notified = slices.Clone(post.Notified)
-		g.dirtyLocked()
+		idx := int(post.Seq - p.EarliestSeq)
+		if idx >= 0 && idx < len(p.Posts) && p.Posts[idx].Seq == post.Seq {
+			p.Posts[idx].Notified = slices.Clone(post.Notified)
+			g.dirtyLocked()
+		}
 	}
 }
 
 func (g *groupState) migrateLocked(oldID, newID string) {
-	if oldID == "" || oldID == newID {
+	if g.stopping || oldID == "" || oldID == newID {
 		return
 	}
 	for _, p := range g.byName {
@@ -353,6 +367,9 @@ func (b *Broker) sweepGroupsLocked(retired, generation string) {
 		return
 	}
 	defer g.mu.Unlock()
+	if g.stopping {
+		return
+	}
 	if retired != "" {
 		if !live[retired] {
 			g.migrateLocked(retired, "")

@@ -85,6 +85,9 @@ func TestGroupJoinCASAndClose(t *testing.T) {
 	b := groupBroker(t, GroupRoleStandalone, "")
 	groupCall(t, b, "alice", "/Team/join", `"summary":"one"`, 200)
 	groupCall(t, b, "alice", "/team/join", `"summary":"two"`, 400)
+	if got := groupCall(t, b, "bob", "/team/join", `"summary":""`, 400); !strings.Contains(got, "invalid-request") || len(b.groups.read("team", nil, 0, 1)["group"].(messaging.GroupSummary).Members) != 1 {
+		t.Fatal(got)
+	}
 	groupCall(t, b, "bob", "/team/summary", `"summary":"two","expected_version":1`, 200)
 	var conflict messaging.GroupConflict
 	raw := groupCall(t, b, "alice", "/TEAM/summary", `"summary":"three","expected_version":1`, 409)
@@ -186,6 +189,64 @@ func TestGroupReadAndListBudgets(t *testing.T) {
 		t.Fatal(first, second)
 	}
 }
+func TestGroupListEscapedBudget(t *testing.T) {
+	g := newGroupState()
+	preview := strings.Repeat("<", 240)
+	for i := range 200 {
+		_, _ = g.mutate(fmt.Sprintf("g%03d", i), "join", groupMutation{Summary: &preview}, messaging.Conversation{}, "r")
+	}
+	first := g.list(nil, "", 200, false)
+	rows := first["groups"].([]messaging.GroupListItem)
+	data, _ := json.Marshal(rows)
+	if len(data) > 256<<10 || len(rows) == 0 || first["has_more"] != true {
+		t.Fatal(len(data), len(rows))
+	}
+	second := g.list(nil, first["next_cursor"].(string), 200, false)
+	all := append(rows, second["groups"].([]messaging.GroupListItem)...)
+	if len(all) != 200 || second["has_more"] != false {
+		t.Fatal(len(all))
+	}
+	for i, row := range all {
+		if row.Name != fmt.Sprintf("g%03d", i) {
+			t.Fatal(i, row.Name)
+		}
+	}
+}
+func TestGroupIncompleteMemberListing(t *testing.T) {
+	b := New("")
+	r := groupResult{post: messaging.GroupPost{FromConversationID: "self"}, group: messaging.GroupSummary{Members: []messaging.GroupMember{{ConversationID: "self"}, {ConversationID: "other"}}}}
+	out := b.notifyGroup(t.Context(), &r, groupMutation{NotifyMembers: true}, nil, errors.New("partial"))
+	if len(out) != 1 || out[0].Target != "other" || out[0].Outcome != "incomplete_listing" {
+		t.Fatal(out)
+	}
+}
+func TestGroupSnapshotSequenceAndOwnership(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.json")
+	bad := `{"schema":"avenor.groups.v1","groups":{"a":{"name":"a","scope":"hub","earliest_seq":5,"latest_seq":5,"post_count":1,"posts":[{"seq":1}]}}}`
+	if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := New("")
+	b.ConfigureGroups(GroupRoleHub, path)
+	if err := b.Start(); err == nil {
+		b.Stop()
+		t.Fatal("accepted inconsistent sequence")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	owner := groupBroker(t, GroupRoleHub, path)
+	other := New("")
+	other.ConfigureGroups(GroupRoleHub, path)
+	if err := other.Start(); err == nil {
+		other.Stop()
+		t.Fatal("dual ownership")
+	}
+	if err := owner.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	groupBroker(t, GroupRoleHub, path)
+}
 func TestGroupShutdownAndRestoreGrace(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.json")
 	b := groupBroker(t, GroupRoleHub, path)
@@ -220,9 +281,10 @@ func TestGroupSnapshotRetryAndInFlightMutation(t *testing.T) {
 	s.retry = time.Millisecond
 	started := make(chan struct{})
 	release := make(chan struct{})
-	saved := make(chan []byte, 2)
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 	attempt := 0
-	s.write = func(_ string, data []byte) error {
+	s.write = func(path string, data []byte) error {
 		attempt++
 		switch attempt {
 		case 1:
@@ -231,14 +293,17 @@ func TestGroupSnapshotRetryAndInFlightMutation(t *testing.T) {
 			close(started)
 			<-release
 		}
-		saved <- data
-		return nil
+		return writeGroupSnapshot(path, data)
 	}
-	if err := g.Load(); err != nil {
+	if err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	post := func() {
-		_, _ = g.mutate("a", "posts", groupMutation{Scope: "hub", Body: "hi"}, messaging.Conversation{ConversationID: "c"}, "r")
+		_, fail := g.mutate("a", "posts", groupMutation{Scope: "hub", Body: "hi"}, messaging.Conversation{ConversationID: "c"}, "r")
+		if fail != nil {
+			t.Fatal(fail)
+		}
+		g.inflight.Done()
 	}
 	post()
 	select {
@@ -247,19 +312,25 @@ func TestGroupSnapshotRetryAndInFlightMutation(t *testing.T) {
 		t.Fatal("retry never started")
 	}
 	post()
-	close(release)
-	if err := g.Stop(t.Context()); err != nil {
+	stopped := make(chan error, 1)
+	go func() { stopped <- b.Stop() }()
+	select {
+	case <-s.stop:
+	case err := <-stopped:
+		t.Fatalf("early stop: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no final flush")
+	}
+	if _, fail := g.mutate("a", "join", groupMutation{}, messaging.Conversation{}, "r"); fail == nil || fail.status != 503 || fail.code != "broker-stopping" {
+		t.Fatal(fail)
+	}
+	unblock()
+	if err := <-stopped; err != nil {
 		t.Fatal(err)
 	}
-	for i := 1; i <= 2; i++ {
-		select {
-		case data := <-saved:
-			if !strings.Contains(string(data), fmt.Sprintf(`"latest_seq":%d`, i)) {
-				t.Fatal(string(data))
-			}
-		default:
-			t.Fatal("missing snapshot", i)
-		}
+	restored := groupBroker(t, GroupRoleHub, s.path)
+	if page := restored.groups.read("a", nil, 0, 10); page["next_seq"] != uint64(2) {
+		t.Fatal(page)
 	}
 }
 func TestGroupSnapshotQuarantineAndRefusal(t *testing.T) {
