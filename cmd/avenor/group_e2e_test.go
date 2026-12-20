@@ -272,7 +272,8 @@ func TestGroupHubRestart(t *testing.T) {
 	}
 	before := verify(identities{})
 	stop()
-	snapshot, err := os.ReadFile(filepath.Join(home, "avenor", "broker", "groups", "snapshot.json"))
+	t.Setenv("XDG_STATE_HOME", home)
+	snapshot, err := os.ReadFile(brokerGroupsSnapshotPath(cfg))
 	check(err)
 	if bytes.Contains(snapshot, []byte("private")) || !bytes.Contains(snapshot, []byte("orders")) {
 		t.Fatal(string(snapshot))
