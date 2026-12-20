@@ -102,9 +102,10 @@ test('group HTTP actions preserve peer content, conflict metadata and explicit C
     expect(groupContent(conflict)).toContain('Merge changes before retrying with expected_version=2.')
     const read = await call('read')
     await call('read', { before_seq: 9, from: 'Alice', query: 'a & b', tail: true, omit_posts: true })
-    for (const fields of [{ from: 'é'.repeat(65) }, { query: 'é'.repeat(129) }, { query: 'a\nb' }, { from: '\u200b' }]) {
+    for (const fields of [{ from: 'é'.repeat(129) }, { query: 'é'.repeat(129) }, { from: 'a\nb' }, { query: 'a\x00b' }, { from: '\u200b' }]) {
       await expect(call('read', fields)).rejects.toMatchObject({ code: 'invalid_request' })
     }
+    await expect(executeGroup({ group: async () => ({ status: 200, body: { group, posts: [] } }) }, { action: 'read', group: 'X', from: '😀'.repeat(64), query: 'line1\nline2' })).resolves.toMatchObject({ outcome: 'ok' })
     const text = groupContent(read)
     const details = groupDetails(read)
     for (const field of ['summary', 'role', 'working_on', 'body']) expect(text).toContain(`field="${field}"`)

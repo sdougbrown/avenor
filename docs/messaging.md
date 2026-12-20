@@ -4,7 +4,7 @@
 
 `GET /groups` lists groups. `GET /groups/{name}/posts` reads the roster, pin and posts after `after_seq`. Send mutations with `POST /groups/{name}/join`, `/groups/{name}/leave`, `/groups/{name}/posts`, `/groups/{name}/summary` or `/groups/{name}/close`. Observers can read but cannot mutate.
 
-For example, `GET /groups/orders-v2/posts?from=Alice&query=decision&before_seq=80&tail=true` returns the latest matches in chronological order. Both sequence bounds are exclusive. Zero disables the upper bound. `from` (128 UTF-8 bytes) matches a saved label without regard to case or an exact run or conversation ID, even after the author leaves. `query` (256 bytes) matches a substring of the body without regard to case. Use `omit_posts=true` for the pin and roster alone.
+For example, `GET /groups/orders-v2/posts?from=Alice&query=decision&before_seq=80&tail=true` returns the latest matches in chronological order. Both sequence bounds are exclusive. Zero disables the upper bound. `from` (256 UTF-8 bytes) matches a saved label without regard to case or an exact run or conversation ID, even after the author leaves. `query` (256 bytes) matches a substring of the body without regard to case (newlines and tabs allowed). Use `omit_posts=true` for the pin and roster alone.
 
 A linked supervisor proxies hub operations through the parent link with the caller's credentials. It does not replay uncertain writes or fall back to local storage. `Conversation.Groups` projects active memberships for peer discovery. Branch-local names use `local:` on a linked supervisor and never travel upstream in run claims. See [peer groups](groups.md) for scope and delivery rules.
 

@@ -200,7 +200,14 @@ func TestGroupReadFilters(t *testing.T) {
 	if p.Posts == nil || len(p.Posts) != 0 || p.More || p.Truncated || p.Next != 5 || p.Group.Summary != "pin" || len(p.Group.Members) != 1 || !p.Group.Members[0].Live {
 		t.Fatal(p)
 	}
-	for _, q := range []string{"tail=x", "omit_posts=x", "before_seq=-1", "query=%FF", "from=%0A", "query=%E2%80%8B", "from=" + strings.Repeat("a", 129), "query=" + strings.Repeat("a", 257)} {
+	groupCall(t, b, "alice", "/team/posts", `"body":"multi\nline"`, 200)
+	if ml := read("query=multi%0Aline"); len(ml.Posts) != 1 || ml.Posts[0].Body != "multi\nline" {
+		t.Fatal(ml)
+	}
+	if wide := read("from=" + strings.Repeat("%F0%9F%98%80", 64)); len(wide.Posts) != 0 {
+		t.Fatal(wide)
+	}
+	for _, q := range []string{"tail=x", "tail=", "omit_posts=x", "omit_posts=", "before_seq=-1", "query=%FF", "from=%0A", "query=%00", "query=%E2%80%8B", "from=" + strings.Repeat("a", 257), "query=" + strings.Repeat("a", 257)} {
 		if got := groupCall(t, b, "alice", "/team/posts?"+q, "", 400); !strings.Contains(got, "invalid-request") {
 			t.Fatal(got)
 		}

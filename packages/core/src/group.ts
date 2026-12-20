@@ -94,9 +94,12 @@ export function prepareGroupArguments(input: unknown): Record<string, unknown> {
       ? typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
       : rule.type === 'array' ? Array.isArray(value) && value.length <= 32 && value.every(v => typeof v === 'string')
       : typeof value === rule.type)
-    if ((key === 'from' || key === 'query') && typeof value === 'string' &&
-      (new TextEncoder().encode(value).length > (key === 'from' ? 128 : 256) || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))) {
-      return invalid(`invalid filter ${quote(key)}`)
+    if ((key === 'from' || key === 'query') && typeof value === 'string') {
+      const normalized = key === 'query' ? value.replaceAll('\r\n', '\n') : value
+      const check = key === 'query' ? normalized.replaceAll('\n', '').replaceAll('\t', '') : normalized
+      if (new TextEncoder().encode(normalized).length > 256 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(check)) {
+        return invalid(`invalid filter ${quote(key)}`)
+      }
     }
     if (!valid) return invalid(`unexpected or invalid field ${quote(key)}`)
   }

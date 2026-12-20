@@ -189,6 +189,7 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 	switch r.Action {
 	case "list":
 	case "read":
+		r.Query = strings.ReplaceAll(r.Query, "\r\n", "\n")
 		if !r.ValidFilters() {
 			return invalid.response()
 		}

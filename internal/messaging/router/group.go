@@ -63,6 +63,7 @@ func groupRequest(raw json.RawMessage) (messaging.GroupRequest, error) {
 		return r, invalidRequest(action, "input is not a valid request object")
 	}
 	r.BeforeSeq, r.OmitPosts = input.BeforeSeq, input.OmitPosts
+	r.Query = strings.ReplaceAll(r.Query, "\r\n", "\n")
 	if !r.ValidFilters() {
 		return r, invalidRequest(action, "invalid from or query filter")
 	}

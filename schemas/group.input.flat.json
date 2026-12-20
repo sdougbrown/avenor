@@ -35,7 +35,7 @@
       "type": "integer"
     },
     "from": {
-      "description": "Match author label (case-insensitive), run ID or conversation ID (128 bytes max).",
+      "description": "Match author label (case-insensitive), run ID or conversation ID (256 bytes max).",
       "type": "string"
     },
     "group": {

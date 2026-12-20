@@ -115,7 +115,7 @@ func ValidGroupFilter(text string, maxBytes int) bool {
 }
 
 func (r GroupRequest) ValidFilters() bool {
-	return ValidGroupFilter(r.From, 128) && ValidGroupFilter(r.Query, 256)
+	return ValidGroupFilter(r.From, 256) && ValidGroupText(r.Query, 256)
 }
 
 func (r GroupRequest) IsRead() bool { return r.Action == "list" || r.Action == "read" }
