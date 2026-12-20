@@ -20,7 +20,6 @@ async function session(tag, {
   logs = [],
   bodies = [],
   brokerUrl = "http://127.0.0.1:8787",
-  hostname = "fenwick",
 } = {}) {
   const posts = []
   const hooks = {}
@@ -42,7 +41,6 @@ async function session(tag, {
     process: {
       run: async (argv, init) => {
         argvs.push({ argv, init })
-        if (argv[0] === "hostname") return { exitCode: 0, stdout: hostname + "\n", stderr: "" }
         const args = argv.slice(3).join(" ")
         const answer = args === "rev-parse --show-toplevel" && toplevel !== null ? toplevel : null
         return { exitCode: answer === null ? 1 : 0, stdout: answer ?? "", stderr: "" }
@@ -87,11 +85,9 @@ test("the label is the agent and the repository, with no branch", async () => {
   assert.deepEqual(bodies, [{ name: "claude-avenor", default: true, run_id: RUN, token: "tok" }])
 })
 
-test("a broker on another machine puts the hostname first", async () => {
+test("a remote broker receives the Claude repository label", async () => {
   const brokerUrl = "https://broker.example.com"
-  const argvs = []
-  assert.deepEqual(await session("remote", { brokerUrl, argvs }), ["fenwick-claude-avenor"])
-  assert.ok(argvs.some((a) => a.argv[0] === "hostname"))
+  assert.deepEqual(await session("remote", { brokerUrl }), ["claude-avenor"])
 })
 
 test("a broker on this machine's own name adds no prefix", async () => {

@@ -311,7 +311,6 @@ mock.module('./process.js', () => ({
 /** The git top-level the default-label derivation sees; the answer per test. */
 const gitToplevelMock = mock(async (dir: string) => dir)
 /** The machine's name, read only for a broker on another machine. */
-const hostnameMock = mock(() => '')
 // The seams every test core starts through: the process seams keep real
 // processes out of the run, and the label seams keep git and the machine's
 // name stubbed without touching the module registry other test files read.
@@ -319,7 +318,6 @@ const coreOptions: AvenorCoreOptions = {
   spawnProcess: spawnProcessMock as unknown as AvenorCoreOptions['spawnProcess'],
   runCommand: runCommandMock,
   gitToplevel: gitToplevelMock,
-  hostname: hostnameMock,
 }
 const originalFetch = globalThis.fetch
 
@@ -420,8 +418,6 @@ beforeEach(() => {
   runCommandMock.mockImplementation(async () => ({ code: 0, stdout: '', stderr: '' }))
   gitToplevelMock.mockClear()
   gitToplevelMock.mockImplementation(async (dir: string) => dir)
-  hostnameMock.mockClear()
-  hostnameMock.mockImplementation(() => '')
   resultToolMock.mockClear()
   shutdownToolMock.mockClear()
   killToolMock.mockClear()
@@ -2137,8 +2133,7 @@ describe('AvenorPlugin', () => {
     expect(postBrokerCalls.find(call => call.path === '/session_name')?.body).toEqual({ name: 'opencode-scratch-ocrun1' })
   })
 
-  it('leads with the short hostname only when the broker is on another machine', async () => {
-    hostnameMock.mockImplementation(() => 'grace.home.example.com')
+  it('publishes the OpenCode repository label to a remote broker', async () => {
     messageBindMock.mockImplementation(async (_params: { host: string; session_id: string }) => ({
       broker_url: 'http://broker.test:8080',
       run_id: 'oc-run-1',
@@ -2153,28 +2148,7 @@ describe('AvenorPlugin', () => {
     const onEvent = createV2EventHandler(core)
     await onEvent({ type: 'session.created', data: { sessionID: 's1', location: { directory: '/repo/avenor' } } })
     await waitFor(() => postBrokerCalls.some(call => call.path === '/session_name'), 'the label to publish')
-    expect(hostnameMock).toHaveBeenCalledTimes(1)
-    expect(postBrokerCalls.find(call => call.path === '/session_name')?.body).toEqual({ name: 'grace-opencode-avenor' })
-  })
-
-  it('adds no hostname for a local broker and never reads the machine name', async () => {
-    hostnameMock.mockImplementation(() => 'grace')
-    messageBindMock.mockImplementation(async (_params: { host: string; session_id: string }) => ({
-      broker_url: 'http://127.0.0.1:8080',
-      run_id: 'oc-run-1',
-      run_token: 'oc-token-1',
-      generation: 'gen-bind-1',
-      created: true,
-    }))
-    const core = createAvenorCore(
-      { promptAsync: async () => {}, getMessage: async () => undefined },
-      coreOptions,
-    )
-    const onEvent = createV2EventHandler(core)
-    await onEvent({ type: 'session.created', data: { sessionID: 's1', location: { directory: '/repo/avenor' } } })
-    await waitFor(() => postBrokerCalls.some(call => call.path === '/session_name'), 'the label to publish')
     expect(postBrokerCalls.find(call => call.path === '/session_name')?.body).toEqual({ name: 'opencode-avenor' })
-    expect(hostnameMock).not.toHaveBeenCalled()
   })
 
   it('fits the run-id tail inside the name rule for a limit-length repository', async () => {

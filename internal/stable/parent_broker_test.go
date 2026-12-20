@@ -193,7 +193,7 @@ func TestLocalTargetsDuringParentOutage(t *testing.T) {
 	if err := child.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
-	target, err := child.Resolve(ctx, messaging.SupervisorRunID)
+	target, err := child.Resolve(ctx, messaging.SupervisorRunID, "")
 	if err != nil || target.RunID != messaging.SupervisorRunID {
 		t.Fatalf("resolve supervisor: %+v, %v", target, err)
 	}
@@ -236,11 +236,11 @@ func TestLocalTargetsDuringParentOutage(t *testing.T) {
 	if blocked.Load() != 0 {
 		t.Fatal("local lookup contacted the parent")
 	}
-	if _, err := child.Resolve(ctx, "worker"); !errors.Is(err, messaging.ErrIncompleteListing) {
+	if _, err := child.Resolve(ctx, "worker", ""); !errors.Is(err, messaging.ErrIncompleteListing) {
 		t.Fatalf("label lookup: %v, want incomplete listing", err)
 	}
 	offline.Store(false)
-	if match, err := child.Resolve(ctx, "worker"); err != nil || match.RunID != "rt_local" {
+	if match, err := child.Resolve(ctx, "worker", ""); err != nil || match.RunID != "rt_local" {
 		t.Fatalf("label after recovery: %+v, %v", match, err)
 	}
 }

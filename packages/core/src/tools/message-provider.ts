@@ -19,7 +19,7 @@ import { decodePeerRecords } from '../broker-http.js'
 import { ensureRunPaths } from '../paths.js'
 import { Supervisor, retainLiveIdentity, type RunInfo } from '../supervisor.js'
 import { goQuote, newMsgID, type MessageOutcome } from '../messaging-text.js'
-import { ToolError } from '../message.js'
+import { peersOnNode, sameNode, ToolError } from '../message.js'
 import { isResumableSentinel, isTerminalSentinel, sentinelStatus, translate } from '../run-state.js'
 import { findExternalRunById, listExternalRuns, registerExternalRun } from './run-registry.js'
 import { resumableFromSession } from './sentinel-status.js'
@@ -122,11 +122,28 @@ function firstNonEmpty(...values: Array<string | undefined>): string {
  * rows from several authorities learns which one matched: two of them can list
  * the same run id, so the id alone does not say.
  */
-export function matchPeerRows<T extends PeerRecord>(rows: readonly T[], ref: string, operation?: 'tell' | 'last' | 'resume', self = false): { resolution: Resolution; row?: T } {
+export function matchPeerRows<T extends PeerRecord>(
+  records: readonly T[], ref: string, operation?: 'tell' | 'last' | 'resume', self = false,
+  { node, callerRunId }: { node?: string; callerRunId?: string } = {},
+): { resolution: Resolution; row?: T } {
+  const rows = node ? peersOnNode(records, node) : records
   const exact = rows.filter(row => row.run_id === ref || (self && row.run_ids?.includes(ref)))
   const targets = exact.length ? exact : rows.filter(row => row.tell_target === ref || row.last_message_target === ref)
-  const matches = targets.length || self ? targets : rows.filter(row => row.label === ref)
-  if (matches.length > 1) return { resolution: { runId: '', match: 'ambiguous', candidates: matches.map(row => row.run_id) } }
+  let matches = targets.length || self ? targets : rows.filter(row => row.label === ref)
+  if (!node && !targets.length && matches.length > 1) {
+    const caller: Pick<PeerRecord, 'node_id' | 'node'> = {}
+    for (const row of rows) {
+      if (!row.self && !(callerRunId && (row.run_id === callerRunId || row.run_ids?.includes(callerRunId)))) continue
+      caller.node_id ||= row.node_id
+      caller.node ||= row.node
+    }
+    const local = matches.filter(row => sameNode(caller, row))
+    if (local.length === 1) matches = local
+  }
+  if (matches.length > 1) {
+    const candidates = matches.map(row => row.node ? `${row.run_id} (${row.node})` : row.run_id)
+    return { resolution: { runId: '', match: 'ambiguous', candidates } }
+  }
   const row = matches[0]
   if (!row) return { resolution: { runId: '', match: 'none' } }
   let runId = row.run_id
@@ -464,18 +481,14 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
     surface: () => surface,
     role: () => 'host',
 
-    async resolve(ref: string, operation = 'tell'): Promise<Resolution> {
+    async resolve(ref: string, operation = 'tell', node?: string): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
-      if (ref === SUPERVISOR_RUN_ID) {
-        return { runId: SUPERVISOR_RUN_ID, label: SUPERVISOR_RUN_ID, match: 'unique' }
-      }
-      // The public-id plane is ID-only: never an alias map or a label.
-      const instance = Supervisor.getInstance(supervisorId)
-      const local = instance ? instance.getRunById(ref) : undefined
-      if (local?.runtimeId) return unique(local)
-      if (!instance) {
-        const external = findExternalRunById(supervisorId, ref)
-        if (external?.runtimeId) return unique(external)
+      if (!node) {
+        if (ref === SUPERVISOR_RUN_ID) return { runId: ref, label: ref, match: 'unique' }
+        // The public-id plane is ID-only: never an alias map or a label.
+        const instance = Supervisor.getInstance(supervisorId)
+        const local = instance ? instance.getRunById(ref) : findExternalRunById(supervisorId, ref)
+        if (local?.runtimeId) return unique(local)
       }
       const { peers, detail } = await listedPeers()
       if (detail) {
@@ -484,7 +497,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
         // refuse an incomplete listing, and carry the transport's detail.
         throw new Error(`the peer listing is incomplete: ${detail}`)
       }
-      const { resolution: matched } = matchPeerRows(peers, ref, operation)
+      const { resolution: matched } = matchPeerRows(peers, ref, operation, ref === SUPERVISOR_RUN_ID, { node, callerRunId: SUPERVISOR_RUN_ID })
       if (matched.match !== 'unique') return matched
       return { ...matched, publicRunId: await publicRunIdFor(matched.runId) }
     },
@@ -911,18 +924,18 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     surface: () => surface,
     role: () => 'agent',
 
-    async resolve(ref, operation = 'tell'): Promise<Resolution> {
+    async resolve(ref, operation = 'tell', node): Promise<Resolution> {
       if (ref === '') return { runId: '', match: 'none' }
-      if (ref === SUPERVISOR_RUN_ID) return { runId: ref, label: ref, match: 'unique' }
+      if (!node && ref === SUPERVISOR_RUN_ID) return { runId: ref, label: ref, match: 'unique' }
       const { peers, detail, projected } = await broker.peers()
-      if (!projected && ref === runId) return { runId, label: ref, match: 'unique' }
+      if (!node && !projected && ref === runId) return { runId, label: ref, match: 'unique' }
       if (detail) {
         // The listing was incomplete, so any match it holds may be shadowed by
         // a peer it missed. Refuse the whole lookup the way the Go providers
         // refuse an incomplete listing, and carry the transport's detail.
         throw new Error(`the peer listing is incomplete: ${detail}`)
       }
-      return matchPeerRows(peers, ref, operation, ref === runId).resolution
+      return matchPeerRows(peers, ref, operation, ref === runId, { node, callerRunId: runId }).resolution
     },
 
     async state(targetRunId, conversationId): Promise<RunFacts> {

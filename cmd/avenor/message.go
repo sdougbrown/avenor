@@ -26,6 +26,7 @@ func messageCommand() *clicontract.Command {
 		Flags: append(messageAttachmentFlags(),
 			clicontract.Flag{Name: "action", Kind: clicontract.String, Usage: "tell, ask, reply or withdraw", Required: true},
 			clicontract.Flag{Name: "target", Kind: clicontract.String, Usage: "recipient run id or label"},
+			clicontract.Flag{Name: "node", Kind: clicontract.String, Usage: "narrow the target by node name"},
 			clicontract.Flag{Name: "message", Kind: clicontract.String, Usage: "message text"},
 			clicontract.Flag{Name: "message-stdin", Kind: clicontract.Bool, Usage: "read the message text from stdin to EOF (mutually exclusive with --message)"},
 			clicontract.Flag{Name: "reply-to", Kind: clicontract.String, Usage: "message id to reply to"},
@@ -50,7 +51,7 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 		return nil, err
 	}
 	input := map[string]any{"action": inv.Flags["action"]}
-	for _, field := range []struct{ flag, key string }{{"target", "target"}, {"reply-to", "reply_to"}, {"message-id", "message_id"}} {
+	for _, field := range []struct{ flag, key string }{{"target", "target"}, {"node", "node"}, {"reply-to", "reply_to"}, {"message-id", "message_id"}} {
 		if inv.Supplied[field.flag] {
 			input[field.key] = inv.Flags[field.flag]
 		}
@@ -179,7 +180,7 @@ func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, iden
 		return hub, nil, hubDir, true, nil
 	}
 	if action == "tell" || action == "ask" || action == "resume" {
-		opts, prepared := selectTargetProvider(ctx, identity, target)
+		opts, prepared := selectTargetProvider(ctx, identity, target, inv.Flags["node"])
 		return opts, prepared, "", false, nil
 	}
 	return hub, nil, "", false, nil
@@ -202,22 +203,22 @@ type targetProvider struct {
 	err        error
 }
 
-func (p *targetProvider) Resolve(ctx context.Context, ref string) (messaging.Resolution, error) {
+func (p *targetProvider) Resolve(ctx context.Context, ref, node string) (messaging.Resolution, error) {
 	if p.err != nil {
 		return messaging.Resolution{}, p.err
 	}
 	if p.resolution != nil {
 		return *p.resolution, nil
 	}
-	return p.MessageProvider.Resolve(ctx, ref)
+	return p.MessageProvider.Resolve(ctx, ref, node)
 }
 
-func selectTargetProvider(ctx context.Context, identity messageIdentity, target string) (childmessaging.Options, *targetProvider) {
+func selectTargetProvider(ctx context.Context, identity messageIdentity, target, node string) (childmessaging.Options, *targetProvider) {
 	hub := hubOptions(identity.Peer)
-	if target == "" || target == "self" || !identity.HasLocal || target == hub.RunID {
+	if target == "" || target == "self" || !identity.HasLocal || node == "" && target == hub.RunID {
 		return hub, nil
 	}
-	if target == identity.Local.RunID {
+	if node == "" && target == identity.Local.RunID {
 		return identity.Local, nil
 	}
 	type listing struct {
@@ -246,7 +247,7 @@ func selectTargetProvider(ctx context.Context, identity messageIdentity, target 
 		return opts, &targetProvider{MessageProvider: chosen.provider, resolution: res, err: err}
 	}
 	if !local.projected && !remote.projected {
-		l, h := messaging.MatchPeerRecords(local.records, target, false), messaging.MatchPeerRecords(remote.records, target, false)
+		l, h := messaging.MatchPeerRecordsOnNode(local.records, target, false, node), messaging.MatchPeerRecordsOnNode(remote.records, target, false, node)
 		if local.err == nil && l.Match == messaging.MatchUnique && (remote.err != nil || h.Match != messaging.MatchUnique) {
 			return choose(identity.Local, local, remote, &l, nil)
 		}
@@ -273,7 +274,7 @@ func selectTargetProvider(ctx context.Context, identity messageIdentity, target 
 	}
 	// Keep both versions for matching: a route id visible on only one broker
 	// must resolve through that broker. Matching deduplicates by conversation.
-	res := messaging.MatchPeerRecords(append(remote.records, local.records...), target, false)
+	res := messaging.MatchPeerRecordsOnNode(append(remote.records, local.records...), target, false, node)
 	if res.Match == messaging.MatchUnique {
 		for _, row := range local.records {
 			if row.Conversation != nil && row.Conversation == res.Conversation || row.Conversation == nil && res.Conversation == nil && row.RunID == res.RunID && !containsLegacyRun(remote.records, res.RunID) {

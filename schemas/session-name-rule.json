@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Shared conformance fixture for the one session display-name rule. This is NOT a wire schema: it pins the rule values and case tables that both the Go side (messaging.ValidSessionName and messaging.StripDisallowedIdentifierRunes in internal/messaging, the label sanitation in internal/stable) and the TypeScript side (the label pipeline in packages/core/src/session-label.ts plus the core rune helpers it imports) must reproduce, so a change on either side that the other does not follow fails a test instead of leaving conversations silently unnamed. 'cases' holds names the rule accepts or refuses; 'disallowedRunes' marks the cases whose input holds runes no identifier may hold, which is what the strip path must remove. 'sanitizeCases' holds inputs mapped to the exact label the derivation must produce. Non-ascii runes are spelled as escapes so the fixture stays diffable. It also pins the work-derived default label: deriveCases (git top-level and branch to the bare label, the Go supervisor's derivation) and, for the harness defaults, hostLabelCases (host, hostname, broker URL, directory, top-level, run id and taken labels to the label).",
+  "description": "Shared conformance fixture for the one session display-name rule. This is NOT a wire schema: it pins the rule values and case tables that both the Go side (messaging.ValidSessionName and messaging.StripDisallowedIdentifierRunes in internal/messaging, the label sanitation in internal/stable) and the TypeScript side (the label pipeline in packages/core/src/session-label.ts plus the core rune helpers it imports) must reproduce, so a change on either side that the other does not follow fails a test instead of leaving conversations silently unnamed. 'cases' holds names the rule accepts or refuses; 'disallowedRunes' marks the cases whose input holds runes no identifier may hold, which is what the strip path must remove. 'sanitizeCases' holds inputs mapped to the exact label the derivation must produce. Non-ascii runes are spelled as escapes so the fixture stays diffable. It also pins the work-derived default label: deriveCases (git top-level and branch to the bare label, the Go supervisor's derivation) and, for the harness defaults, hostLabelCases (host, directory, top-level, run id and taken labels to the <host>-<repo> label with an optional run-id tail).",
   "limit": 64,
   "reservedReferences": [
     "self",
@@ -343,76 +343,8 @@
   ],
   "hostLabelCases": [
     {
-      "name": "a repo on a local broker is the agent and the repo",
+      "name": "a repository label names the agent and the repo",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
-      "dir": "/work/x",
-      "toplevel": "/home/u/Code/avenor",
-      "runId": "claude-a001f5",
-      "taken": [],
-      "label": "claude-avenor"
-    },
-    {
-      "name": "a loopback name is local",
-      "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://localhost:8787",
-      "dir": "/work/x",
-      "toplevel": "/home/u/Code/avenor",
-      "runId": "claude-a001f5",
-      "taken": [],
-      "label": "claude-avenor"
-    },
-    {
-      "name": "an IPv6 loopback is local",
-      "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://[::1]:8787",
-      "dir": "/work/x",
-      "toplevel": "/home/u/Code/avenor",
-      "runId": "claude-a001f5",
-      "taken": [],
-      "label": "claude-avenor"
-    },
-    {
-      "name": "the machine's own name is local",
-      "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "https://fenwick.home.example.com",
-      "dir": "/work/x",
-      "toplevel": "/home/u/Code/avenor",
-      "runId": "claude-a001f5",
-      "taken": [],
-      "label": "claude-avenor"
-    },
-    {
-      "name": "a broker on another machine adds the hostname",
-      "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "https://broker.home.example.com",
-      "dir": "/work/x",
-      "toplevel": "/home/u/Code/avenor",
-      "runId": "claude-a001f5",
-      "taken": [],
-      "label": "fenwick-claude-avenor"
-    },
-    {
-      "name": "the hostname loses its domain",
-      "host": "claude",
-      "hostname": "fenwick.lan",
-      "brokerUrl": "https://broker.example.com",
-      "dir": "/work/x",
-      "toplevel": "/home/u/Code/avenor",
-      "runId": "claude-a001f5",
-      "taken": [],
-      "label": "fenwick-claude-avenor"
-    },
-    {
-      "name": "an unknown hostname adds no prefix",
-      "host": "claude",
-      "hostname": "",
-      "brokerUrl": "https://broker.example.com",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/avenor",
       "runId": "claude-a001f5",
@@ -422,8 +354,6 @@
     {
       "name": "a linked worktree is named by its own directory",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/_wt/avenor-rename-sync",
       "runId": "claude-a001f5",
@@ -433,8 +363,6 @@
     {
       "name": "another host's agent name leads the repo",
       "host": "codex",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/avenor",
       "runId": "claude-a001f5",
@@ -444,8 +372,6 @@
     {
       "name": "a taken label gets the run tail",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/avenor",
       "runId": "claude-a001f5",
@@ -457,8 +383,6 @@
     {
       "name": "a taken label elsewhere is irrelevant",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/avenor",
       "runId": "claude-a001f5",
@@ -470,8 +394,6 @@
     {
       "name": "an unreadable listing gets the run tail",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/avenor",
       "runId": "claude-a001f5",
@@ -481,8 +403,6 @@
     {
       "name": "no repo names the directory and adds the run tail",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/home/u/notes",
       "toplevel": "",
       "runId": "claude-a001f5",
@@ -492,8 +412,6 @@
     {
       "name": "a top-level with no usable name falls back to the directory",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/home/u/notes",
       "toplevel": "/",
       "runId": "claude-a001f5",
@@ -503,8 +421,6 @@
     {
       "name": "the tail is the last six characters of the run id",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/avenor",
       "runId": "rt_child_0123456789",
@@ -516,8 +432,6 @@
     {
       "name": "a long name is cut to leave room for the tail",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/Code/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "runId": "claude-a001f5",
@@ -529,8 +443,6 @@
     {
       "name": "nothing to name yields nothing",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/",
       "toplevel": "",
       "runId": "claude-a001f5",
@@ -540,8 +452,6 @@
     {
       "name": "a name with a space is sanitized",
       "host": "claude",
-      "hostname": "fenwick",
-      "brokerUrl": "http://127.0.0.1:8787",
       "dir": "/work/x",
       "toplevel": "/home/u/my repo",
       "runId": "claude-a001f5",

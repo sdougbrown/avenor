@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -158,8 +159,8 @@ func TestTopLevelConversationPeers(t *testing.T) {
 		t.Cleanup(b.Close)
 		return b.URL
 	}
-	local := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","status":"running","tell_target":"supervisor"}]`, "")
-	hub := serve(`[{"conversation_id":"one","node_id":"local","label":"shared","status":"idle","tell_target":"branch/supervisor","last_message_target":"recorded"},{"conversation_id":"two","node_id":"other","label":"shared","tell_target":"supervisor"}]`, "recorded")
+	local := serve(`[{"conversation_id":"one","node_id":"local","node":"grace","label":"shared","status":"running","tell_target":"supervisor"}]`, "")
+	hub := serve(`[{"conversation_id":"one","node_id":"local","node":"grace","label":"shared","status":"idle","tell_target":"branch/supervisor","last_message_target":"recorded"},{"conversation_id":"two","node_id":"other","node":"rocky","label":"shared","tell_target":"supervisor"}]`, "recorded")
 	socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: local, RunID: boundRunID, RunToken: "local-token"}})
 	if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: hub, RunID: "hub-run", RunToken: "hub-token"}); err != nil {
 		t.Fatal(err)
@@ -189,6 +190,10 @@ func TestTopLevelConversationPeers(t *testing.T) {
 	}
 	if err := json.Unmarshal(out.Bytes(), &last); err != nil || last.Last.Output != "hub record" {
 		t.Fatalf("last: want the hub's recorded message, got %s (%v)", &out, err)
+	}
+	out.Reset()
+	if code := runDeclared(boundCommandArgs("peers", socket, "--action=last", "--target=shared", "--node=GRACE"), &out, &stderr); code != 0 || !strings.Contains(out.String(), "hub record") {
+		t.Fatalf("qualified last: exit %d; %s %s", code, &out, &stderr)
 	}
 	for _, args := range [][]string{{"peers", "--action=last"}, {"message", "--action=tell", "--message=hello"}} {
 		out.Reset()

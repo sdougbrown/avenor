@@ -140,9 +140,8 @@ select the existing provisioned child mode. An incomplete pair is refused.
 Pi publishes its session name so other sessions can address `scout`. Without a
 Pi name, `AVENOR_SESSION_NAME` or `AVENOR_LABEL` supplies the display name. With
 none of those, a top-level session takes `pi-<repo>` from its git top-level (the
-directory name outside a repository). The machine's short name leads
-(`<hostname>-pi-<repo>`) only when the broker is on another machine. A six
-character run-id tail is added when another session already holds the label,
+directory name outside a repository). A six-character run-ID tail is added
+when a session on the same or an unknown node already holds the label,
 when the broker's session list cannot be read in full, or when there is no
 repository. The label is posted as Pi's own default, so a broker that checks
 names follows a taken one with the tail instead of refusing the rename. A Pi

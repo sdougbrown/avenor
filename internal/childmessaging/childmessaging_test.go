@@ -168,7 +168,7 @@ func TestPresentEmptyConversationListingHidesRawRows(t *testing.T) {
 	if err != nil || len(listing.Peers) != 0 {
 		t.Fatalf("empty projected listing = %+v, %v", listing.Peers, err)
 	}
-	res, err := provider.Resolve(ctx, "old-alias")
+	res, err := provider.Resolve(ctx, "old-alias", "")
 	if err != nil || res.Match != messaging.MatchNone {
 		t.Fatalf("old alias = %+v, %v", res, err)
 	}
@@ -194,23 +194,23 @@ func TestProviderResolveAndRunState(t *testing.T) {
 	if err := provider.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
-	self, err := provider.Resolve(ctx, "child_run")
+	self, err := provider.Resolve(ctx, "child_run", "")
 	if err != nil || self.RunID != "child_run" || self.Match != messaging.MatchUnique {
 		t.Fatalf("self = %+v, %v", self, err)
 	}
-	byID, err := provider.Resolve(ctx, "rt_1")
+	byID, err := provider.Resolve(ctx, "rt_1", "")
 	if err != nil || byID.RunID != "rt_1" || byID.Label != "alpha" {
 		t.Fatalf("runtime id = %+v, %v", byID, err)
 	}
-	byLabel, err := provider.Resolve(ctx, "alpha")
+	byLabel, err := provider.Resolve(ctx, "alpha", "")
 	if err != nil || byLabel.RunID != "rt_1" {
 		t.Fatalf("label = %+v, %v", byLabel, err)
 	}
-	ambiguous, err := provider.Resolve(ctx, "mesh")
+	ambiguous, err := provider.Resolve(ctx, "mesh", "")
 	if err != nil || ambiguous.Match != messaging.MatchAmbiguous || len(ambiguous.Candidates) != 2 {
 		t.Fatalf("ambiguous = %+v, %v", ambiguous, err)
 	}
-	none, err := provider.Resolve(ctx, "ghost")
+	none, err := provider.Resolve(ctx, "ghost", "")
 	if err != nil || none.Match != messaging.MatchNone {
 		t.Fatalf("none = %+v, %v", none, err)
 	}
@@ -247,7 +247,7 @@ func TestProviderRefusesResolutionOnAnIncompleteListing(t *testing.T) {
 	if err := provider.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.Resolve(ctx, "rt_1"); !errors.Is(err, messaging.ErrIncompleteListing) {
+	if _, err := provider.Resolve(ctx, "rt_1", ""); !errors.Is(err, messaging.ErrIncompleteListing) {
 		t.Fatalf("Resolve error = %v, want the incomplete-listing error", err)
 	}
 	if _, err := provider.RunState(ctx, "rt_1"); !errors.Is(err, messaging.ErrIncompleteListing) {
@@ -472,7 +472,7 @@ func TestResolveOwnRunIDThroughProjectedConversation(t *testing.T) {
 	if err := provider.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
-	res, err := provider.Resolve(ctx, "child_run")
+	res, err := provider.Resolve(ctx, "child_run", "")
 	if err != nil {
 		t.Fatalf("Resolve(self): %v", err)
 	}

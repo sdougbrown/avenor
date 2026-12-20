@@ -2,8 +2,35 @@ package messaging
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
+
+func TestMatchPeerRecordsByNode(t *testing.T) {
+	route := "shared"
+	records := []PeerRecord{
+		{Self: true, Conversation: &Conversation{NodeID: "a"}},
+		{Self: true, Node: "Grace"},
+		{RunID: "one", Label: "work", Node: "grace", Conversation: &Conversation{ConversationID: "one", NodeID: "a", TellTarget: &route}},
+		{RunID: "two", Label: "work", Node: "rocky", Conversation: &Conversation{ConversationID: "two", NodeID: "b", TellTarget: &route}},
+	}
+	if got := MatchPeerRecords(records, "work", false); got.Match != MatchUnique || got.Conversation != records[2].Conversation {
+		t.Fatalf("local label = %+v", got)
+	}
+	if got := MatchPeerRecordsOnNode(records, "work", false, "ROCKY"); got.Match != MatchUnique || got.Conversation != records[3].Conversation {
+		t.Fatalf("qualified label = %+v", got)
+	}
+	if got := MatchPeerRecordsOnNode(records, "one", false, "rocky"); got.Match != MatchNone {
+		t.Fatalf("wrong-node ID = %+v", got)
+	}
+	if got := MatchPeerRecords(records, route, false); got.Match != MatchAmbiguous || !slices.Equal(got.Candidates, []string{"one (grace)", "two (rocky)"}) {
+		t.Fatalf("route tie = %+v", got)
+	}
+	records = append(records, PeerRecord{RunID: "three", Label: "work", Node: "GRACE"})
+	if got := MatchPeerRecords(records, "work", false); got.Match != MatchAmbiguous || !slices.Equal(got.Candidates, []string{"one (grace)", "two (rocky)", "three (GRACE)"}) {
+		t.Fatalf("multiple local labels = %+v", got)
+	}
+}
 
 // TestPeerListingKeepsThePeersItRead pins the rule every provider that reads
 // a peer listing relies on: a listing that could not be completed keeps the

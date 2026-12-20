@@ -434,14 +434,16 @@ One tool for every message between runs, with an explicit `action`. The shared r
 
 | `action` | Required fields | What it does |
 |---|---|---|
-| `tell` | `target`, `message` | Deliver a message and return; no ask edge is created. |
-| `ask` | `target`, `message`, optional `timeout_ms` | Deliver a message and wait for the reply. The wait is bounded; the ask stays open until answered, withdrawn, or its acceptance deadline passes. |
+| `tell` | `target`, `message`, optional `node` | Deliver a message and return; no ask edge is created. |
+| `ask` | `target`, `message`, optional `node`, `timeout_ms` | Deliver a message and wait for the reply. The wait is bounded; the ask stays open until answered, withdrawn, or its acceptance deadline passes. |
 | `reply` | `reply_to`, `message` | Answer an inbound message: an ask through its claim, a tell through the broker's route. |
-| `resume` | `target`, `message`, optional `label`, `idempotency_key` | Continue a completed run's session in a new run. |
+| `resume` | `target`, `message`, optional `node`, `label`, `idempotency_key` | Continue a completed run's session in a new run. |
 | `withdraw` | `message_id` | Retract a pending ask. |
 | `control_reply` | `target`, optional `payload` | Deliver a control reply (no surface can deliver one; the action answers `unsupported_action`) |
 
-`target` is a run ID, a peer label, or `"self"`. `timeout_ms` is an integer no larger than the shared ask cap (ten minutes). The tool takes no `supervisor_id`: it is bound to the supervisor this server knows the addressed run on.
+`node` restricts the target to a node name, ignoring case. If you omit it and several peers share a label, the sole peer with that label on your own node wins. To reach another node's peer, pass `node` or its conversation or run ID. This rule also applies to `peers` with `action: "last"`.
+
+`target` is a conversation ID, a run ID, a peer label, or `"self"`. `timeout_ms` is an integer no larger than the shared ask cap (ten minutes). The tool takes no `supervisor_id`: it is bound to the supervisor this server knows the addressed run on.
 
 `resume` is the follow-up: it spawns a new runtime that continues the prior session instead of prompting the old one. The default label is `<prior-label>-followup`, an `auto_approve` policy is inherited, and the result carries `run_id`, `label`, `sentinel_file` and `on_event` for the new run. A keyed `resume` whose key already produced a run replays that run rather than spawning a second one.
 
@@ -470,9 +472,10 @@ Lists connected agent sessions, renames a session's display name, or reads a pee
 
 | `action` | Fields | What it does |
 |---|---|---|
-| `list` (default) | — | List the visible peers: `run_id`, `label`, `kind`, `status`, `backend`, `model`, `dir`. |
+| `list` (default) | optional `node` | List the visible peers: `node` (when known), `run_id`, `label`, `kind`, `status`, `backend`, `model`, `dir`. |
 | `rename` | `name`, optional `session_id` | Change a display name. |
-| `last` | `target` | Read the target's last agent message with its stop reason. |
+| `search` | One or more of `query`, `repo`, `harness`, `node` | Find peers by keyword or filters. `node` matches a full node name, ignoring case. |
+| `last` | `target`, optional `node` | Read the target's last agent message with its stop reason. |
 
 A display name is 1–64 runes with no control or formatting characters, and cannot be a reserved reference (`self` or `supervisor`). Two permission levels decide a rename: the control owner — which this server is — may rename **only the supervisor session**, and a broker-authenticated run may rename **only itself**. So `rename` with no `session_id` renames this server's supervisor session; naming a child run answers `not_permitted`. The rename persists first and then publishes `session.renamed` on the control stream, and the renamed session's outbound sender name follows. A session whose harness supplied its own user-defined name keeps that name: the harness name outranks a rename, so peers see it until the harness clears it, and the rename is kept underneath for when it does.
 

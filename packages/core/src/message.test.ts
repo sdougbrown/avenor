@@ -14,6 +14,7 @@ import {
   normalizeRouteRules,
   peersDetails,
   renderPeerList,
+  renderPeerMatches,
   resultOutput,
   ToolError,
 } from './message.js'
@@ -1023,6 +1024,21 @@ describe('the shared surface result objects', () => {
     message: Record<string, Record<string, unknown>>
     peers: Record<string, Record<string, unknown>>
   }
+
+  it('filters list and search by node and explains the matching criteria', async () => {
+    const provider = surfaceProvider()
+    provider.peers = async () => ({ peers: [
+      { run_id: 'one', label: 'work', node: 'Grace', backend: 'pi' },
+      { run_id: 'two', label: 'work', node: 'rocky', backend: 'pi' },
+      { run_id: 'three', label: 'work', backend: 'pi' },
+    ] })
+    const listed = await executePeers(provider, { node: 'grace' })
+    expect(listed.peers.map(peer => peer.run_id)).toEqual(['one'])
+    const result = await executePeers(provider, { action: 'search', node: 'grace', harness: 'pi' })
+    expect(result.matched_on).toEqual({ one: 'harness,node' })
+    expect(peersDetails(result).search).toMatchObject({ node: 'grace', matches: listed.peers })
+    expect(renderPeerMatches(result.peers, result.matched_on!, '', '', 'pi', 'grace')).toContain('the node "grace"')
+  })
 
   function surfaceProvider(overrides: Partial<MessageProvider> = {}): MessageProvider {
     return {

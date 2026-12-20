@@ -108,27 +108,13 @@ test('a directory outside any repository stands in for the repo and gains the ru
   } finally { await h.eventHandlers.session_shutdown({}, {}) }
 })
 
-test('a broker on another machine leads the label with the machine name', async () => {
+test('a remote broker receives the Pi repository label', async () => {
   delete process.env.AVENOR_SESSION_NAME
   delete process.env.AVENOR_LABEL
   const calls = broker()
   const h = await startExtensionHarness({
     cwd: repo,
-    extOptions: { topLevelBrokerUrl: 'https://broker.test', hostname: () => 'fenwick.home.example.com' },
-  })
-  try {
-    await waitFor(() => calls.some(call => call.path === '/rename'))
-    expect(calls.find(call => call.path === '/rename')!.body.name).toBe('fenwick-pi-demo-repo')
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a broker addressed by this machine\'s own name adds no prefix', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker()
-  const h = await startExtensionHarness({
-    cwd: repo,
-    extOptions: { topLevelBrokerUrl: 'https://fenwick.home.example.com', hostname: () => 'fenwick' },
+    extOptions: { topLevelBrokerUrl: 'https://broker.test' },
   })
   try {
     await waitFor(() => calls.some(call => call.path === '/rename'))

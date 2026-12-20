@@ -260,7 +260,7 @@ function peersText(result: PeersRouterResult): string {
   return result.action === 'list'
     ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
     : result.action === 'search'
-      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '')].filter(part => part !== '').join('\n\n')
+      ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '', result.search?.node)].filter(part => part !== '').join('\n\n')
       : result.text
 }
 

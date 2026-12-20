@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 
-import { brokerIsLocal, defaultHostLabel } from "./label.js";
+import { defaultHostLabel, takenLabelsFromBody } from "./label.js";
 import { MESSAGE_ID, escapeNonPrintable } from "./wire.js";
 
 export const RECORD_VERSION = 1;
@@ -223,19 +223,15 @@ export class BrokerRefusal extends Error {}
 
 /**
  * The label a self-registered session takes when nobody named it:
- * "[<hostname>-]<host>-<repo>" from the hook's directory, with a run-id tail
+ * "<host>-<repo>" from the hook's directory, with a run-id tail
  * where the name alone is not unique (see hooks/label.js). Empty means nothing
  * usable derives and the run keeps its minted id.
  */
 export async function defaultSessionLabelFor(host, dir, record, git = gitAnswer, fetchGet = getAuthed) {
   try {
     const toplevel = await git(dir, ["rev-parse", "--show-toplevel"]);
-    // The machine's name matters only when the broker is on another machine.
-    const hostname = brokerIsLocal(record.broker_url, "") ? "" : os.hostname();
     return defaultHostLabel({
       host,
-      hostname,
-      brokerUrl: record.broker_url,
       dir,
       toplevel,
       runId: record.run_id,
@@ -258,11 +254,7 @@ function gitAnswer(dir, args) {
 async function takenLabels(record, fetchGet) {
   try {
     const answer = await fetchGet(record.broker_url, "/sessions", record);
-    const body = answer.body;
-    if (!answer.ok || body === null || typeof body !== "object" || typeof body.peers_error === "string" || !Array.isArray(body.sessions)) {
-      return null;
-    }
-    return new Set(body.sessions.map((row) => row && row.label).filter((label) => typeof label === "string"));
+    return answer.ok ? takenLabelsFromBody(answer.body, record.run_id) : null;
   } catch {
     return null;
   }

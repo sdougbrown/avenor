@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
-import { MAX_SESSION_NAME_RUNES, RESERVED_SESSION_REFERENCES, stripDisallowedSessionNameRunes } from './message.js'
-import type { PeersProviderResult } from './message.js'
+import { sameNode, MAX_SESSION_NAME_RUNES, RESERVED_SESSION_REFERENCES, stripDisallowedSessionNameRunes } from './message.js'
+import type { PeerRecord, PeersProviderResult } from './message.js'
 import { boundedRunes } from './messaging-text.js'
 
 /**
  * The work-derived default display label for a session: `defaultHostLabel`
  * serves Pi and OpenCode, and mirrors the Claude plugin's hooks/label.js —
- * "[<hostname>-]<host>-<repo>" with no branch. The supervisor's own
+ * "<host>-<repo>" with no branch. The supervisor's own
  * "<repo>[@branch]" label is derived on the Go side (internal/stable).
  */
 
@@ -63,24 +63,6 @@ function baseName(path: string): string {
   return parts.length === 0 ? '' : parts[parts.length - 1]
 }
 
-/** A machine name without its domain: "grace.home.example.com" is "grace". */
-export function shortHost(name: string): string {
-  return name.trim().split('.')[0]
-}
-
-/**
- * Whether the broker runs on this machine: a loopback address, or the
- * machine's own name. An unparseable URL counts as local, so no prefix is
- * added on a guess.
- */
-export function brokerIsLocal(brokerUrl: string, hostname: string): boolean {
-  const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]*@)?(\[[^\]]+\]|[^:/?#]+)/i.exec(brokerUrl)
-  if (match === null) return true
-  const host = match[1].toLowerCase()
-  if (host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host)) return true
-  return hostname !== '' && shortHost(host) === shortHost(hostname).toLowerCase()
-}
-
 /** The last characters of a run id that tell it from another run's. */
 export function runTail(runId: string): string {
   return runId.replace(/[^A-Za-z0-9]/g, '').slice(-TAIL_RUNES)
@@ -94,8 +76,6 @@ function withTail(base: string, tail: string): string {
 
 export type DefaultHostLabelInput = {
   host: string
-  hostname: string
-  brokerUrl: string
   dir: string
   toplevel: string
   runId: string
@@ -105,20 +85,18 @@ export type DefaultHostLabelInput = {
 
 /**
  * The default label for a session of agent `host` in `dir`:
- * "[<hostname>-]<host>-<repo>". The repo is the git top-level's base name,
- * which for a linked worktree is the worktree's own directory. The hostname
- * leads only when the broker is on another machine. The run-id tail is added
+ * "<host>-<repo>". A linked worktree uses its own directory name.
+ * The run-id tail is added
  * when there is no repo to name (the directory stands in), when another peer
  * holds the label, and when the listing could not be read (`taken` null).
  * Empty means nothing usable derives and the run keeps its minted id.
  */
 export function defaultHostLabel(input: DefaultHostLabelInput): string {
-  const { host, hostname, brokerUrl, dir, toplevel, runId, taken } = input
+  const { host, dir, toplevel, runId, taken } = input
   const repo = toplevel === '' ? '' : sanitizeSessionLabel(baseName(toplevel))
   const work = repo !== '' ? repo : sanitizeSessionLabel(baseName(dir))
   if (work === '') return ''
-  const prefix = brokerIsLocal(brokerUrl, hostname) ? '' : sanitizeSessionLabel(shortHost(hostname))
-  const base = sanitizeSessionLabel([prefix, host, work].filter(part => part !== '').join('-'))
+  const base = sanitizeSessionLabel(`${host}-${work}`)
   const crowded = repo === '' || taken === null || taken.has(base)
   const label = crowded ? withTail(base, runTail(runId)) : base
   return labelUsable(label) ? label : ''
@@ -132,9 +110,12 @@ export function defaultHostLabel(input: DefaultHostLabelInput): string {
  */
 export function takenLabelsFromListing(listing: PeersProviderResult, excludeRunId?: string): Set<string> | undefined {
   if (listing.detail !== undefined) return undefined
+  const own = (peer: PeerRecord) => !!excludeRunId && (peer.run_id === excludeRunId || peer.run_ids?.includes(excludeRunId))
+  const caller = listing.peers.find(own)
   const taken = new Set<string>()
   for (const peer of listing.peers) {
-    if (peer.label && peer.run_id !== excludeRunId && !peer.run_ids?.some(id => id === excludeRunId)) taken.add(peer.label)
+    if (!peer.label || own(peer) || (caller && sameNode(caller, peer) === false)) continue
+    taken.add(peer.label)
   }
   return taken
 }

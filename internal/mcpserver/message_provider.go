@@ -181,35 +181,37 @@ func (p *mcpMessageProvider) listedPeers(ctx context.Context, target string) ([]
 // supervisor run id, then a public run id by ID only, then an exact broker
 // label with an ambiguity list. It never reads the label cache or a sentinel
 // basename.
-func (p *mcpMessageProvider) Resolve(ctx context.Context, ref string) (messaging.Resolution, error) {
+func (p *mcpMessageProvider) Resolve(ctx context.Context, ref, node string) (messaging.Resolution, error) {
 	if ref == "" {
 		return messaging.Resolution{Match: messaging.MatchNone}, nil
 	}
-	if ref == messaging.SupervisorRunID {
-		return messaging.Resolution{RunID: messaging.SupervisorRunID, Label: messaging.SupervisorRunID, Match: messaging.MatchUnique}, nil
-	}
-	if info := p.server.registry.Lookup(p.supervisorPath, ref); info != nil && info.RuntimeID != "" {
-		p.resolvedRun = info
-		return messaging.Resolution{
-			RunID:       info.RuntimeID,
-			PublicRunID: info.RunID,
-			Label:       firstNonEmptyString(info.Label, info.RunID),
-			Match:       messaging.MatchUnique,
-		}, nil
-	}
-	// A public run id outlives the MCP server process, so the id-only rung
-	// rehydrates it from the supervisor's list. Labels and runtime ids stay
-	// with the broker listing below, keeping the two resolution planes.
-	if info, err := p.server.lookupRunByPublicID(p.client, p.supervisorPath, ref); err != nil {
-		return messaging.Resolution{}, err
-	} else if info != nil && info.RuntimeID != "" {
-		p.resolvedRun = info
-		return messaging.Resolution{
-			RunID:       info.RuntimeID,
-			PublicRunID: info.RunID,
-			Label:       firstNonEmptyString(info.Label, info.RunID),
-			Match:       messaging.MatchUnique,
-		}, nil
+	if node == "" {
+		if ref == messaging.SupervisorRunID {
+			return messaging.Resolution{RunID: messaging.SupervisorRunID, Label: messaging.SupervisorRunID, Match: messaging.MatchUnique}, nil
+		}
+		if info := p.server.registry.Lookup(p.supervisorPath, ref); info != nil && info.RuntimeID != "" {
+			p.resolvedRun = info
+			return messaging.Resolution{
+				RunID:       info.RuntimeID,
+				PublicRunID: info.RunID,
+				Label:       firstNonEmptyString(info.Label, info.RunID),
+				Match:       messaging.MatchUnique,
+			}, nil
+		}
+		// A public run id outlives the MCP server process, so the id-only rung
+		// rehydrates it from the supervisor's list. Labels and runtime ids stay
+		// with the broker listing below, keeping the two resolution planes.
+		if info, err := p.server.lookupRunByPublicID(p.client, p.supervisorPath, ref); err != nil {
+			return messaging.Resolution{}, err
+		} else if info != nil && info.RuntimeID != "" {
+			p.resolvedRun = info
+			return messaging.Resolution{
+				RunID:       info.RuntimeID,
+				PublicRunID: info.RunID,
+				Label:       firstNonEmptyString(info.Label, info.RunID),
+				Match:       messaging.MatchUnique,
+			}, nil
+		}
 	}
 	listing, err := p.Peers(ctx, messaging.PeersRequest{Sender: messaging.Identity{RunID: messaging.SupervisorRunID}})
 	if err != nil {
@@ -219,7 +221,7 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref string) (messaging
 	if err != nil {
 		return messaging.Resolution{}, err
 	}
-	res := matchListedPeer(peers, ref)
+	res := messaging.MatchPeerRecordsOnNode(peers, ref, ref == messaging.SupervisorRunID, node)
 	if res.Match != messaging.MatchUnique {
 		return res, nil
 	}

@@ -6,13 +6,29 @@ import {
   createChildMessageProvider,
   createHostMessageProvider,
   installAskClaims,
+  matchPeerRows,
   isGenerationMismatchError,
   type MessageClient,
 } from './message-provider.js'
 import { RpcError } from '../client.js'
 import { Supervisor } from '../supervisor.js'
 import { forgetExternalRuns, findExternalRunById, registerExternalRun } from './run-registry.js'
-import { executeMessage, executePeers, type ProviderResult } from '../message.js'
+import { executeMessage, executePeers, type PeerRecord, type ProviderResult } from '../message.js'
+
+it('prefers a sole local label but never breaks a route tie by node', () => {
+  const rows: PeerRecord[] = [
+    { run_id: 'own', run_ids: ['caller'], node_id: 'a', node: 'Grace' },
+    { run_id: 'one', label: 'work', node_id: 'a', node: 'grace', tell_target: 'shared' },
+    { run_id: 'two', label: 'work', node_id: 'b', node: 'rocky', tell_target: 'shared' },
+  ]
+  const resolve = (ref: string, node?: string) => matchPeerRows(rows, ref, 'tell', false, { callerRunId: 'caller', node }).resolution
+  expect(resolve('work').runId).toBe('one')
+  expect(resolve('work', 'ROCKY').runId).toBe('two')
+  expect(resolve('one', 'rocky').match).toBe('none')
+  expect(resolve('shared').candidates).toEqual(['one (grace)', 'two (rocky)'])
+  rows.push({ run_id: 'three', node: 'GRACE', label: 'work' })
+  expect(resolve('work').candidates).toEqual(['one (grace)', 'two (rocky)', 'three (GRACE)'])
+})
 
 function fakeClient(overrides: Partial<MessageClient> = {}): MessageClient & {
   send: ReturnType<typeof mock>
