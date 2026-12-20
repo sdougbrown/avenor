@@ -74,11 +74,20 @@ export function createTopLevelPeerEnv(brokerUrl: string, nodeToken?: string, hos
   }
 }
 
-export async function registerTopLevelPeer(env: SubAgentEnv, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<void> {
+export async function registerTopLevelPeer(
+  env: SubAgentEnv,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+  identity?: { backend?: string; sessionId?: string },
+): Promise<void> {
   const result = await postBroker(
     env,
     '/register',
-    { peer: true, ...(env.nodeToken ? { node_token: env.nodeToken } : {}) },
+    {
+      peer: true,
+      ...(env.nodeToken ? { node_token: env.nodeToken } : {}),
+      ...(identity?.backend && identity.sessionId ? { backend: identity.backend, session_id: identity.sessionId } : {}),
+    },
     fetchImpl,
     signal,
   ) as Record<string, unknown> | null

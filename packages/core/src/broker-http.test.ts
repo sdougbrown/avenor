@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { createBrokerChildBroker, postBroker } from './broker-http.js'
+import { createBrokerChildBroker, postBroker, publishBrokerActivity } from './broker-http.js'
 import { createChildMessageProvider, peerRecords } from './tools/message-provider.js'
 import { executeMessage, executePeers } from './message.js'
 
@@ -14,6 +14,16 @@ function waitUntilAborted(init: RequestInit | undefined): Promise<Response> {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true })
   })
 }
+
+it('publishes activity with a plain-text heartbeat acknowledgement and honors cancellation', async () => {
+  const activity = { backend: 'pi', session_id: 'native', status: 'idle' } as const
+  const acknowledge = Object.assign(async () => new Response('ok'), { preconnect() {} })
+  await publishBrokerActivity(env, activity, acknowledge)
+  const controller = new AbortController()
+  const pending = publishBrokerActivity(env, activity, ((_url, init) => waitUntilAborted(init)) as typeof fetch, controller.signal)
+  controller.abort(new Error('session retired'))
+  await expect(pending).rejects.toThrow('session retired')
+})
 
 describe('postBroker', () => {
   it('posts run_id/token plus the given body', async () => {

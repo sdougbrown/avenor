@@ -3113,6 +3113,43 @@ describe('AvenorPlugin', () => {
     expect(output.metadata).toMatchObject({ outcome: 'not-sent', message_id: 'a-1' })
   })
 
+  it('publishes native activity from V1 and V2 only through the registered top-level peer', async () => {
+    postBrokerMock.mockImplementation(async (env, path, body) => {
+      postBrokerCalls.push({ env, path, body })
+      return { ok: true, peer: true, run_id: env.runId, token: env.token }
+    })
+    const core = createAvenorCore(
+      { promptAsync: async () => {}, getMessage: async () => undefined },
+      { ...coreOptions, nodeClientConfig: { broker_url: 'http://127.0.0.1:8787', node_token: 'node-tok' } },
+    )
+    const v2 = createV2EventHandler(core)
+    const sessionID = 'native-session'
+    const v1 = (type: string, properties: unknown) => core.event!({ event: { type, properties } as never })
+    const heartbeats = () => postBrokerCalls.filter(c => c.path === '/heartbeat')
+    try {
+      await v1('session.status', { sessionID: 'unbound', status: { type: 'busy' } })
+      await v2({ type: 'session.idle', data: { sessionID: 'unbound' } })
+      await v2({ type: 'session.created', data: { sessionID, location: { directory: '/repo/project' } } })
+      await waitFor(() => heartbeats().length > 0, 'the initial top-level heartbeat')
+      const registrations = postBrokerCalls.filter(c => c.path === '/register')
+      expect(registrations).toHaveLength(1)
+      const registration = registrations[0]!
+      expect(registration.body).toMatchObject({ peer: true, node_token: 'node-tok', backend: 'opencode', session_id: sessionID })
+      await v1('session.status', { sessionID, status: { type: 'busy' } })
+      await v1('session.status', { sessionID, status: { type: 'idle' } })
+      await v2({ type: 'session.status', data: { sessionID, status: { type: 'retry' } } })
+      await v2({ type: 'session.idle', data: { sessionID } })
+      await core['chat.message']!({ sessionID } as never, {} as never)
+      await v1('session.idle', { sessionID })
+      await waitFor(() => heartbeats().length >= 7, 'top-level activity transitions')
+      expect(heartbeats().map(c => c.body.status)).toEqual(['idle', 'running', 'idle', 'running', 'idle', 'running', 'idle'])
+      for (const call of heartbeats()) {
+        expect(call.env.runId).toBe(registration.env.runId)
+        expect(call.body).toMatchObject({ backend: 'opencode', session_id: sessionID, dir: '/repo/project', pending_permission: false })
+      }
+    } finally { core.dispose() }
+  })
+
   it('uses a top-level hub peer when the conversation bind fails', async () => {
     messageBindMock.mockRejectedValue(new Error('bind unavailable'))
     providerFactory = () => makeProvider({

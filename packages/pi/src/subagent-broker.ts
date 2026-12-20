@@ -22,6 +22,7 @@ export {
   createBrokerChildBroker,
   isInvalidNameRefusal,
   postBroker,
+  publishBrokerActivity,
   publishHarnessName,
   publishLastTurn,
 } from '@dougbots/avenor-core'

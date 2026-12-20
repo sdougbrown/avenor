@@ -92,6 +92,24 @@ export function logLine(conversationID, text, home = avenorHome()) {
   return logLineFor(HOST, conversationID, text, home);
 }
 
+export function sessionActivity(conversationID, status, cwd) {
+  const validDir = typeof cwd === "string" && cwd !== "" && !/[\0\r\n]/.test(cwd) && Buffer.byteLength(cwd) <= 4096;
+  return { backend: HOST, session_id: conversationID, ...(validDir ? { dir: cwd } : {}), status };
+}
+
+export async function publishActivity(record, status, cwd, pendingPermission = false, fetchPost = postAuthed) {
+  if (record === null || typeof record !== "object" || record.provisioned !== false ||
+      typeof record.session_id !== "string" || record.session_id === "") return;
+  try {
+    const result = await fetchPost(record.broker_url, "/heartbeat", record, {
+      ...sessionActivity(record.session_id, status, cwd), pending_permission: pendingPermission,
+    });
+    if (!result.ok) logLine(record.session_id, "activity update refused: " + result.status);
+  } catch (err) {
+    logLine(record.session_id, "activity update failed: " + String(err));
+  }
+}
+
 export function identityPlan(env) {
   return identityPlanFor(env, {
     runtimeDisabledReason: "this Antigravity session belongs to an avenor-launched run; its launcher owns the peer identity",

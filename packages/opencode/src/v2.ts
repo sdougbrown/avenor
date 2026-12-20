@@ -174,7 +174,7 @@ type V2Event = { type: string; data?: unknown }
  * monitors and publish turns.
  */
 export function createV2EventHandler(
-  core: Pick<AvenorCore, 'onSessionIdle' | 'onSessionAppeared' | 'onSessionRenamed' | 'onMessageUpdated' | 'onStepEnded'>,
+  core: Pick<AvenorCore, 'onSessionStatus' | 'onSessionIdle' | 'onSessionAppeared' | 'onSessionRenamed' | 'onMessageUpdated' | 'onStepEnded'>,
 ) {
   return async (event: V2Event): Promise<void> => {
     try {
@@ -196,6 +196,7 @@ export function createV2EventHandler(
         }
         return
       }
+      if (event.type === 'session.status') return core.onSessionStatus(event.data)
       if (event.type === 'session.idle') {
         const sessionID = (event.data as { sessionID?: string } | undefined)?.sessionID
         if (sessionID) await core.onSessionIdle(sessionID)
