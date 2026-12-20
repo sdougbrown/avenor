@@ -63,9 +63,8 @@ func groupCall(t *testing.T, b *Broker, id, path, fields string, status int) str
 func TestGroupScopeAndCaller(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.json")
 	b := groupBroker(t, GroupRoleLinkedBranch, path)
-	for _, id := range []string{"", messaging.SupervisorRunID} {
-		groupCall(t, b, id, "/test/join", `"scope":"local"`, 403)
-	}
+	groupCall(t, b, "", "/test/join", `{"scope":"local"}`, 401)
+	groupCall(t, b, messaging.SupervisorRunID, "/test/join", `"scope":"local"`, 403)
 	groupCall(t, b, "alice", "/test/join", `"role":"a"`, 503)
 	groupCall(t, b, "alice", "/test/join", `"scope":"all"`, 400)
 	groupCall(t, b, "alice", "/test/join", `"scope":"local"`, 200)

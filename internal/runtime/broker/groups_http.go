@@ -20,7 +20,7 @@ func (b *Broker) registerGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /groups", b.withReadAuth(b.handleGroupRead))
 	mux.HandleFunc("GET /groups/{name}/posts", b.withReadAuth(b.handleGroupRead))
 	for _, action := range []string{"join", "leave", "posts", "summary", "close"} {
-		mux.HandleFunc("POST /groups/{name}/"+action, b.withReadAuth(func(w http.ResponseWriter, r *http.Request) { b.handleGroupMutation(w, r, action) }))
+		mux.HandleFunc("POST /groups/{name}/"+action, b.withAuth(func(w http.ResponseWriter, r *http.Request) { b.handleGroupMutation(w, r, action) }))
 	}
 }
 

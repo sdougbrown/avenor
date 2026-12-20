@@ -60,6 +60,11 @@ func DefaultLinkStateFile() string {
 	return filepath.Join(appdir.StateHome(), "broker", "links.json")
 }
 
+// DefaultGroupsSnapshotFile returns the default hub peer-groups snapshot path.
+func DefaultGroupsSnapshotFile() string {
+	return filepath.Join(appdir.StateHome(), "broker", "groups", "snapshot.json")
+}
+
 // Validate checks the profile's internal consistency.
 func (c Config) Validate() error {
 	if c.Schema != Schema {

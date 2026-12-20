@@ -137,11 +137,7 @@ func writeGroupSnapshot(path string, data []byte) error {
 	if err := durablefile.WriteFileAtomic(path, durablefile.TempPattern(path), data, 0600); err != nil {
 		return err
 	}
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(f.Sync(), f.Close())
+	return durablefile.FsyncDir(dir)
 }
 func (g *groupState) flush() error {
 	s := g.store

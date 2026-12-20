@@ -55,12 +55,14 @@ func brokerConfigPath(inv clicontract.Invocation) string {
 	return brokeradmin.DefaultConfigPath()
 }
 
-func brokerGroupsSnapshotPath(inv clicontract.Invocation) string {
-	home := strings.TrimSpace(os.Getenv("AVENOR_HOME"))
-	if home == "" || strings.TrimSpace(inv.Flags["config"]) != "" || strings.TrimSpace(os.Getenv(brokeradmin.EnvConfig)) != "" {
-		home = filepath.Dir(brokerConfigPath(inv))
+func brokerGroupsSnapshotPath(cfg brokeradmin.Config) string {
+	if p := strings.TrimSpace(cfg.LinkStateFile); p != "" {
+		return filepath.Join(filepath.Dir(p), "groups", "snapshot.json")
 	}
-	return filepath.Join(home, "groups", "snapshot.json")
+	if p := strings.TrimSpace(cfg.ControlSocket); p != "" {
+		return filepath.Join(filepath.Dir(p), "groups", "snapshot.json")
+	}
+	return brokeradmin.DefaultGroupsSnapshotFile()
 }
 
 func brokerClientConfigPath(inv clicontract.Invocation) string {
@@ -217,7 +219,7 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 		BrokerObserverToken:        cfg.ObserverToken,
 		BrokerAdminToken:           cfg.AdminToken,
 		BrokerLinkStatePath:        cfg.LinkStateFile,
-		BrokerGroupsSnapshotPath:   brokerGroupsSnapshotPath(inv),
+		BrokerGroupsSnapshotPath:   brokerGroupsSnapshotPath(cfg),
 		Stderr:                     stderr,
 	}
 	sup := newSupervisorFn(supCfg)

@@ -12,20 +12,19 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/brokeradmin"
 	"github.com/sdougbrown/avenor/internal/stable"
-	clicontract "github.com/sdougbrown/cli-contract"
 )
 
 func TestBrokerGroupsSnapshotPath(t *testing.T) {
-	home, custom := t.TempDir(), t.TempDir()
-	t.Setenv("AVENOR_HOME", home)
-	t.Setenv(brokeradmin.EnvConfig, "")
-	inv := clicontract.Invocation{}
-	if got := brokerGroupsSnapshotPath(inv); got != filepath.Join(home, "groups", "snapshot.json") {
-		t.Fatal(got)
+	stateHome, custom := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	if got := brokerGroupsSnapshotPath(brokeradmin.Config{}); got != filepath.Join(stateHome, "avenor", "broker", "groups", "snapshot.json") {
+		t.Fatalf("default snapshot path = %q", got)
 	}
-	inv.Flags = map[string]string{"config": filepath.Join(custom, "broker.json")}
-	if got := brokerGroupsSnapshotPath(inv); got != filepath.Join(custom, "groups", "snapshot.json") {
-		t.Fatal(got)
+	if got := brokerGroupsSnapshotPath(brokeradmin.Config{LinkStateFile: filepath.Join(custom, "links.json")}); got != filepath.Join(custom, "groups", "snapshot.json") {
+		t.Fatalf("link-state snapshot path = %q", got)
+	}
+	if got := brokerGroupsSnapshotPath(brokeradmin.Config{ControlSocket: filepath.Join(custom, "supervisor.sock")}); got != filepath.Join(custom, "groups", "snapshot.json") {
+		t.Fatalf("socket snapshot path = %q", got)
 	}
 }
 
