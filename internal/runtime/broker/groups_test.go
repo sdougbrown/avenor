@@ -65,6 +65,34 @@ func groupCall(t *testing.T, b *Broker, id, path, fields string, status int) str
 	}
 	return w.Body.String()
 }
+func TestLocalGroupScopeAndDeleteGroup(t *testing.T) {
+	for role, scope := range map[GroupBrokerRole]string{GroupRoleStandalone: "local", GroupRoleLinkedBranch: "local", GroupRoleHub: "hub"} {
+		b := groupBroker(t, role, "")
+		if b.LocalGroupScope() != scope {
+			t.Fatalf("role %v: got %q", role, b.LocalGroupScope())
+		}
+		fields := fmt.Sprintf(`"scope":%q`, scope)
+		for i := 0; i < 256; i++ {
+			groupCall(t, b, "alice", fmt.Sprintf("/test%d/join", i), fields, 200)
+		}
+		b.DeleteGroup("TEST0")
+		b.DeleteGroup("test0")
+		groupCall(t, b, "alice", "/test0/posts?scope="+scope, "", 404)
+		groupCall(t, b, "alice", "/replacement/join", fields, 200)
+	}
+}
+
+func TestReservedLocalGroupDefaultScope(t *testing.T) {
+	b := groupBroker(t, GroupRoleLinkedBranch, "")
+	b.ReserveLocalGroup("Team-a")
+	groupCall(t, b, "alice", "/team-a/join", `"role":"dev"`, 200)
+	groupCall(t, b, "alice", "/team-a/posts?scope=local", "", 200)
+	groupCall(t, b, "alice", "/team-a/posts?scope=hub", "", 503)
+	b.DeleteGroup("TEAM-A")
+	groupCall(t, b, "alice", "/team-a/posts?scope=local", "", 404)
+	groupCall(t, b, "alice", "/team-a/join", `"role":"dev"`, 503)
+}
+
 func TestGroupScopeAndCaller(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.json")
 	b := groupBroker(t, GroupRoleLinkedBranch, path)

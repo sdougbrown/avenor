@@ -3620,6 +3620,7 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 
 	var selectionMu sync.Mutex
 	resolvedSelections := make(map[string]rosterconfig.ResolvedSelection)
+	var sessionBrokerRuns teamrunner.GroupRuns
 	var opts teamrunner.RunOptions
 	opts = teamrunner.RunOptions{
 		WorkDir:    child.dir,
@@ -3691,18 +3692,30 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 			resumeID := prevSessionID
 
 			var brokerRunID string
+			var reused bool
 			attemptWriter := taggedWriter
 			if s.broker != nil {
-				brokerRunID = broker.MakeToken()
-				s.broker.CreateRun(brokerRunID, "")
-				brokerAttemptIDsMu.Lock()
-				brokerAttemptIDs = append(brokerAttemptIDs, brokerRunID)
-				brokerAttemptIDsMu.Unlock()
+				if cfg.Group {
+					var err error
+					reused, err = sessionBrokerRuns.Prepare(&startOpts, phase.Name, prevSessionID, child.repo)
+					if err != nil {
+						return teamrunner.PhaseAttemptResult{ExitCode: 1}, err
+					}
+					brokerRunID = startOpts.RuntimeID
+				} else {
+					brokerRunID = broker.MakeToken()
+					s.broker.CreateRun(brokerRunID, "")
+				}
+				if !reused {
+					brokerAttemptIDsMu.Lock()
+					brokerAttemptIDs = append(brokerAttemptIDs, brokerRunID)
+					brokerAttemptIDsMu.Unlock()
+				}
 				attemptWriter = taggedWriter.withRecorder(broker.NewRecorder(s.broker, brokerRunID))
 			}
 			s.setFanoutWriter(child, attemptWriter)
 
-			if opts.SeedMessage != nil && s.broker != nil && brokerRunID != "" {
+			if !reused && opts.SeedMessage != nil && s.broker != nil && brokerRunID != "" {
 				payload, _ := json.Marshal(opts.SeedMessage)
 				_ = s.broker.SendTo(opts.SeedMessage.FromRunID, brokerRunID, "agent_message", payload, "")
 			}
@@ -3756,10 +3769,13 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 			}
 
 			preAdoptionID := session.SessionID
+			if cfg.Group && s.broker != nil {
+				sessionBrokerRuns.Remember(preAdoptionID, startOpts)
+			}
 
 			promptDone := make(chan error, 1)
 			go func() {
-				promptDone <- providerTurn.Prompt(context.Background(), session.SessionID, phase.Prompt)
+				promptDone <- providerTurn.Prompt(context.Background(), preAdoptionID, phase.Prompt)
 			}()
 
 			// Each member attempt derives its own timer from the shared run
@@ -3784,6 +3800,9 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 				},
 				AdoptSessionID: func(externalID string) {
 					session.SessionID = externalID
+					if cfg.Group && s.broker != nil {
+						sessionBrokerRuns.Remember(externalID, startOpts)
+					}
 				},
 			}, cli.SessionWaitDeps{
 				Writer:        attemptWriter,

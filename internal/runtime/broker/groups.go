@@ -28,6 +28,7 @@ type groupState struct {
 	inflight     sync.WaitGroup
 	role         GroupBrokerRole
 	byName       map[string]*peerGroup
+	localOnly    map[string]struct{}
 	now          func() time.Time
 	restoreGrace time.Duration
 	store        *groupStore
@@ -40,7 +41,48 @@ type peerGroup struct {
 }
 
 func newGroupState() *groupState {
-	return &groupState{byName: make(map[string]*peerGroup), now: time.Now, restoreGrace: 15 * time.Minute}
+	return &groupState{byName: make(map[string]*peerGroup), localOnly: make(map[string]struct{}), now: time.Now, restoreGrace: 15 * time.Minute}
+}
+
+// LocalGroupScope selects the scope owned by this broker, never an upstream hub.
+func (b *Broker) LocalGroupScope() string {
+	if b.groups.role == GroupRoleHub {
+		return "hub"
+	}
+	return "local"
+}
+
+// ReserveLocalGroup keeps unscoped calls to this name on the branch until DeleteGroup.
+func (b *Broker) ReserveLocalGroup(name string) {
+	g := b.groups
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.stopping && g.role == GroupRoleLinkedBranch {
+		g.localOnly[messaging.NormalizeGroupKey(name)] = struct{}{}
+	}
+}
+
+func (g *groupState) isLocalOnly(name string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.localOnly[messaging.NormalizeGroupKey(name)]
+	return ok
+}
+
+// DeleteGroup releases an ephemeral group without retaining a tombstone.
+func (b *Broker) DeleteGroup(name string) {
+	g := b.groups
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stopping {
+		return
+	}
+	key := messaging.NormalizeGroupKey(name)
+	delete(g.localOnly, key)
+	if _, ok := g.byName[key]; ok {
+		delete(g.byName, key)
+		g.dirtyLocked()
+	}
 }
 
 // ConfigureGroups sets the role before StartOn. Only the hub owns a snapshot.

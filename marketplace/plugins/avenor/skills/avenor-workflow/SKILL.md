@@ -76,6 +76,8 @@ setup script (idempotent) ─► register templates, create + enable controller
 
 ## Author the template
 
+For `ActionTeam` fan-out, set `"group": true` in `team.json` for automatic coordination. For parallel `ActionRun` stages on one supervisor, set `assignment.messaging: true` on each sibling and give their prompts a shared group name and `scope: "local"` (or hub scope when running directly on a hub) for every group call.
+
 Read `references/template-authoring.md` before writing a template. It covers:
 
 - auto dispatch with a concurrency key templated from an instance param
