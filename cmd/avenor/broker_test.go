@@ -14,6 +14,20 @@ import (
 	"github.com/sdougbrown/avenor/internal/stable"
 )
 
+func TestBrokerGroupsSnapshotPath(t *testing.T) {
+	stateHome, custom := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	if got := brokerGroupsSnapshotPath(brokeradmin.Config{}); got != filepath.Join(stateHome, "avenor", "broker", "groups", "snapshot.json") {
+		t.Fatalf("default snapshot path = %q", got)
+	}
+	if got := brokerGroupsSnapshotPath(brokeradmin.Config{LinkStateFile: filepath.Join(custom, "links.json")}); got != filepath.Join(custom, "groups", "snapshot.json") {
+		t.Fatalf("link-state snapshot path = %q", got)
+	}
+	if got := brokerGroupsSnapshotPath(brokeradmin.Config{ControlSocket: filepath.Join(custom, "supervisor.sock")}); got != filepath.Join(custom, "groups", "snapshot.json") {
+		t.Fatalf("socket snapshot path = %q", got)
+	}
+}
+
 func TestBrokerInitAndToken(t *testing.T) {
 	stableTestEnv(t)
 	dir := t.TempDir()

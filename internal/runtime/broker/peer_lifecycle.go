@@ -65,6 +65,7 @@ func (b *Broker) handleRetirePeer(w http.ResponseWriter, r *http.Request) {
 	st.retirePeerLocked(time.Now())
 	st.Mu.Unlock()
 	b.recordRemoved(st.RunID, false)
+	b.pruneRetiredConversationGroups(st)
 	writeJSONBody(w, http.StatusOK, map[string]any{"retired": true})
 }
 
@@ -73,10 +74,18 @@ func (b *Broker) handleRetirePeer(w http.ResponseWriter, r *http.Request) {
 func (b *Broker) runPeerLeaseLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	sweep := time.NewTicker(time.Minute)
+	defer sweep.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-sweep.C:
+			generation := b.store.Generation()
+			if b.mu.TryLock() {
+				b.sweepGroupsLocked("", generation)
+				b.mu.Unlock()
+			}
 		case now := <-ticker.C:
 			b.expirePeers(now)
 			b.reapPeers(now)
@@ -115,6 +124,7 @@ func (b *Broker) expirePeers(now time.Time) {
 		st.Mu.Unlock()
 		if expired {
 			b.recordRemoved(st.RunID, false)
+			b.pruneRetiredConversationGroups(st)
 		}
 		st.peerActivity.Unlock()
 	}

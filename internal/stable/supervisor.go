@@ -126,7 +126,8 @@ type Config struct {
 	// cross-branch ask has and routes it to the descendant that owns the
 	// target. Empty means this supervisor is a root: its broker behaves exactly
 	// as a standalone local broker.
-	BrokerParentURL string
+	BrokerParentURL          string
+	BrokerGroupsSnapshotPath string
 
 	// BrokerParentToken is the credential the parent link uses in both
 	// directions: it is presented to the parent broker and required from the
@@ -1065,6 +1066,12 @@ func NewSupervisor(cfg Config) *Supervisor {
 		errWriter:               cfg.Stderr,
 	}
 	sup.broker = broker.New("")
+	switch {
+	case cfg.BrokerParentURL != "":
+		sup.broker.ConfigureGroups(broker.GroupRoleLinkedBranch, "")
+	case cfg.BrokerGroupsSnapshotPath != "":
+		sup.broker.ConfigureGroups(broker.GroupRoleHub, cfg.BrokerGroupsSnapshotPath)
+	}
 	sup.brokerIdentity = parentlink.LocalBranchID(cfg.ControlSocket)
 	sup.broker.SetIdentity(sup.brokerIdentity)
 	sup.brokerAdvertisedURL, sup.brokerURLErr = messaging.ParseBrokerURL(cfg.BrokerAdvertiseURL)
@@ -1165,7 +1172,9 @@ func (s *Supervisor) stopBroker() {
 			_ = s.parentLink.Close()
 		}
 		if s.broker != nil {
-			_ = s.broker.Stop()
+			if err := s.broker.Stop(); err != nil {
+				fmt.Fprintf(s.stderrWriter(), "avenor stable: stop broker: %v\n", err)
+			}
 		}
 		if s.messaging != nil {
 			_ = s.messaging.Close()
