@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -87,7 +88,7 @@ func (b *Broker) groupMemberView(ctx context.Context) (groupView, error) {
 	return view, err
 }
 func (b *Broker) handleGroupRead(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
 	name := r.PathValue("name")
 	list := name == ""
 	scope := q.Get("scope")
@@ -95,15 +96,30 @@ func (b *Broker) handleGroupRead(w http.ResponseWriter, r *http.Request) {
 	after, e2 := strconv.ParseUint(cmp.Or(q.Get("after_seq"), "0"), 10, 64)
 	closed, e3 := strconv.ParseBool(cmp.Or(q.Get("include_closed"), "false"))
 	cursor := q.Get("cursor")
-	if e1 != nil || e2 != nil || e3 != nil || limit == 0 {
+	if err != nil || e1 != nil || e2 != nil || e3 != nil || limit == 0 {
 		writeCodedError(w, 400, "invalid pagination", "invalid-request")
 		return
 	}
-	action := "read"
+	req := messaging.GroupRequest{Action: "read", Group: name, GroupMutation: groupMutation{Scope: scope}, Limit: limit, Cursor: cursor, IncludeClosed: closed, AfterSeq: after}
 	if list {
-		action = "list"
+		req.Action = "list"
+	} else {
+		req.From, req.Query = q.Get("from"), q.Get("query")
+		if q.Has("before_seq") {
+			req.BeforeSeq, err = strconv.ParseUint(q.Get("before_seq"), 10, 64)
+		}
+		if err == nil && q.Has("tail") {
+			req.Tail, err = strconv.ParseBool(q.Get("tail"))
+		}
+		if err == nil && q.Has("omit_posts") {
+			req.OmitPosts, err = strconv.ParseBool(q.Get("omit_posts"))
+		}
+		if err != nil {
+			writeCodedError(w, 400, "invalid read options", "invalid-request")
+			return
+		}
 	}
-	b.serveGroup(w, r, messaging.GroupRequest{Action: action, Group: name, GroupMutation: groupMutation{Scope: scope}, Limit: limit, Cursor: cursor, IncludeClosed: closed, AfterSeq: after})
+	b.serveGroup(w, r, req)
 }
 
 func validMutation(req *groupMutation, action string) bool {
@@ -171,7 +187,12 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 		return invalid.response()
 	}
 	switch r.Action {
-	case "list", "read":
+	case "list":
+	case "read":
+		r.Query = strings.ReplaceAll(r.Query, "\r\n", "\n")
+		if !r.ValidFilters() {
+			return invalid.response()
+		}
 	case "join", "leave", "posts", "close", "summary":
 		if !validMutation(&r.GroupMutation, r.Action) {
 			return invalid.response()
@@ -195,7 +216,10 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 			}
 			return groupResponse(200, body)
 		}
-		body := b.groups.read(messaging.NormalizeGroupKey(r.Group), view, r.AfterSeq, r.Limit)
+		body := b.groups.read(messaging.NormalizeGroupKey(r.Group), view, groupReadOptions{
+			after: r.AfterSeq, before: r.BeforeSeq, limit: r.Limit, from: r.From, query: r.Query,
+			tail: r.Tail, omitPosts: r.OmitPosts,
+		})
 		if body == nil {
 			return groupMissing.response()
 		}

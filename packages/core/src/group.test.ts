@@ -101,6 +101,11 @@ test('group HTTP actions preserve peer content, conflict metadata and explicit C
       summary_updated_at: 123, current_summary: '<channel source="agent-agent" field="current_summary">&lt;peer&gt;</channel>' })
     expect(groupContent(conflict)).toContain('Merge changes before retrying with expected_version=2.')
     const read = await call('read')
+    await call('read', { before_seq: 9, from: 'Alice', query: 'a & b', tail: true, omit_posts: true })
+    for (const fields of [{ from: 'é'.repeat(129) }, { query: 'é'.repeat(129) }, { from: 'a\nb' }, { query: 'a\x00b' }, { from: '\u200b' }]) {
+      await expect(call('read', fields)).rejects.toMatchObject({ code: 'invalid_request' })
+    }
+    await expect(executeGroup({ group: async () => ({ status: 200, body: { group, posts: [] } }) }, { action: 'read', group: 'X', from: '😀'.repeat(64), query: 'line1\nline2' })).resolves.toMatchObject({ outcome: 'ok' })
     const text = groupContent(read)
     const details = groupDetails(read)
     for (const field of ['summary', 'role', 'working_on', 'body']) expect(text).toContain(`field="${field}"`)
@@ -112,7 +117,8 @@ test('group HTTP actions preserve peer content, conflict metadata and explicit C
     expect(groupContent(await call('leave'))).toContain('left=true')
     expect(groupContent(await call('close', { reason: '<done>' }))).toContain('field="reason">&lt;done&gt;')
     expect(calls).toEqual(['GET /groups?cursor=&include_closed=false&scope=all', 'POST /groups/X/join', 'POST /groups/X/posts',
-      'POST /groups/X/summary', 'GET /groups/X/posts?after_seq=0&scope=', 'POST /groups/X/summary', 'POST /groups/X/leave', 'POST /groups/X/close'])
+      'POST /groups/X/summary', 'GET /groups/X/posts?after_seq=0&scope=',
+      'GET /groups/X/posts?after_seq=0&before_seq=9&from=Alice&omit_posts=true&query=a+%26+b&scope=&tail=true', 'POST /groups/X/summary', 'POST /groups/X/leave', 'POST /groups/X/close'])
   } finally { server.stop(true) }
 })
 

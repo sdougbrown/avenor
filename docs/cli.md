@@ -385,11 +385,18 @@ Use the same broker attachment as `avenor message`. See [peer groups](groups.md)
 | `join` | `--role`, initial `--summary` |
 | `leave` | No additional options |
 | `post` | `--message`, repeatable `--notify`, `--node`, `--notify-members` |
-| `read` | `--after-seq`, `--limit` |
+| `read` | `--after-seq`, `--before-seq`, `--from`, `--query`, `--tail`, `--omit-posts`, `--limit` |
 | `update` | `--summary`, `--expected-version` |
 | `close` | `--reason` |
 
 Specify `--group` except for `list`. Use `--scope hub` or `--scope local` (`all` for lists only). Page limits range from 1 to 100. Replace inline text with `--stdin` or `--body-file PATH` (UTF-8). `--message-stdin` selects a post body and `--summary-stdin` selects a join or update summary. Choose one source.
+
+Find the latest matching posts before sequence 80, or check only the pin and roster:
+
+```sh
+avenor group --action read --group orders-v2 --from Alice --query decision --before-seq 80 --tail
+avenor group --action read --group orders-v2 --omit-posts
+```
 
 ## avenor message
 

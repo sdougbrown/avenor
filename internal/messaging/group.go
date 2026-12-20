@@ -102,7 +102,20 @@ type GroupRequest struct {
 	Cursor        string
 	Limit         int
 	AfterSeq      uint64
+	BeforeSeq     uint64
+	From          string
+	Query         string
+	Tail          bool
+	OmitPosts     bool
 	GroupMutation
+}
+
+func ValidGroupFilter(text string, maxBytes int) bool {
+	return len(text) <= maxBytes && utf8.ValidString(text) && !disallowedIdentifierRunes(text)
+}
+
+func (r GroupRequest) ValidFilters() bool {
+	return ValidGroupFilter(r.From, 256) && ValidGroupText(r.Query, 256)
 }
 
 func (r GroupRequest) IsRead() bool { return r.Action == "list" || r.Action == "read" }

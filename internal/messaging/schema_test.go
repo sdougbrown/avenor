@@ -450,6 +450,12 @@ func TestSchemaFilesCompiled(t *testing.T) {
 	if got, want := PeersInputFlatSchema(), readSchemaFile(t, "../../schemas/peers.input.flat.json"); !reflect.DeepEqual(got, want) {
 		t.Fatal("peers.input.flat.json and schema.gen.go disagree; run go generate ./internal/messaging/...")
 	}
+	if got, want := GroupInputSchema(), readSchemaFile(t, "../../schemas/group.input.json"); !reflect.DeepEqual(got, want) {
+		t.Fatal("group.input.json and schema.gen.go disagree; run go generate ./internal/messaging/...")
+	}
+	if got, want := GroupInputFlatSchema(), readSchemaFile(t, "../../schemas/group.input.flat.json"); !reflect.DeepEqual(got, want) {
+		t.Fatal("group.input.flat.json and schema.gen.go disagree; run go generate ./internal/messaging/...")
+	}
 }
 
 // TestTimeoutMaximumMatchesWaitCap pins the schema's timeout_ms upper bound to

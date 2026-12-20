@@ -116,9 +116,15 @@ func execute(spec Spec, name string) ([]byte, error) {
 		}
 		groupProperties := data.GroupSchema["properties"].(map[string]any)
 		delete(groupProperties["action"].(map[string]any), "default")
+		delete(groupProperties["omit_posts"].(map[string]any), "default")
 		for key, description := range map[string]string{
 			"group":            "Group name",
 			"after_seq":        "Read posts after this sequence number",
+			"before_seq":       "Read posts before this sequence number (0 means unbounded)",
+			"from":             "Match author label (case-insensitive), run ID or conversation ID (256 bytes max)",
+			"query":            "Search post bodies for a case-insensitive substring (256 bytes max)",
+			"tail":             "Read the latest matches in chronological order",
+			"omit_posts":       "Omit posts and return only the group summary and live roster",
 			"cursor":           "Continue a previous list page",
 			"expected_version": "Current summary version required for update",
 			"include_closed":   "Include closed groups in list",

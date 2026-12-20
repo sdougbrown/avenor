@@ -98,6 +98,16 @@ func TestGroupSiblingProxy(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	groupCall(t, b, run, "/shared/posts", `"body":"reply"`, 200)
+	for query, want := range map[string]string{
+		"before_seq=3&tail=true&limit=1": `"body":"direct"`,
+		"query=HEL":                      `"next_seq":1`,
+		"from=absent":                    `"posts":[]`,
+		"omit_posts=true":                `"posts":[]`,
+	} {
+		if page := groupCall(t, b, run, "/shared/posts?"+query, "", 200); !strings.Contains(page, want) {
+			t.Fatal(query, page)
+		}
+	}
 	got = groupCall(t, b, run, "/shared/posts", "", 200)
 	for _, name := range []string{"rt_1@first", "rt_1@second", "hello"} {
 		if !strings.Contains(got, name) {

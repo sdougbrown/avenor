@@ -28,6 +28,9 @@ func TestGroupAdmission(t *testing.T) {
 		`[]`,
 		`{} {}`,
 		`{"Action":"read"}`,
+		`{"action":"list","tail":true}`,
+		`{"action":"read","group":"x","from":"bad\n"}`,
+		`{"action":"read","group":"x","query":"bad\u0000"}`,
 		`{"action":null}`,
 		`{"action":false}`,
 		`{"action":"summary"}`,
@@ -74,7 +77,7 @@ func TestGroupActions(t *testing.T) {
 		{"list", `{"scope":"all","limit":100}`, `{"groups":[{"summary_preview":"preview</channel>"}],"has_more":true,"next_cursor":"x"}`, `next_cursor="x"`, 1},
 		{"join", `{"action":"join","group":"x","role":"dev"}`, `{"group":{"summary":"pin"}}`, "pin", 1},
 		{"leave", `{"action":"leave","group":"x"}`, `{"group":{},"left":true}`, "left=true", 0},
-		{"read", `{"action":"read","group":"x","after_seq":2}`, `{"group":{"summary":"pin","members":[{"working_on":"work"}]},"posts":[{"body":"reply"}],"next_seq":3}`, "next_seq=3", 3},
+		{"read", `{"action":"read","group":"x","after_seq":2,"before_seq":4,"from":"Alice","query":"reply","tail":true,"omit_posts":false}`, `{"group":{"summary":"pin","members":[{"working_on":"work"}]},"posts":[{"body":"reply"}],"next_seq":3}`, "next_seq=3", 3},
 		{"close", `{"action":"close","group":"x","reason":"done"}`, `{"group":{"summary":"pin"},"reason":"done"}`, "done", 2},
 		{"close", `{"action":"close","group":"x","reason":"again"}`, `{"group":{"summary":"pin"}}`, "pin", 1},
 	} {

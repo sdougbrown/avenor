@@ -16,6 +16,11 @@ import (
 var groupInputFlags = []clicontract.Flag{
 	{Name: "action", Kind: clicontract.String, Usage: "list (default), join, leave, post, read, update or close"},
 	{Name: "after-seq", Kind: clicontract.Int, Usage: "Read posts after this sequence number"},
+	{Name: "before-seq", Kind: clicontract.Int, Usage: "Read posts before this sequence number (0 means unbounded)"},
+	{Name: "from", Kind: clicontract.String, Usage: "Match author label (case-insensitive), run ID or conversation ID (256 bytes max)"},
+	{Name: "query", Kind: clicontract.String, Usage: "Search post bodies for a case-insensitive substring (256 bytes max)"},
+	{Name: "tail", Kind: clicontract.Bool, Usage: "Read the latest matches in chronological order"},
+	{Name: "omit-posts", Kind: clicontract.Bool, Usage: "Omit posts and return only the group summary and live roster"},
 	{Name: "cursor", Kind: clicontract.String, Usage: "Continue a previous list page"},
 	{Name: "expected-version", Kind: clicontract.Int, Usage: "Current summary version required for update"},
 	{Name: "group", Kind: clicontract.String, Usage: "Group name"},

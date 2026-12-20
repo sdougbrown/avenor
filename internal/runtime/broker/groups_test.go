@@ -89,7 +89,7 @@ func TestGroupJoinCASAndClose(t *testing.T) {
 	b := groupBroker(t, GroupRoleStandalone, "")
 	groupCall(t, b, "alice", "/Team/join", `"summary":"one"`, 200)
 	groupCall(t, b, "alice", "/team/join", `"summary":"two"`, 400)
-	if got := groupCall(t, b, "bob", "/team/join", `"summary":""`, 400); !strings.Contains(got, "invalid-request") || len(b.groups.read("team", nil, 0, 1)["group"].(messaging.GroupSummary).Members) != 1 {
+	if got := groupCall(t, b, "bob", "/team/join", `"summary":""`, 400); !strings.Contains(got, "invalid-request") || len(b.groups.read("team", nil, groupReadOptions{after: 0, limit: 1})["group"].(messaging.GroupSummary).Members) != 1 {
 		t.Fatal(got)
 	}
 	groupCall(t, b, "bob", "/team/summary", `"summary":"two","expected_version":1`, 200)
@@ -161,7 +161,7 @@ func TestGroupConcurrentPostsAndSummary(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	posts := g.read("a", nil, 0, 100)["posts"].([]messaging.GroupPost)
+	posts := g.read("a", nil, groupReadOptions{after: 0, limit: 100})["posts"].([]messaging.GroupPost)
 	if len(wins) != 1 || len(posts) != 32 {
 		t.Fatal(len(wins), len(posts))
 	}
@@ -171,19 +171,75 @@ func TestGroupConcurrentPostsAndSummary(t *testing.T) {
 		}
 	}
 }
+func TestGroupReadFilters(t *testing.T) {
+	b := groupBroker(t, GroupRoleStandalone, "")
+	groupCall(t, b, "alice", "/team/join", `"summary":"pin"`, 200)
+	for _, body := range []string{"Decision A", "skip", "Decision B", "Decision C", "Decision D"} {
+		groupCall(t, b, "bob", "/team/posts", fmt.Sprintf(`"body":%q`, body), 200)
+	}
+	groupCall(t, b, "bob", "/team/leave", `"scope":"local"`, 200)
+	read := func(q string) groupReadPage {
+		t.Helper()
+		var p groupReadPage
+		if err := json.Unmarshal([]byte(groupCall(t, b, "alice", "/team/posts?"+q, "", 200)), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	p := read("query=CIS&tail=true&limit=2")
+	if len(p.Posts) != 2 || p.Posts[0].Seq != 4 || p.Posts[1].Seq != 5 || !p.More || p.Next != 5 {
+		t.Fatal(p)
+	}
+	for _, from := range []string{"BOB", p.Posts[0].FromRunID, p.Posts[0].FromConversationID} {
+		page := read("tail=true&after_seq=1&before_seq=4&query=CIS&from=" + from)
+		if from == "" || len(page.Posts) != 1 || page.Next != 3 || page.More {
+			t.Fatal(from, page)
+		}
+	}
+	p = read("omit_posts=true")
+	if p.Posts == nil || len(p.Posts) != 0 || p.More || p.Truncated || p.Next != 5 || p.Group.Summary != "pin" || len(p.Group.Members) != 1 || !p.Group.Members[0].Live {
+		t.Fatal(p)
+	}
+	groupCall(t, b, "alice", "/team/posts", `"body":"multi\nline"`, 200)
+	if ml := read("query=multi%0Aline"); len(ml.Posts) != 1 || ml.Posts[0].Body != "multi\nline" {
+		t.Fatal(ml)
+	}
+	if wide := read("from=" + strings.Repeat("%F0%9F%98%80", 64)); len(wide.Posts) != 0 {
+		t.Fatal(wide)
+	}
+	for _, q := range []string{"tail=x", "tail=", "omit_posts=x", "omit_posts=", "before_seq=-1", "query=%FF", "from=%0A", "query=%00", "query=%E2%80%8B", "from=" + strings.Repeat("a", 257), "query=" + strings.Repeat("a", 257)} {
+		if got := groupCall(t, b, "alice", "/team/posts?"+q, "", 400); !strings.Contains(got, "invalid-request") {
+			t.Fatal(got)
+		}
+	}
+}
+
+type groupReadPage struct {
+	Group     messaging.GroupSummary
+	Posts     []messaging.GroupPost
+	More      bool   `json:"has_more"`
+	Next      uint64 `json:"next_seq"`
+	Truncated bool
+}
+
 func TestGroupReadAndListBudgets(t *testing.T) {
 	g := newGroupState()
 	c := messaging.Conversation{ConversationID: "c"}
 	for range 203 {
 		_, _ = g.mutate("a", "posts", groupMutation{Body: strings.Repeat("<", 8192)}, c, "r")
 	}
-	page := g.read("a", nil, 1, 100)
+	page := g.read("a", nil, groupReadOptions{after: 1, limit: 100})
 	posts := page["posts"].([]messaging.GroupPost)
 	encoded, _ := json.Marshal(posts)
 	if len(encoded) > 256<<10 || len(posts) == 0 || posts[0].Seq != 4 || page["truncated"] != true || page["has_more"] != true || page["next_seq"] != posts[len(posts)-1].Seq {
 		t.Fatal(len(encoded), len(posts))
 	}
-	if g.read("a", nil, 203, 1)["next_seq"] != uint64(203) {
+	tail := g.read("a", nil, groupReadOptions{limit: 100, tail: true})
+	latest := tail["posts"].([]messaging.GroupPost)
+	if len(latest) != len(posts) || latest[len(latest)-1].Seq != 203 || tail["has_more"] != true || tail["next_seq"] != uint64(203) {
+		t.Fatal(len(latest))
+	}
+	if g.read("a", nil, groupReadOptions{after: 203, limit: 1})["next_seq"] != uint64(203) {
 		t.Fatal("lost empty cursor")
 	}
 	_, _ = g.mutate("B", "join", groupMutation{}, c, "r")
@@ -267,12 +323,12 @@ func TestGroupShutdownAndRestoreGrace(t *testing.T) {
 	}
 	defer b.groups.Stop(t.Context())
 	b.sweepGroupsLocked("", "")
-	if page := b.groups.read("team", nil, 0, 10); page == nil || len(page["group"].(messaging.GroupSummary).Members) != 1 {
+	if page := b.groups.read("team", nil, groupReadOptions{after: 0, limit: 10}); page == nil || len(page["group"].(messaging.GroupSummary).Members) != 1 {
 		t.Fatal(page)
 	}
 	now = now.Add(15 * time.Minute)
 	b.sweepGroupsLocked("", "")
-	if b.groups.read("team", nil, 0, 10) != nil {
+	if b.groups.read("team", nil, groupReadOptions{after: 0, limit: 10}) != nil {
 		t.Fatal("idle group retained")
 	}
 }
@@ -333,7 +389,7 @@ func TestGroupSnapshotRetryAndInFlightMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := groupBroker(t, GroupRoleHub, s.path)
-	if page := restored.groups.read("a", nil, 0, 10); page["next_seq"] != uint64(2) {
+	if page := restored.groups.read("a", nil, groupReadOptions{after: 0, limit: 10}); page["next_seq"] != uint64(2) {
 		t.Fatal(page)
 	}
 }

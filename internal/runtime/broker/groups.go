@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -142,7 +143,14 @@ func (g *groupState) list(view groupView, cursor string, limit int, closed bool)
 	return map[string]any{"groups": rows, "has_more": more, "next_cursor": next}
 }
 
-func (g *groupState) read(key string, view groupView, after uint64, limit int) map[string]any {
+type groupReadOptions struct {
+	after, before   uint64
+	limit           int
+	from, query     string
+	tail, omitPosts bool
+}
+
+func (g *groupState) read(key string, view groupView, o groupReadOptions) map[string]any {
 	g.mu.Lock()
 	p := g.byName[key]
 	if p == nil {
@@ -150,9 +158,16 @@ func (g *groupState) read(key string, view groupView, after uint64, limit int) m
 		return nil
 	}
 	s := p.summary()
-	posts := slices.Clone(p.Posts)
+	var posts []messaging.GroupPost
+	if !o.omitPosts {
+		posts = slices.Clone(p.Posts)
+	}
 	g.mu.Unlock()
 	view.project(s)
+	if o.omitPosts {
+		return map[string]any{"group": s, "posts": []messaging.GroupPost{}, "truncated": false, "has_more": false, "next_seq": s.LatestSeq}
+	}
+	after, limit := o.after, o.limit
 	truncated := after > 0 && s.EarliestSeq > 0 && after < s.EarliestSeq-1
 	next := after
 	if truncated {
@@ -161,8 +176,19 @@ func (g *groupState) read(key string, view groupView, after uint64, limit int) m
 	page := make([]messaging.GroupPost, 0, limit)
 	size := 2
 	more := false
-	for _, post := range posts {
-		if post.Seq <= after {
+	query := strings.ToLower(o.query)
+	for i := range posts {
+		if o.tail {
+			i = len(posts) - 1 - i
+		}
+		post := posts[i]
+		if post.Seq <= after || o.before > 0 && post.Seq >= o.before {
+			continue
+		}
+		if o.from != "" && !strings.EqualFold(post.FromLabel, o.from) && post.FromRunID != o.from && post.FromConversationID != o.from {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(post.Body), query) {
 			continue
 		}
 		data, _ := json.Marshal(post)
@@ -175,7 +201,12 @@ func (g *groupState) read(key string, view groupView, after uint64, limit int) m
 			break
 		}
 		page = append(page, post)
-		next = post.Seq
+	}
+	if o.tail {
+		slices.Reverse(page)
+	}
+	if len(page) > 0 {
+		next = page[len(page)-1].Seq
 	}
 	return map[string]any{"group": s, "posts": page, "truncated": truncated, "has_more": more, "next_seq": next}
 }
