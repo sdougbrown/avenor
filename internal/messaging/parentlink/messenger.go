@@ -216,7 +216,24 @@ func (m *Messenger) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 		}
 	}
 	if m.up == nil {
-		return messaging.PeersResult{Peers: peers, Generation: result.Generation, Conversations: messaging.ProjectConversations(peers)}, err
+		// Descendant routes are hidden from branches. Export only membership
+		// names for the caller's own claims, never sibling routes.
+		if owner, ok := m.registry.Owner(caller); ok {
+			for _, p := range result.Peers {
+				if p.Source == nil || len(p.Source.Groups) == 0 {
+					continue
+				}
+				if branch, ok := m.registry.Owner(p.RunID); ok && branch == owner {
+					if result.BranchGroups == nil {
+						result.BranchGroups = make(map[string][]string)
+					}
+					result.BranchGroups[p.RunID] = p.Source.Groups
+				}
+			}
+		}
+		result.Peers = peers
+		result.Conversations = messaging.ProjectConversations(peers)
+		return result, err
 	}
 	remote, upErr := m.up.Peers(ctx)
 	if upErr != nil {
@@ -228,6 +245,11 @@ func (m *Messenger) Peers(ctx context.Context, req messaging.PeersRequest) (mess
 		seen[peer.RunID] = struct{}{}
 		if acceptedGeneration != "" && acceptedGeneration == remote.Generation {
 			peers[i].ParentKey = accepted[peer.RunID]
+			if names := remote.BranchGroups[peers[i].ParentKey]; len(names) > 0 && peer.Source != nil {
+				src := *peer.Source
+				src.Groups = append(append([]string(nil), src.Groups...), names...)
+				peers[i].Source = &src
+			}
 		}
 	}
 	for _, peer := range remote.Peers {

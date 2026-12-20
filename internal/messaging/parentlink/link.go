@@ -623,7 +623,7 @@ func (l *Link) Peers(ctx context.Context) (messaging.PeersResult, error) {
 		}
 		peers = append(peers, messaging.Peer{RunID: session.RunID, Session: record, Source: byRun[session.RunID]})
 	}
-	result := messaging.PeersResult{Peers: peers, Generation: body.Generation, Conversations: body.Conversations}
+	result := messaging.PeersResult{Peers: peers, Generation: body.Generation, Conversations: body.Conversations, BranchGroups: body.BranchGroups}
 	if body.PeersError != "" {
 		return result, fmt.Errorf("%w: parent peer listing is incomplete: %s", messaging.ErrTargetUnavailable, body.PeersError)
 	}

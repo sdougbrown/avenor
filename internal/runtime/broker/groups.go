@@ -52,6 +52,25 @@ func (b *Broker) ConfigureGroups(role GroupBrokerRole, path string) {
 	}
 }
 
+func (g *groupState) memberships() map[string][]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make(map[string][]string)
+	for _, p := range g.byName {
+		if p.ClosedAt != 0 {
+			continue
+		}
+		name := p.Name
+		if g.role == GroupRoleLinkedBranch {
+			name = "local:" + name
+		}
+		for _, m := range p.Members {
+			out[m.ConversationID] = append(out[m.ConversationID], name)
+		}
+	}
+	return out
+}
+
 func (p *peerGroup) member(id string) int {
 	return slices.IndexFunc(p.Members, func(m messaging.GroupMember) bool { return m.ConversationID == id })
 }

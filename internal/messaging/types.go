@@ -131,6 +131,7 @@ type PeersRequest struct {
 
 // PeersResult carries peer descriptors.
 type PeersResult struct {
+	BranchGroups  map[string][]string `json:"-"`
 	Conversations []Conversation
 	Peers         []Peer
 	Generation    string
