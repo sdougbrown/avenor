@@ -336,6 +336,12 @@ function randomSuffix() {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Build one /heartbeat activity payload, dropping any dir the broker would reject. */
+export function sessionActivityFor(host, sessionID, status, cwd) {
+  const validDir = typeof cwd === "string" && cwd !== "" && !/[\0\r\n]/.test(cwd) && Buffer.byteLength(cwd) <= 4096;
+  return { backend: host, session_id: sessionID, ...(validDir ? { dir: cwd } : {}), status };
+}
+
 /** A record that still authenticates can be reused after resume, clear or
  * compaction. A heartbeat is the cheapest authenticated route. */
 export async function recordIsLive(record, fetchPost = postJSON, activity = undefined) {

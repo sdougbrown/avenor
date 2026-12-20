@@ -36,6 +36,7 @@ import {
   registerOrAttachFor,
   releasePidLock,
   rememberAskFor,
+  sessionActivityFor,
   withSessionLockFor,
   writeRecordFor,
 } from "../peer-common.mjs";
@@ -93,8 +94,7 @@ export function logLine(conversationID, text, home = avenorHome()) {
 }
 
 export function sessionActivity(conversationID, status, cwd) {
-  const validDir = typeof cwd === "string" && cwd !== "" && !/[\0\r\n]/.test(cwd) && Buffer.byteLength(cwd) <= 4096;
-  return { backend: HOST, session_id: conversationID, ...(validDir ? { dir: cwd } : {}), status };
+  return sessionActivityFor(HOST, conversationID, status, cwd);
 }
 
 export async function publishActivity(record, status, cwd, pendingPermission = false, fetchPost = postAuthed) {
