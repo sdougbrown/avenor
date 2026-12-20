@@ -177,8 +177,10 @@ func (m *Messenger) Tell(ctx context.Context, req messaging.TellRequest) error {
 // Reachable reports whether runID can be reached from here. A branch with a
 // parent reports every target it cannot answer itself as reachable. The parent
 // is the authority on what its descendants own, and the ask that follows
-// carries the refusal back. A run the local broker holds a record for is a
-// local target whatever its peer lease says. It never leaves this broker.
+// carries the refusal back. A non-descendant run the local broker holds a
+// record for is a local target whatever its peer lease says and never leaves
+// this broker. A descendant summary-only record is held only for discovery and
+// reports unreachable because it has no relay hop.
 func (m *Messenger) Reachable(runID string) bool {
 	if m.registry.Owns(runID) {
 		// A summary has a local record for discovery but no relay hop.
