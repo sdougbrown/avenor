@@ -906,6 +906,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     env: SubAgentEnv
     provider: MessageProvider
     activityWrites: Promise<void>
+    lastActivity?: { status: 'idle' | 'running'; pendingPermission: boolean; dir: string }
     feed?: ChildProcess
     recordPath?: string
   }
@@ -1027,12 +1028,20 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     const peer = topLevelPeers.get(sessionId)
     if (!peer) return
     const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
+    const prev = peer.lastActivity
+    if (prev && prev.status === status && prev.pendingPermission === pendingPermission && prev.dir === dir) return
+    const next = { status, pendingPermission, dir }
+    peer.lastActivity = next
     peer.activityWrites = peer.activityWrites.then(async () => {
       if (topLevelPeers.get(sessionId) !== peer) return
-      await publishBrokerActivity(peer.env, {
-        backend: 'opencode', session_id: sessionId, dir, status, pending_permission: pendingPermission,
-      }, fetch)
-    }).catch(() => {})
+      try {
+        await publishBrokerActivity(peer.env, {
+          backend: 'opencode', session_id: sessionId, dir, status, pending_permission: pendingPermission,
+        }, fetch)
+      } catch {
+        if (peer.lastActivity === next) peer.lastActivity = undefined
+      }
+    })
   }
 
   function stopTopLevelPeer(sessionId: string): void {

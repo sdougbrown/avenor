@@ -3136,10 +3136,13 @@ describe('AvenorPlugin', () => {
       const registration = registrations[0]!
       expect(registration.body).toMatchObject({ peer: true, node_token: 'node-tok', backend: 'opencode', session_id: sessionID })
       await v1('session.status', { sessionID, status: { type: 'busy' } })
+      await v1('session.status', { sessionID, status: { type: 'busy' } })
       await v1('session.status', { sessionID, status: { type: 'idle' } })
+      await v1('session.idle', { sessionID })
       await v2({ type: 'session.status', data: { sessionID, status: { type: 'retry' } } })
       await v2({ type: 'session.idle', data: { sessionID } })
       await core['chat.message']!({ sessionID } as never, {} as never)
+      await v1('session.status', { sessionID, status: { type: 'busy' } })
       await v1('session.idle', { sessionID })
       await waitFor(() => heartbeats().length >= 7, 'top-level activity transitions')
       expect(heartbeats().map(c => c.body.status)).toEqual(['idle', 'running', 'idle', 'running', 'idle', 'running', 'idle'])
