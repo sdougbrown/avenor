@@ -672,6 +672,12 @@ session ID. A delegated child keeps its own branch-scoped identity, even if
 it shares those fields. `parent_conversation_id` names the visible spawning
 conversation, never a broker link. An empty value means no visible parent.
 
+Group conversations by `node_id`, the opaque enrollment identity. Use the
+optional `node` field in `avenor peers` and `GET /sessions` to show where a
+peer runs. The hub verifies the credential and uses the enrollment label or,
+if blank, the short hostname. For local runs without a label, the broker
+uses its own short hostname.
+
 Use `conversation_id` as an opaque key. Use `tell_target` to send once and
 `last_message_target` to read the latest turn. A null target means unavailable;
 never retry against a member of `run_ids`. Those IDs identify the raw records

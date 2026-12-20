@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -191,6 +192,8 @@ type RunState struct {
 	peerLastTurnSequence uint64
 	// Registration provenance, guarded by Mu. A claim never supplies its node.
 	nodeID               string
+	nodeLabel            string
+	localOrigin          bool
 	branchID             string
 	conversationKind     string
 	claimedLastMessageAt int64
@@ -439,6 +442,10 @@ type Broker struct {
 	// broker's /register route when a hub requires node enrollment. Nil keeps
 	// the route open for standalone/local brokers.
 	nodeTokenVerify func(token string) bool
+	// nodeAuth verifies an enrolled node credential and returns its display
+	// name in one lookup, serving both /register and parent-link routes.
+	nodeAuth  func(token string) (label string, ok bool)
+	localNode string
 
 	// extraRoutes are host-installed routes served by the broker's HTTP router
 	// (for example enrollment endpoints). They are registered before Start.
@@ -616,6 +623,22 @@ func (b *Broker) SetNodeTokenVerifier(fn func(string) bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.nodeTokenVerify = fn
+}
+
+// SetLocalNode supplies the display name for local runs without an enrollment label.
+func (b *Broker) SetLocalNode(name string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.localNode = name
+}
+
+// SetNodeAuthenticator installs a single credential lookup that verifies an
+// enrolled node token and returns its display name for both /register and
+// parent-link routes.
+func (b *Broker) SetNodeAuthenticator(fn func(token string) (label string, ok bool)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nodeAuth = fn
 }
 
 // Handle registers an additional route on the broker's HTTP router. It must be
@@ -993,22 +1016,30 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b.mu.RLock()
+	nodeAuth := b.nodeAuth
 	verifyNode := b.nodeTokenVerify
-	var nodeID string
 	b.mu.RUnlock()
-	if verifyNode != nil {
+	var nodeID, nodeLabel string
+	if nodeAuth != nil || verifyNode != nil {
 		presented := strings.TrimSpace(body.NodeToken)
 		if presented == "" {
-			if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-				presented = strings.TrimSpace(auth[len("Bearer "):])
+			presented = bearerToken(r)
+		}
+		var ok bool
+		if presented != "" {
+			if nodeAuth != nil {
+				nodeLabel, ok = nodeAuth(presented)
+			} else {
+				ok = verifyNode(presented)
 			}
 		}
-		if presented == "" || !verifyNode(presented) {
+		if !ok {
 			writeCodedError(w, http.StatusUnauthorized, "node enrollment credential required", "auth-rejected")
 			return
 		}
 		nodeID = enrollmentID(presented)
 	}
+	localOrigin := nodeID == "" && isLoopbackRemoteAddr(r.RemoteAddr)
 	if (body.Backend != "" || body.SessionID != "") && (!body.Peer || !messaging.ValidSessionID(body.Backend) || !messaging.ValidSessionID(body.SessionID)) {
 		http.Error(w, "invalid native session", http.StatusBadRequest)
 		return
@@ -1034,6 +1065,8 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 			writeCodedError(w, http.StatusConflict, "peer identity cannot be registered again", "peer-retired")
 			return
 		}
+		st.nodeLabel = nodeLabel
+		st.localOrigin = localOrigin
 		st.RegisteredAt = time.Now()
 		st.LastSeen = time.Now()
 		// A retry is a live peer saying hello again, so it renews like the first
@@ -1064,6 +1097,8 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Token:               token,
 		peer:                body.Peer,
 		nodeID:              nodeID,
+		nodeLabel:           nodeLabel,
+		localOrigin:         localOrigin,
 		RegisteredAt:        time.Now(),
 		LastSeen:            time.Now(),
 		Notify:              make(chan struct{}, 1),
@@ -1870,31 +1905,42 @@ func incompletePeerListing(unreadable int) string {
 
 // --- parent link ---
 
-// parentLinkAuthorized reports whether a parent-link request may act. A broker
-// with neither a static parent-link credential nor an installed verifier serves
-// no parent routes.
-func (b *Broker) parentLinkAuthorized(r *http.Request) bool {
+// authenticateParentLink verifies a parent-link request and returns the
+// presented token and enrollment node label in one lookup. A broker with
+// neither a static parent-link credential nor an installed verifier serves no
+// parent routes.
+func (b *Broker) authenticateParentLink(r *http.Request) (presented, nodeLabel string, ok bool) {
 	b.mu.RLock()
 	link := b.parentLink
 	token := b.parentLinkToken
+	nodeAuth := b.nodeAuth
 	verify := b.parentLinkVerify
 	b.mu.RUnlock()
 	if link == nil {
-		return false
+		return "", "", false
 	}
-	auth := r.Header.Get("Authorization")
-	const prefix = "Bearer "
-	if !strings.HasPrefix(auth, prefix) {
-		return false
-	}
-	presented := strings.TrimSpace(auth[len(prefix):])
+	presented = bearerToken(r)
 	if presented == "" {
-		return false
+		return "", "", false
+	}
+	if nodeAuth != nil {
+		if label, matched := nodeAuth(presented); matched {
+			return presented, label, true
+		}
 	}
 	if token != "" && subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1 {
-		return true
+		return presented, "", true
 	}
-	return verify != nil && verify(presented)
+	if verify != nil && verify(presented) {
+		return presented, "", true
+	}
+	return "", "", false
+}
+
+// parentLinkAuthorized reports whether a parent-link request may act.
+func (b *Broker) parentLinkAuthorized(r *http.Request) bool {
+	_, _, ok := b.authenticateParentLink(r)
+	return ok
 }
 
 // handleParentRegister adopts one child broker's claim on the runs it owns. The
@@ -1908,7 +1954,8 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusNotFound, "this broker has no parent link", "unsupported-operation")
 		return
 	}
-	if !b.parentLinkAuthorized(r) {
+	presented, nodeLabel, ok := b.authenticateParentLink(r)
+	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -1931,6 +1978,8 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "child_id, endpoint and generation are required", "invalid-request")
 		return
 	}
+	body.NodeID = enrollmentID(presented)
+	body.Node = nodeLabel
 	// The guard, the register and the apply of one registration run as one
 	// critical section, so a concurrent registration cannot slip a retirement
 	// between this guard's read and this register, nor between this register
@@ -1954,7 +2003,6 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body.NodeID = parentNodeID(r)
 	claim, err := link.Register(body)
 	if err != nil {
 		writeCodedError(w, http.StatusConflict, err.Error(), "invalid-request")
@@ -1975,6 +2023,7 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 	for _, run := range claim.Runs {
 		_, isNew := adopted[run.Key]
 		run.BranchID, run.NodeID, run.Generation = body.ChildID, body.NodeID, body.Generation
+		run.Node = body.Node
 		b.ownRun(run, isNew)
 	}
 	runKeys := make(map[string]string, len(claim.Runs))
@@ -2039,7 +2088,7 @@ func (b *Broker) handleParentDeregister(w http.ResponseWriter, r *http.Request) 
 	// too, so a replacement that registered first keeps its claims and records.
 	b.parentRegisterMu.Lock()
 	defer b.parentRegisterMu.Unlock()
-	body.NodeID = parentNodeID(r)
+	body.NodeID = enrollmentID(bearerToken(r))
 	retired, err := link.Deregister(body.ChildID, body)
 	switch {
 	case errors.Is(err, messaging.ErrGenerationMismatch):
@@ -2590,8 +2639,22 @@ func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMes
 	return agent, other
 }
 
-func parentNodeID(r *http.Request) string {
-	return enrollmentID(strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")))
+func bearerToken(r *http.Request) string {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(token)
+}
+
+func isLoopbackRemoteAddr(remoteAddr string) bool {
+	if ap, err := netip.ParseAddrPort(remoteAddr); err == nil {
+		return ap.Addr().Unmap().IsLoopback()
+	}
+	if ip, err := netip.ParseAddr(remoteAddr); err == nil {
+		return ip.Unmap().IsLoopback()
+	}
+	return false
 }
 
 // enrollmentID binds a node to its issued credential, not its editable name.
@@ -3046,6 +3109,8 @@ func (b *Broker) ownRun(claim messaging.ClaimedRun, newlyAdopted bool) string {
 	// adopts what it publishes, a clear included.
 	st.Mu.Lock()
 	st.nodeID = claim.NodeID
+	st.nodeLabel = claim.Node
+	st.localOrigin = false
 	st.branchID = claim.BranchID
 	switch claim.Kind {
 	case "native", "child", "infrastructure":
@@ -3087,6 +3152,7 @@ func (b *Broker) newRunState(runID, name string) *RunState {
 	return &RunState{
 		RunID:               runID,
 		owner:               b.identity,
+		localOrigin:         true,
 		Token:               MakeToken(),
 		LastSeen:            time.Now(),
 		Notify:              make(chan struct{}, 1),

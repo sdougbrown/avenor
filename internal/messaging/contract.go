@@ -220,6 +220,7 @@ func BindHostBackend(host string) (string, bool) {
 type PeerRecord struct {
 	*Conversation
 	RunID             string `json:"run_id"`
+	Node              string `json:"node,omitempty"`
 	Label             string `json:"label,omitempty"`
 	Kind              string `json:"kind,omitempty"` // "supervisor" | "agent", from the broker's SessionInfo
 	Status            string `json:"status,omitempty"`

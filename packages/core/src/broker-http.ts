@@ -523,7 +523,7 @@ export function decodePeerRecords(rows: unknown, projected: boolean, strict: boo
     }
     if (projected && seen.has(id)) continue
     const record: PeerRecord = { run_id: id }
-    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id', 'node_id', 'parent_conversation_id'] as const) {
+    for (const key of ['label', 'kind', 'status', 'backend', 'model', 'dir', 'session_id', 'parent_run_id', 'node_id', 'node', 'parent_conversation_id'] as const) {
       const value = session[key]
       if (typeof value === 'string' && value) record[key] = value
     }

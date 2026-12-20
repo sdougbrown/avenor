@@ -984,9 +984,7 @@ type Supervisor struct {
 	// re-registration loop on shutdown, before the claim is retracted.
 	parentLink     *parentlink.Messenger
 	parentLinkStop context.CancelFunc
-	// brokerLinkVerify authorizes enrolled node credentials on parent routes;
 	// brokerHub installs the parent link even before any branch enrolls.
-	brokerLinkVerify             func(string) bool
 	brokerHub                    bool
 	brokerRunID                  string
 	brokerToken                  string
@@ -1080,18 +1078,17 @@ func NewSupervisor(cfg Config) *Supervisor {
 	if _, err := messaging.ParseBrokerURL(cfg.BrokerParentURL); err != nil && sup.brokerURLErr == nil {
 		sup.brokerURLErr = fmt.Errorf("broker parent URL: %w", err)
 	}
+	sup.broker.SetLocalNode(shortHost(sup.hostname()))
 	if cfg.BrokerObserverToken != "" {
 		sup.broker.SetObserverToken(cfg.BrokerObserverToken)
 	}
 	if cfg.BrokerAdminToken != "" || cfg.BrokerLinkStatePath != "" {
-		var err error
-		sup.brokerLinkVerify, err = sup.configureBrokerEnrollment(cfg.BrokerAdminToken, cfg.BrokerLinkStatePath)
+		auth, err := sup.configureBrokerEnrollment(cfg.BrokerAdminToken, cfg.BrokerLinkStatePath)
 		if err != nil && sup.brokerURLErr == nil {
 			sup.brokerURLErr = err
 		}
 		if err == nil {
-			sup.broker.SetParentLinkVerifier(sup.brokerLinkVerify)
-			sup.broker.SetNodeTokenVerifier(sup.brokerLinkVerify)
+			sup.broker.SetNodeAuthenticator(auth)
 			sup.brokerHub = true
 		}
 	}
@@ -2578,9 +2575,9 @@ func (s *Supervisor) ephemeralAdvertiseRefusal() string {
 }
 
 // configureBrokerEnrollment installs the hub's enrollment routes and returns
-// the verifier for the node credentials they persist. It must run before the
-// broker starts so the routes are on its router from the first request.
-func (s *Supervisor) configureBrokerEnrollment(adminToken, statePath string) (func(string) bool, error) {
+// the authenticator for the node credentials they persist. It must run before
+// the broker starts so the routes are on its router from the first request.
+func (s *Supervisor) configureBrokerEnrollment(adminToken, statePath string) (func(string) (string, bool), error) {
 	if adminToken == "" {
 		return nil, fmt.Errorf("broker enrollment requires an admin token")
 	}
@@ -2600,7 +2597,13 @@ func (s *Supervisor) configureBrokerEnrollment(adminToken, statePath string) (fu
 		return nil, err
 	}
 	s.broker.Handle("/broker/enroll/", enroll)
-	return links.Verify, nil
+	return func(token string) (string, bool) {
+		rec, ok := links.Lookup(token)
+		if !ok {
+			return "", false
+		}
+		return rec.NodeName(), true
+	}, nil
 }
 
 // installParentLink wires this broker to its parent broker when the supervisor

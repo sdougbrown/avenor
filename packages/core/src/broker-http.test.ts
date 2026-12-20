@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { createBrokerChildBroker, postBroker } from './broker-http.js'
-import { createChildMessageProvider } from './tools/message-provider.js'
+import { createChildMessageProvider, peerRecords } from './tools/message-provider.js'
 import { executeMessage, executePeers } from './message.js'
 
 const env = { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_1', token: 'tok' } as const
@@ -407,6 +407,16 @@ describe('child broker routes', () => {
     expect(search.peers.map(peer => peer.conversation_id)).toEqual(['conv-a', 'conv-b'])
     await expect(executeMessage(provider, { action: 'tell', target: 'send-id', message: 'hi' })).rejects.toMatchObject({ code: 'ambiguous_name' })
     await expect(executeMessage(provider, { action: 'tell', target: 'rt_2', message: 'hi' })).rejects.toMatchObject({ code: 'unknown_target' })
+  })
+
+  it('preserves the conversation node separately from its opaque node ID', async () => {
+    const conversation = { conversation_id: 'conv-a', node_id: 'node:abc', node: 'grace' }
+    const { fetchImpl } = stubFetch({
+      '/sessions': () => Response.json({ conversations: [conversation] }),
+    })
+    const listing = await createBrokerChildBroker(env, fetchImpl).peers()
+    expect(listing.peers[0]).toMatchObject(conversation)
+    expect(peerRecords({ peers: [], conversations: [conversation] })[0]).toMatchObject(conversation)
   })
 
   it('uses an empty conversation roster instead of raw sessions', async () => {

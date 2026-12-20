@@ -107,7 +107,7 @@ func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerReco
 	for i := range listing.Conversations {
 		c := &listing.Conversations[i]
 		records = append(records, PeerRecord{
-			Conversation: c, RunID: c.ConversationID, Label: c.Label, Kind: c.Kind,
+			Conversation: c, RunID: c.ConversationID, Label: c.Label, Kind: c.Kind, Node: c.Node,
 			Status: c.Status, Backend: c.Backend, Dir: c.Dir, SessionID: c.SessionID,
 			WorkingOn: c.WorkingOn, WorkingOnAt: c.WorkingOnAt, PendingPermission: c.PendingPermission,
 			Self: callerRunID != "" && slices.Contains(c.RunIDs, callerRunID),
