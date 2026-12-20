@@ -782,6 +782,7 @@ func (b *Broker) StartOn(addr string) error {
 	b.mu.Unlock()
 
 	router := http.NewServeMux()
+	b.registerGroupRoutes(router)
 	router.HandleFunc("/health", b.handleHealth)
 	router.HandleFunc("/register", b.withMethod("POST", b.handleRegister))
 	router.HandleFunc("/retire", b.withMethod("POST", b.withAuth(b.handleRetirePeer)))
