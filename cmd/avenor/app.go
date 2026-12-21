@@ -73,6 +73,7 @@ func app() *clicontract.App {
 					{Name: "broker-addr", Kind: clicontract.String, Usage: "address the broker binds, published beside the control socket as <socket>.broker.url. Empty binds an ephemeral loopback port; a durable hub names a concrete interface address and fixed port (e.g. 127.0.0.1:8787). A wildcard bind is refused because children on this host are told to reach the bound address, which a wildcard does not name"},
 					{Name: "broker-advertise-url", Kind: clicontract.String, Usage: "http:// or https:// URL other hosts reach this broker on, used for the <socket>.broker.url record and registration with the parent broker. Empty advertises the bound address. Use it when a TLS terminator or NAT publishes the broker under another host, port or scheme; children on this host keep the bound address"},
 					{Name: "broker-observer-token", Kind: clicontract.String, Usage: "read-only observer credential authorizing GET /sessions and GET /last_message without a run identity (default: $AVENOR_BROKER_OBSERVER_TOKEN; prefer the environment or a broker profile)"},
+					{Name: "broker-operator-token", Kind: clicontract.String, Usage: "operator credential authorizing group reads plus posts, summary updates and closes without a run identity (default: $AVENOR_BROKER_OPERATOR_TOKEN; prefer the environment or a broker profile)"},
 				},
 				Handle: handleStable,
 			},
@@ -428,7 +429,7 @@ func app() *clicontract.App {
 							{Name: "text", Required: true},
 							{Name: "runtime-id"},
 						},
-						Flags: promptModeFlags(),
+						Flags:  promptModeFlags(),
 						Handle: handleControlPrompt,
 					},
 					{

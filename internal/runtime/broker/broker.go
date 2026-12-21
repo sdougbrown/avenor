@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/avenor/internal/channelwrap"
 	"github.com/sdougbrown/avenor/internal/events"
@@ -440,6 +441,11 @@ type Broker struct {
 	// roster, holds a peer lease, or becomes a message target.
 	observerToken string
 
+	// operatorToken is a credential for group reads plus posts, summary updates
+	// and closes. It authenticates no run, so an operator never appears in the
+	// roster, holds a peer lease, or becomes a message target.
+	operatorToken string
+
 	// nodeTokenVerify authorizes top-level peer self-registration on the
 	// broker's /register route when a hub requires node enrollment. Nil keeps
 	// the route open for standalone/local brokers.
@@ -617,6 +623,15 @@ func (b *Broker) SetObserverToken(token string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.observerToken = token
+}
+
+// SetOperatorToken sets the operator credential. It authorizes reads like an
+// observer plus group posts, summaries and closes; it is not a run credential
+// and creates no roster record or peer lease.
+func (b *Broker) SetOperatorToken(token string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.operatorToken = token
 }
 
 // SetNodeTokenVerifier requires a valid node enrollment credential on POST
@@ -900,15 +915,68 @@ func bearerAuthorized(r *http.Request, expected string) bool {
 	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(auth[len(prefix):])), []byte(expected)) == 1
 }
 
-// withReadAuth allows the configured read-only observer bearer token on the
-// roster and last-turn read routes, and otherwise falls through to run auth.
+// operatorContextKey carries an authenticated operator identity through a
+// request. It is unexported so only this package can mark a request.
+type operatorContextKey struct{}
+
+type operatorCall struct {
+	label string
+	node  string
+}
+
+const operatorLabelHeader = "X-Avenor-Operator-Label"
+
+func operatorCallFrom(ctx context.Context) (operatorCall, bool) {
+	op, ok := ctx.Value(operatorContextKey{}).(operatorCall)
+	return op, ok
+}
+
+func validOperatorLabel(label string) bool {
+	return utf8.RuneCountInString(label) >= 1 && messaging.ValidGroupRole(label)
+}
+
+// withReadAuth allows the configured read-only observer or operator bearer
+// token on the roster and last-turn read routes, and otherwise falls through to
+// run auth.
 func (b *Broker) withReadAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		b.mu.RLock()
 		observer := b.observerToken
+		operator := b.operatorToken
 		b.mu.RUnlock()
 		if observer != "" && bearerAuthorized(r, observer) {
 			next(w, r)
+			return
+		}
+		if operator != "" && bearerAuthorized(r, operator) {
+			next(w, r)
+			return
+		}
+		b.withAuth(next)(w, r)
+	}
+}
+
+// withOperatorAuth accepts the operator bearer token on group mutation routes,
+// marking the request context with the operator identity, and otherwise falls
+// through to run auth.
+func (b *Broker) withOperatorAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		b.mu.RLock()
+		operator := b.operatorToken
+		node := b.localNode
+		b.mu.RUnlock()
+		if operator != "" && bearerAuthorized(r, operator) {
+			label := r.Header.Get(operatorLabelHeader)
+			if label == "" {
+				label = "operator"
+			}
+			if !validOperatorLabel(label) {
+				writeCodedError(w, http.StatusBadRequest, "invalid operator label", "invalid-request")
+				return
+			}
+			op := operatorCall{label: label, node: node}
+			ctx := context.WithValue(r.Context(), operatorContextKey{}, op)
+			next(w, r.WithContext(ctx))
 			return
 		}
 		b.withAuth(next)(w, r)

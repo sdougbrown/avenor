@@ -533,7 +533,7 @@ address and changes nothing about what the broker itself accepts.
 A hub deployment has two mode-0600 files:
 
 - A **hub profile** on the hub host holds the bind address, control socket,
-  link state file, and the admin and observer credentials. `avenor broker init`
+  link state file, and the admin, observer and operator credentials. `avenor broker init`
   writes it to `$AVENOR_BROKER_CONFIG`, else
   `$XDG_CONFIG_HOME/avenor/broker.json` (default
   `~/.config/avenor/broker.json`), and `avenor broker run` starts the supervisor
@@ -560,9 +560,9 @@ bind. Include it whenever other machines enroll: enrollment returns this URL to
 the client. Use an `https://` advertise URL for remote nodes. Top-level peer
 records accept plaintext `http://` only for loopback addresses. A node reaching
 a non-loopback `http://` hub cannot register a top-level hub peer. `avenor
-broker token --kind observer|admin|node` prints a credential without putting it
+broker token --kind observer|operator|admin|node` prints a credential without putting it
 in argv. `avenor broker run` is the service `ExecStart`; it starts the hub
-supervisor with the broker, enrollment routes, and observer credential wired.
+supervisor with the broker, enrollment routes, and observer and operator credentials wired.
 
 Client config shape:
 
@@ -671,6 +671,21 @@ caller identity, so it sees all local runs and adopted branch runs the same way
 the hub's supervisor does, and last-turn reads relay to the branch that owns the
 target. A UI or overview process can poll those two routes on the side without
 being part of brokering; writes still require the owning run's credential.
+
+### Operator
+
+A hub profile also generates an operator credential; print it with `avenor
+broker token --kind operator` (an older profile without one keeps working with
+operator writes disabled; regenerate it with `avenor broker init --force`). It
+authenticates reads like the observer and adds group writes: `POST
+/groups/{name}/posts`, `summary`, and `close` with `Authorization: Bearer
+<operator_token>`. It is not a run: it never appears in the peer listing,
+holds no lease, and is never added to a group roster. `join` and `leave` stay
+run-only and answer the operator with `403 caller-required`. An optional
+`X-Avenor-Operator-Label` header (1–64 runes, default `operator`) names it on
+posts and summary updates, and `notify_members: true` on an operator post wakes
+every live member. Operator writes are hub-only; a linked branch answers `400
+invalid-scope`.
 
 ### Conversation discovery
 
