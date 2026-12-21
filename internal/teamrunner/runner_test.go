@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,10 +15,139 @@ import (
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/events"
+	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/messaging/localhttp"
 	"github.com/sdougbrown/avenor/internal/phaseconfig"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
+
+func TestTeamGroupSiblingNames(t *testing.T) {
+	name := strings.Repeat("界", 65)
+	opts := RunOptions{groupName: "team-a", groupScope: "local", activeMembers: []phaseconfig.Phase{
+		{Name: name}, {Name: `review, "docs"`}, {Name: "nested-loop", LoopFile: "loop.json"}, {Name: "nested-team", TeamFile: "team.json"},
+	}}
+	prompt := opts.groupGuidance("team", name)
+	if strings.Contains(prompt, "role=") || !strings.Contains(prompt, `Active siblings: "review, \"docs\"".`) || strings.Contains(prompt, "nested-") {
+		t.Error(prompt)
+	}
+}
+
+func TestTeamGroupLifecycle(t *testing.T) {
+	for _, mode := range []string{"success", "abort", "failure", "skipped"} {
+		t.Run(mode, func(t *testing.T) {
+			b := broker.New("")
+			if err := b.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer b.Stop()
+			token, err := b.CreateRun("tester", "tester")
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, err := localhttp.New(b.Addr(), messaging.LocalCredentials{RunID: "tester", Token: token})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := &TeamConfig{Group: true, Pre: []phaseconfig.Phase{{Name: "plan", Prompt: "{{.Phase}}"}}, Team: []phaseconfig.Phase{{Name: "skipme", Prompt: "skip", Conditional: true}}, Post: []phaseconfig.Phase{{Name: "review", Prompt: "results: {{.TeamOutput}}"}}}
+			if mode == "skipped" {
+				cfg.Post = nil
+			} else {
+				cfg.Team = append(cfg.Team, phaseconfig.Phase{Name: "alice", Prompt: "{{.Phase}}"})
+			}
+			if mode == "success" {
+				cfg.Team = append(cfg.Team, phaseconfig.Phase{Name: "bob", Prompt: "{{.Phase}}", Conditional: true})
+			}
+			before, _ := json.Marshal(cfg)
+			var name string
+			var calls atomic.Int32
+			res, err := Run(t.Context(), RunOptions{Config: cfg, WorkDir: t.TempDir(), Broker: b, EventSink: discardEventWriter{}, PhaseAttempt: func(ctx context.Context, p phaseconfig.Phase, _ int, _ string) (PhaseAttemptResult, error) {
+				calls.Add(1)
+				result := PhaseAttemptResult{StopReason: "end_turn", Output: "work done"}
+				switch p.Name {
+				case "plan":
+					name = regexp.MustCompile(`team-[a-f0-9]{12}`).FindString(p.Prompt)
+					if name == "" || !strings.HasPrefix(p.Prompt, "plan") || !strings.Contains(p.Prompt, "initial summary") {
+						t.Fatalf("plan: %s", p.Prompt)
+					}
+					r, e := client.Group(ctx, messaging.GroupRequest{Group: name, Action: "join", GroupMutation: messaging.GroupMutation{Scope: "local"}})
+					if e != nil || r.Status != 200 {
+						t.Fatalf("join: %+v %v", r, e)
+					}
+					result.Output = "<|team: skip | skipme|>"
+				case "alice", "bob":
+					peer := "none"
+					if mode == "success" {
+						peer = map[string]string{"alice": `"bob"`, "bob": `"alice"`}[p.Name]
+					}
+					for _, want := range []string{"Active siblings: " + peer + ".", `role="` + p.Name + `"`, "expected_version", "notify_members=true", "<channel>"} {
+						if !strings.Contains(p.Prompt, want) {
+							t.Errorf("missing %q: %s", want, p.Prompt)
+						}
+					}
+					if !strings.HasPrefix(p.Prompt, p.Name) || strings.Contains(p.Prompt, "skipme") {
+						t.Error(p.Prompt)
+					}
+					if mode == "abort" {
+						result.LoopDirective = "abort"
+					}
+					if mode == "failure" {
+						result.ExitCode = 1
+						result.StopReason = "error"
+					}
+				case "review":
+					if !strings.Contains(p.Prompt, "work done") || !strings.Contains(p.Prompt, "post log") {
+						t.Error(p.Prompt)
+					}
+				default:
+					t.Errorf("unexpected phase %q", p.Name)
+				}
+				if !strings.Contains(p.Prompt, name) || !strings.Contains(p.Prompt, `scope="local"`) {
+					t.Error(p.Prompt)
+				}
+				return result, nil
+			}})
+			if err != nil || calls.Load() != map[string]int32{"success": 4, "skipped": 1, "abort": 2, "failure": 2}[mode] {
+				t.Fatalf("calls=%d result=%+v err=%v", calls.Load(), res, err)
+			}
+			after, _ := json.Marshal(cfg)
+			if string(before) != string(after) {
+				t.Error("config mutated")
+			}
+			r, e := client.Group(t.Context(), messaging.GroupRequest{Action: "read", Group: name, GroupMutation: messaging.GroupMutation{Scope: "local"}})
+			if e != nil || r.Status != 404 {
+				t.Fatalf("read after cleanup: %+v %v", r, e)
+			}
+		})
+	}
+}
+
+func TestTeamGroupPromptOptInAndNudge(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		dir := t.TempDir()
+		calls := 0
+		cfg := &TeamConfig{Group: enabled, Team: []phaseconfig.Phase{{Name: "a", Prompt: "work", Requires: phaseconfig.PhaseRequirements{Files: []string{"done"}}}}}
+		result, err := Run(t.Context(), RunOptions{Config: cfg, Broker: broker.New(""), WorkDir: dir, EventSink: discardEventWriter{}, PhaseAttempt: func(_ context.Context, p phaseconfig.Phase, _ int, prev string) (PhaseAttemptResult, error) {
+			calls++
+			if prev == "" {
+				if enabled != strings.Contains(p.Prompt, "team-") || (!enabled && p.Prompt != "work") {
+					t.Error(p.Prompt)
+				}
+			} else {
+				if strings.Contains(p.Prompt, "team-") {
+					t.Error(p.Prompt)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "done"), []byte("ok"), 0600); err != nil {
+					t.Error(err)
+				}
+			}
+			return PhaseAttemptResult{SessionID: "session", StopReason: "end_turn"}, nil
+		}})
+		if calls != 2 || err != nil || result.ExitCode != 0 {
+			t.Fatalf("calls=%d %+v %v", calls, result, err)
+		}
+	}
+}
 
 // ---- Test helpers ----
 

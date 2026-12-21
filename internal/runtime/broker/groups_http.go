@@ -200,6 +200,9 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 	default:
 		return invalid.response()
 	}
+	if b.groups.role == GroupRoleLinkedBranch && !list && r.Scope == "" && b.groups.isLocalOnly(r.Group) {
+		r.Scope = "local"
+	}
 	scope, fail := b.groups.scope(r.Scope, list)
 	if fail != nil {
 		return fail.response()

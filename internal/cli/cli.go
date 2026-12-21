@@ -24,6 +24,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/phaseconfig"
 	"github.com/sdougbrown/avenor/internal/rosterconfig"
 	"github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	"github.com/sdougbrown/avenor/internal/runtime/factory"
 	"github.com/sdougbrown/avenor/internal/teamrunner"
 	"github.com/sdougbrown/cli-contract"
@@ -499,7 +500,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 	// the authoritative session/backend relationship local to this CLI run.
 	sessionBackends := newSessionBackendMap()
 
-	execAttempt := func(ctx context.Context, phase phaseSelection, resumeID, prompt string, provenance *runtime.LaunchProvenance) attemptResult {
+	execAttempt := func(ctx context.Context, phase phaseSelection, resumeID, prompt string, provenance *runtime.LaunchProvenance, prepare func(*runtime.StartOptions) error) attemptResult {
 		selection := phase.selection
 		// A resume restores the backend from the session, so this attempt may
 		// not be running on the default at all.
@@ -508,6 +509,11 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 			return attemptResult{exitCode: 1}
 		}
 		startOptions := runtime.StartOptions{Agent: selection.Agent, Model: selection.Model, Label: opts.Label, Dir: opts.Dir, ServerURL: discovery.URL, Thinking: selection.Thinking, PersistSessions: rosterconfig.MergePersistChoice(opts.PersistSessions, selection.PersistSessions), Launch: selection.Launch, Provenance: provenance}
+		if prepare != nil {
+			if err := prepare(&startOptions); err != nil {
+				return attemptResult{exitCode: 1, err: err}
+			}
+		}
 		return runAttempt(ctx, attemptConfig{
 			startOptions:           startOptions,
 			backend:                selection.Backend,
@@ -602,7 +608,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 				selectionMu.Unlock()
 			}
 			r := execAttempt(ctx, resolved, prevSessionID, phase.Prompt, runtime.PhaseLaunchProvenance(
-				runID, runtime.LaunchKindLoop, phase.Name, opts.Label, &iteration, attemptNum))
+				runID, runtime.LaunchKindLoop, phase.Name, opts.Label, &iteration, attemptNum), nil)
 			if r.err != nil {
 				return looprunner.PhaseAttemptResult{ExitCode: 1}, r.err
 			}
@@ -619,7 +625,8 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 		}
 	}
 
-	makePhaseAttemptForTeam := func(roster *rosterconfig.Config) func(context.Context, phaseconfig.Phase, int, string) (teamrunner.PhaseAttemptResult, error) {
+	makePhaseAttemptForTeam := func(roster *rosterconfig.Config, b *broker.Broker, cleanup *[]string) func(context.Context, phaseconfig.Phase, int, string) (teamrunner.PhaseAttemptResult, error) {
+		var runs teamrunner.GroupRuns
 		var selectionMu sync.Mutex
 		resolvedSelections := make(map[string]phaseSelection)
 		return func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, prevSessionID string) (teamrunner.PhaseAttemptResult, error) {
@@ -662,8 +669,28 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 				resolvedSelections[phase.Name] = resolved
 				selectionMu.Unlock()
 			}
+			var member runtime.StartOptions
 			r := execAttempt(ctx, resolved, prevSessionID, phase.Prompt, runtime.PhaseLaunchProvenance(
-				runID, runtime.LaunchKindTeam, phase.Name, opts.Label, nil, attemptNum))
+				runID, runtime.LaunchKindTeam, phase.Name, opts.Label, nil, attemptNum), func(start *runtime.StartOptions) error {
+				if b == nil {
+					return nil
+				}
+				start.Broker = b
+				reused, err := runs.Prepare(start, phase.Name, prevSessionID, "")
+				if err != nil {
+					return err
+				}
+				member = *start
+				if !reused {
+					selectionMu.Lock()
+					*cleanup = append(*cleanup, start.RuntimeID)
+					selectionMu.Unlock()
+				}
+				return nil
+			})
+			if b != nil {
+				runs.Remember(r.sessionID, member)
+			}
 			if r.err != nil {
 				return teamrunner.PhaseAttemptResult{ExitCode: 1}, r.err
 			}
@@ -676,10 +703,29 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 				LoopLabel:     r.loopLabel,
 				Output:        r.output,
 				FinalReply:    r.finalReply,
-				BrokerRunID:   "",
+				BrokerRunID:   member.RuntimeID,
 				Result:        r.result,
 			}, nil
 		}
+	}
+	runTeam := func(ctx context.Context, options teamrunner.RunOptions) (teamrunner.RunResult, error) {
+		var ids []string
+		if options.Config.Group {
+			b := broker.New("")
+			b.ConfigureGroups(broker.GroupRoleStandalone, "")
+			if err := b.Start(); err != nil {
+				return teamrunner.RunResult{}, err
+			}
+			defer b.Stop()
+			defer func() {
+				for _, id := range ids {
+					b.DeleteRun(id)
+				}
+			}()
+			options.Broker = b
+		}
+		options.PhaseAttempt = makePhaseAttemptForTeam(options.Roster, options.Broker, &ids)
+		return teamrunner.Run(ctx, options)
 	}
 
 	if opts.LoopFile != "" {
@@ -748,18 +794,18 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 						}, err
 					}
 					subOpts := teamrunner.RunOptions{
-						WorkDir:      opts.Dir,
-						RunID:        runID,
-						EventSink:    writer,
-						Config:       subCfg,
-						MaxRetries:   opts.MaxRetries,
-						Broker:       nil,
-						ConfigDir:    filepath.Dir(configPath),
-						Roster:       subRoster,
-						PhaseAttempt: makePhaseAttemptForTeam(subRoster),
-						NestedRun:    teamNestedRun,
+						WorkDir:    opts.Dir,
+						RunID:      runID,
+						EventSink:  writer,
+						Config:     subCfg,
+						MaxRetries: opts.MaxRetries,
+						Broker:     nil,
+						ConfigDir:  filepath.Dir(configPath),
+						Roster:     subRoster,
+
+						NestedRun: teamNestedRun,
 					}
-					subResult, err := teamrunner.Run(ctx, subOpts)
+					subResult, err := runTeam(ctx, subOpts)
 					if err != nil {
 						return looprunner.NestedResult{}, err
 					}
@@ -884,18 +930,18 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 						return teamrunner.NestedResult{}, fmt.Errorf("load nested team config: %w", err)
 					}
 					subOpts := teamrunner.RunOptions{
-						WorkDir:      opts.Dir,
-						RunID:        runID,
-						EventSink:    writer,
-						Config:       subCfg,
-						MaxRetries:   opts.MaxRetries,
-						Broker:       nil,
-						ConfigDir:    filepath.Dir(configPath),
-						Roster:       subRoster,
-						PhaseAttempt: makePhaseAttemptForTeam(subRoster),
-						NestedRun:    makeNestedRun(subRoster),
+						WorkDir:    opts.Dir,
+						RunID:      runID,
+						EventSink:  writer,
+						Config:     subCfg,
+						MaxRetries: opts.MaxRetries,
+						Broker:     nil,
+						ConfigDir:  filepath.Dir(configPath),
+						Roster:     subRoster,
+
+						NestedRun: makeNestedRun(subRoster),
 					}
-					subResult, err := teamrunner.Run(ctx, subOpts)
+					subResult, err := runTeam(ctx, subOpts)
 					if err != nil {
 						return teamrunner.NestedResult{}, err
 					}
@@ -913,16 +959,16 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 		nestedRun := makeNestedRun(rootRoster)
 
 		runOpts := teamrunner.RunOptions{
-			WorkDir:      opts.Dir,
-			RunID:        runID,
-			EventSink:    writer,
-			Config:       cfg,
-			MaxRetries:   opts.MaxRetries,
-			Broker:       nil,
-			ConfigDir:    filepath.Dir(opts.TeamFile),
-			Roster:       rootRoster,
-			PhaseAttempt: makePhaseAttemptForTeam(rootRoster),
-			NestedRun:    nestedRun,
+			WorkDir:    opts.Dir,
+			RunID:      runID,
+			EventSink:  writer,
+			Config:     cfg,
+			MaxRetries: opts.MaxRetries,
+			Broker:     nil,
+			ConfigDir:  filepath.Dir(opts.TeamFile),
+			Roster:     rootRoster,
+
+			NestedRun: nestedRun,
 		}
 
 		stopPID, ok := publishPIDFile(opts.PIDFile, stderr)
@@ -934,7 +980,7 @@ func runWithOptions(opts runOptions, getenv func(string) string, stderr io.Write
 		trCtx, trCancel := context.WithCancel(runCtx)
 		defer trCancel()
 
-		result, err := teamrunner.Run(trCtx, runOpts)
+		result, err := runTeam(trCtx, runOpts)
 		if err != nil {
 			fmt.Fprintf(stderr, "avenor: team run: %v\n", err)
 			if settleControl != nil {

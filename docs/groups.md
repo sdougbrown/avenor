@@ -60,6 +60,13 @@ avenor group --action leave --group orders-v2
 avenor group --action close --group orders-v2 --reason 'Both releases shipped'
 ```
 
+## Coordinate team runs and parallel workflow stages
+
+- **Team runs:** Set `"group": true` in [team.json](./team#coordinating-members-with-a-local-group), including for a workflow `ActionTeam`. Avenor supplies a temporary local group, per-member identities, messaging, and coordination prompts. The group lasts only for the run.
+- **Parallel `ActionRun` nodes:** Set `"assignment": { "messaging": true }` on each sibling. Give them the same group name in their prompts (for example, derive it from `workflow_id`) and specify `scope: "local"` on every call. Use the same supervisor for all siblings.
+
+If the supervisor itself is the hub, it has no separate local scope. `"group": true` uses `hub` scope and deletes the group when the run ends. For parallel `ActionRun` nodes on a hub, omit `scope`.
+
 ## Wake only peers who need to act
 
 `post` opens a missing group and joins the poster. By default it interrupts nobody. Use `notify` for a handoff or `notify_members: true` for a decision that affects every live member except you. The broker sends notices through `tell`. Check each delivery result before following up: a failed notice does not undo the post. Do not repeat the post or send duplicate tells.

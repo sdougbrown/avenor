@@ -9,6 +9,19 @@ import (
 	"github.com/sdougbrown/avenor/internal/phaseconfig"
 )
 
+func TestTeamGroupConfig(t *testing.T) {
+	for file, body := range map[string]string{"team.json": `{"group":true,"team":[{"name":"a","prompt":"go"}]}`, "team.yaml": "group: true\nteam:\n - name: a\n   prompt: go", "team.toml": "group=true\n[[team]]\nname='a'\nprompt='go'", "default.json": `{"team":[{"name":"a","prompt":"go"}]}`} {
+		path := filepath.Join(t.TempDir(), file)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadTeamConfig(path)
+		if err != nil || cfg.Group != (file != "default.json") {
+			t.Fatalf("%s: %+v %v", file, cfg, err)
+		}
+	}
+}
+
 func TestLoadTeamConfig(t *testing.T) {
 	t.Parallel()
 

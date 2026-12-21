@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,34 @@ import (
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/runtime"
 )
+
+func TestRunTeamFileLocalGroup(t *testing.T) {
+	dir := t.TempDir()
+	path := writeCLIConfig(t, "team.json", `{"group":true,"team":[{"name":"alice","prompt":"A"},{"name":"bob","prompt":"B"}]}`)
+	calls := make(chan runtime.StartOptions, 2)
+	old := runAttempt
+	t.Cleanup(func() { runAttempt = old })
+	runAttempt = func(_ context.Context, c attemptConfig, _ attemptDeps) attemptResult {
+		o := c.startOptions
+		if o.Broker == nil || o.Broker.LocalGroupScope() != "local" || !o.MessagingOn || o.Messaging == nil || !*o.Messaging || o.BrokerToken == "" || o.Broker.GetRun(o.RuntimeID).Token != o.BrokerToken || !strings.Contains(c.initialPrompt, "team-") {
+			t.Errorf("missing group launch for %q", o.Label)
+		}
+		calls <- o
+		return attemptResult{sessionID: o.Label, stopReason: "end_turn"}
+	}
+	var stderr strings.Builder
+	if code := run([]string{"--dir", dir, "--team-file", path, "--run-id", "run_group"}, func(string) string { return "" }, &stderr); code != 0 || len(calls) != 2 {
+		t.Fatalf("%d: %s", code, stderr.String())
+	}
+	a, b := <-calls, <-calls
+	if a.Broker != b.Broker || a.RuntimeID == b.RuntimeID || a.BrokerToken == b.BrokerToken || a.Label == b.Label || a.Broker.GetRun(a.RuntimeID) != nil || b.Broker.GetRun(b.RuntimeID) != nil {
+		t.Fatal("expected distinct, retired members on a shared broker")
+	}
+	if conn, err := net.DialTimeout("tcp", a.Broker.Addr(), time.Second); err == nil {
+		conn.Close()
+		t.Fatal("team broker still listening after exit")
+	}
+}
 
 type stage6Session struct {
 	opts   runtime.StartOptions

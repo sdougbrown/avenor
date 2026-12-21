@@ -75,7 +75,7 @@ Phases run to the natural end of their session before Avenor acts on a marker. A
 
 ## Team config file
 
-A config file with three top-level keys. The file can be JSON, YAML, or TOML — the format is detected from the file extension:
+Use JSON, YAML, or TOML. Avenor detects the format from the file extension:
 
 | Key | Type | Required | Description |
 |---|---|---|---|
@@ -83,6 +83,7 @@ A config file with three top-level keys. The file can be JSON, YAML, or TOML —
 | `team` | `Phase[]` | At least one of `pre` or `team` must be non-empty | Phases that run in parallel as team members |
 | `post` | `Phase[]` | No | Phases that run once, in order, after all team members complete |
 | `roster_file` | `string` | No | Path to a roster map. Direct phases select entries with `roster_entry` |
+| `group` | `boolean` | No | Enable a temporary group for this run. Defaults to `false`. |
 
 ### Phase fields
 
@@ -104,6 +105,26 @@ Each phase object:
 Phase names must be unique across `pre`, `team`, and `post`. The name `(initial)` is reserved for the implicit pre-phase created when you pass `--prompt` or `--prompt-file` alongside `--team-file`.
 
 `loop_file` and `team_file` are mutually exclusive. `prompt` and `prompt_file` are mutually exclusive. A phase that sets `loop_file` or `team_file` cannot also set `prompt` or `prompt_file`.
+
+## Coordinating members with a local group
+
+Set `group` when members need to share decisions before the parallel work ends:
+
+```json
+{
+  "group": true,
+  "team": [
+    {"name": "api", "prompt": "Define the response fields."},
+    {"name": "client", "prompt": "Update the client to use the agreed fields."}
+  ]
+}
+```
+
+Avenor enables messaging and gives each member its own broker identity. Each phase receives the same temporary group name and scope. A `pre` phase can seed a plan. Each `team` prompt lists active siblings, excluding skipped members. A `post` phase can read the final pinned summary and post log alongside the team output.
+
+Nested `loop_file` and `team_file` phases do not join the parent group. A nested `team_file` with `"group": true` gets its own group.
+
+The first join or post creates the [group](./groups). The CLI and standalone or linked supervisors use `scope: "local"`, so the group stays in memory and never reaches a hub. A broker running as the hub itself supports only `hub` scope. Avenor deletes the group when the run ends, even on failure.
 
 ## Roster-backed phases
 

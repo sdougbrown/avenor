@@ -10,6 +10,7 @@ import (
 )
 
 type TeamConfig struct {
+	Group      bool                `json:"group,omitempty"`
 	RosterFile string              `json:"roster_file,omitempty"`
 	Pre        []phaseconfig.Phase `json:"pre"`
 	Team       []phaseconfig.Phase `json:"team"`
