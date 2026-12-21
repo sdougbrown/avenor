@@ -40,14 +40,25 @@ func controlSocket(inv clicontract.Invocation) (string, error) {
 // controlSocketFor resolves the same attachment for one command, so a refusal
 // names the command that needs the socket.
 func controlSocketFor(inv clicontract.Invocation, command string) (string, error) {
-	coords, _, err := boundOptionalCoordinates(inv, command)
+	coords, err := controlCoordinatesFor(inv, command)
 	if err != nil {
 		return "", err
 	}
-	if coords.socket == "" {
-		return "", usageErrorf("%s: --socket is required (or --bind-host and --bind-session)", command)
-	}
 	return coords.socket, nil
+}
+
+// controlCoordinatesFor resolves a control attachment's coordinates, keeping
+// the derived flag so a caller can tell a conversation's own supervisor from
+// an operator-configured one.
+func controlCoordinatesFor(inv clicontract.Invocation, command string) (boundCoordinates, error) {
+	coords, _, err := boundOptionalCoordinates(inv, command)
+	if err != nil {
+		return coords, err
+	}
+	if coords.socket == "" {
+		return coords, usageErrorf("%s: --socket is required (or --bind-host and --bind-session)", command)
+	}
+	return coords, nil
 }
 
 // handleControlStatus prints one runtime's snapshot, or every runtime's.

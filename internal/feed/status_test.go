@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -55,6 +56,18 @@ func (b *lockedBuffer) lines() []string {
 	return strings.Split(text, "\n")
 }
 
+// statusChildWire pins the allowlisted child keys.
+type statusChildWire struct {
+	RuntimeID         string `json:"runtime_id"`
+	Label             string `json:"label"`
+	Agent             string `json:"agent"`
+	Backend           string `json:"backend"`
+	Model             string `json:"model"`
+	Status            string `json:"status"`
+	Phase             string `json:"phase"`
+	PendingPermission bool   `json:"pending_permission"`
+}
+
 // statusWire pins the JSON keys the view host reads. It is deliberately not
 // StatusValue: marshaling and unmarshaling one type cannot catch a tag rename.
 type statusWire struct {
@@ -63,9 +76,11 @@ type statusWire struct {
 		Blocked     int `json:"blocked"`
 		Unavailable int `json:"unavailable"`
 	} `json:"runs"`
-	NestedTotal int `json:"nested_total"`
-	Unread      int `json:"unread"`
-	Errors      int `json:"errors"`
+	NestedTotal int               `json:"nested_total"`
+	Unread      int               `json:"unread"`
+	Errors      int               `json:"errors"`
+	Children    []statusChildWire `json:"children"`
+	Truncated   bool              `json:"truncated"`
 }
 
 // decodeStatus reads one view-feed line into the wire shape.
@@ -373,8 +388,220 @@ func TestSummarizeRuns(t *testing.T) {
 		{"status": "done"},
 		{"status": "failed"},
 	}
-	value := summarizeRuns(runs, 4)
+	value := summarizeRuns(runs, 4, false)
 	if value.Runs.Running != 3 || value.Runs.Blocked != 1 || value.Runs.Unavailable != 1 {
 		t.Fatalf("buckets = %+v, want 3 running, 1 blocked, 1 unavailable", value.Runs)
+	}
+	withChildren := summarizeRuns(runs, 4, true)
+	if len(withChildren.Children) != 5 {
+		t.Fatalf("children = %d, want the 5 counted runs without the turn-complete ones", len(withChildren.Children))
+	}
+}
+
+// captureStatusLine runs a status feed for its startup line and stops it.
+func captureStatusLine(t *testing.T, runner Status) string {
+	t.Helper()
+	out := &lockedBuffer{}
+	runner.Out = out
+	if runner.Debounce == 0 {
+		runner.Debounce = time.Millisecond
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- runner.Run(ctx) }()
+	line := waitForLines(t, out, 1)[0]
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0 on cancellation", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("status runner did not stop on cancellation")
+	}
+	return line
+}
+
+// runningChild builds one running run map with display metadata.
+func runningChild(id string) map[string]any {
+	return map[string]any{
+		"runtime_id": id,
+		"label":      "worker-" + id,
+		"agent":      "reviewer",
+		"backend":    "pi",
+		"model":      "model-a",
+		"status":     "running",
+		"phase":      "working",
+	}
+}
+
+// TestStatusChildrenDisabledOmitsTheKey proves a shared supervisor's line
+// carries no children key at all.
+func TestStatusChildrenDisabledOmitsTheKey(t *testing.T) {
+	source := &fakeStatusSource{
+		runs:   []map[string]any{runningChild("rt_1")},
+		events: make(chan string),
+	}
+	line := captureStatusLine(t, Status{Source: source, Children: false})
+	if strings.Contains(line, `"children"`) {
+		t.Fatalf("line %q contains children, want totals only", line)
+	}
+	if strings.Contains(line, `"truncated"`) {
+		t.Fatalf("line %q contains truncated, want it omitted when false", line)
+	}
+}
+
+// TestStatusChildrenCarryOnlyAllowlistedFields proves the child list copies
+// display metadata only, never output, paths, process ids or credentials.
+func TestStatusChildrenCarryOnlyAllowlistedFields(t *testing.T) {
+	run := runningChild("rt_1")
+	run["agent"] = ""
+	run["effective_agent"] = "reviewer"
+	run["backend"] = ""
+	run["effective_backend"] = "pi"
+	run["model"] = ""
+	run["effective_model"] = "model-a"
+	run["pending_permission"] = false
+	run["final_output"] = "secret-output-value"
+	run["event_path"] = "/secret/event/path"
+	run["on_event"] = "/secret/on-event"
+	run["sentinel_file"] = "/secret/sentinel"
+	run["pid"] = float64(424242)
+	run["dir"] = "/secret/dir"
+	run["token"] = "secret-token"
+	run["permission"] = map[string]any{"payload": "secret-permission-payload"}
+	source := &fakeStatusSource{
+		runs:   []map[string]any{run},
+		events: make(chan string),
+	}
+	line := captureStatusLine(t, Status{Source: source, Children: true})
+	for _, forbidden := range []string{
+		"final_output", "secret-output-value",
+		"event_path", "/secret/event/path",
+		"on_event", "/secret/on-event",
+		"sentinel_file", "/secret/sentinel",
+		"pid", "424242",
+		"dir", "/secret/dir",
+		"secret-token",
+		"\"permission\":", "secret-permission-payload",
+	} {
+		if strings.Contains(line, forbidden) {
+			t.Fatalf("line %q contains %q, want only allowlisted child fields", line, forbidden)
+		}
+	}
+	var record struct {
+		Data struct {
+			Children []map[string]any `json:"children"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(line), &record); err != nil {
+		t.Fatalf("decode line %q: %v", line, err)
+	}
+	if len(record.Data.Children) != 1 {
+		t.Fatalf("children = %v, want one child", record.Data.Children)
+	}
+	child := record.Data.Children[0]
+	if len(child) != 8 {
+		t.Fatalf("child keys = %v, want exactly the 8 allowlisted fields", child)
+	}
+	decoded := decodeStatus(t, line)
+	got := decoded.Children[0]
+	want := statusChildWire{
+		RuntimeID: "rt_1", Label: "worker-rt_1", Agent: "reviewer",
+		Backend: "pi", Model: "model-a", Status: "running", Phase: "working",
+		PendingPermission: false,
+	}
+	if got != want {
+		t.Fatalf("child = %+v, want %+v", got, want)
+	}
+}
+
+// TestStatusPublishesWhenAChildChanges proves replacing one running child
+// with another at the same totals is a change the feed publishes.
+func TestStatusPublishesWhenAChildChanges(t *testing.T) {
+	source := &fakeStatusSource{
+		runs:   []map[string]any{runningChild("rt_1")},
+		events: make(chan string, 8),
+	}
+	out := &lockedBuffer{}
+	runner := Status{Source: source, Out: out, Children: true, Debounce: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- runner.Run(ctx) }()
+
+	first := decodeStatus(t, waitForLines(t, out, 1)[0])
+	if first.Runs.Running != 1 || len(first.Children) != 1 || first.Children[0].RuntimeID != "rt_1" {
+		t.Fatalf("startup value = %+v, want one running child rt_1", first)
+	}
+
+	source.setRuns([]map[string]any{runningChild("rt_2")})
+	source.events <- "session.start"
+	second := decodeStatus(t, waitForLines(t, out, 2)[1])
+	if second.Runs.Running != 1 || len(second.Children) != 1 || second.Children[0].RuntimeID != "rt_2" {
+		t.Fatalf("changed value = %+v, want the same totals with child rt_2", second)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0 on cancellation", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runner did not stop on cancellation")
+	}
+}
+
+// TestStatusChildrenSortNaturally proves rt_2 sorts before rt_10.
+func TestStatusChildrenSortNaturally(t *testing.T) {
+	source := &fakeStatusSource{
+		runs: []map[string]any{
+			runningChild("rt_10"),
+			runningChild("rt_2"),
+			runningChild("rt_1"),
+		},
+		events: make(chan string),
+	}
+	line := captureStatusLine(t, Status{Source: source, Children: true})
+	decoded := decodeStatus(t, line)
+	if len(decoded.Children) != 3 {
+		t.Fatalf("children = %+v, want three", decoded.Children)
+	}
+	want := []string{"rt_1", "rt_2", "rt_10"}
+	for i, id := range want {
+		if decoded.Children[i].RuntimeID != id {
+			t.Fatalf("children order = %+v, want %v", decoded.Children, want)
+		}
+	}
+}
+
+// TestStatusChildrenTruncateToTheLineBudget proves a large run set yields a
+// bounded line with truncated set and the totals preserved.
+func TestStatusChildrenTruncateToTheLineBudget(t *testing.T) {
+	const count = 2000
+	runs := make([]map[string]any, 0, count)
+	for i := 1; i <= count; i++ {
+		runs = append(runs, runningChild(fmt.Sprintf("rt_%d", i)))
+	}
+	source := &fakeStatusSource{runs: runs, events: make(chan string)}
+	line := captureStatusLine(t, Status{Source: source, Children: true})
+	if len(line) > 60*1024 {
+		t.Fatalf("line length = %d, want at most 60 KiB", len(line))
+	}
+	decoded := decodeStatus(t, line)
+	if decoded.Runs.Running != count {
+		t.Fatalf("running total = %d, want %d unchanged by truncation", decoded.Runs.Running, count)
+	}
+	if !decoded.Truncated {
+		t.Fatal("truncated = false, want true when children were dropped")
+	}
+	if len(decoded.Children) == 0 || len(decoded.Children) >= count {
+		t.Fatalf("children = %d, want a nonempty prefix shorter than %d", len(decoded.Children), count)
+	}
+	if decoded.Children[0].RuntimeID != "rt_1" {
+		t.Fatalf("first child = %q, want the natural-order prefix kept from the start", decoded.Children[0].RuntimeID)
+	}
+	if last := decoded.Children[len(decoded.Children)-1].RuntimeID; last == "rt_2000" {
+		t.Fatal("rt_2000 survived, want children dropped from the end")
 	}
 }

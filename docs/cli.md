@@ -541,6 +541,15 @@ pi supervisors. `unread` is always 0: the supervisor has no read state for a
 CLI consumer. `errors` counts failed refreshes since the last successful one. A
 feed whose event stream ends exits 1 so the host restarts it.
 
+When bind coordinates derive the conversation's own supervisor socket, the line
+also carries `children`: the counted runs (blocked, running/waiting and
+unavailable, excluding turn-complete runs) sorted naturally by `runtime_id`,
+each with `runtime_id`, `label`, `agent`, `backend`, `model`, `status`, `phase`
+and `pending_permission`. A shared supervisor — reached through an explicit
+`--socket` or `$AVENOR_SOCKET` — omits `children` so it cannot expose another
+conversation's runs. If the encoded line would exceed 60 KiB, trailing children
+are dropped and `truncated` is set to `true`; the totals stay unchanged.
+
 Both feeds take the bind-coordinate flags (`--socket`, `--bind-host`,
 `--bind-session`) and their environment defaults. `feed status` needs no
 conversation binding.
