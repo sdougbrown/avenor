@@ -208,6 +208,16 @@ func TestOperatorClose(t *testing.T) {
 	}
 }
 
+func TestOperatorRejectsOversizedMutation(t *testing.T) {
+	b := operatorGroupBroker(t, GroupRoleStandalone)
+	body := `{"body":"` + strings.Repeat("a", 1<<20) + `"}`
+	operatorGroupCall(t, b, http.MethodPost, "/Team/posts", body, "Derby UI", http.StatusRequestEntityTooLarge)
+	raw := operatorGroupCall(t, b, http.MethodGet, "", "", "", 200)
+	if !strings.Contains(raw, `"groups":[]`) {
+		t.Fatalf("oversized operator post mutated groups: %s", raw)
+	}
+}
+
 func TestOperatorHubScopeRefusedOnLinkedBranch(t *testing.T) {
 	b := operatorGroupBroker(t, GroupRoleLinkedBranch)
 	raw := operatorGroupCall(t, b, http.MethodPost, "/Team/posts", `{"scope":"hub","body":"one"}`, "", 400)
