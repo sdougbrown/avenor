@@ -60,6 +60,31 @@ func TestMsgID(t *testing.T) {
 		}
 	})
 
+	t.Run("receiver tolerates positive sender clock skew within allowance", func(t *testing.T) {
+		for _, skew := range []time.Duration{20 * time.Millisecond, ClockSkewAllowance} {
+			senderNow := now.Add(skew)
+			id, err := NewMsgID(senderNow, time.Time{})
+			if err != nil {
+				t.Fatalf("NewMsgID(skew=%s): %v", skew, err)
+			}
+			got, err := ParseMsgID(id, now)
+			if err != nil {
+				t.Fatalf("ParseMsgID(skew=%s): %v", skew, err)
+			}
+			if want := senderNow.Add(MaxAcceptanceHorizon); !got.Equal(want) {
+				t.Fatalf("deadline(skew=%s) = %s, want %s", skew, got, want)
+			}
+		}
+
+		beyond, err := NewMsgID(now.Add(ClockSkewAllowance+time.Millisecond), time.Time{})
+		if err != nil {
+			t.Fatalf("NewMsgID(beyond): %v", err)
+		}
+		if _, err := ParseMsgID(beyond, now); !errors.Is(err, ErrMessageIDHorizon) {
+			t.Fatalf("ParseMsgID(beyond allowance) error = %v, want ErrMessageIDHorizon", err)
+		}
+	})
+
 	t.Run("malformed", func(t *testing.T) {
 		for _, id := range []string{"", "av1", "av1.zz.00", "av2.abc.0123", "av1.abc.nothex"} {
 			if _, err := ParseMsgID(id, now); !errors.Is(err, ErrMalformedMessageID) {
