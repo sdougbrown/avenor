@@ -926,6 +926,11 @@ type operatorCall struct {
 
 const operatorLabelHeader = "X-Avenor-Operator-Label"
 
+// operatorSenderID is the non-routeable sender identity recorded on operator
+// group posts. Run registration and minting refuse it, and it is distinct from
+// ordinary run IDs, so a live run named "operator" cannot collide with it.
+const operatorSenderID = "operator:group"
+
 func operatorCallFrom(ctx context.Context) (operatorCall, bool) {
 	op, ok := ctx.Value(operatorContextKey{}).(operatorCall)
 	return op, ok
@@ -1093,6 +1098,10 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.RunID == "" {
 		http.Error(w, "missing run_id", http.StatusBadRequest)
+		return
+	}
+	if body.RunID == operatorSenderID {
+		writeCodedError(w, http.StatusBadRequest, "run_id is reserved", "invalid-request")
 		return
 	}
 	b.mu.RLock()
@@ -3099,6 +3108,9 @@ func (b *Broker) LastPolled(runID string) (time.Time, bool) {
 // CreateRun registers a new run under name, the display label its peers see.
 // An empty name registers the run under its run ID. It returns the run token.
 func (b *Broker) CreateRun(runID, name string) (string, error) {
+	if runID == operatorSenderID {
+		return "", fmt.Errorf("run id %q is reserved", runID)
+	}
 	b.mu.Lock()
 	if _, exists := b.runs[runID]; exists {
 		b.mu.Unlock()
@@ -3146,6 +3158,9 @@ func (b *Broker) EnsurePeerRun(runID string) (string, bool, error) {
 // caller names the record kind, and the adoption rule and the broker lock are
 // written once.
 func (b *Broker) ensureRun(runID, name string, peer bool) (string, bool, error) {
+	if runID == operatorSenderID {
+		return "", false, fmt.Errorf("run id %q is reserved", runID)
+	}
 	b.mu.Lock()
 	if st, exists := b.runs[runID]; exists {
 		token := st.Token

@@ -2,6 +2,7 @@ package broker
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,7 +51,7 @@ func TestOperatorPostCreatesGroupWithoutMembership(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Post.Body != "hello" || result.Post.FromLabel != "Derby UI" || result.Post.FromConversationID != "operator" || result.Post.FromRunID != "operator" {
+	if result.Post.Body != "hello" || result.Post.FromLabel != "Derby UI" || result.Post.FromConversationID != operatorSenderID || result.Post.FromRunID != operatorSenderID {
 		t.Fatalf("unexpected post: %+v", result.Post)
 	}
 	if len(result.Group.Members) != 0 {
@@ -183,7 +184,7 @@ func TestOperatorClose(t *testing.T) {
 		t.Fatalf("closed group page = %+v", page)
 	}
 	reason := page.Posts[len(page.Posts)-1]
-	if reason.Body != "done" || reason.FromConversationID != "operator" || reason.FromRunID != "operator" || reason.FromLabel != "Derby UI" {
+	if reason.Body != "done" || reason.FromConversationID != operatorSenderID || reason.FromRunID != operatorSenderID || reason.FromLabel != "Derby UI" {
 		t.Fatalf("reason post = %+v", reason)
 	}
 
@@ -215,6 +216,45 @@ func TestOperatorRejectsOversizedMutation(t *testing.T) {
 	raw := operatorGroupCall(t, b, http.MethodGet, "", "", "", 200)
 	if !strings.Contains(raw, `"groups":[]`) {
 		t.Fatalf("oversized operator post mutated groups: %s", raw)
+	}
+}
+
+func TestOperatorPostDoesNotCollideWithLiveOperatorRun(t *testing.T) {
+	b := operatorGroupBroker(t, GroupRoleStandalone)
+	if _, err := b.CreateRun("operator", "live-operator"); err != nil {
+		t.Fatalf("create live operator run: %v", err)
+	}
+	groupCall(t, b, "operator", "/Team/join", `"role":"dev"`, 200)
+	raw := operatorGroupCall(t, b, http.MethodPost, "/Team/posts", `{"body":"ping","notify_members":true}`, "Derby UI", 200)
+	var result struct {
+		NotifyResults []messaging.GroupNotifyResult `json:"notify_results"`
+	}
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.NotifyResults) != 1 || result.NotifyResults[0].RunID != "operator" || result.NotifyResults[0].Outcome != "sent" {
+		t.Fatalf("operator notification to live run = %+v, want sent", result.NotifyResults)
+	}
+	msgs, err := b.DrainAgentMessages("operator", 10)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("live operator run messages = %v, %v", msgs, err)
+	}
+	if msgs[0].FromRunID != operatorSenderID || msgs[0].Sender != operatorSenderID {
+		t.Fatalf("message sender = (%q, %q), want sender identity %q", msgs[0].FromRunID, msgs[0].Sender, operatorSenderID)
+	}
+
+	if _, err := b.CreateRun(operatorSenderID, "fake operator"); err == nil {
+		t.Fatal("CreateRun accepted the reserved operator sender id")
+	}
+	if _, _, err := b.EnsureRun(operatorSenderID, "fake operator"); err == nil {
+		t.Fatal("EnsureRun accepted the reserved operator sender id")
+	}
+	status, body := postBroker(t, b.Addr(), "register", fmt.Sprintf(`{"run_id":%q}`, operatorSenderID))
+	if status != http.StatusBadRequest || body["code"] != "invalid-request" {
+		t.Fatalf("register operator sender id = (%d, %v), want 400 invalid-request", status, body)
+	}
+	if b.GetRun(operatorSenderID) != nil {
+		t.Fatal("reserved operator sender id was registered")
 	}
 }
 

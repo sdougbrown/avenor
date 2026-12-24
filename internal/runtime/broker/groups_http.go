@@ -135,8 +135,8 @@ var groupCallerRequired = &groupFailure{status: 403, code: "caller-required", me
 
 func (b *Broker) commitGroup(run, name, action string, req groupMutation, operator *operatorCall) (groupResult, *groupFailure) {
 	if operator != nil {
-		conversation := messaging.Conversation{ConversationID: "operator", Label: operator.label, Node: operator.node}
-		return b.groups.mutate(name, action, req, conversation, "operator", true)
+		conversation := messaging.Conversation{ConversationID: operatorSenderID, Label: operator.label, Node: operator.node}
+		return b.groups.mutate(name, action, req, conversation, operatorSenderID, true)
 	}
 	generation := b.store.Generation()
 	b.mu.RLock()
