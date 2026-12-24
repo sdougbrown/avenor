@@ -200,10 +200,11 @@ func (s *feedStatusSource) Events() <-chan string { return s.events }
 // feed that starts first exits 1, and the host's restart backoff retries it
 // until that supervisor is live.
 func handleFeedStatus(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
-	socket, err := controlSocketFor(inv, "avenor feed status")
+	coords, err := controlCoordinatesFor(inv, "avenor feed status")
 	if err != nil {
 		return nil, err
 	}
+	socket := coords.socket
 	c, err := client.Dial(socket)
 	if err != nil {
 		return nil, fmt.Errorf("avenor feed status: attach the supervisor at %s: %w", socket, err)
@@ -241,6 +242,9 @@ func handleFeedStatus(ctx context.Context, inv clicontract.Invocation, stderr io
 		Source: &feedStatusSource{client: c, events: events},
 		Out:    os.Stdout,
 		Log:    stderr,
+		// Only a conversation's own derived supervisor holds just that
+		// conversation's runs; an explicit or shared socket stays totals-only.
+		Children: coords.derived,
 		Nested: func(ctx context.Context, runs []map[string]any) int {
 			return feed.CountNested(ctx, runs, supervisor.SocketDir, feed.DialNestedSupervisor)
 		},

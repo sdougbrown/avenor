@@ -43,6 +43,19 @@ func exitAsFeedStatusChild() {
 	os.Exit(runDeclared([]string{"feed", "status", "--socket", os.Getenv("AVENOR_FEED_STATUS_SOCKET")}, os.Stdout, os.Stderr))
 }
 
+// exitAsFeedStatusScopeChild runs the real command either with bind coordinates
+// (derived socket) or an explicit socket.
+func exitAsFeedStatusScopeChild() {
+	args := []string{"feed", "status"}
+	switch os.Getenv("AVENOR_FEED_STATUS_SCOPE") {
+	case "derived":
+		args = append(args, "--bind-host", "poo", "--bind-session", "ses_scope_children")
+	case "explicit":
+		args = append(args, "--socket", os.Getenv("AVENOR_FEED_STATUS_SOCKET"))
+	}
+	os.Exit(runDeclared(args, os.Stdout, os.Stderr))
+}
+
 // TestFeedStatusRequiresASupervisor pins the usage error when no attachment is
 // named: the feed cannot guess a supervisor.
 func TestFeedStatusRequiresASupervisor(t *testing.T) {
@@ -258,5 +271,103 @@ func TestFeedStatusExitsWhenTheSupervisorStops(t *testing.T) {
 	err = cmd.Wait()
 	if code := cmd.ProcessState.ExitCode(); code != 1 {
 		t.Fatalf("feed exit code = %d (err %v), want 1 after the supervisor stopped", code, err)
+	}
+}
+
+// TestFeedStatusChildrenFollowTheDerivedSocket drives the real command with
+// bind coordinates served on the conversation's derived socket and with an
+// explicit socket: only the derived supervisor publishes children.
+func TestFeedStatusChildrenFollowTheDerivedSocket(t *testing.T) {
+	if os.Getenv("AVENOR_FEED_STATUS_SCOPE_CHILD") == "1" {
+		exitAsFeedStatusScopeChild()
+	}
+	cases := []struct {
+		name         string
+		scope        string
+		wantChildren bool
+	}{
+		{name: "derived", scope: "derived", wantChildren: true},
+		{name: "explicit", scope: "explicit", wantChildren: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := conversationScratch(t)
+			var socket string
+			if tc.scope == "derived" {
+				socketDir := filepath.Join(root, "sockets")
+				if err := os.MkdirAll(socketDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				socket = derivedSocketFor(t, "poo", "ses_scope_children")
+			} else {
+				socket = filepath.Join(t.TempDir(), "control.sock")
+			}
+			handler := &statusListHandler{runs: []map[string]any{
+				{"runtime_id": "rt_2", "label": "worker", "agent": "reviewer", "backend": "pi", "model": "m1", "status": "running", "phase": "working"},
+				{"runtime_id": "rt_10", "label": "other", "agent": "reviewer", "backend": "pi", "model": "m2", "status": "running", "phase": "working"},
+			}}
+			srv, _ := controltest.NewServer(control.NewState("run_1", "", 0))
+			srv.SetStableHandler(handler)
+			startOwnerControlServerAt(t, srv, socket)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFeedStatusChildrenFollowTheDerivedSocket$")
+			cmd.Env = append(os.Environ(),
+				"AVENOR_FEED_STATUS_SCOPE_CHILD=1",
+				"AVENOR_FEED_STATUS_SCOPE="+tc.scope,
+				"AVENOR_FEED_STATUS_SOCKET="+socket,
+				"AVENOR_SOCKET=",
+			)
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			stop := func() {
+				_ = cmd.Process.Signal(syscall.SIGTERM)
+				_ = cmd.Wait()
+			}
+			scanner := bufio.NewScanner(stdout)
+			if !scanner.Scan() {
+				stop()
+				t.Fatalf("feed printed no startup line: %q", stderr.String())
+			}
+			line := scanner.Text()
+			hasChildren := strings.Contains(line, `"children"`)
+			if hasChildren != tc.wantChildren {
+				stop()
+				t.Fatalf("line %q children present = %v, want %v", line, hasChildren, tc.wantChildren)
+			}
+			if tc.wantChildren {
+				var record struct {
+					Data struct {
+						Children []struct {
+							RuntimeID string `json:"runtime_id"`
+						} `json:"children"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal([]byte(line), &record); err != nil {
+					stop()
+					t.Fatalf("decode line %q: %v", line, err)
+				}
+				if len(record.Data.Children) != 2 ||
+					record.Data.Children[0].RuntimeID != "rt_2" ||
+					record.Data.Children[1].RuntimeID != "rt_10" {
+					stop()
+					t.Fatalf("children = %+v, want rt_2 then rt_10", record.Data.Children)
+				}
+			}
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			for scanner.Scan() {
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("feed exit: %v, stderr %q", err, stderr.String())
+			}
+		})
 	}
 }

@@ -1,10 +1,14 @@
 package feed
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/runstate"
@@ -16,6 +20,7 @@ import (
 var statusEventTypes = map[string]struct{}{
 	"session.start":       {},
 	"session.end":         {},
+	"session.renamed":     {},
 	"agent.status":        {},
 	"permission.request":  {},
 	"permission.response": {},
@@ -45,6 +50,27 @@ type StatusValue struct {
 	// transient supervisor failure is visible without dropping the last
 	// known counts.
 	Errors int `json:"errors"`
+	// Children lists the counted runs when the supervisor serves one
+	// conversation. A shared supervisor leaves it nil so no other
+	// conversation's run leaks into the summary.
+	Children []StatusChild `json:"children,omitempty"`
+	// Truncated reports that the encoded line would have exceeded the view
+	// value limit, so children were dropped from the end.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// StatusChild is one counted run in the bounded children list. It carries
+// only display metadata: no output, paths, process ids, credentials or
+// permission payloads.
+type StatusChild struct {
+	RuntimeID         string `json:"runtime_id"`
+	Label             string `json:"label"`
+	Agent             string `json:"agent"`
+	Backend           string `json:"backend"`
+	Model             string `json:"model"`
+	Status            string `json:"status"`
+	Phase             string `json:"phase"`
+	PendingPermission bool   `json:"pending_permission"`
 }
 
 // StatusRuns partitions the bound runs into the states a footer distinguishes.
@@ -70,6 +96,10 @@ type Status struct {
 	// optional: a nil counter reports no descendants.
 	Nested   func(context.Context, []map[string]any) int
 	Debounce time.Duration
+	// Children publishes the counted runs alongside the totals. Only a
+	// supervisor serving one conversation may set it; a shared supervisor
+	// would expose another conversation's runs.
+	Children bool
 }
 
 // Run writes one data line at start, then one whenever the summary changes.
@@ -143,7 +173,7 @@ func (s Status) Run(ctx context.Context) int {
 			} else {
 				errors = 0
 			}
-			if next == last {
+			if statusValueEqual(next, last) {
 				continue
 			}
 			if err := s.write(next); err != nil {
@@ -165,14 +195,23 @@ func (s Status) refresh(ctx context.Context) (StatusValue, error) {
 	if s.Nested != nil {
 		nested = s.Nested(ctx, runs)
 	}
-	return summarizeRuns(runs, nested), nil
+	return boundStatusValue(summarizeRuns(runs, nested, s.Children)), nil
+}
+
+// maxStatusLineBytes bounds one encoded view-feed line below poo's 64 KiB
+// view-value limit.
+const maxStatusLineBytes = 60 * 1024
+
+// statusLine marshals the {"data": ...} envelope a status feed writes.
+func statusLine(value StatusValue) ([]byte, error) {
+	return json.Marshal(struct {
+		Data StatusValue `json:"data"`
+	}{Data: value})
 }
 
 // write emits one view-feed line.
 func (s Status) write(value StatusValue) error {
-	line, err := json.Marshal(struct {
-		Data StatusValue `json:"data"`
-	}{Data: value})
+	line, err := statusLine(value)
 	if err != nil {
 		return err
 	}
@@ -180,35 +219,144 @@ func (s Status) write(value StatusValue) error {
 	return err
 }
 
+// boundStatusValue drops children from the end until the encoded line fits the
+// view-value budget, marking the value truncated. Totals stay unchanged.
+func boundStatusValue(value StatusValue) StatusValue {
+	if len(value.Children) == 0 {
+		return value
+	}
+	// Reserve room for the largest error counter, since a failed refresh
+	// increments Errors without re-bounding the last published value.
+	reserved := value
+	reserved.Errors = math.MaxInt
+	full, err := statusLine(reserved)
+	if err == nil && len(full) <= maxStatusLineBytes {
+		return value
+	}
+	// Binary search the longest prefix that fits, so a large run set costs a
+	// handful of encodings instead of one per dropped child.
+	fits := func(n int) bool {
+		candidate := value
+		candidate.Errors = math.MaxInt
+		candidate.Children = value.Children[:n]
+		candidate.Truncated = n < len(value.Children)
+		line, err := statusLine(candidate)
+		return err == nil && len(line) <= maxStatusLineBytes
+	}
+	best := -1
+	for lo, hi := 0, len(value.Children)-1; lo <= hi; {
+		mid := lo + (hi-lo)/2
+		if fits(mid) {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	out := value
+	out.Truncated = true
+	if best <= 0 {
+		out.Children = nil
+	} else {
+		out.Children = append([]StatusChild(nil), value.Children[:best]...)
+	}
+	return out
+}
+
+// statusValueEqual compares the full published value, including children. A
+// refresh that swaps one running child for another has the same totals and
+// must still publish.
+func statusValueEqual(a, b StatusValue) bool {
+	if a.Runs != b.Runs || a.NestedTotal != b.NestedTotal || a.Unread != b.Unread || a.Errors != b.Errors || a.Truncated != b.Truncated {
+		return false
+	}
+	return slices.Equal(a.Children, b.Children)
+}
+
 // summarizeRuns partitions the runs from one supervisor snapshot. A run with a
 // pending permission is blocked even when its lifecycle status still reads
 // running. A terminal run is not counted. An unrecognized status is
 // unavailable, the same fallback a reader shows when it cannot name a run.
-func summarizeRuns(runs []map[string]any, nested int) StatusValue {
+func summarizeRuns(runs []map[string]any, nested int, includeChildren bool) StatusValue {
 	value := StatusValue{NestedTotal: nested}
 	for _, run := range runs {
-		if pending, _ := run["pending_permission"].(bool); pending {
-			value.Runs.Blocked++
-			continue
-		}
+		pending, _ := run["pending_permission"].(bool)
 		status := runstate.RuntimeStatus(statusString(run, "status"))
 		phase := runstate.Phase(statusString(run, "phase"))
 		translated := runstate.Translate(status, phase)
-		if !translated.StatusRecognized {
+		counted := true
+		switch {
+		case pending:
+			value.Runs.Blocked++
+		case !translated.StatusRecognized:
 			value.Runs.Unavailable++
-			continue
-		}
-		if translated.TurnComplete {
-			continue
-		}
-		switch translated.Status {
-		case runstate.StatusRunning, runstate.StatusWaiting:
+		case translated.TurnComplete:
+			counted = false
+		case translated.Status == runstate.StatusRunning || translated.Status == runstate.StatusWaiting:
 			value.Runs.Running++
 		default:
 			value.Runs.Unavailable++
 		}
+		if counted && includeChildren {
+			value.Children = append(value.Children, statusChild(run, pending))
+		}
+	}
+	if includeChildren {
+		slices.SortFunc(value.Children, func(a, b StatusChild) int {
+			return compareRuntimeIDs(a.RuntimeID, b.RuntimeID)
+		})
 	}
 	return value
+}
+
+// statusChild copies only the display fields a status consumer needs.
+func statusChild(run map[string]any, pending bool) StatusChild {
+	return StatusChild{
+		RuntimeID:         statusString(run, "runtime_id"),
+		Label:             statusString(run, "label"),
+		Agent:             statusString(run, "agent"),
+		Backend:           statusString(run, "backend"),
+		Model:             statusString(run, "model"),
+		Status:            statusString(run, "status"),
+		Phase:             statusString(run, "phase"),
+		PendingPermission: pending,
+	}
+}
+
+// compareRuntimeIDs orders runtime ids naturally: equal prefixes compare the
+// trailing numeric suffix, everything else compares as strings.
+func compareRuntimeIDs(a, b string) int {
+	prefixA, digitsA, okA := splitTrailingDigits(a)
+	prefixB, digitsB, okB := splitTrailingDigits(b)
+	if okA && okB && prefixA == prefixB {
+		if c := compareDecimalStrings(digitsA, digitsB); c != 0 {
+			return c
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+// splitTrailingDigits returns the prefix and trailing digit run of an id.
+func splitTrailingDigits(id string) (prefix, digits string, ok bool) {
+	i := len(id)
+	for i > 0 && id[i-1] >= '0' && id[i-1] <= '9' {
+		i--
+	}
+	if i == len(id) {
+		return id, "", false
+	}
+	return id[:i], id[i:], true
+}
+
+// compareDecimalStrings compares two digit runs by numeric value without
+// parsing them into a fixed-width integer.
+func compareDecimalStrings(a, b string) int {
+	a = strings.TrimLeft(a, "0")
+	b = strings.TrimLeft(b, "0")
+	if len(a) != len(b) {
+		return cmp.Compare(len(a), len(b))
+	}
+	return strings.Compare(a, b)
 }
 
 // statusString reads one string field from a run map.
