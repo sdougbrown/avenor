@@ -638,7 +638,31 @@ func TestStatusChildrenTruncateToTheLineBudget(t *testing.T) {
 	if last := decoded.Children[len(decoded.Children)-1].RuntimeID; last == "rt_2000" {
 		t.Fatal("rt_2000 survived, want children dropped from the end")
 	}
-	bounded := boundStatusValue(summarizeRuns(runs, 0, true))
+}
+
+// TestStatusLineReservesErrorCounter proves a value that fills the line budget
+// at Errors=0 stays within it after the error counter grows, including the
+// full-list path that does not truncate yet.
+func TestStatusLineReservesErrorCounter(t *testing.T) {
+	base := StatusValue{
+		Children: []StatusChild{{
+			RuntimeID: "rt_1", Agent: "reviewer", Backend: "pi", Model: "model-a",
+			Status: "running", Phase: "working",
+		}},
+	}
+	empty, err := statusLine(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.Children[0].Label = strings.Repeat("x", maxStatusLineBytes-len(empty))
+	exact, err := statusLine(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exact) != maxStatusLineBytes {
+		t.Fatalf("fixture line = %d, want %d", len(exact), maxStatusLineBytes)
+	}
+	bounded := boundStatusValue(base)
 	bounded.Errors = math.MaxInt
 	encoded, err := statusLine(bounded)
 	if err != nil {
