@@ -746,10 +746,10 @@ func (l *Link) dropRelay(messageID string) {
 	delete(l.relays, messageID)
 }
 
-// pruneLocked drops route records older than MaxAcceptanceHorizon plus
-// ClockSkewAllowance. Past that window, no edge or fence remains live.
+// pruneLocked drops route records older than MaxIDValidity. Past that window,
+// no edge or fence remains live.
 func (l *Link) pruneLocked(now time.Time) {
-	horizon := now.Add(-(messaging.MaxAcceptanceHorizon + messaging.ClockSkewAllowance))
+	horizon := now.Add(-messaging.MaxIDValidity)
 	for key, route := range l.asks {
 		if route.recordedAt.Before(horizon) {
 			delete(l.asks, key)

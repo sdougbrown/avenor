@@ -13,7 +13,7 @@ import (
 // the horizon survives for its wait or reply to follow.
 func TestPruneLockedDropsRoutesPastTheAcceptanceHorizon(t *testing.T) {
 	now := time.Now()
-	maxSpan := messaging.MaxAcceptanceHorizon + messaging.ClockSkewAllowance
+	maxSpan := messaging.MaxIDValidity
 	link := &Link{
 		asks: map[askKey]askHop{
 			{Sender: "run-a", MessageID: "msg-old"}:  {generation: "gen-a", recordedAt: now.Add(-maxSpan - time.Second)},

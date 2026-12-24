@@ -18,7 +18,7 @@ const (
 
 	// MaxAcceptanceHorizon is the window a minted ID's deadline spans: twice
 	// the wait cap, so an ask keeps its edge for one more wait window after the
-	// asker's own wait ends. Receivers tolerate ClockSkewAllowance past it.
+	// asker's own wait ends.
 	MaxAcceptanceHorizon = 2 * MaxWait
 
 	// ClockSkewAllowance is the clock skew a receiver tolerates past
@@ -26,6 +26,11 @@ const (
 	// encode now + MaxAcceptanceHorizon on their own clock, so this slack keeps
 	// minor cross-host drift from rejecting freshly minted IDs.
 	ClockSkewAllowance = 30 * time.Second
+
+	// MaxIDValidity is the full window a versioned message ID can stay valid at
+	// a receiver. ParseMsgID and route prunes share this bound so routes stay
+	// alive while their IDs remain admissible.
+	MaxIDValidity = MaxAcceptanceHorizon + ClockSkewAllowance
 
 	// CleanupDeadline is the independent budget for transport cleanup.
 	CleanupDeadline = 5 * time.Second
