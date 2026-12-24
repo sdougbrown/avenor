@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -175,6 +176,7 @@ func TestStatusEventFilter(t *testing.T) {
 	for _, name := range []string{
 		"session.start",
 		"session.end",
+		"session.renamed",
 		"agent.status",
 		"permission.request",
 		"permission.response",
@@ -510,6 +512,44 @@ func TestStatusChildrenCarryOnlyAllowlistedFields(t *testing.T) {
 	}
 }
 
+// TestStatusPublishesWhenAChildIsRenamed proves a rename event refreshes and
+// publishes the child's new label without needing a totals change.
+func TestStatusPublishesWhenAChildIsRenamed(t *testing.T) {
+	run := runningChild("rt_1")
+	source := &fakeStatusSource{
+		runs:   []map[string]any{run},
+		events: make(chan string, 8),
+	}
+	out := &lockedBuffer{}
+	runner := Status{Source: source, Out: out, Children: true, Debounce: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() { done <- runner.Run(ctx) }()
+
+	first := decodeStatus(t, waitForLines(t, out, 1)[0])
+	if len(first.Children) != 1 || first.Children[0].Label != "worker-rt_1" {
+		t.Fatalf("startup value = %+v, want label worker-rt_1", first)
+	}
+	renamed := runningChild("rt_1")
+	renamed["label"] = "worker-renamed"
+	source.setRuns([]map[string]any{renamed})
+	source.events <- "session.renamed"
+	second := decodeStatus(t, waitForLines(t, out, 2)[1])
+	if len(second.Children) != 1 || second.Children[0].Label != "worker-renamed" {
+		t.Fatalf("renamed value = %+v, want label worker-renamed", second)
+	}
+
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0 on cancellation", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runner did not stop on cancellation")
+	}
+}
+
 // TestStatusPublishesWhenAChildChanges proves replacing one running child
 // with another at the same totals is a change the feed publishes.
 func TestStatusPublishesWhenAChildChanges(t *testing.T) {
@@ -597,5 +637,14 @@ func TestStatusChildrenTruncateToTheLineBudget(t *testing.T) {
 	}
 	if last := decoded.Children[len(decoded.Children)-1].RuntimeID; last == "rt_2000" {
 		t.Fatal("rt_2000 survived, want children dropped from the end")
+	}
+	bounded := boundStatusValue(summarizeRuns(runs, 0, true))
+	bounded.Errors = math.MaxInt
+	encoded, err := statusLine(bounded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(encoded) > maxStatusLineBytes {
+		t.Fatalf("line length with max errors = %d, want at most %d", len(encoded), maxStatusLineBytes)
 	}
 }

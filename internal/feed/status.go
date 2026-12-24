@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 var statusEventTypes = map[string]struct{}{
 	"session.start":       {},
 	"session.end":         {},
+	"session.renamed":     {},
 	"agent.status":        {},
 	"permission.request":  {},
 	"permission.response": {},
@@ -223,7 +225,11 @@ func boundStatusValue(value StatusValue) StatusValue {
 	if len(value.Children) == 0 {
 		return value
 	}
-	full, err := statusLine(value)
+	// Reserve room for the largest error counter, since a failed refresh
+	// increments Errors without re-bounding the last published value.
+	reserved := value
+	reserved.Errors = math.MaxInt
+	full, err := statusLine(reserved)
 	if err == nil && len(full) <= maxStatusLineBytes {
 		return value
 	}
@@ -231,6 +237,7 @@ func boundStatusValue(value StatusValue) StatusValue {
 	// handful of encodings instead of one per dropped child.
 	fits := func(n int) bool {
 		candidate := value
+		candidate.Errors = math.MaxInt
 		candidate.Children = value.Children[:n]
 		candidate.Truncated = n < len(value.Children)
 		line, err := statusLine(candidate)
