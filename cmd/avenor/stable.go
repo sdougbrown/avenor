@@ -46,6 +46,10 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	if observerToken == "" {
 		observerToken = os.Getenv(token.EnvBrokerObserverToken)
 	}
+	operatorToken := inv.Flags["broker-operator-token"]
+	if operatorToken == "" {
+		operatorToken = os.Getenv(token.EnvBrokerOperatorToken)
+	}
 	if parentURL == "" && credential == "" {
 		if client, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath()); err != nil {
 			fmt.Fprintf(stderr, "avenor stable: ignoring client config: %v\n", err)
@@ -102,6 +106,7 @@ func handleStable(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 		BrokerAddr:                 inv.Flags["broker-addr"],
 		BrokerAdvertiseURL:         advertiseURL,
 		BrokerObserverToken:        observerToken,
+		BrokerOperatorToken:        operatorToken,
 	})
 	return runSupervisor(sup, startup.TreeBudgetFile), nil
 }

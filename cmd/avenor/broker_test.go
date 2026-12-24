@@ -46,7 +46,7 @@ func TestBrokerInitAndToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Role != brokeradmin.RoleHub || cfg.Addr != "127.0.0.1:8787" || cfg.ObserverToken == "" || cfg.AdminToken == "" {
+	if cfg.Role != brokeradmin.RoleHub || cfg.Addr != "127.0.0.1:8787" || cfg.ObserverToken == "" || cfg.OperatorToken == "" || cfg.AdminToken == "" {
 		t.Fatalf("unexpected hub config: %+v", cfg)
 	}
 	clientCfg, err := brokeradmin.LoadClient(clientPath)
@@ -81,6 +81,15 @@ func TestBrokerInitAndToken(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout.String()) != clientCfg.NodeToken {
 		t.Fatalf("node token output = %q, want %q", stdout.String(), clientCfg.NodeToken)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = runDeclared([]string{"broker", "token", "--config", path, "--kind", "operator"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("broker token operator = %d, stderr=%s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != cfg.OperatorToken {
+		t.Fatalf("operator token output = %q, want %q", stdout.String(), cfg.OperatorToken)
 	}
 
 	// Re-running local enrollment against the same hub reuses the credential.
@@ -120,8 +129,33 @@ func TestBrokerInitAndToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rotated.ObserverToken == cfg.ObserverToken || rotated.AdminToken == cfg.AdminToken {
+	if rotated.ObserverToken == cfg.ObserverToken || rotated.OperatorToken == cfg.OperatorToken || rotated.AdminToken == cfg.AdminToken {
 		t.Fatal("broker init --force did not rotate credentials")
+	}
+}
+
+func TestBrokerTokenOperatorMissingFromProfile(t *testing.T) {
+	stableTestEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "broker.json")
+	cfg := brokeradmin.Config{
+		Schema:        brokeradmin.Schema,
+		Role:          brokeradmin.RoleHub,
+		ControlSocket: filepath.Join(dir, "supervisor.sock"),
+		Addr:          "127.0.0.1:8787",
+		AdminToken:    "admin-secret",
+		ObserverToken: "observer-secret",
+		LinkStateFile: filepath.Join(dir, "links.json"),
+	}
+	if err := brokeradmin.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := brokeradmin.Load(path); err != nil {
+		t.Fatalf("profile without operator token failed to load: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runDeclared([]string{"broker", "token", "--config", path, "--kind", "operator"}, &stdout, &stderr); code == 0 {
+		t.Fatal("broker token operator succeeded without an operator credential")
 	}
 }
 

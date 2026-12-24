@@ -320,6 +320,7 @@ avenor stable --control-socket /tmp/avenor.sock
 | `--broker-parent-url` | `$AVENOR_PARENT_BROKER_URL` | `http://` address of the parent broker to join; a non-empty flag overrides the environment. The credential comes from the `AVENOR_PARENT_BROKER_TOKEN` environment variable (required whenever the effective URL is non-empty); a credential without a URL runs this broker as the tree's parent broker |
 | `--broker-parent-token` | (none) | Explicit parent-link credential overriding `AVENOR_PARENT_BROKER_TOKEN`; prefer the env var, since argv is world-readable via `/proc/<pid>/cmdline` |
 | `--broker-observer-token` | `$AVENOR_BROKER_OBSERVER_TOKEN` | Read-only observer credential authorizing `GET /sessions` and `GET /last_message` without a run identity; prefer the environment or a broker profile |
+| `--broker-operator-token` | `$AVENOR_BROKER_OPERATOR_TOKEN` | Operator credential authorizing group reads plus `posts`, `summary` and `close` without a run identity; prefer the environment or a broker profile |
 
 ### Example
 
@@ -1201,6 +1202,7 @@ avenor broker pending
 avenor broker accept ABCD-EFGH
 avenor broker accept --batch
 avenor broker token --kind observer
+avenor broker token --kind operator
 ```
 
 Subcommands read `--config` for the hub profile (default `$AVENOR_BROKER_CONFIG`,
@@ -1211,8 +1213,8 @@ defaulting to `~/.config/avenor/client.json`); both are mode 0600. `init` writes
 a hub profile. By default, it also writes a local node client config with a fresh
 node credential (`--no-local-client` skips it). It refuses to overwrite existing
 files without `--force`. `run` starts the supervisor from the hub profile with
-the broker, enrollment routes, node-token verification and observer credential
-wired. The hub must run from that profile before a node pairs against it.
+the broker, enrollment routes, node-token verification and observer and
+operator credentials wired. The hub must run from that profile before a node pairs against it.
 `enroll --local` writes or reuses the local client config against the local hub
 profile (useful after `init --no-local-client` or a bind change). `enroll --url`
 requests pairing, waits for acceptance (`--timeout`, default 5m), and saves the
@@ -1220,7 +1222,7 @@ hub URL and node credential; `--label` defaults to the hostname. Remote
 enrollment should use the hub's advertised `https://` URL. `accept` accepts one
 code, or with `--batch` reads codes one per line from stdin until EOF (`Ctrl+D`)
 or interrupt (`Ctrl+C`). It prints ✓ or ✗ for each line. `pending` lists pending
-requests. `token --kind observer|admin|node` prints one credential (`node` reads
+requests. `token --kind observer|operator|admin|node` prints one credential (`node` reads
 the node client config). See [Broker profiles](messaging.md#broker-profiles-and-node-client-config)
 and [Enrolling a node](messaging.md#enrolling-a-node).
 

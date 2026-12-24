@@ -36,6 +36,7 @@ type Config struct {
 	AdvertiseURL  string `json:"advertise_url,omitempty"`
 	AdminToken    string `json:"admin_token,omitempty"`
 	ObserverToken string `json:"observer_token,omitempty"`
+	OperatorToken string `json:"operator_token,omitempty"`
 	LinkStateFile string `json:"link_state_file,omitempty"`
 	MaxRuntimes   int    `json:"max_runtimes,omitempty"`
 	MaxTreeBudget int    `json:"max_tree_budget,omitempty"`

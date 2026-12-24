@@ -174,18 +174,18 @@ func TestGroupBindingAndLastRoute(t *testing.T) {
 func TestGroupConcurrentPostsAndSummary(t *testing.T) {
 	g := newGroupState()
 	c := messaging.Conversation{ConversationID: "c"}
-	_, _ = g.mutate("a", "join", groupMutation{}, c, "r")
+	_, _ = g.mutate("a", "join", groupMutation{}, c, "r", false)
 	var wg sync.WaitGroup
 	wins := make(chan bool, 32)
 	for range 32 {
 		wg.Go(func() {
 			v := uint64(0)
 			text := "hi"
-			_, f := g.mutate("a", "summary", groupMutation{ExpectedVersion: &v, Summary: &text}, c, "r")
+			_, f := g.mutate("a", "summary", groupMutation{ExpectedVersion: &v, Summary: &text}, c, "r", false)
 			if f == nil {
 				wins <- true
 			}
-			_, _ = g.mutate("a", "posts", groupMutation{Body: text}, c, "r")
+			_, _ = g.mutate("a", "posts", groupMutation{Body: text}, c, "r", false)
 		})
 	}
 	wg.Wait()
@@ -254,7 +254,7 @@ func TestGroupReadAndListBudgets(t *testing.T) {
 	g := newGroupState()
 	c := messaging.Conversation{ConversationID: "c"}
 	for range 203 {
-		_, _ = g.mutate("a", "posts", groupMutation{Body: strings.Repeat("<", 8192)}, c, "r")
+		_, _ = g.mutate("a", "posts", groupMutation{Body: strings.Repeat("<", 8192)}, c, "r", false)
 	}
 	page := g.read("a", nil, groupReadOptions{after: 1, limit: 100})
 	posts := page["posts"].([]messaging.GroupPost)
@@ -270,7 +270,7 @@ func TestGroupReadAndListBudgets(t *testing.T) {
 	if g.read("a", nil, groupReadOptions{after: 203, limit: 1})["next_seq"] != uint64(203) {
 		t.Fatal("lost empty cursor")
 	}
-	_, _ = g.mutate("B", "join", groupMutation{}, c, "r")
+	_, _ = g.mutate("B", "join", groupMutation{}, c, "r", false)
 	first := g.list(nil, "", 1, false)
 	second := g.list(nil, first["next_cursor"].(string), 1, false)
 	if first["has_more"] != true || second["has_more"] != false || second["groups"].([]messaging.GroupListItem)[0].Name != "B" {
@@ -281,7 +281,7 @@ func TestGroupListEscapedBudget(t *testing.T) {
 	g := newGroupState()
 	preview := strings.Repeat("<", 240)
 	for i := range 200 {
-		_, _ = g.mutate(fmt.Sprintf("g%03d", i), "join", groupMutation{Summary: &preview}, messaging.Conversation{}, "r")
+		_, _ = g.mutate(fmt.Sprintf("g%03d", i), "join", groupMutation{Summary: &preview}, messaging.Conversation{}, "r", false)
 	}
 	first := g.list(nil, "", 200, false)
 	rows := first["groups"].([]messaging.GroupListItem)
@@ -387,7 +387,7 @@ func TestGroupSnapshotRetryAndInFlightMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	post := func() {
-		_, fail := g.mutate("a", "posts", groupMutation{Scope: "hub", Body: "hi"}, messaging.Conversation{ConversationID: "c"}, "r")
+		_, fail := g.mutate("a", "posts", groupMutation{Scope: "hub", Body: "hi"}, messaging.Conversation{ConversationID: "c"}, "r", false)
 		if fail != nil {
 			t.Fatal(fail)
 		}
@@ -409,7 +409,7 @@ func TestGroupSnapshotRetryAndInFlightMutation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no final flush")
 	}
-	if _, fail := g.mutate("a", "join", groupMutation{}, messaging.Conversation{}, "r"); fail == nil || fail.status != 503 || fail.code != "broker-stopping" {
+	if _, fail := g.mutate("a", "join", groupMutation{}, messaging.Conversation{}, "r", false); fail == nil || fail.status != 503 || fail.code != "broker-stopping" {
 		t.Fatal(fail)
 	}
 	unblock()

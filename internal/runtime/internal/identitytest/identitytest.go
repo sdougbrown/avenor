@@ -35,6 +35,7 @@ func keys() []string {
 		token.EnvBrokerParentToken,
 		"AVENOR_SESSION_NAME",
 		token.EnvBrokerAdvertiseURL,
+		token.EnvBrokerOperatorToken,
 	)
 }
 
@@ -127,6 +128,7 @@ func PoisonParent(t *testing.T) {
 		token.EnvBrokerParentToken:       "parent-secret",
 		token.EnvBrokerParentURL:         "http://parent-broker.invalid:9",
 		token.EnvBrokerAdvertiseURL:      "https://public-broker.invalid",
+		token.EnvBrokerOperatorToken:     "operator-secret",
 	} {
 		t.Setenv(key, value)
 	}
@@ -187,6 +189,9 @@ func Assert(t *testing.T, observed map[string]string, want *runtime.LaunchProven
 	}
 	if observed[token.EnvBrokerAdvertiseURL] != unsetValue {
 		t.Errorf("%s = %q, want it unset", token.EnvBrokerAdvertiseURL, observed[token.EnvBrokerAdvertiseURL])
+	}
+	if observed[token.EnvBrokerOperatorToken] != unsetValue {
+		t.Errorf("%s = %q, want it unset", token.EnvBrokerOperatorToken, observed[token.EnvBrokerOperatorToken])
 	}
 }
 

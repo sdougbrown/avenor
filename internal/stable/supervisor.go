@@ -159,6 +159,10 @@ type Config struct {
 	// with a bearer credential that is not a run. It creates no peer record.
 	BrokerObserverToken string
 
+	// BrokerOperatorToken enables group posts, summaries and closes with a
+	// bearer credential that is not a run. It creates no peer record.
+	BrokerOperatorToken string
+
 	// BrokerAdminToken and BrokerLinkStatePath enable the hub's enrollment
 	// endpoints and persist the per-branch link credentials accepted on the
 	// parent routes. Both are set together by `avenor broker run`.
@@ -1088,6 +1092,9 @@ func NewSupervisor(cfg Config) *Supervisor {
 	sup.broker.SetLocalNode(shortHost(sup.hostname()))
 	if cfg.BrokerObserverToken != "" {
 		sup.broker.SetObserverToken(cfg.BrokerObserverToken)
+	}
+	if cfg.BrokerOperatorToken != "" {
+		sup.broker.SetOperatorToken(cfg.BrokerOperatorToken)
 	}
 	if cfg.BrokerAdminToken != "" || cfg.BrokerLinkStatePath != "" {
 		auth, err := sup.configureBrokerEnrollment(cfg.BrokerAdminToken, cfg.BrokerLinkStatePath)

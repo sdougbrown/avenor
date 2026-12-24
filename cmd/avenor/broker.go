@@ -130,6 +130,10 @@ func handleBrokerInit(_ context.Context, inv clicontract.Invocation, _ io.Writer
 	if err != nil {
 		return nil, fmt.Errorf("avenor broker init: generate observer token: %w", err)
 	}
+	operatorToken, err := token.NewHexToken()
+	if err != nil {
+		return nil, fmt.Errorf("avenor broker init: generate operator token: %w", err)
+	}
 	cfg := brokeradmin.Config{
 		Schema:        brokeradmin.Schema,
 		Role:          brokeradmin.RoleHub,
@@ -138,6 +142,7 @@ func handleBrokerInit(_ context.Context, inv clicontract.Invocation, _ io.Writer
 		AdvertiseURL:  advertiseURL,
 		AdminToken:    adminToken,
 		ObserverToken: observerToken,
+		OperatorToken: operatorToken,
 		LinkStateFile: linkStateFile,
 		MaxRuntimes:   inv.Ints["max-runtimes"],
 		MaxTreeBudget: inv.Ints["max-tree-budget"],
@@ -217,6 +222,7 @@ func handleBrokerRun(ctx context.Context, inv clicontract.Invocation, stderr io.
 		BrokerAddr:                 cfg.Addr,
 		BrokerAdvertiseURL:         cfg.AdvertiseURL,
 		BrokerObserverToken:        cfg.ObserverToken,
+		BrokerOperatorToken:        cfg.OperatorToken,
 		BrokerAdminToken:           cfg.AdminToken,
 		BrokerLinkStatePath:        cfg.LinkStateFile,
 		BrokerGroupsSnapshotPath:   brokerGroupsSnapshotPath(cfg),
@@ -493,7 +499,7 @@ func brokerTokenCommand() *clicontract.Command {
 		Name:  "token",
 		Short: "print a credential from this machine's broker or client profile",
 		Flags: []clicontract.Flag{
-			{Name: "kind", Kind: clicontract.String, Usage: "credential to print: observer, admin, or node", Default: "observer"},
+			{Name: "kind", Kind: clicontract.String, Usage: "credential to print: observer, operator, admin, or node", Default: "observer"},
 		},
 		Handle: handleBrokerToken,
 	}
@@ -509,6 +515,13 @@ func handleBrokerToken(_ context.Context, inv clicontract.Invocation, _ io.Write
 			return nil, fmt.Errorf("avenor broker token: %w", err)
 		}
 		value = cfg.ObserverToken
+	case "operator":
+		path = brokerConfigPath(inv)
+		cfg, err := brokeradmin.Load(path)
+		if err != nil {
+			return nil, fmt.Errorf("avenor broker token: %w", err)
+		}
+		value = cfg.OperatorToken
 	case "admin":
 		path = brokerConfigPath(inv)
 		cfg, err := brokeradmin.Load(path)
@@ -524,7 +537,7 @@ func handleBrokerToken(_ context.Context, inv clicontract.Invocation, _ io.Write
 		}
 		value = cfg.NodeToken
 	default:
-		return nil, usageErrorf("avenor broker token: --kind must be observer, admin, or node")
+		return nil, usageErrorf("avenor broker token: --kind must be observer, operator, admin, or node")
 	}
 	if value == "" {
 		return nil, fmt.Errorf("avenor broker token: %s has no %s credential", path, inv.Flags["kind"])

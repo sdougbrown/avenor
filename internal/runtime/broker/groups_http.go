@@ -22,7 +22,7 @@ func (b *Broker) registerGroupRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /groups", b.withReadAuth(b.handleGroupRead))
 	mux.HandleFunc("GET /groups/{name}/posts", b.withReadAuth(b.handleGroupRead))
 	for _, action := range []string{"join", "leave", "posts", "summary", "close"} {
-		mux.HandleFunc("POST /groups/{name}/"+action, b.withAuth(func(w http.ResponseWriter, r *http.Request) { b.handleGroupMutation(w, r, action) }))
+		mux.HandleFunc("POST /groups/{name}/"+action, b.withOperatorAuth(func(w http.ResponseWriter, r *http.Request) { b.handleGroupMutation(w, r, action) }))
 	}
 }
 
@@ -133,7 +133,20 @@ func validMutation(req *groupMutation, action string) bool {
 
 var groupCallerRequired = &groupFailure{status: 403, code: "caller-required", message: "a caller conversation is required"}
 
-func (b *Broker) commitGroup(run, name, action string, req groupMutation) (groupResult, *groupFailure) {
+// operatorMayWrite reports whether an operator credential may call action.
+func operatorMayWrite(action string) bool {
+	switch action {
+	case "posts", "summary", "close":
+		return true
+	}
+	return false
+}
+
+func (b *Broker) commitGroup(run, name, action string, req groupMutation, operator *operatorCall) (groupResult, *groupFailure) {
+	if operator != nil {
+		conversation := messaging.Conversation{ConversationID: operatorSenderID, Label: operator.label, Node: operator.node}
+		return b.groups.mutate(name, action, req, conversation, operatorSenderID, true)
+	}
 	generation := b.store.Generation()
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -147,17 +160,31 @@ func (b *Broker) commitGroup(run, name, action string, req groupMutation) (group
 	if src == nil || src.ConversationID == "" || st.peerUnavailableLocked(time.Now()) != "" {
 		return groupResult{}, groupCallerRequired
 	}
-	return b.groups.mutate(name, action, req, src.Conversation, run)
+	return b.groups.mutate(name, action, req, src.Conversation, run, false)
 }
 func (b *Broker) handleGroupMutation(w http.ResponseWriter, r *http.Request, action string) {
 	name := r.PathValue("name")
-	if authenticatedCaller(r) == "" {
+	if _, isOperator := operatorCallFrom(r.Context()); isOperator {
+		if !operatorMayWrite(action) {
+			writeCodedError(w, groupCallerRequired.status, groupCallerRequired.message, groupCallerRequired.code)
+			return
+		}
+	} else if authenticatedCaller(r) == "" {
 		writeCodedError(w, groupCallerRequired.status, groupCallerRequired.message, groupCallerRequired.code)
 		return
 	}
 	var req groupMutation
-	raw, err := io.ReadAll(r.Body)
-	if err != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &req) != nil {
+	const maxGroupBody = 1 << 20 // 1 MiB
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxGroupBody+1))
+	if err != nil {
+		writeCodedError(w, 400, "invalid group request", "invalid-request")
+		return
+	}
+	if len(raw) > maxGroupBody {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &req) != nil {
 		writeCodedError(w, 400, "invalid group request", "invalid-request")
 		return
 	}
@@ -175,8 +202,12 @@ func (m localMessenger) Group(ctx context.Context, r messaging.GroupRequest) (me
 
 func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.GroupResponse {
 	run, _ := messaging.CallerRun(ctx)
+	op, isOperator := operatorCallFrom(ctx)
 	list := r.Action == "list"
-	if !r.IsRead() && run == "" {
+	if !r.IsRead() && run == "" && !isOperator {
+		return groupCallerRequired.response()
+	}
+	if isOperator && !r.IsRead() && !operatorMayWrite(r.Action) {
 		return groupCallerRequired.response()
 	}
 	invalid := &groupFailure{status: 400, code: "invalid-request", message: "invalid group request"}
@@ -208,6 +239,9 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 		return fail.response()
 	}
 	if b.groups.role == GroupRoleLinkedBranch && scope == "hub" {
+		if isOperator {
+			return (&groupFailure{status: 400, code: "invalid-scope", message: "operator writes to hub scope must call the hub"}).response()
+		}
 		return b.upstreamGroup(ctx, r)
 	}
 	if r.IsRead() {
@@ -230,7 +264,11 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 	}
 	req, name, action := r.GroupMutation, r.Group, r.Action
 	req.Scope = scope
-	result, fail := b.commitGroup(run, name, action, req)
+	var operator *operatorCall
+	if isOperator {
+		operator = &op
+	}
+	result, fail := b.commitGroup(run, name, action, req, operator)
 	if fail != nil {
 		return fail.response()
 	}

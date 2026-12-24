@@ -28,6 +28,10 @@ const EnvBrokerAdvertiseURL = "AVENOR_BROKER_ADVERTISE_URL"
 // `avenor stable` when no flag supplies it.
 const EnvBrokerObserverToken = "AVENOR_BROKER_OBSERVER_TOKEN"
 
+// EnvBrokerOperatorToken carries the operator credential to `avenor stable`
+// when no flag supplies it.
+const EnvBrokerOperatorToken = "AVENOR_BROKER_OPERATOR_TOKEN"
+
 // EnvNodeToken is the cross-language environment name carrying the node
 // enrollment credential to harness clients when they do not read the node
 // client config.

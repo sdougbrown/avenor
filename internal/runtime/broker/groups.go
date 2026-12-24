@@ -269,7 +269,7 @@ type groupFailure struct {
 
 var groupMissing = &groupFailure{status: 404, code: "group-not-found", message: "group not found"}
 
-func (g *groupState) mutate(name, action string, req groupMutation, caller messaging.Conversation, run string) (groupResult, *groupFailure) {
+func (g *groupState) mutate(name, action string, req groupMutation, caller messaging.Conversation, run string, operator bool) (groupResult, *groupFailure) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopping {
@@ -304,7 +304,7 @@ func (g *groupState) mutate(name, action string, req groupMutation, caller messa
 				p.setSummary(*req.Summary, label, now)
 			}
 		}
-		if i < 0 {
+		if i < 0 && !operator {
 			if len(p.Members) >= 64 {
 				return result, &groupFailure{status: 409, code: "group-member-limit", message: "member limit reached"}
 			}
