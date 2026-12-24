@@ -234,8 +234,12 @@ func TestOperatorClose(t *testing.T) {
 
 func TestOperatorRejectsOversizedMutation(t *testing.T) {
 	b := operatorGroupBroker(t, GroupRoleStandalone)
-	body := `{"body":"` + strings.Repeat("a", 1<<20) + `"}`
-	operatorGroupCall(t, b, http.MethodPost, "/Team/posts", body, "Derby UI", http.StatusRequestEntityTooLarge)
+	for _, body := range []string{
+		`{"body":"` + strings.Repeat("a", 1<<20) + `"}`,
+		`{"body":"` + strings.Repeat("€", (1<<20)/3+2) + `"}`,
+	} {
+		operatorGroupCall(t, b, http.MethodPost, "/Team/posts", body, "Derby UI", http.StatusRequestEntityTooLarge)
+	}
 	raw := operatorGroupCall(t, b, http.MethodGet, "", "", "", 200)
 	if !strings.Contains(raw, `"groups":[]`) {
 		t.Fatalf("oversized operator post mutated groups: %s", raw)

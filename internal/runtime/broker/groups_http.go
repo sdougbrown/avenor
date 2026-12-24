@@ -176,7 +176,7 @@ func (b *Broker) handleGroupMutation(w http.ResponseWriter, r *http.Request, act
 	var req groupMutation
 	const maxGroupBody = 1 << 20 // 1 MiB
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxGroupBody+1))
-	if err != nil || !utf8.Valid(raw) {
+	if err != nil {
 		writeCodedError(w, 400, "invalid group request", "invalid-request")
 		return
 	}
@@ -184,7 +184,7 @@ func (b *Broker) handleGroupMutation(w http.ResponseWriter, r *http.Request, act
 		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if json.Unmarshal(raw, &req) != nil {
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &req) != nil {
 		writeCodedError(w, 400, "invalid group request", "invalid-request")
 		return
 	}
