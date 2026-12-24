@@ -457,7 +457,7 @@ func TestStatusChildrenDisabledOmitsTheKey(t *testing.T) {
 // display metadata only, never output, paths, process ids or credentials.
 func TestStatusChildrenCarryOnlyAllowlistedFields(t *testing.T) {
 	run := runningChild("rt_1")
-	run["pending_permission"] = false
+	run["pending_permission"] = true
 	run["final_output"] = "secret-output-value"
 	run["event_path"] = "/secret/event/path"
 	run["on_event"] = "/secret/on-event"
@@ -505,7 +505,7 @@ func TestStatusChildrenCarryOnlyAllowlistedFields(t *testing.T) {
 	want := statusChildWire{
 		RuntimeID: "rt_1", Label: "worker-rt_1", Agent: "reviewer",
 		Backend: "pi", Model: "model-a", Status: "running", Phase: "working",
-		PendingPermission: false,
+		PendingPermission: true,
 	}
 	if got != want {
 		t.Fatalf("child = %+v, want %+v", got, want)
