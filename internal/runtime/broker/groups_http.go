@@ -133,6 +133,15 @@ func validMutation(req *groupMutation, action string) bool {
 
 var groupCallerRequired = &groupFailure{status: 403, code: "caller-required", message: "a caller conversation is required"}
 
+// operatorMayWrite reports whether an operator credential may call action.
+func operatorMayWrite(action string) bool {
+	switch action {
+	case "posts", "summary", "close":
+		return true
+	}
+	return false
+}
+
 func (b *Broker) commitGroup(run, name, action string, req groupMutation, operator *operatorCall) (groupResult, *groupFailure) {
 	if operator != nil {
 		conversation := messaging.Conversation{ConversationID: operatorSenderID, Label: operator.label, Node: operator.node}
@@ -156,7 +165,7 @@ func (b *Broker) commitGroup(run, name, action string, req groupMutation, operat
 func (b *Broker) handleGroupMutation(w http.ResponseWriter, r *http.Request, action string) {
 	name := r.PathValue("name")
 	if _, isOperator := operatorCallFrom(r.Context()); isOperator {
-		if action != "posts" && action != "summary" && action != "close" {
+		if !operatorMayWrite(action) {
 			writeCodedError(w, groupCallerRequired.status, groupCallerRequired.message, groupCallerRequired.code)
 			return
 		}
@@ -198,7 +207,7 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 	if !r.IsRead() && run == "" && !isOperator {
 		return groupCallerRequired.response()
 	}
-	if isOperator && !r.IsRead() && r.Action != "posts" && r.Action != "summary" && r.Action != "close" {
+	if isOperator && !r.IsRead() && !operatorMayWrite(r.Action) {
 		return groupCallerRequired.response()
 	}
 	invalid := &groupFailure{status: 400, code: "invalid-request", message: "invalid group request"}

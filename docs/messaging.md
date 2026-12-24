@@ -676,7 +676,9 @@ being part of brokering; writes still require the owning run's credential.
 
 A hub profile also generates an operator credential; print it with `avenor
 broker token --kind operator` (an older profile without one keeps working with
-operator writes disabled; regenerate it with `avenor broker init --force`). It
+operator writes disabled; regenerate it with `avenor broker init --force`,
+which rewrites the profile from the flags given and rotates the admin and
+observer credentials). It
 authenticates reads like the observer and adds group writes: `POST
 /groups/{name}/posts`, `summary`, and `close` with `Authorization: Bearer
 <operator_token>`. It is not a run: it never appears in the peer listing,

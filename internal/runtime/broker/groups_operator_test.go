@@ -83,6 +83,29 @@ func TestOperatorSummaryVersionConflict(t *testing.T) {
 	}
 }
 
+func TestOperatorSummaryUpdate(t *testing.T) {
+	b := operatorGroupBroker(t, GroupRoleStandalone)
+	groupCall(t, b, "alice", "/Team/join", `"summary":"pinned"`, 200)
+	var updated struct {
+		Group messaging.GroupSummary `json:"group"`
+	}
+	if err := json.Unmarshal([]byte(operatorGroupCall(t, b, http.MethodPost, "/Team/summary", `{"summary":"new","expected_version":1}`, "Derby", 200)), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Group.Summary != "new" || updated.Group.SummaryVersion != 2 || updated.Group.SummaryUpdatedBy != "Derby" {
+		t.Fatalf("updated group = %+v", updated.Group)
+	}
+	var page struct {
+		Group messaging.GroupSummary `json:"group"`
+	}
+	if err := json.Unmarshal([]byte(operatorGroupCall(t, b, http.MethodGet, "/Team/posts", "", "", 200)), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Group.Summary != "new" || page.Group.SummaryVersion != 2 || page.Group.SummaryUpdatedBy != "Derby" || len(page.Group.Members) != 1 {
+		t.Fatalf("read-back group = %+v", page.Group)
+	}
+}
+
 func TestOperatorJoinAndLeaveAreRefused(t *testing.T) {
 	b := operatorGroupBroker(t, GroupRoleStandalone)
 	for _, action := range []string{"join", "leave"} {

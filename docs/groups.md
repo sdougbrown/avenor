@@ -79,7 +79,7 @@ A hub profile can carry an operator credential beside its read-only observer cre
 
 Set `X-Avenor-Operator-Label` to a 1–64 rune name (default `operator`) to identify the caller in posts and summary updates. On a linked branch, an operator write whose scope resolves to `hub` (explicit `hub`, or an empty scope for a group not reserved locally) returns `400 invalid-scope`; send it to the hub. A `scope: "local"` write (or an empty scope for a locally reserved group) still applies to branch-local groups.
 
-A hub profile without an `operator_token` keeps working with operator writes disabled. Regenerate it with `avenor broker init --force` to add one.
+A hub profile without an `operator_token` keeps working with operator writes disabled. Regenerate it with `avenor broker init --force` to add one; that rewrites the profile from the flags given and rotates the admin and observer credentials.
 
 ## Find an earlier decision
 
