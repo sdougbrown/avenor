@@ -157,10 +157,61 @@ func TestOperatorNotifyMembers(t *testing.T) {
 	}
 }
 
+func TestOperatorClose(t *testing.T) {
+	b := operatorGroupBroker(t, GroupRoleStandalone)
+	operatorGroupCall(t, b, http.MethodPost, "/Team/posts", `{"body":"open"}`, "Derby UI", 200)
+
+	var closed struct {
+		Group  messaging.GroupSummary `json:"group"`
+		Reason string                 `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(operatorGroupCall(t, b, http.MethodPost, "/Team/close", `{"reason":"done"}`, "Derby UI", 200)), &closed); err != nil {
+		t.Fatal(err)
+	}
+	if closed.Group.ClosedAt == 0 || closed.Reason != "done" {
+		t.Fatalf("close result = %+v", closed)
+	}
+
+	var page struct {
+		Group messaging.GroupSummary `json:"group"`
+		Posts []messaging.GroupPost  `json:"posts"`
+	}
+	if err := json.Unmarshal([]byte(operatorGroupCall(t, b, http.MethodGet, "/Team/posts", "", "", 200)), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Group.ClosedAt == 0 || len(page.Posts) != 2 {
+		t.Fatalf("closed group page = %+v", page)
+	}
+	reason := page.Posts[len(page.Posts)-1]
+	if reason.Body != "done" || reason.FromConversationID != "operator" || reason.FromRunID != "operator" || reason.FromLabel != "Derby UI" {
+		t.Fatalf("reason post = %+v", reason)
+	}
+
+	var second struct {
+		Group  messaging.GroupSummary `json:"group"`
+		Reason string                 `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(operatorGroupCall(t, b, http.MethodPost, "/Team/close", `{"reason":"again"}`, "Derby UI", 200)), &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Group.ClosedAt == 0 || second.Reason != "" {
+		t.Fatalf("second close = %+v", second)
+	}
+	var after struct {
+		Posts []messaging.GroupPost `json:"posts"`
+	}
+	if err := json.Unmarshal([]byte(operatorGroupCall(t, b, http.MethodGet, "/Team/posts", "", "", 200)), &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Posts) != 2 {
+		t.Fatalf("second close added a post: %+v", after.Posts)
+	}
+}
+
 func TestOperatorHubScopeRefusedOnLinkedBranch(t *testing.T) {
 	b := operatorGroupBroker(t, GroupRoleLinkedBranch)
 	raw := operatorGroupCall(t, b, http.MethodPost, "/Team/posts", `{"scope":"hub","body":"one"}`, "", 400)
-	if !strings.Contains(raw, "invalid-scope") || !strings.Contains(raw, "operator credentials are hub-only; call the hub") {
+	if !strings.Contains(raw, "invalid-scope") || !strings.Contains(raw, "operator writes to hub scope must call the hub") {
 		t.Fatal(raw)
 	}
 }
