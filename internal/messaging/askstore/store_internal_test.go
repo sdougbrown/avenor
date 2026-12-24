@@ -75,6 +75,37 @@ func TestStorePruneTerminatesExpiredWaiter(t *testing.T) {
 	}
 }
 
+func TestStoreAdmitToleratesAheadSenderClock(t *testing.T) {
+	brokerNow := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	clk := &clock{now: brokerNow}
+	store := New(Options{Clock: clk.Now})
+	sender := messaging.Identity{RunID: "alice"}
+
+	// A sender slightly ahead of the broker mints a default-deadline tell ID.
+	aheadID, err := messaging.NewMsgID(brokerNow.Add(20*time.Millisecond), time.Time{})
+	if err != nil {
+		t.Fatalf("NewMsgID(ahead): %v", err)
+	}
+	res, err := store.Admit(t.Context(), AdmitRequest{
+		Sender: sender, Target: "bob", MessageID: aheadID, Generation: store.Generation(), NoReply: true,
+	})
+	if err != nil || res.Outcome != messaging.OutcomeSent {
+		t.Fatalf("Admit(ahead 20ms) = (%+v, %v), want sent", res, err)
+	}
+
+	// Skew past ClockSkewAllowance is still rejected.
+	farAheadID, err := messaging.NewMsgID(brokerNow.Add(messaging.ClockSkewAllowance+time.Second), time.Time{})
+	if err != nil {
+		t.Fatalf("NewMsgID(far ahead): %v", err)
+	}
+	res, err = store.Admit(t.Context(), AdmitRequest{
+		Sender: sender, Target: "bob", MessageID: farAheadID, Generation: store.Generation(), NoReply: true,
+	})
+	if !errors.Is(err, messaging.ErrMessageIDHorizon) || res.Outcome != messaging.OutcomeNotSent {
+		t.Fatalf("Admit(far ahead) = (%+v, %v), want ErrMessageIDHorizon / not-sent", res, err)
+	}
+}
+
 // TestStoreWithdrawAbsentIDPolicy pins which edge-absent withdrawals may
 // install a fence and how those fences are charged.
 func TestStoreWithdrawAbsentIDPolicy(t *testing.T) {

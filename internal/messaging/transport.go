@@ -16,11 +16,16 @@ const (
 	// the wait still has a window to land.
 	MaxWait = 10 * time.Minute
 
-	// MaxAcceptanceHorizon bounds an ID-encoded acceptance deadline relative to
-	// the receiver's own clock, and is what a minted ID's deadline spans: twice
+	// MaxAcceptanceHorizon is the window a minted ID's deadline spans: twice
 	// the wait cap, so an ask keeps its edge for one more wait window after the
-	// asker's own wait ends.
+	// asker's own wait ends. Receivers tolerate ClockSkewAllowance past it.
 	MaxAcceptanceHorizon = 2 * MaxWait
+
+	// ClockSkewAllowance is the clock skew a receiver tolerates past
+	// MaxAcceptanceHorizon when validating a versioned message ID. Minters
+	// encode now + MaxAcceptanceHorizon on their own clock, so this slack keeps
+	// minor cross-host drift from rejecting freshly minted IDs.
+	ClockSkewAllowance = 30 * time.Second
 
 	// CleanupDeadline is the independent budget for transport cleanup.
 	CleanupDeadline = 5 * time.Second

@@ -42,7 +42,9 @@ func NewMsgID(now, deadline time.Time) (string, error) {
 }
 
 // ParseMsgID validates a versioned ID against the receiver's clock and returns
-// its encoded acceptance deadline. An ID outside the format returns
+// its encoded acceptance deadline. The upper bound includes ClockSkewAllowance
+// so a sender slightly ahead of a remote broker is accepted without relaxing
+// NewMsgID's own MaxAcceptanceHorizon cap. An ID outside the format returns
 // ErrMalformedMessageID, which the legacy local path may treat as an
 // unversioned ID.
 func ParseMsgID(id string, now time.Time) (time.Time, error) {
@@ -61,7 +63,7 @@ func ParseMsgID(id string, now time.Time) (time.Time, error) {
 	if !deadline.After(now) {
 		return time.Time{}, ErrMessageIDExpired
 	}
-	if deadline.After(now.Add(MaxAcceptanceHorizon)) {
+	if deadline.After(now.Add(MaxAcceptanceHorizon + ClockSkewAllowance)) {
 		return time.Time{}, ErrMessageIDHorizon
 	}
 	return deadline, nil
