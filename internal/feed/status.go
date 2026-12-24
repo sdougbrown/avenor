@@ -263,15 +263,7 @@ func statusValueEqual(a, b StatusValue) bool {
 	if a.Runs != b.Runs || a.NestedTotal != b.NestedTotal || a.Unread != b.Unread || a.Errors != b.Errors || a.Truncated != b.Truncated {
 		return false
 	}
-	if len(a.Children) != len(b.Children) {
-		return false
-	}
-	for i := range a.Children {
-		if a.Children[i] != b.Children[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(a.Children, b.Children)
 }
 
 // summarizeRuns partitions the runs from one supervisor snapshot. A run with a
@@ -315,9 +307,9 @@ func statusChild(run map[string]any, pending bool) StatusChild {
 	return StatusChild{
 		RuntimeID:         statusString(run, "runtime_id"),
 		Label:             statusString(run, "label"),
-		Agent:             statusStringFallback(run, "agent", "effective_agent"),
-		Backend:           statusStringFallback(run, "backend", "effective_backend"),
-		Model:             statusStringFallback(run, "model", "effective_model"),
+		Agent:             statusString(run, "agent"),
+		Backend:           statusString(run, "backend"),
+		Model:             statusString(run, "model"),
 		Status:            statusString(run, "status"),
 		Phase:             statusString(run, "phase"),
 		PendingPermission: pending,
@@ -364,12 +356,4 @@ func compareDecimalStrings(a, b string) int {
 func statusString(run map[string]any, key string) string {
 	value, _ := run[key].(string)
 	return value
-}
-
-// statusStringFallback reads a string field and falls back when it is empty.
-func statusStringFallback(run map[string]any, key, fallback string) string {
-	if value := statusString(run, key); value != "" {
-		return value
-	}
-	return statusString(run, fallback)
 }

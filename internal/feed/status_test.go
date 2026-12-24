@@ -455,12 +455,6 @@ func TestStatusChildrenDisabledOmitsTheKey(t *testing.T) {
 // display metadata only, never output, paths, process ids or credentials.
 func TestStatusChildrenCarryOnlyAllowlistedFields(t *testing.T) {
 	run := runningChild("rt_1")
-	run["agent"] = ""
-	run["effective_agent"] = "reviewer"
-	run["backend"] = ""
-	run["effective_backend"] = "pi"
-	run["model"] = ""
-	run["effective_model"] = "model-a"
 	run["pending_permission"] = false
 	run["final_output"] = "secret-output-value"
 	run["event_path"] = "/secret/event/path"
