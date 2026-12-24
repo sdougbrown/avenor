@@ -222,7 +222,7 @@ func (b *Broker) group(ctx context.Context, r messaging.GroupRequest) messaging.
 	}
 	if b.groups.role == GroupRoleLinkedBranch && scope == "hub" {
 		if isOperator {
-			return (&groupFailure{status: 400, code: "invalid-scope", message: "operator credentials are hub-only; call the hub"}).response()
+			return (&groupFailure{status: 400, code: "invalid-scope", message: "operator writes to hub scope must call the hub"}).response()
 		}
 		return b.upstreamGroup(ctx, r)
 	}

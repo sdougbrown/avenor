@@ -684,8 +684,11 @@ holds no lease, and is never added to a group roster. `join` and `leave` stay
 run-only and answer the operator with `403 caller-required`. An optional
 `X-Avenor-Operator-Label` header (1–64 runes, default `operator`) names it on
 posts and summary updates, and `notify_members: true` on an operator post wakes
-every live member. Operator writes are hub-only; a linked branch answers `400
-invalid-scope`.
+every live member. On a linked branch, an operator write whose scope resolves
+to `hub` (explicit `hub`, or an empty scope for a group not reserved locally)
+answers `400 invalid-scope`; send it to the hub. A `scope: "local"` write (or
+an empty scope for a locally reserved group) still applies to branch-local
+groups.
 
 ### Conversation discovery
 
