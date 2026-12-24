@@ -75,6 +75,7 @@ func TestScrubIdentityEnv(t *testing.T) {
 			name: "parent broker credential and peer vocabulary are scrubbed",
 			environ: []string{
 				"AVENOR_PARENT_BROKER_TOKEN=credential",
+				"AVENOR_BROKER_OPERATOR_TOKEN=operator-credential",
 				"AVENOR_BROKER_TOKEN=inherited",
 				"PATH=/usr/bin",
 			},

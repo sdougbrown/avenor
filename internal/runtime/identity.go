@@ -61,6 +61,7 @@ var brokerEnvNames = []string{
 	token.EnvBrokerParentToken,
 	token.EnvBrokerParentURL,
 	token.EnvBrokerAdvertiseURL,
+	token.EnvBrokerOperatorToken,
 }
 
 // BrokerEnvNames returns the test-only switches and the broker's parent-link
