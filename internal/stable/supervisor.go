@@ -4488,9 +4488,9 @@ func (s *Supervisor) runChildAttempt(ctx context.Context, child *childRuntime, r
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	child.mu.Lock()
 	// A poo session can start without its requested messaging tools.
-	if child.parentNotePending {
+	withParentNote := child.parentNotePending
+	if withParentNote {
 		promptText = parentNote(child.parentRunID, child.effectiveBackend, child.messagingOn) + promptText
-		child.parentNotePending = false
 	}
 	// The adapter owns attemptStarted: it commits the count.
 	_, _, startErr := s.applyLifecycle(child, lifecycleSignal{kind: signalAttemptStarted, class: child.lc.class})
@@ -4584,7 +4584,13 @@ func (s *Supervisor) runChildAttempt(ctx context.Context, child *childRuntime, r
 	promptDone := make(chan error, 1)
 	go func() {
 		defer func() { recover() }()
-		promptDone <- providerTurn.Prompt(turnCtx, promptSessionID, promptText)
+		err := providerTurn.Prompt(turnCtx, promptSessionID, promptText)
+		if err == nil && withParentNote {
+			child.mu.Lock()
+			child.parentNotePending = false
+			child.mu.Unlock()
+		}
+		promptDone <- err
 	}()
 
 	// Tag events with runtime_id and fan out to both file and control subscribers.

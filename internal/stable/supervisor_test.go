@@ -6296,7 +6296,66 @@ func TestSupervisorAndChildPublishRepo(t *testing.T) {
 	})
 }
 
-func TestSpawnParentNoteIsBackendNeutral(t *testing.T) {
+func TestParentNoteByBackend(t *testing.T) {
+	for _, tc := range []struct {
+		backend          string
+		messaging, alias bool
+	}{
+		{"poo", true, true}, {"poo", false, false},
+		{"pi", true, true}, {"claude", true, true},
+		{"agy", true, true}, {"opencode-acp", true, true},
+		{"opencode-http", true, false}, {"codex-app-server", true, false},
+		{"gemini-acp", true, false}, {"cursor-acp", true, false},
+		{"dsh", true, false}, {"fx", true, false}, {"", false, false},
+	} {
+		note := parentNote("rt_1", tc.backend, tc.messaging)
+		if strings.Contains(note, `target:"parent"`) != tc.alias || !strings.Contains(note, `"rt_1"`) {
+			t.Errorf("%s messaging=%t: %q", tc.backend, tc.messaging, note)
+		}
+	}
+}
+
+type retryParentNoteProvider struct {
+	*promptRecordingProvider
+	failed bool
+}
+
+func (p *retryParentNoteProvider) Events(context.Context, string) (<-chan events.Event, error) {
+	if !p.failed {
+		p.failed = true
+		return nil, fmt.Errorf("subscription failed before prompt")
+	}
+	p.events = make(chan events.Event, 1)
+	return p.events, nil
+}
+
+func TestParentNoteSurvivesUnsubmittedAttempt(t *testing.T) {
+	sup := newTestSupervisor(t, Config{})
+	provider := &retryParentNoteProvider{promptRecordingProvider: &promptRecordingProvider{stableFakeProvider: &stableFakeProvider{}}}
+	child := &childRuntime{
+		id: "rt_2", parentRunID: "rt_1", parentNotePending: true, effectiveBackend: "pi",
+		provider: provider, session: runtime.Session{SessionID: "ses_initial"}, eventWriter: stableTestSink{},
+		done: make(chan struct{}), promptCh: make(chan struct{}, 1),
+	}
+	initializeTestLifecycle(t, child, testLifecycleOptions{exec: execStarting, class: directAttemptClass})
+	trackTestChildCompletion(t, child)
+	finishUnrunChildAtCleanup(t, sup, child)
+	resumeID := ""
+	for i, prompt := range []string{"work", "work", "follow up"} {
+		result := sup.runChildAttempt(t.Context(), child, resumeID, prompt, i+1)
+		resumeID = result.sessionID
+		if (result.exitCode != 0) != (i == 0) {
+			t.Fatalf("attempt %d: %+v", i+1, result)
+		}
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if len(provider.prompts) != 2 || strings.Count(provider.prompts[0], `target:"parent"`) != 1 || provider.prompts[1] != "follow up" {
+		t.Fatalf("want note only on first accepted prompt, got %q", provider.prompts)
+	}
+}
+
+func TestSpawnParentNoteWithoutMessaging(t *testing.T) {
 	t.Parallel()
 	sup := newTestSupervisor(t, Config{
 		ControlSocket: newStableSocketPath(t, "spawn-parent-note"),
