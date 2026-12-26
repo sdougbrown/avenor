@@ -29,15 +29,11 @@ type sessionEvent struct {
 // carried it: nil when the notification has no detail result, and the literal
 // bytes (including a JSON null) when it has one.
 func settleResultBytes(raw json.RawMessage) json.RawMessage {
-	var params struct {
-		Detail struct {
-			Result json.RawMessage `json:"result"`
-		} `json:"detail"`
-	}
-	if err := json.Unmarshal(raw, &params); err != nil {
+	var params, detail map[string]json.RawMessage
+	if json.Unmarshal(raw, &params) != nil || json.Unmarshal(params["detail"], &detail) != nil {
 		return nil
 	}
-	return params.Detail.Result
+	return detail["result"]
 }
 
 // translateEvent maps one poo event onto the avenor events it publishes. A nil
@@ -197,14 +193,10 @@ func settledEvent(ev sessionEvent) events.Event {
 
 // settleDetail reads the detail object a settle event carries out of the
 // loosely decoded payload. A field the shape cannot hold is reported by its
-// absence rather than failing the terminal event. wireResult is the detail's
-// result exactly as the wire carried it, and the payload's copy is the fallback
-// for a settle event built without those bytes.
+// absence rather than failing the terminal event. The result comes from
+// wireResult alone, because the decoded payload has already rounded it.
 func settleDetail(raw any, wireResult json.RawMessage) protocol.SettleDetail {
-	var detail protocol.SettleDetail
-	if len(wireResult) > 0 {
-		detail.Result = append(json.RawMessage(nil), wireResult...)
-	}
+	detail := protocol.SettleDetail{Result: wireResult}
 	switch value := raw.(type) {
 	case map[string]any:
 		detail.Text, _ = value["text"].(string)
@@ -222,13 +214,6 @@ func settleDetail(raw any, wireResult json.RawMessage) protocol.SettleDetail {
 			detail.Provider.Kind, _ = provider["kind"].(string)
 			if retry, ok := events.Int64(provider["retry_after_s"]); ok {
 				detail.Provider.RetryAfterS = int(retry)
-			}
-		}
-		if len(detail.Result) == 0 {
-			if result, ok := value["result"]; ok {
-				if encoded, err := json.Marshal(result); err == nil {
-					detail.Result = encoded
-				}
 			}
 		}
 		if undelivered, ok := value["undelivered_input"].([]any); ok {

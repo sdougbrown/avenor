@@ -2185,8 +2185,8 @@ func TestSettledEventCarriesTheLoopRunnerFields(t *testing.T) {
 		Type:      "run.settled",
 		Fields: map[string]any{
 			"reason": "finished",
-			"detail": map[string]any{"result": map[string]any{"verdict": "ok"}},
 		},
+		SettleResult: json.RawMessage(`{"verdict":"ok"}`),
 	})
 	if reason, _ := finished.Fields["stop_reason"].(string); reason != "end_turn" {
 		t.Fatalf("finished stop_reason = %q, want end_turn", reason)
