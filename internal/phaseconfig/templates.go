@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"text/template"
+
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 type TemplateContext struct {
@@ -53,6 +55,8 @@ func CaptureGitDelta(workDir, prevCommit string) (diffStat, changedFiles string,
 func runGit(workDir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = workDir
+	// git can run commands the repository's own config names.
+	cmd.Env = runtime.ScrubIdentityEnv(cmd.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -62,6 +66,7 @@ func runGit(workDir string, args ...string) (string, error) {
 
 func CaptureHeadCommit(workDir string) string {
 	cmd := exec.Command("git", "-C", workDir, "rev-parse", "HEAD")
+	cmd.Env = runtime.ScrubIdentityEnv(cmd.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
