@@ -323,6 +323,8 @@ func mergeGroupLists(body map[string]any, res messaging.GroupResponse, limit int
 		return
 	}
 	local := body["groups"].([]messaging.GroupListItem)
+	// Keep rows non-nil: slices.Concat returns nil for two empty lists, and the
+	// router rejects a null groups field.
 	rows := append([]messaging.GroupListItem{}, local...)
 	rows = append(rows, hub.Groups...)
 	key := func(row messaging.GroupListItem) string { return messaging.NormalizeGroupKey(row.Name) }
