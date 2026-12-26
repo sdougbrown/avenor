@@ -347,9 +347,9 @@ func TestSettledEventCarriesTheFinishResult(t *testing.T) {
 			"reason": "finished",
 			"detail": map[string]any{
 				"source": "finish",
-				"result": map[string]any{"status": "ok", "findings": float64(3)},
 			},
 		},
+		SettleResult: json.RawMessage(`{"status":"ok","findings":3}`),
 	})
 	if end.Fields["stop_reason"] != "end_turn" {
 		t.Fatalf("stop_reason = %#v, want %q", end.Fields["stop_reason"], "end_turn")

@@ -625,6 +625,11 @@ func decodeSessionEvent(raw json.RawMessage) (sessionEvent, error) {
 	delete(flat, "type")
 	delete(flat, "at")
 	ev.Fields = flat
+	if ev.Type == "run.settled" {
+		// The finish result's digits are the terminal record's payload, and
+		// the flat decode has already rounded them to float64.
+		ev.SettleResult = settleResultBytes(raw)
+	}
 	return ev, nil
 }
 
