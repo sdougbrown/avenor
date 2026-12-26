@@ -138,16 +138,10 @@ func testParentDelivery(t *testing.T, retire bool) {
 		t.Fatal(err)
 	}
 	if !retire {
-		r, err := router.NewRouter(first)
-		if err != nil {
-			t.Fatal(err)
-		}
-		result, err := r.Execute(ctx, json.RawMessage(`{"action":"tell","target":"parent","message":"offline"}`))
-		var denial *router.ToolError
-		if !errors.As(err, &denial) || denial.Code != "refused" || !strings.Contains(denial.Message, "peer listing is incomplete") {
-			t.Errorf("expected incomplete listing, got %q, %v", result.Outcome, err)
-		}
-		drain(local, bound.RunID, 0)
+		// The host drains its local binding beside its hub inbox, so the binding
+		// carries the message while the hub is away.
+		tell(first, "parent", "")
+		drain(local, bound.RunID, 1)
 	}
 	tell(second, "parent", "")
 	drain(local, child.RuntimeID, 1)

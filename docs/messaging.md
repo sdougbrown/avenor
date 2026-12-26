@@ -755,10 +755,11 @@ omits the parent from its listing. If the tool
 resolved the parent but couldn't send the message, it reports `not-sent`.
 
 Each run follows its own entry in `spawn_parents`, not the conversation’s
-shared `parent_conversation_id`. During a hub outage, delivery continues
-only if the parent is a child run on the same supervisor. A native host
-may read its hub inbox instead of its local binding, so the tool reports
-an incomplete listing rather than queueing a message on that binding.
+shared `parent_conversation_id`. During a hub outage,
+delivery continues if the parent has a live inbox on the same broker. That
+covers a supervised child and a host session's local binding, which the host
+reads alongside its hub inbox. Otherwise the tool reports an incomplete
+listing.
 
 Use `conversation_id` as an opaque key. Use `tell_target` to send once and
 `last_message_target` to read the latest turn. A null target means unavailable;
