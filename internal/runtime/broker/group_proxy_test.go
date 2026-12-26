@@ -137,6 +137,15 @@ func TestGroupSiblingProxy(t *testing.T) {
 	}
 }
 
+func TestMergeGroupListsEmpty(t *testing.T) {
+	body := map[string]any{"groups": []messaging.GroupListItem{}, "has_more": false}
+	mergeGroupLists(body, messaging.GroupResponse{Status: 200, Body: json.RawMessage(`{"groups":[]}`)}, 50)
+	raw, _ := json.Marshal(body)
+	if !strings.Contains(string(raw), `"groups":[]`) {
+		t.Fatal(string(raw))
+	}
+}
+
 func TestMergeGroupListsTies(t *testing.T) {
 	for _, tc := range []struct {
 		limit, count int

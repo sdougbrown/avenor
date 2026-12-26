@@ -323,7 +323,8 @@ func mergeGroupLists(body map[string]any, res messaging.GroupResponse, limit int
 		return
 	}
 	local := body["groups"].([]messaging.GroupListItem)
-	rows := slices.Concat(local, hub.Groups)
+	rows := append([]messaging.GroupListItem{}, local...)
+	rows = append(rows, hub.Groups...)
 	key := func(row messaging.GroupListItem) string { return messaging.NormalizeGroupKey(row.Name) }
 	slices.SortStableFunc(rows, func(a, b messaging.GroupListItem) int { return strings.Compare(key(a), key(b)) })
 	// A name cursor cannot split same-name rows across scopes. Keep ties
