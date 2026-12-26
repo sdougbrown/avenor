@@ -143,26 +143,67 @@ func holdAtGrace(t *testing.T) (entered <-chan struct{}, release func()) {
 	return enteredCh, release
 }
 
-// parkAfterFlushDrain parks Stop when the flush has drained and lifted every
-// connection's write deadline. It reports that point, so a test can write on a
-// connection while the deadline that bound the flush would otherwise still
-// apply. release lets Stop continue.
-func parkAfterFlushDrain(t *testing.T) (drained <-chan struct{}, release func()) {
+// waitFor fails the test when signal does not arrive in time.
+func waitFor(t *testing.T, signal <-chan struct{}, limit time.Duration, what string) {
 	t.Helper()
-	previous := afterSubscriberFlushDrain
-	drainedCh := make(chan struct{})
-	releaseCh := make(chan struct{})
-	var drainOnce, releaseOnce sync.Once
-	afterSubscriberFlushDrain = func() {
-		drainOnce.Do(func() { close(drainedCh) })
-		<-releaseCh
+	select {
+	case <-signal:
+	case <-time.After(limit):
+		t.Fatalf("%s did not happen within %v", what, limit)
 	}
-	release = func() { releaseOnce.Do(func() { close(releaseCh) }) }
+}
+
+// stopInBackground runs Stop and reports its result. Cleanup releases any hook
+// Stop is parked in and joins it, so no hook is restored while Stop can read it.
+func stopInBackground(t *testing.T, s *ControlServer, release func()) <-chan error {
+	t.Helper()
+	stopped := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		stopped <- s.Stop()
+	}()
 	t.Cleanup(func() {
 		release()
-		afterSubscriberFlushDrain = previous
+		<-done
 	})
-	return drainedCh, release
+	return stopped
+}
+
+// deadlineClearConn reports when the server lifts this connection's write
+// deadline.
+type deadlineClearConn struct {
+	net.Conn
+	cleared chan struct{}
+	once    sync.Once
+}
+
+func (c *deadlineClearConn) SetWriteDeadline(at time.Time) error {
+	err := c.Conn.SetWriteDeadline(at)
+	if at.IsZero() {
+		c.once.Do(func() { close(c.cleared) })
+	}
+	return err
+}
+
+// subscribePipe subscribes a client over an unbuffered pipe, so a client that
+// stops reading stalls the server's next write. wrap adapts the server's end.
+func subscribePipe(t *testing.T, s *ControlServer, wrap func(net.Conn) net.Conn) *graceConn {
+	t.Helper()
+	client, server := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	c := &connState{server: s, conn: wrap(server)}
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	s.mu.Lock()
+	s.conns[c] = struct{}{}
+	s.mu.Unlock()
+	go s.handleConn(c)
+	g := &graceConn{t: t, conn: client, scanner: bufio.NewScanner(client)}
+	g.request(1, "subscribe", `{"runtime_id":"run_1"}`)
+	if resp := g.awaitResponse(1); resp.Error != nil {
+		t.Fatalf("subscribe: %+v", resp.Error)
+	}
+	return g
 }
 
 // startSettledSubscriber subscribes c to s's single run and settles it, so Stop
@@ -213,13 +254,12 @@ func TestSettledOneShotStopAnswersStatusOnTheSubscribedConnection(t *testing.T) 
 	startSettledSubscriber(t, s, c)
 
 	entered, release := holdAtGrace(t)
-	stopped := make(chan error, 1)
-	go func() { stopped <- s.Stop() }()
+	stopped := stopInBackground(t, s, release)
 
 	c.awaitEvent("session.end")
 	// The read happens while Stop is holding the connection open, not in some
 	// window before Stop starts.
-	<-entered
+	waitFor(t, entered, grace, "entering the hold")
 	c.request(2, "status", `{"runtime_id":"run_1"}`)
 	wantEndedEntry(t, c.awaitResponse(2), "status during the grace")
 
@@ -238,6 +278,7 @@ func TestSettledOneShotStopAnswersStatusOnTheSubscribedConnection(t *testing.T) 
 }
 
 // A subscriber that never disconnects must not hold Stop open past the grace.
+// Socket cleanup that outlasts the grace must not spend it.
 func TestSettledOneShotStopHoldsAConnectionUntilTheGraceDeadline(t *testing.T) {
 	grace := 200 * time.Millisecond
 	settledGrace(t, grace)
@@ -250,9 +291,14 @@ func TestSettledOneShotStopHoldsAConnectionUntilTheGraceDeadline(t *testing.T) {
 	startSettledSubscriber(t, s, c)
 	c.awaitEvent("session.end")
 
-	started := time.Now()
-	stopped := make(chan error, 1)
-	go func() { stopped <- s.Stop() }()
+	var started time.Time
+	previous := beforeControlSocketCleanup
+	t.Cleanup(func() { beforeControlSocketCleanup = previous })
+	beforeControlSocketCleanup = func() {
+		<-time.After(2 * grace)
+		started = time.Now()
+	}
+	stopped := stopInBackground(t, s, func() {})
 	select {
 	case err := <-stopped:
 		if err != nil {
@@ -316,33 +362,21 @@ func TestSettledOneShotStopWaitsOnlyForSubscribers(t *testing.T) {
 
 // A subscriber that never reads its socket must not cost a healthy client its
 // own read: the flush deadline comes off each connection as soon as that
-// connection has drained, not when the whole flush ends.
+// connection has drained, while the stalled one still holds the flush open.
 func TestSettledStopKeepsAHealthyClientReadableBesideAStalledSubscriber(t *testing.T) {
-	settledGrace(t, 600*time.Millisecond)
+	grace := 5 * time.Second
+	settledGrace(t, grace)
 	s, _ := NewTestServer(NewState("run_1", "demo", 0))
 	if err := s.Start(testSocketPath(t)); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	healthy := newGraceConn(t, s)
-	defer healthy.conn.Close()
-	healthy.request(1, "subscribe", `{"runtime_id":"run_1"}`)
-	if resp := healthy.awaitResponse(1); resp.Error != nil {
-		t.Fatalf("subscribe: %+v", resp.Error)
-	}
-
-	// A second subscriber whose client never reads: its queue cannot drain, so
-	// the flush runs to the deadline with this connection still pending.
-	stalledClient, stalledServer := net.Pipe()
-	defer stalledClient.Close()
-	stalled := &connState{server: s, conn: stalledServer}
-	stalled.ctx, stalled.cancel = context.WithCancel(context.Background())
-	s.mu.Lock()
-	s.conns[stalled] = struct{}{}
-	s.mu.Unlock()
-	subscribe := Request{JSONRPC: "2.0", ID: 1, Method: "subscribe", Params: json.RawMessage(`{"runtime_id":"run_1"}`)}
-	if resp := s.dispatch(stalled, subscribe); resp.Error != nil {
-		t.Fatalf("stalled subscribe: %+v", resp.Error)
-	}
+	watched := &deadlineClearConn{cleared: make(chan struct{})}
+	healthy := subscribePipe(t, s, func(conn net.Conn) net.Conn {
+		watched.Conn = conn
+		return watched
+	})
+	// This client reads its subscribe response and then nothing more.
+	stalled := subscribePipe(t, s, func(conn net.Conn) net.Conn { return conn })
 
 	s.PublishEvent(events.Event{Event: "session.start", SessionID: "ses_1"})
 	s.PublishEvent(events.Event{Event: "session.end", SessionID: "ses_1", Fields: map[string]any{
@@ -350,27 +384,21 @@ func TestSettledStopKeepsAHealthyClientReadableBesideAStalledSubscriber(t *testi
 		"exit_code":   0,
 	}})
 
-	writeNow, releaseFlush := parkAfterFlushDrain(t)
-	stopped := make(chan error, 1)
-	go func() { stopped <- s.Stop() }()
-
+	stopped := stopInBackground(t, s, func() { _ = stalled.conn.Close() })
 	healthy.awaitEvent("session.end")
-	// The flush has run out its deadline on the stalled subscriber, so this
-	// read is written against a deadline that has already passed unless the
-	// flush lifted it from this connection when its own queue drained.
-	<-writeNow
+	waitFor(t, watched.cleared, grace/2, "lifting the healthy connection's write deadline")
 	healthy.request(2, "status", `{"runtime_id":"run_1"}`)
 	wantEndedEntry(t, healthy.awaitResponse(2), "status beside a stalled subscriber")
 
-	releaseFlush()
+	_ = stalled.conn.Close()
 	_ = healthy.conn.Close()
 	select {
 	case err := <-stopped:
 		if err != nil {
 			t.Fatalf("stop: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Stop did not return after the held connection disconnected")
+	case <-time.After(grace / 2):
+		t.Fatal("Stop did not return after both connections disconnected")
 	}
 }
 
@@ -403,10 +431,9 @@ func TestSettledStopAnswersOnlyReadsWhileHolding(t *testing.T) {
 	}
 
 	entered, release := holdAtGrace(t)
-	stopped := make(chan error, 1)
-	go func() { stopped <- s.Stop() }()
+	stopped := stopInBackground(t, s, release)
 	held.awaitEvent("session.end")
-	<-entered
+	waitFor(t, entered, grace, "entering the hold")
 
 	// The connected client without a subscription is gone before the grace, not
 	// at its end.

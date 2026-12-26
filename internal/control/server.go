@@ -39,8 +39,8 @@ const subscriberFlushTimeout = 250 * time.Millisecond
 // written before the run is cancelled anyway.
 const cancelAckTimeout = time.Second
 
-// settledConnGrace bounds the whole shutdown of a settled one-shot server: the
-// flush that delivers the terminal event and the hold that keeps its subscribed
+// settledConnGrace bounds how long a settled one-shot server serves its
+// subscribers after the socket is removed: the flush that delivers the terminal event and the hold that keeps its subscribed
 // connections readable share this one deadline, so the two phases cannot add up
 // past it. A client woken by the terminal event still reads the run's outcome on
 // the connection it woke on, which a shutdown that closed it first answers with
@@ -67,7 +67,6 @@ var beforeControlSocketCleanup = func() {}
 var beforeDirectPermissionClaimWait = func() {}
 var beforeSubscriberFlush = func() {}
 var afterSubscriberFlushEvent = func() {}
-var afterSubscriberFlushDrain = func() {}
 var beforeSettledHold = func() {}
 
 type PermissionAnswer struct {
@@ -542,14 +541,6 @@ func (s *ControlServer) Start(socketPath string) error {
 
 func (s *ControlServer) Stop() error {
 	settled := s.settledForShutdown()
-	// One absolute bound covers the whole shutdown of a settled one-shot
-	// server. The flush that delivers the terminal event and the hold that keeps
-	// its subscribers readable are bounded by the same deadline, so a stalled
-	// flush shortens the hold instead of adding to it.
-	deadline := time.Now().Add(subscriberFlushTimeout)
-	if settled {
-		deadline = time.Now().Add(settledConnGrace)
-	}
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -607,6 +598,14 @@ func (s *ControlServer) Stop() error {
 			failures = append(failures, fmt.Errorf("close control listener: %w", err))
 		}
 	}
+	// The bound starts here because the socket cleanup above can wait on another
+	// process's lock. On a settled one-shot server the flush and the hold share
+	// it, so a stalled flush shortens the hold instead of adding to it.
+	budget := subscriberFlushTimeout
+	if settled {
+		budget = settledConnGrace
+	}
+	deadline := time.Now().Add(budget)
 	drained := s.flushSubscribers(deadline)
 	// A connection that did not drain its queue is dropped from the hold: a
 	// reader that fell behind during the flush has nothing left to ask. Every
@@ -766,7 +765,6 @@ func (s *ControlServer) flushSubscribers(deadline time.Time) map[*connState]stru
 		}(sub)
 	}
 	waiting.Wait()
-	afterSubscriberFlushDrain()
 	return drained
 }
 
