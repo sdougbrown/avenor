@@ -22,6 +22,7 @@
   ],
   "reservedReferences": [
     "self",
+    "parent",
     "supervisor"
   ],
   "cases": [
@@ -64,6 +65,12 @@
     {
       "name": "empty reference",
       "input": "",
+      "valid": false,
+      "disallowedRunes": false
+    },
+    {
+      "name": "parent alias is reserved",
+      "input": "parent",
       "valid": false,
       "disallowedRunes": false
     },

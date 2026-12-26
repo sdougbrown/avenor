@@ -113,6 +113,9 @@ func (p *promptStage2Provider) launches() ([]runtime.StartOptions, []string) {
 // nestedSupervisor is a supervisor whose provider starts a distinct session per
 // child, so a parent and its nested child can both run.
 type nestedSupervisor struct {
+	// dir is every spawn's working directory. It is empty because a spawn walks
+	// the whole tree to snapshot its files.
+	dir      string
 	sup      *Supervisor
 	provider *promptStage2Provider
 	mu       sync.Mutex
@@ -121,8 +124,14 @@ type nestedSupervisor struct {
 
 func newNestedSupervisor(t *testing.T) *nestedSupervisor {
 	t.Helper()
-	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "nested-delegation"), MaxRuntimes: 2})
-	n := &nestedSupervisor{sup: sup, provider: &promptStage2Provider{
+	return nestedSupervisorWithConfig(t, Config{})
+}
+
+func nestedSupervisorWithConfig(t *testing.T, cfg Config) *nestedSupervisor {
+	t.Helper()
+	cfg.ControlSocket, cfg.MaxRuntimes = newStableSocketPath(t, "nested-delegation"), 2
+	sup := newTestSupervisor(t, cfg)
+	n := &nestedSupervisor{dir: t.TempDir(), sup: sup, provider: &promptStage2Provider{
 		stage2Provider: newStage2Provider(),
 		promptCh:       make(chan string, 4),
 	}}
@@ -145,7 +154,7 @@ func (n *nestedSupervisor) children() int {
 // spawnMCP drives the gated spawn verb with the parent run the MCP surface
 // declares, or no parent for a top-level child.
 func (n *nestedSupervisor) spawnMCP(parentRunID, backend string) (SpawnResult, error) {
-	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: "/tmp", Backend: backend, ParentRunID: parentRunID})
+	raw, err := json.Marshal(SpawnParams{Prompt: "work", Dir: n.dir, Backend: backend, ParentRunID: parentRunID})
 	if err != nil {
 		return SpawnResult{}, err
 	}
@@ -359,8 +368,8 @@ func TestSpawnMCPNestedDelegationTracksParent(t *testing.T) {
 	if !starts[0].Delegation || !slices.Equal(starts[0].LaunchWrapper, wrapper) {
 		t.Fatalf("parent launch = delegation %t, wrapper %v; want a wrapped, delegating parent", starts[0].Delegation, starts[0].LaunchWrapper)
 	}
-	if starts[1].Delegation || len(starts[1].LaunchWrapper) != 0 || starts[1].Dir != "/tmp" {
-		t.Fatalf("child launch = delegation %t, wrapper %v, dir %q; want a direct leaf in /tmp", starts[1].Delegation, starts[1].LaunchWrapper, starts[1].Dir)
+	if starts[1].Delegation || len(starts[1].LaunchWrapper) != 0 || starts[1].Dir != n.dir {
+		t.Fatalf("child launch = delegation %t, wrapper %v, dir %q; want a direct leaf in %s", starts[1].Delegation, starts[1].LaunchWrapper, starts[1].Dir, n.dir)
 	}
 }
 

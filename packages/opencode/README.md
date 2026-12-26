@@ -189,7 +189,7 @@ Tell, ask, reply to, resume or withdraw a message between runs, or deliver a con
 | `withdraw` | `message_id` | Withdraw a pending ask |
 | `control_reply` | `target`, optional `payload` | Deliver a control reply where the provider supports it |
 
-`target` is a run id, a peer label, or `"self"`. `timeout_ms` must be an integer no greater than the shared ask cap. This tool does not take `supervisor_id`; it is bound to the default supervisor.
+`target` is a run id, a peer label, or `"self"`. For `tell` and `ask` only, `"parent"` addresses the run that spawned you. Omit `node` with `"parent"`. `timeout_ms` must be an integer no greater than the shared ask cap. This tool does not take `supervisor_id`; it is bound to the default supervisor.
 
 A conversation speaks as its own bound run, not the supervisor: `tell`, `ask`, `reply` and `withdraw` route as the conversation, `resume` stays owner-only, and `control_reply` has no supported surface here. A reply is answered through the feed's claim store — an ask this conversation's feed delivered is answerable, a second reply reports `edge-absent`.
 

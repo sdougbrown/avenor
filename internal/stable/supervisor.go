@@ -490,7 +490,8 @@ type childRuntime struct {
 	// parentLocal records that parentRunID belongs to this branch's own broker,
 	// so its claim upward namespaces the parent even after the parent leaves
 	// the live listing. Immutable after Spawn sets it.
-	parentLocal bool
+	parentLocal       bool
+	parentNotePending bool
 	// notifiedTurnEnd, notifiedTerminal, and lastNotifiedPermID deduplicate
 	// parent lifecycle pushes across parked turns, teardown, and repeated
 	// permission events. Protected by child.mu.
@@ -2265,8 +2266,7 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 		return SpawnResult{}, fmt.Errorf("prompt, prompt_file, loop_file, or team_file is required")
 	}
 
-	// Ensure the parent has a broker run for channel messaging and prepend
-	// the parent run ID to the child's prompt so it knows where to reply.
+	// Ensure the parent has a broker run for channel messaging.
 	// A bound parent is the MCP surface's conversation binding: this supervisor
 	// must already hold it live, so a stale identity is refused here rather than
 	// adopted into a record nothing consumes. The child keeps no parent token
@@ -2306,14 +2306,14 @@ func (s *Supervisor) spawnReserved(params SpawnParams, res *admissionReservation
 			}
 			effectiveParentRunID = params.ParentRunID
 		}
-		if effectiveParentRunID != "" {
-			parentNote := fmt.Sprintf("Your parent's broker run ID is %q. Report status updates, findings, and questions back to your parent run %q with your surface's own messaging tool: use the action your surface calls tell for a status update, and ask when you need a reply.\n\n", effectiveParentRunID, effectiveParentRunID)
-			promptText = parentNote + promptText
+		if effectiveParentRunID != "" && workflowMode {
+			promptText = parentNote(effectiveParentRunID, "", false) + promptText
 		}
 	}
 	child.mu.Lock()
 	child.parentRunID = effectiveParentRunID
 	child.parentLocal = parentLocal
+	child.parentNotePending = effectiveParentRunID != "" && !workflowMode
 	child.mu.Unlock()
 
 	if createArtifactDir {
@@ -4440,6 +4440,17 @@ func (s *Supervisor) statusIdentity(child *childRuntime, sessionID string) effec
 	return identity
 }
 
+func parentNote(id, backend string, messagingOn bool) string {
+	note := fmt.Sprintf("Your parent's broker run ID is %q (for inspection only). ", id)
+	switch backend {
+	case "pi", "agy", "opencode-acp", "poo", "claude":
+		if backend != "poo" || messagingOn {
+			return note + `Report updates and findings with your surface's equivalent of avenor_message({action:"tell", target:"parent", message:"..."}). Use ask with the same target when you need a reply.` + "\n\n"
+		}
+	}
+	return note + "If your surface supports messaging, use tell for updates and ask for questions.\n\n"
+}
+
 func (s *Supervisor) runChildAttempt(ctx context.Context, child *childRuntime, resumeID, promptText string, launchAttempt int) childAttemptResult {
 	s.stopIdleWatcher(child)
 	deadline, _ := ctx.Deadline()
@@ -4476,6 +4487,11 @@ func (s *Supervisor) runChildAttempt(ctx context.Context, child *childRuntime, r
 
 	turnCtx, cancelTurn := context.WithCancel(ctx)
 	child.mu.Lock()
+	// A poo session can start without its requested messaging tools.
+	withParentNote := child.parentNotePending
+	if withParentNote {
+		promptText = parentNote(child.parentRunID, child.effectiveBackend, child.messagingOn) + promptText
+	}
 	// The adapter owns attemptStarted: it commits the count.
 	_, _, startErr := s.applyLifecycle(child, lifecycleSignal{kind: signalAttemptStarted, class: child.lc.class})
 	child.interruptFn = cancelTurn
@@ -4568,7 +4584,13 @@ func (s *Supervisor) runChildAttempt(ctx context.Context, child *childRuntime, r
 	promptDone := make(chan error, 1)
 	go func() {
 		defer func() { recover() }()
-		promptDone <- providerTurn.Prompt(turnCtx, promptSessionID, promptText)
+		err := providerTurn.Prompt(turnCtx, promptSessionID, promptText)
+		if err == nil && withParentNote {
+			child.mu.Lock()
+			child.parentNotePending = false
+			child.mu.Unlock()
+		}
+		promptDone <- err
 	}()
 
 	// Tag events with runtime_id and fan out to both file and control subscribers.
