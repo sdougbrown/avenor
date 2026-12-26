@@ -4442,11 +4442,8 @@ func (s *Supervisor) statusIdentity(child *childRuntime, sessionID string) effec
 
 func parentNote(id, backend string, messagingOn bool) string {
 	note := fmt.Sprintf("Your parent's broker run ID is %q (for inspection only). ", id)
-	switch backend {
-	case "pi", "agy", "opencode-acp", "poo", "claude":
-		if backend != "poo" || messagingOn {
-			return note + `Report updates and findings with your surface's equivalent of avenor_message({action:"tell", target:"parent", message:"..."}). Use ask with the same target when you need a reply.` + "\n\n"
-		}
+	if factory.SupportsParentTarget(backend, messagingOn) {
+		return note + `Report updates and findings with your surface's equivalent of avenor_message({action:"tell", target:"parent", message:"..."}). Use ask with the same target when you need a reply.` + "\n\n"
 	}
 	return note + "If your surface supports messaging, use tell for updates and ask for questions.\n\n"
 }
