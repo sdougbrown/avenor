@@ -217,6 +217,9 @@ export class ToolError extends Error {
   }
 }
 
+/** A provider's state read found no live inbox for the resolved run. */
+export class TargetUnavailableError extends Error {}
+
 export interface MessageInput {
   action: 'tell' | 'ask' | 'reply' | 'resume' | 'withdraw' | 'control_reply'
   target?: string
@@ -816,6 +819,7 @@ export async function executeMessage(
   try {
     facts = await provider.state(routeTarget(resolution), resolution.publicRunId)
   } catch (err) {
+    if (typed.target === 'parent' && err instanceof TargetUnavailableError) throw unavailableParent()
     throw refused(err)
   }
   if (typed.target === 'parent' && !facts.live) throw unavailableParent()
