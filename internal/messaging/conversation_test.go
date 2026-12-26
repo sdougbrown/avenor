@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestParentCannotCrossBrokerOnRunIDCollision(t *testing.T) {
+	for _, local := range []bool{true, false} {
+		child := Peer{RunID: "rt_2", Source: &ConversationSource{
+			Conversation: Conversation{ConversationID: "child"}, Authority: LocalRoute,
+			ParentRunID: "rt_1", ParentLocal: local,
+		}}
+		shadow := Peer{RunID: "rt_1", Source: &ConversationSource{Conversation: Conversation{ConversationID: "other"}}}
+		if local {
+			shadow.ParentKey = shadow.RunID
+		}
+		rows := ProjectConversations([]Peer{child, shadow})
+		if !rows[0].HasParent || rows[0].ParentConversationID != "" {
+			t.Fatalf("parent local=%t: shadow took over the spawn edge: %+v", local, rows)
+		}
+	}
+}
+
 func TestConversationGroupsUnion(t *testing.T) {
 	source := func(groups ...string) *ConversationSource {
 		return &ConversationSource{Conversation: Conversation{ConversationID: "one", Groups: groups}}

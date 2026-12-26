@@ -60,6 +60,10 @@ func TestRepairTemplates(t *testing.T) {
 			want:  `run "rt_9" is not resumable (status: timeout); resume only continues done, failed, or blocked runs`,
 		},
 		{
+			code: "no_parent",
+			want: "this run has no parent",
+		},
+		{
 			code:  "unknown_target",
 			facts: map[string]string{"target": `"ghost"`},
 			want:  `no run matches "ghost"`,

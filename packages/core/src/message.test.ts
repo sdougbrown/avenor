@@ -1052,6 +1052,27 @@ describe('the shared surface result objects', () => {
     expect(renderPeerMatches(result.peers, result.matched_on!, '', '', 'pi', 'grace')).toContain('the node "grace"')
   })
 
+  it('asks the immediate parent once and never falls through to a parent label', async () => {
+    const sent: string[] = []
+    const caller: PeerRecord = { run_id: 'child', conversation_id: 'child', run_ids: ['rt_2'], parent_conversation_id: 'host' }
+    const provider = surfaceProvider({
+      caller: () => ({ kind: 'broker', runId: 'rt_2' }),
+      peers: async () => ({ peers: [
+        { run_id: 'other', label: 'parent', self: true }, caller,
+        { run_id: 'host', conversation_id: 'host', run_ids: ['uuid', 'hub'], tell_target: 'hub' },
+      ] }),
+      ask: async target => { sent.push(target); return { outcome: 'not-sent' } },
+    })
+    const input = { action: 'ask', target: 'parent', message: 'question' }
+    expect((await executeMessage(provider, input)).outcome).toBe('not-sent')
+    await expect(executeMessage(provider, { ...input, node: 'other' })).rejects.toMatchObject({ code: 'invalid_request' })
+    caller.parent_conversation_id = 'missing'
+    await expect(executeMessage(provider, input)).rejects.toMatchObject({ code: 'target_unavailable' })
+    delete caller.parent_conversation_id
+    await expect(executeMessage(provider, input)).rejects.toMatchObject({ code: 'no_parent' })
+    expect(sent).toEqual(['hub'])
+  })
+
   function surfaceProvider(overrides: Partial<MessageProvider> = {}): MessageProvider {
     return {
       caller: () => ({ kind: 'owner', runId: 'supervisor' }),

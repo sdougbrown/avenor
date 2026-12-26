@@ -56,9 +56,10 @@ func (b *Broker) conversationSourceLocked(st *RunState, info SessionInfo, localG
 			Status: info.Status, ActivityAt: info.ActivityAt, LastSeen: info.LastSeen,
 			PendingPermission: info.PendingPermission,
 		},
-		ParentRunID: info.ParentRunID, LastMessageAt: st.claimedLastMessageAt,
-		HarnessNamed: st.HarnessName != "" || st.claimedHarnessName,
-		RegisteredAt: st.RegisteredAt, Authority: messaging.LocalRoute,
+		ParentRunID: info.ParentRunID, ParentLocal: info.ParentLocal,
+		LastMessageAt: st.claimedLastMessageAt,
+		HarnessNamed:  st.HarnessName != "" || st.claimedHarnessName,
+		RegisteredAt:  st.RegisteredAt, Authority: messaging.LocalRoute,
 	}
 	if st.LastMessage != nil {
 		src.LastMessageAt = st.LastMessage.At

@@ -43,6 +43,7 @@ export interface PeerRecord {
   node_id?: string
   node?: string
   parent_conversation_id?: string
+  has_parent?: boolean
   activity_at?: number
   last_seen?: number
   run_ids?: string[]
@@ -572,11 +573,8 @@ function outcomeText(
  * name writers share. */
 export const MAX_SESSION_NAME_RUNES = 64
 
-/** The references resolution answers before any label is read: the self alias
- * resolveTarget substitutes, and the supervisor session's own run id. A label
- * spelled as either could never be reached by name, and the broker refuses
- * both as session names. */
-export const RESERVED_SESSION_REFERENCES: ReadonlySet<string> = new Set(['self', 'supervisor'])
+/** References resolved before any label is read. */
+export const RESERVED_SESSION_REFERENCES: ReadonlySet<string> = new Set(['self', 'parent', 'supervisor'])
 
 /** Remove the runes no session name may hold: control, format, line- and
  * paragraph-separator characters, so a stored value cannot render as
@@ -595,11 +593,27 @@ export function ambiguousName(ref: string, candidates: string[]): ToolError {
   return new ToolError('ambiguous_name', repair('ambiguous_name', facts), facts)
 }
 
-async function resolveTarget(provider: MessageProvider, ref: string, operation: 'tell' | 'last' | 'resume', node?: string) {
+function unavailableParent() {
+  return new ToolError('target_unavailable', 'no destination available for "parent"', { target: quote('parent') })
+}
+
+async function resolveTarget(provider: MessageProvider, ref: string, action: 'tell' | 'ask' | 'last' | 'resume', node?: string): Promise<Resolution> {
+  if (ref === 'parent' && action !== 'last') {
+    if (action === 'resume') throw invalidRequest(action, 'target "parent" requires tell or ask')
+    if (node) throw invalidRequest(action, 'target "parent" cannot be combined with node')
+    const { records, detail } = await peerListing(provider)
+    if (detail) throw refused(new Error(`the peer listing is incomplete: ${detail}`))
+    const caller = records.find(record => record.self)
+    const id = caller?.parent_conversation_id
+    if (!id && !caller?.has_parent && !caller?.parent_run_id) throw new ToolError('no_parent', repair('no_parent'))
+    const parent = id && records.find(record => record.conversation_id === id)
+    if (!parent || !parent.tell_target) throw unavailableParent()
+    return { match: 'unique', runId: parent.tell_target, label: parent.label, publicRunId: id }
+  }
   const target = ref === 'self' ? provider.caller().runId : ref
   let resolution
   try {
-    resolution = await provider.resolve(target, operation, node)
+    resolution = await provider.resolve(target, action === 'ask' ? 'tell' : action, node)
   } catch (err) {
     throw asToolError(err)
   }
@@ -787,7 +801,7 @@ export async function executeMessage(
     return controlReply(provider, typed)
   }
 
-  const resolution = await resolveTarget(provider, typed.target ?? '', action === 'resume' ? 'resume' : 'tell', typed.node)
+  const resolution = await resolveTarget(provider, typed.target ?? '', action, typed.node)
   conditions.targetMatch = resolution.match
   const denial = permissionDenial(action, conditions)
   if (denial) throw denial
@@ -800,6 +814,7 @@ export async function executeMessage(
   } catch (err) {
     throw refused(err)
   }
+  if (typed.target === 'parent' && !facts.live) throw unavailableParent()
   conditions.targetLive = facts.live
   conditions.targetResumable = facts.resumable
   const stateDenied = stateDenial(action, conditions, resolution.runId, facts.status)

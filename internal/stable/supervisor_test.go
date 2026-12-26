@@ -6305,7 +6305,7 @@ func TestSpawnParentNoteIsBackendNeutral(t *testing.T) {
 	provider := &promptRecordingProvider{stableFakeProvider: &stableFakeProvider{events: make(chan events.Event, 1)}}
 	sup.newProviderFunc = func(runtime.StartOptions, string) (runtime.Provider, error) { return provider, nil }
 
-	result, err := sup.spawn(SpawnParams{Prompt: "Do work.", Dir: t.TempDir(), ParentRunID: "parent_run"})
+	result, err := sup.spawn(SpawnParams{Prompt: "Do work.", Dir: t.TempDir(), ParentRunID: "parent_run", Backend: "poo", Messaging: new(false)})
 	if err != nil {
 		t.Fatalf("spawn with parent run id: %v", err)
 	}
@@ -6336,9 +6336,10 @@ func TestSpawnParentNoteIsBackendNeutral(t *testing.T) {
 		t.Fatalf("prompts = %d, want 1", len(prompts))
 	}
 	note := prompts[0]
-	// The note is prepended to every spawn that carries a ParentRunID whatever
-	// the child's backend, so it may not name a tool id that only some surfaces
-	// register.
+	// The child has no messaging tools and cannot resolve a parent alias.
+	if strings.Contains(note, `"parent"`) {
+		t.Fatalf("disabled messaging advertised a parent alias: %q", note)
+	}
 	for _, token := range strings.FieldsFunc(note, func(r rune) bool {
 		return !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 	}) {

@@ -31,6 +31,7 @@ type fakeProvider struct {
 	replyID         string
 	fenceFull       bool
 	peers           []messaging.Peer
+	conversations   []messaging.Conversation
 	peerErr         error
 	last            messaging.PeerLast
 	lastErr         error
@@ -113,7 +114,7 @@ func (p *fakeProvider) Receive(context.Context, messaging.ReceiveRequest) (messa
 
 func (p *fakeProvider) Peers(_ context.Context, req messaging.PeersRequest) (messaging.PeersResult, error) {
 	p.peered = req
-	return messaging.PeersResult{Peers: p.peers}, p.peerErr
+	return messaging.PeersResult{Peers: p.peers, Conversations: p.conversations}, p.peerErr
 }
 
 func (p *fakeProvider) Preflight(context.Context) (messaging.PreflightResult, error) {
@@ -373,6 +374,31 @@ func newTestRouter(t *testing.T, provider Provider) *Router {
 		t.Fatalf("new router: %v", err)
 	}
 	return router
+}
+
+func TestAskParentNeverFallsThroughToLabel(t *testing.T) {
+	p := &fakeProvider{
+		caller: messaging.Caller{Kind: messaging.CallerBroker, RunID: "child"}, surface: messaging.SurfaceChanneltools,
+		conversations: []messaging.Conversation{
+			{ConversationID: "unrelated", Label: "parent", TellTarget: new("wrong")},
+			{ConversationID: "caller", RunIDs: []string{"child"}, ParentConversationID: "host"},
+			{ConversationID: "host", TellTarget: new("hub"), RunIDs: []string{"local", "hub"}},
+		},
+		runFacts: messaging.RunFacts{Live: true}, outcome: messaging.OutcomeNotSent,
+	}
+	r := newTestRouter(t, p)
+	input := json.RawMessage(`{"action":"ask","target":"parent","message":"question"}`)
+	result, err := r.Execute(t.Context(), input)
+	if err != nil || result.Outcome != messaging.OutcomeNotSent || p.sent.To.RunID != "hub" {
+		t.Fatalf("ask: target %q, %+v, %v", p.sent.To.RunID, result, err)
+	}
+	p.sent = messaging.SendRequest{}
+	p.conversations[2].TellTarget = nil
+	_, err = r.Execute(t.Context(), input)
+	var denial *ToolError
+	if !errors.As(err, &denial) || denial.Code != "target_unavailable" || p.sent.To.RunID != "" {
+		t.Fatalf("unavailable parent: sent to %q, %v", p.sent.To.RunID, err)
+	}
 }
 
 // TestRouterRequiresBoundGeneration makes the generation a construction

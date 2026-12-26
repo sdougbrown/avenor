@@ -735,6 +735,23 @@ both IDs are known. With zero or several local matches, `ambiguous_name`
 lists all candidates and their known node names. To reach another node's
 peer with the same label, pass `node` or its conversation or run ID.
 
+### Message your parent
+
+From a spawned child, call
+`avenor_message({action:"tell", target:"parent", message:"..."})`
+or `avenor message --action tell --target parent --message "..."`.
+Use `ask` instead of `tell` when you need a reply. Omit `node`. The broker
+records who spawned each run, so a grandchild reaches its immediate parent
+even after a rename. You don't need to list peers. The broker run ID in
+the spawn prompt is for inspection, not delivery.
+
+`parent` takes precedence over a label of the same name. Use the conversation
+ID to reach a peer with that label. A run with no parent gets `no_parent`.
+If the parent ended or has no visible route, the tool returns
+`target_unavailable`. A child still has `has_parent: true` when the broker
+hides the parent's `parent_conversation_id` from its listing. If the tool
+resolved the parent but couldn't send the message, it reports `not-sent`.
+
 Use `conversation_id` as an opaque key. Use `tell_target` to send once and
 `last_message_target` to read the latest turn. A null target means unavailable;
 never retry against a member of `run_ids`. Those IDs identify the raw records

@@ -575,6 +575,7 @@ export function decodePeerRecords(rows: unknown, projected: boolean, strict: boo
     if (projected) {
       seen.add(id)
       record.conversation_id = id
+      if (session.has_parent === true) record.has_parent = true
       record.run_ids = Array.isArray(session.run_ids) ? session.run_ids.filter((runId): runId is string => typeof runId === 'string' && !!runId) : []
       for (const key of ['tell_target', 'last_message_target'] as const) {
         const value = session[key]

@@ -36,8 +36,7 @@ var engine = tooladmission.New(messaging.Repair)
 // surface can perform.
 type Provider interface {
 	messaging.Transport
-	// Resolve resolves every rung of the shared ladder except the reserved
-	// `self` alias, which the router substitutes before calling.
+	// Resolve handles ordinary targets after the router handles aliases.
 	Resolve(ctx context.Context, ref, node string) (messaging.Resolution, error)
 	Caller() messaging.Caller
 	Surface() messaging.Surface
@@ -194,7 +193,7 @@ func (r *Router) Execute(ctx context.Context, input json.RawMessage) (Result, er
 		return r.controlReply(ctx, typed)
 	}
 
-	res, err := resolveTarget(ctx, r.provider, typed.Target, typed.Node)
+	res, err := resolveTarget(ctx, r.provider, action, typed.Target, typed.Node)
 	if err != nil {
 		return Result{}, err
 	}
@@ -216,6 +215,9 @@ func (r *Router) Execute(ctx context.Context, input json.RawMessage) (Result, er
 		return r.resume(ctx, typed, res)
 	}
 	facts, err := r.provider.RunState(ctx, res.RunID)
+	if typed.Target == messaging.ReservedParentAlias && (errors.Is(err, messaging.ErrTargetUnavailable) || err == nil && !facts.Live) {
+		return Result{}, unavailableTarget(typed.Target)
+	}
 	if err != nil {
 		return Result{}, refused(err)
 	}
@@ -510,10 +512,17 @@ func IsReservedTarget(ref string) bool {
 	return ref == "" || ref == aliasSelf || ref == messaging.SupervisorRunID
 }
 
-// resolveTarget is the one resolution entry point: rung 1 (the reserved `self`
-// alias) is substituted here so every provider owns only rungs 2-5, and a
-// non-unique match becomes its typed tool error.
-func resolveTarget(ctx context.Context, p Provider, ref, node string) (messaging.Resolution, error) {
+// resolveTarget handles reserved references before the provider reads labels.
+func resolveTarget(ctx context.Context, p Provider, action, ref, node string) (messaging.Resolution, error) {
+	if ref == messaging.ReservedParentAlias && action != "last" {
+		if action != actionTell && action != actionAsk {
+			return messaging.Resolution{}, invalidRequest(action, `target "parent" requires tell or ask`)
+		}
+		if node != "" {
+			return messaging.Resolution{}, invalidRequest(action, `target "parent" cannot be combined with node`)
+		}
+		return resolveParent(ctx, p)
+	}
 	target := ref
 	if ref == aliasSelf {
 		target = p.Caller().RunID
@@ -533,6 +542,30 @@ func resolveTarget(ctx context.Context, p Provider, ref, node string) (messaging
 		return messaging.Resolution{}, AmbiguousName(ref, res.Candidates)
 	}
 	return res, nil
+}
+
+func resolveParent(ctx context.Context, p Provider) (messaging.Resolution, error) {
+	records, err := peerListing(ctx, p)
+	if err != nil {
+		return messaging.Resolution{}, asToolError(err)
+	}
+	for _, caller := range records {
+		if !caller.Self {
+			continue
+		}
+		if caller.Conversation != nil && caller.ParentConversationID != "" {
+			for _, parent := range records {
+				if parent.Conversation != nil && parent.ConversationID == caller.ParentConversationID && parent.TellTarget != nil {
+					return messaging.Resolution{Match: messaging.MatchUnique, RunID: *parent.TellTarget, Label: parent.Label, Conversation: parent.Conversation}, nil
+				}
+			}
+			return messaging.Resolution{}, unavailableTarget(messaging.ReservedParentAlias)
+		}
+		if caller.ParentRunID != "" || caller.Conversation != nil && caller.HasParent {
+			return messaging.Resolution{}, unavailableTarget(messaging.ReservedParentAlias)
+		}
+	}
+	return messaging.Resolution{}, &ToolError{Code: "no_parent", Message: messaging.Repair("no_parent", nil), Facts: map[string]string{}}
 }
 
 // AmbiguousName is the typed denial for a reference that names several runs.

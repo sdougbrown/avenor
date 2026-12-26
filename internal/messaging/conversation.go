@@ -17,6 +17,7 @@ type Conversation struct {
 	Model                string   `json:"model,omitempty"`
 	SessionID            string   `json:"session_id"`
 	ParentConversationID string   `json:"parent_conversation_id"`
+	HasParent            bool     `json:"has_parent,omitempty"`
 	Label                string   `json:"label"`
 	Dir                  string   `json:"dir"`
 	Repo                 string   `json:"repo,omitempty"`
@@ -43,6 +44,7 @@ type ConversationSource struct {
 	Conversation
 	Authority     int
 	ParentRunID   string
+	ParentLocal   bool
 	LastMessageAt int64
 	RegisteredAt  time.Time
 	HarnessNamed  bool
@@ -52,14 +54,14 @@ type ConversationSource struct {
 // branches can share a session identifier but not each other's run IDs.
 func ProjectConversations(peers []Peer) []Conversation {
 	groups := map[string][]Peer{}
-	ids := map[string]string{}
+	runs := map[string]Peer{}
 	for _, p := range peers {
 		if p.Source == nil {
 			continue
 		}
 		id := p.Source.ConversationID
 		groups[id] = append(groups[id], p)
-		ids[p.RunID] = id
+		runs[p.RunID] = p
 	}
 	rows := make([]Conversation, 0, len(groups))
 	for _, members := range groups {
@@ -70,7 +72,13 @@ func ProjectConversations(peers []Peer) []Conversation {
 		c := best.Conversation
 		c.Groups = nil
 		if best.ParentRunID != "" {
-			c.ParentConversationID = ids[best.ParentRunID]
+			c.HasParent = true
+			parent, visible := runs[best.ParentRunID]
+			// A local child must not follow an upstream run that took the
+			// missing parent's ID, or a local shadow of an upstream parent.
+			if visible && (best.Authority != LocalRoute || best.ParentLocal == (parent.ParentKey != parent.RunID)) {
+				c.ParentConversationID = parent.Source.ConversationID
+			}
 		}
 		if _, visible := groups[c.ParentConversationID]; !visible {
 			c.ParentConversationID = ""

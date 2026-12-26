@@ -121,7 +121,13 @@ type nestedSupervisor struct {
 
 func newNestedSupervisor(t *testing.T) *nestedSupervisor {
 	t.Helper()
-	sup := newTestSupervisor(t, Config{ControlSocket: newStableSocketPath(t, "nested-delegation"), MaxRuntimes: 2})
+	return nestedSupervisorWithConfig(t, Config{})
+}
+
+func nestedSupervisorWithConfig(t *testing.T, cfg Config) *nestedSupervisor {
+	t.Helper()
+	cfg.ControlSocket, cfg.MaxRuntimes = newStableSocketPath(t, "nested-delegation"), 2
+	sup := newTestSupervisor(t, cfg)
 	n := &nestedSupervisor{sup: sup, provider: &promptStage2Provider{
 		stage2Provider: newStage2Provider(),
 		promptCh:       make(chan string, 4),

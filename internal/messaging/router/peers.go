@@ -158,7 +158,7 @@ func peersRename(ctx context.Context, p Provider, action string, input peersInpu
 // Reading a finished, live or never-started run's last message is the normal
 // case, so there is no permission row and no state row.
 func peersLast(ctx context.Context, p Provider, action string, input peersInput) (Result, error) {
-	res, err := resolveTarget(ctx, p, input.Target, input.Node)
+	res, err := resolveTarget(ctx, p, action, input.Target, input.Node)
 	if err != nil {
 		return Result{}, err
 	}
