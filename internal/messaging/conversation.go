@@ -31,6 +31,15 @@ type Conversation struct {
 	TellTarget           *string  `json:"tell_target"`
 	LastMessageTarget    *string  `json:"last_message_target"`
 	RunIDs               []string `json:"run_ids"`
+
+	SpawnParents map[string]SpawnParent `json:"spawn_parents,omitempty"`
+}
+
+// SpawnParent is one member's edge. Local requires both a local spawn edge
+// and a selected inbox on this broker, so a partial listing can prove it.
+type SpawnParent struct {
+	ConversationID string `json:"conversation_id"`
+	Local          bool   `json:"local,omitempty"`
 }
 
 const (
@@ -63,6 +72,7 @@ func ProjectConversations(peers []Peer) []Conversation {
 		groups[id] = append(groups[id], p)
 		runs[p.RunID] = p
 	}
+	localInbox := make(map[string]bool)
 	rows := make([]Conversation, 0, len(groups))
 	for _, members := range groups {
 		slices.SortFunc(members, func(a, b Peer) int {
@@ -71,13 +81,26 @@ func ProjectConversations(peers []Peer) []Conversation {
 		best := members[0].Source
 		c := best.Conversation
 		c.Groups = nil
-		if best.ParentRunID != "" {
-			c.HasParent = true
-			parent, visible := runs[best.ParentRunID]
-			// A local child must not follow an upstream run that took the
-			// missing parent's ID, or a local shadow of an upstream parent.
-			if visible && (best.Authority != LocalRoute || best.ParentLocal == (parent.ParentKey != parent.RunID)) {
-				c.ParentConversationID = parent.Source.ConversationID
+		c.SpawnParents = nil
+		for _, member := range members {
+			s := member.Source
+			if s.ParentRunID == "" {
+				continue
+			}
+			parent, visible := runs[s.ParentRunID]
+			var edge SpawnParent
+			// A missing run must not be replaced by its namesake on the other broker.
+			if visible && (s.Authority != LocalRoute || s.ParentLocal == (parent.ParentKey != parent.RunID)) {
+				edge.ConversationID = parent.Source.ConversationID
+				edge.Local = s.ParentLocal && s.Authority == LocalRoute
+			}
+			if c.SpawnParents == nil {
+				c.SpawnParents = make(map[string]SpawnParent)
+			}
+			c.SpawnParents[member.RunID] = edge
+			if s == best {
+				c.HasParent = true
+				c.ParentConversationID = edge.ConversationID
 			}
 		}
 		if _, visible := groups[c.ParentConversationID]; !visible {
@@ -99,6 +122,7 @@ func ProjectConversations(peers []Peer) []Conversation {
 			s := p.Source
 			if c.TellTarget == nil && s.TellTarget != nil && *s.TellTarget == p.RunID {
 				c.TellTarget = s.TellTarget
+				localInbox[c.ConversationID] = p.ParentKey != p.RunID && s.Authority != BranchRoute
 			}
 			c.LastSeen = max(c.LastSeen, s.LastSeen)
 			if s.HarnessNamed && !named {
@@ -133,6 +157,12 @@ func ProjectConversations(peers []Peer) []Conversation {
 			c.LastMessageTarget = c.TellTarget
 		}
 		rows = append(rows, c)
+	}
+	for _, c := range rows {
+		for run, edge := range c.SpawnParents {
+			edge.Local = edge.Local && localInbox[edge.ConversationID]
+			c.SpawnParents[run] = edge
+		}
 	}
 	slices.SortFunc(rows, func(a, b Conversation) int { return cmp.Compare(a.ConversationID, b.ConversationID) })
 	return rows

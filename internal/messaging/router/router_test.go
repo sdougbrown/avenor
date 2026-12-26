@@ -376,6 +376,44 @@ func newTestRouter(t *testing.T, provider Provider) *Router {
 	return router
 }
 
+func TestParentRejectsNodeAndResume(t *testing.T) {
+	for _, input := range []string{
+		`{"action":"tell","target":"parent","node":"here","message":"hi"}`,
+		`{"action":"ask","target":"parent","node":"here","message":"hi"}`,
+		`{"action":"resume","target":"parent","message":"hi"}`,
+	} {
+		_, err := newTestRouter(t, &fakeProvider{}).Execute(t.Context(), json.RawMessage(input))
+		var denial *ToolError
+		if !errors.As(err, &denial) || denial.Code != "invalid_request" {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+}
+
+func TestParentUsesCallingRunWithinConversation(t *testing.T) {
+	peer := func(run, conv, parent string, authority int) messaging.Peer {
+		return messaging.Peer{RunID: run, Source: &messaging.ConversationSource{
+			Conversation: messaging.Conversation{ConversationID: conv, TellTarget: &run},
+			ParentRunID:  parent, ParentLocal: true, Authority: authority,
+		}}
+	}
+	for _, winnerParent := range []string{"q", ""} {
+		p := &fakeProvider{
+			caller: messaging.Caller{Kind: messaging.CallerBroker, RunID: "a"}, surface: messaging.SurfaceChanneltools,
+			runFacts: messaging.RunFacts{Live: true}, outcome: messaging.OutcomeSent,
+			conversations: messaging.ProjectConversations([]messaging.Peer{
+				peer("a", "shared", "p", messaging.LocalRoute), peer("b", "shared", winnerParent, messaging.HubRoute),
+				peer("p", "first", "", messaging.LocalRoute), peer("inbox", "first", "", messaging.HubRoute),
+				peer("q", "second", "", messaging.LocalRoute),
+			}),
+		}
+		_, err := newTestRouter(t, p).Execute(t.Context(), json.RawMessage(`{"action":"tell","target":"parent","message":"hi"}`))
+		if err != nil || p.sent.To.RunID != "inbox" {
+			t.Errorf("winning member's parent %q: sent to %q, want inbox; err=%v", winnerParent, p.sent.To.RunID, err)
+		}
+	}
+}
+
 func TestAskParentNeverFallsThroughToLabel(t *testing.T) {
 	p := &fakeProvider{
 		caller: messaging.Caller{Kind: messaging.CallerBroker, RunID: "child"}, surface: messaging.SurfaceChanneltools,

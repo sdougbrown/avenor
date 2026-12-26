@@ -577,6 +577,15 @@ export function decodePeerRecords(rows: unknown, projected: boolean, strict: boo
       record.conversation_id = id
       if (session.has_parent === true) record.has_parent = true
       record.run_ids = Array.isArray(session.run_ids) ? session.run_ids.filter((runId): runId is string => typeof runId === 'string' && !!runId) : []
+      const parents = session.spawn_parents
+      if (parents && typeof parents === 'object') {
+        const edges: NonNullable<PeerRecord['spawn_parents']> = Object.create(null)
+        for (const [run, edge] of Object.entries(parents)) {
+          if (typeof edge?.conversation_id !== 'string' || !record.run_ids.includes(run)) continue
+          edges[run] = { conversation_id: edge.conversation_id, local: edge.local === true }
+        }
+        record.spawn_parents = edges
+      }
       for (const key of ['tell_target', 'last_message_target'] as const) {
         const value = session[key]
         record[key] = typeof value === 'string' && value ? value : null

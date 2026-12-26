@@ -6,7 +6,7 @@ import test from "node:test";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url));
 
-test("a successful attach joins as the run and writes no name", async () => {
+async function attach(listing) {
   const posts = [];
   const logs = []
   const hooks = {}
@@ -34,6 +34,12 @@ test("a successful attach joins as the run and writes no name", async () => {
         if (path === "/attach") {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ run_id: "rt_child", token: "run-own" }) }
         }
+        if (path === "/sessions" && listing) {
+          return { status: 200, ok: true, headers: {}, text: JSON.stringify(listing) }
+        }
+        if (path === "/send" && listing) {
+          return { status: 200, ok: true, headers: {}, text: JSON.stringify({ queued: true }) }
+        }
         return { status: 401, ok: false, headers: {}, text: "unauthorized" }
       },
     },
@@ -42,19 +48,46 @@ test("a successful attach joins as the run and writes no name", async () => {
 
   // A query string gives the fixture its own module instance: the layer's
   // state (broker, armed flag, poll loop) is module-scoped.
-  const mod = await import(PLUGIN + "/hooks/register.js?attach-fixture")
+  const mod = await import(PLUGIN + "/hooks/register.js?attach-fixture=" + Boolean(listing))
   await mod.register((event, matcher, hook) => {
+    if (matcher?.tool === "mcp__avenor__message") hooks.message = hook
     hooks[event] = typeof matcher === "function" ? matcher : hook
   })
   await hooks["session.start"](d, { cwd: "/tmp", isInteractive: true })
   // One macrotask so the poll loop's first request has landed before the
   // assertions read the ledger.
   await new Promise((resolve) => setImmediate(resolve))
+  return { hooks, posts, logs, d }
+}
 
+test("a successful attach joins as the run and writes no name", async () => {
+  const { posts, logs } = await attach()
   assert.deepEqual(posts.map((p) => p.path), ["/attach", "/poll-control"], JSON.stringify(posts))
   assert.deepEqual(posts[0].body, { run_id: "rt_child", token: "launch-grant" })
   assert.deepEqual(posts[1].body, { run_id: "rt_child", token: "run-own", agent_only: true })
   assert.ok(logs.join("\n").includes("peer layer on (provisioned run rt_child"), logs.join("\n"))
   assert.ok(posts.every((p) => p.path !== "/rename" && p.path !== "/session_name"))
   assert.equal(JSON.stringify(posts).includes("child-a"), false, JSON.stringify(posts))
+})
+
+test("parent uses the attached run's own edge and refuses missing and hidden parents", async () => {
+  const caller = { conversation_id: "child", run_ids: ["rt_child"] }
+  const listing = { generation: "g", conversations: [caller,
+    { conversation_id: "host", tell_target: "hub", label: "lead" },
+    { conversation_id: "other", tell_target: "wrong", label: "parent" },
+  ] }
+  const { hooks, posts, d } = await attach(listing)
+  const tell = async () => JSON.parse((await hooks.message(d, { action: "tell", target: "parent", message: "hi" })).result)
+  assert.equal((await tell()).code, "no_parent")
+  caller.has_parent = true
+  assert.equal((await tell()).code, "target_unavailable")
+  caller.run_ids.push("another")
+  caller.parent_conversation_id = "other"
+  caller.spawn_parents = { rt_child: { conversation_id: "host" } }
+  assert.equal((await tell()).outcome, "sent")
+  listing.peers_error = "hub offline"
+  assert.equal((await tell()).code, "refused")
+  caller.spawn_parents.rt_child.local = true
+  assert.equal((await tell()).outcome, "sent")
+  assert.deepEqual(posts.filter(p => p.path === "/send").map(p => p.body.to_run_id), ["hub", "hub"])
 })

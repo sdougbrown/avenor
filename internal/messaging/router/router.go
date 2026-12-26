@@ -546,26 +546,36 @@ func resolveTarget(ctx context.Context, p Provider, action, ref, node string) (m
 
 func resolveParent(ctx context.Context, p Provider) (messaging.Resolution, error) {
 	records, err := peerListing(ctx, p)
-	if err != nil {
-		return messaging.Resolution{}, asToolError(err)
-	}
+	var edge messaging.SpawnParent
+	var hasParent bool
 	for _, caller := range records {
 		if !caller.Self {
 			continue
 		}
-		if caller.Conversation != nil && caller.ParentConversationID != "" {
-			for _, parent := range records {
-				if parent.Conversation != nil && parent.ConversationID == caller.ParentConversationID && parent.TellTarget != nil {
-					return messaging.Resolution{Match: messaging.MatchUnique, RunID: *parent.TellTarget, Label: parent.Label, Conversation: parent.Conversation}, nil
-				}
-			}
-			return messaging.Resolution{}, unavailableTarget(messaging.ReservedParentAlias)
+		if caller.Conversation == nil {
+			hasParent = caller.ParentRunID != ""
+		} else if caller.SpawnParents == nil && len(caller.RunIDs) == 1 {
+			// Only a single-member projection can identify the caller's
+			// edge without per-run routing facts.
+			edge.ConversationID = caller.ParentConversationID
+			hasParent = caller.HasParent || edge.ConversationID != ""
+		} else {
+			edge, hasParent = caller.SpawnParents[p.Caller().RunID]
 		}
-		if caller.ParentRunID != "" || caller.Conversation != nil && caller.HasParent {
-			return messaging.Resolution{}, unavailableTarget(messaging.ReservedParentAlias)
+		break
+	}
+	if err != nil && (!errors.Is(err, messaging.ErrIncompleteListing) || !edge.Local) {
+		return messaging.Resolution{}, asToolError(err)
+	}
+	if !hasParent {
+		return messaging.Resolution{}, &ToolError{Code: "no_parent", Message: messaging.Repair("no_parent", nil), Facts: map[string]string{}}
+	}
+	for _, parent := range records {
+		if parent.Conversation != nil && parent.ConversationID == edge.ConversationID && parent.TellTarget != nil {
+			return messaging.Resolution{Match: messaging.MatchUnique, RunID: *parent.TellTarget, Label: parent.Label, Conversation: parent.Conversation}, nil
 		}
 	}
-	return messaging.Resolution{}, &ToolError{Code: "no_parent", Message: messaging.Repair("no_parent", nil), Facts: map[string]string{}}
+	return messaging.Resolution{}, unavailableTarget(messaging.ReservedParentAlias)
 }
 
 // AmbiguousName is the typed denial for a reference that names several runs.

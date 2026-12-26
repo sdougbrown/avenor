@@ -127,4 +127,9 @@ func TestMessageParentFollowsImmediateSpawnEdge(t *testing.T) {
 	retireBoundPeer(t, n.sup, bound)
 	tell(first, "parent", "target_unavailable")
 	drain(hub, host, 0)
+	if err := hub.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	tell(second, "parent", "")
+	drain(local, child.RuntimeID, 1)
 }

@@ -44,6 +44,7 @@ export interface PeerRecord {
   node?: string
   parent_conversation_id?: string
   has_parent?: boolean
+  spawn_parents?: Record<string, { conversation_id: string; local?: boolean }>
   activity_at?: number
   last_seen?: number
   run_ids?: string[]
@@ -602,10 +603,13 @@ async function resolveTarget(provider: MessageProvider, ref: string, action: 'te
     if (action === 'resume') throw invalidRequest(action, 'target "parent" requires tell or ask')
     if (node) throw invalidRequest(action, 'target "parent" cannot be combined with node')
     const { records, detail } = await peerListing(provider)
-    if (detail) throw refused(new Error(`the peer listing is incomplete: ${detail}`))
     const caller = records.find(record => record.self)
-    const id = caller?.parent_conversation_id
-    if (!id && !caller?.has_parent && !caller?.parent_run_id) throw new ToolError('no_parent', repair('no_parent'))
+    const run = provider.caller().runId
+    const edge = caller?.spawn_parents?.[run]
+    const single = !caller?.spawn_parents && caller?.run_ids?.length === 1
+    const id = single ? caller.parent_conversation_id : edge?.conversation_id
+    if (detail && !edge?.local) throw refused(new Error(`the peer listing is incomplete: ${detail}`))
+    if (!edge && !(single && (id || caller.has_parent)) && !caller?.parent_run_id) throw new ToolError('no_parent', repair('no_parent'))
     const parent = id && records.find(record => record.conversation_id === id)
     if (!parent || !parent.tell_target) throw unavailableParent()
     return { match: 'unique', runId: parent.tell_target, label: parent.label, publicRunId: id }

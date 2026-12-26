@@ -1028,20 +1028,22 @@ async function resolveTarget(d, ref, allowSelf = false) {
   const excludeRunId = allowSelf || broker === null ? "" : broker.runID
   const toParent = allowSelf && ref === "parent"
   const listing = await readListing(d, toParent || targetRef === excludeRunId ? "" : targetRef)
-  if (listing.incomplete !== "") {
-    return { match: "incomplete", runId: "", candidates: [], generation: "", incomplete: listing.incomplete }
-  }
+  const incomplete = { match: "incomplete", runId: "", candidates: [], generation: "", incomplete: listing.incomplete }
   if (toParent) {
     const rows = listing.conversations ?? []
     const caller = rows.find(row => Array.isArray(row.run_ids) && row.run_ids.includes(broker.runID))
-    const id = caller?.parent_conversation_id
+    const edge = caller?.spawn_parents?.[broker.runID]
+    if (listing.incomplete && edge?.local !== true) return incomplete
+    const single = !caller?.spawn_parents && caller?.run_ids.length === 1
+    const id = single ? caller.parent_conversation_id : edge?.conversation_id
     const parent = id && rows.find(row => row.conversation_id === id)
     if (!parent?.tell_target) {
-      const edge = id || caller?.has_parent || listing.sessions?.find(row => row.run_id === broker.runID)?.parent_run_id
-      return { match: edge ? "target_unavailable" : "no_parent" }
+      const hasParent = edge || (single && (id || caller.has_parent)) || listing.sessions?.find(row => row.run_id === broker.runID)?.parent_run_id
+      return { match: hasParent ? "target_unavailable" : "no_parent" }
     }
     return { match: "unique", runId: parent.tell_target, label: parent.label, generation: listing.generation }
   }
+  if (listing.incomplete) return incomplete
   const hit = matchSession(listing.sessions ?? [], targetRef, excludeRunId)
   return {
     match: hit.match,

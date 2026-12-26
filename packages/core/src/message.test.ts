@@ -1069,6 +1069,9 @@ describe('the shared surface result objects', () => {
     caller.parent_conversation_id = 'missing'
     await expect(executeMessage(provider, input)).rejects.toMatchObject({ code: 'target_unavailable' })
     delete caller.parent_conversation_id
+    caller.has_parent = true
+    await expect(executeMessage(provider, input)).rejects.toMatchObject({ code: 'target_unavailable' })
+    delete caller.has_parent
     await expect(executeMessage(provider, input)).rejects.toMatchObject({ code: 'no_parent' })
     expect(sent).toEqual(['hub'])
   })

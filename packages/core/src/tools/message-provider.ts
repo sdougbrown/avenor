@@ -941,7 +941,9 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     },
 
     async state(targetRunId, conversationId): Promise<RunFacts> {
-      const { peers, detail } = await broker.peers(conversationId ?? targetRunId)
+      // A run-ID probe can be answered locally when the hub is offline.
+      // Still require the selected conversation and inbox to agree below.
+      const { peers, detail } = await broker.peers(targetRunId)
       if (detail) {
         // The listing was incomplete, so the status it holds may be stale or
         // shadowed. Refuse the read the way the Go providers do.
