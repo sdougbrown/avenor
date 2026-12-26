@@ -17,6 +17,27 @@ type sessionEvent struct {
 	Seq       int64
 	Type      string
 	Fields    map[string]any
+	// SettleResult is the settle detail's result exactly as the wire carried
+	// it. Fields decodes numbers as float64, so a finish result read back out
+	// of them cannot hold an integer past 2^53; these bytes are what the
+	// terminal record republishes. It is nil for every event that is not a
+	// settle and for a settle whose detail carries no result.
+	SettleResult json.RawMessage
+}
+
+// settleResultBytes keeps the settle detail's result exactly as the wire
+// carried it: nil when the notification has no detail result, and the literal
+// bytes (including a JSON null) when it has one.
+func settleResultBytes(raw json.RawMessage) json.RawMessage {
+	var params struct {
+		Detail struct {
+			Result json.RawMessage `json:"result"`
+		} `json:"detail"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return nil
+	}
+	return params.Detail.Result
 }
 
 // translateEvent maps one poo event onto the avenor events it publishes. A nil
@@ -142,7 +163,7 @@ func usageEvent(ev sessionEvent) events.Event {
 // reason and exit code.
 func settledEvent(ev sessionEvent) events.Event {
 	reason, _ := ev.Fields["reason"].(string)
-	detail := settleDetail(ev.Fields["detail"])
+	detail := settleDetail(ev.Fields["detail"], ev.SettleResult)
 	outcome := classifySettle(reason, detail)
 
 	fields := map[string]any{"stop_reason": outcome.StopReason}
@@ -176,9 +197,14 @@ func settledEvent(ev sessionEvent) events.Event {
 
 // settleDetail reads the detail object a settle event carries out of the
 // loosely decoded payload. A field the shape cannot hold is reported by its
-// absence rather than failing the terminal event.
-func settleDetail(raw any) protocol.SettleDetail {
+// absence rather than failing the terminal event. wireResult is the detail's
+// result exactly as the wire carried it, and the payload's copy is the fallback
+// for a settle event built without those bytes.
+func settleDetail(raw any, wireResult json.RawMessage) protocol.SettleDetail {
 	var detail protocol.SettleDetail
+	if len(wireResult) > 0 {
+		detail.Result = append(json.RawMessage(nil), wireResult...)
+	}
 	switch value := raw.(type) {
 	case map[string]any:
 		detail.Text, _ = value["text"].(string)
@@ -198,9 +224,11 @@ func settleDetail(raw any) protocol.SettleDetail {
 				detail.Provider.RetryAfterS = int(retry)
 			}
 		}
-		if result, ok := value["result"]; ok {
-			if encoded, err := json.Marshal(result); err == nil {
-				detail.Result = encoded
+		if len(detail.Result) == 0 {
+			if result, ok := value["result"]; ok {
+				if encoded, err := json.Marshal(result); err == nil {
+					detail.Result = encoded
+				}
 			}
 		}
 		if undelivered, ok := value["undelivered_input"].([]any); ok {

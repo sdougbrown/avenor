@@ -268,3 +268,78 @@ func TestHeldEventsKeepOnlyTheNewest(t *testing.T) {
 		}
 	}
 }
+
+// TestSettledResultKeepsWireDigitsThroughNotificationRouting proves a finish
+// result reaches the serialized session.end record with its digits intact. A
+// settle event's result is number-heavy — ids, counts — and an integer past
+// 2^53 must not come back rounded, so the bytes the wire carried are what the
+// record republishes.
+func TestSettledResultKeepsWireDigitsThroughNotificationRouting(t *testing.T) {
+	const params = `{"session_id":"ses_1","seq":7,"type":"run.settled","reason":"finished","detail":{"source":"finish","result":{"id":9007199254740993,"ok":true}}}`
+	c := newBareClient()
+	ch := make(chan events.Event, 1)
+	c.subscribe("ses_1", ch)
+
+	c.routeNotification(envelope{Method: protocol.MethodEvent, Params: json.RawMessage(params)})
+
+	var end events.Event
+	select {
+	case end = <-ch:
+	default:
+		t.Fatal("the settle notification published no event")
+	}
+	if end.Event != "session.end" {
+		t.Fatalf("event = %q, want session.end", end.Event)
+	}
+	encoded, err := json.Marshal(end)
+	if err != nil {
+		t.Fatalf("encode session.end: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"result":{"id":9007199254740993,"ok":true}`) {
+		t.Fatalf("session.end = %s, want the finish result's digits preserved", encoded)
+	}
+}
+
+// TestSettledResultNullAndAbsentKeepTheirShape pins how a settle that carries
+// no finish result reaches the terminal record: a null detail result still
+// publishes `result` as null, and a detail with no result key publishes no
+// result field at all.
+func TestSettledResultNullAndAbsentKeepTheirShape(t *testing.T) {
+	cases := []struct {
+		name   string
+		detail string
+		want   string
+	}{
+		{name: "a null result", detail: `{"source":"finish","result":null}`, want: `"result":null`},
+		{name: "no result key", detail: `{"source":"finish"}`, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			params := `{"session_id":"ses_1","seq":8,"type":"run.settled","reason":"finished","detail":` + tc.detail + `}`
+			c := newBareClient()
+			ch := make(chan events.Event, 1)
+			c.subscribe("ses_1", ch)
+			c.routeNotification(envelope{Method: protocol.MethodEvent, Params: json.RawMessage(params)})
+
+			var end events.Event
+			select {
+			case end = <-ch:
+			default:
+				t.Fatal("the settle notification published no event")
+			}
+			encoded, err := json.Marshal(end)
+			if err != nil {
+				t.Fatalf("encode session.end: %v", err)
+			}
+			if tc.want == "" {
+				if strings.Contains(string(encoded), `"result"`) {
+					t.Fatalf("session.end = %s, want no result field", encoded)
+				}
+				return
+			}
+			if !strings.Contains(string(encoded), tc.want) {
+				t.Fatalf("session.end = %s, want %s", encoded, tc.want)
+			}
+		})
+	}
+}
