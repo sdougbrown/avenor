@@ -955,6 +955,11 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
       if (!peer) {
         throw new Error(`run ${targetRunId} is not visible`)
       }
+      // In a merged conversation the status can belong to a different run.
+      // The broker publishes a tell target only for a live inbox.
+      if (conversationId && peer.run_ids?.length !== 1) {
+        return { live: true, resumable: false, status: 'unknown' }
+      }
       return peerFacts(peer)
     },
 
