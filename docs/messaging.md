@@ -60,7 +60,7 @@ root's base name and omits the branch on `main`, `master` or detached HEAD.
 The supervisor sanitizes the label, truncates it to 64 runes and adds `-2`…`-9`
 if another run already holds it. If the repo name is unusable, it tries the
 directory's base name, then the literal label `session`; the reserved
-references (the empty reference, `self`, `supervisor`) are never used as
+references (the empty reference, `self`, `parent`, `supervisor`) are never used as
 labels. The supervisor's resolved label follows one precedence: the
 harness's session name, then an explicit label, then the work-derived
 default, then the run id.
@@ -397,7 +397,7 @@ The local adapter drives the broker's own router:
 
 | Path | Purpose |
 |---|---|
-| `/sessions` | Authenticated preflight and peer listing: the broker's generation, its `messaging_protocol` marker, and the peers the installed messenger can see. A listing the messenger could not finish is reported as `peers_error` beside the partial `sessions` array, and the adapter rejects it instead of treating the partial list as complete. The policy is shared across surfaces: a provider that resolves a target or reads a run state from the listing — the Go child and MCP providers and the TypeScript host and child providers alike — refuses the lookup when the listing is incomplete, even when the target is in the partial set; only the peers tool serves the partial list beside the detail. |
+| `/sessions` | Authenticated preflight and peer listing: the broker's generation, its `messaging_protocol` marker, and the peers the installed messenger can see. A listing the messenger could not finish is reported as `peers_error` beside the partial `sessions` array, and the adapter rejects it instead of treating the partial list as complete. The policy is shared across surfaces: a provider that resolves a target or reads a run state from the listing — the Go child and MCP providers and the TypeScript host and child providers alike — refuses incomplete listings except for a proven local `parent` route. The peers tool serves the partial list beside the detail. |
 | `/send` | Admit one message or ask. A reply (`reply_to` set) may omit `to_run_id`: the broker routes the reply to the sender of the tell or ask the id names, and reports `edge-absent` when no route exists. A reply that names a target but finds no live edge is delivered to that target and reports `sent`, because the answer is already queued for it. A reply that cannot be routed to a local sender relays the way a tell does, so a reply to a cross-branch tell reaches the sender's branch. The reply carries its own route key (`<id>.reply`) and the id it answers, so the recipient can answer the answer; an `ask` result with outcome `replied` exposes that route key as `reply_id`. A message with neither `to_run_id` nor `reply_to` is refused `400 invalid-request`. |
 | `/wait_reply` | Wait for the ask's terminal state. |
 | `/cancel_message` | Withdraw an ask. |
@@ -745,12 +745,19 @@ records who spawned each run, so a grandchild reaches its immediate parent
 even after a rename. You don't need to list peers. The broker run ID in
 the spawn prompt is for inspection, not delivery.
 
-`parent` takes precedence over a label of the same name. Use the conversation
-ID to reach a peer with that label. A run with no parent gets `no_parent`.
+Only `tell` and `ask` treat `parent` as an alias. For those actions, use
+the conversation ID to reach a peer named `parent`. `peers last` still
+treats `parent` as a label. A run with no parent gets `no_parent`. A cold
+resume starts a new run without a parent edge.
 If the parent ended or has no visible route, the tool returns
 `target_unavailable`. A child still has `has_parent: true` when the broker
-hides the parent's `parent_conversation_id` from its listing. If the tool
+omits the parent from its listing. If the tool
 resolved the parent but couldn't send the message, it reports `not-sent`.
+
+Each run follows its own entry in `spawn_parents`, not the conversation’s
+shared `parent_conversation_id`. During a hub outage, a partial listing
+suffices only if the broker confirms both the edge and the selected inbox
+are local. Otherwise the tool reports the incomplete listing.
 
 Use `conversation_id` as an opaque key. Use `tell_target` to send once and
 `last_message_target` to read the latest turn. A null target means unavailable;

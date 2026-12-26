@@ -177,7 +177,7 @@ Tell, ask, reply to, resume or withdraw a message between runs, or deliver a con
 | `withdraw` | `message_id` | Withdraw a pending ask |
 | `control_reply` | `target`, optional `payload` | Deliver a control reply where the provider supports it |
 
-`target` is a run id, a peer label, or `"self"`. `timeout_ms` must be an integer no greater than the shared ask cap. This tool does not take `supervisor_id`; it is bound to the default supervisor. A router tool error is returned as an MCP error result carrying the contract sentence and a `code`.
+`target` is a run id, a peer label, or `"self"`. For `tell` and `ask` only, `"parent"` addresses the run that spawned you. Omit `node` with `"parent"`. `timeout_ms` must be an integer no greater than the shared ask cap. This tool does not take `supervisor_id`; it is bound to the default supervisor. A router tool error is returned as an MCP error result carrying the contract sentence and a `code`.
 
 Every successful result is the shared contract object in snake_case (`action`, `outcome`, `text`, and `message_id`, `run_id`, `label`, `reply`, `sentinel_file`, `on_event` when the outcome carries them), returned as the structured content, with the contract sentence as the text content, exactly like the Go MCP host.
 

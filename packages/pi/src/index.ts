@@ -3477,7 +3477,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           Type.Literal('control_reply'),
         ], { description: 'tell | ask | reply | resume | withdraw | control_reply' }),
         node: Type.Optional(Type.String({ description: 'Narrow the target by node name (tell/ask/resume)' })),
-        target: Type.Optional(Type.String({ description: 'Recipient for tell/ask/resume (a run id, a peer label, or "self"), or the opaque control message id for control_reply' })),
+        target: Type.Optional(Type.String({ description: 'Run id, peer label, or "self" for tell/ask/resume. For tell/ask only, "parent" addresses the immediate spawn parent without node. For control_reply, use the opaque control message id.' })),
         message: Type.Optional(Type.String({ description: 'Message text for tell/ask/reply/resume' })),
         reply_to: Type.Optional(Type.String({ description: 'Inbound message id being answered (reply)' })),
         message_id: Type.Optional(Type.String({ description: 'Ask id being withdrawn (withdraw)' })),

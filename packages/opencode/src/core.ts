@@ -2697,7 +2697,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         args: {
           action: tool.schema.enum(['tell', 'ask', 'reply', 'resume', 'withdraw', 'control_reply']).describe('tell | ask | reply | resume | withdraw | control_reply'),
           node: tool.schema.string().optional().describe('Narrow the target by node name (tell/ask/resume)'),
-          target: tool.schema.string().optional().describe('Recipient for tell/ask/resume (a run id, a peer label, or "self"), or the opaque control message id for control_reply'),
+          target: tool.schema.string().optional().describe('Run id, peer label, or "self" for tell/ask/resume. For tell/ask only, "parent" addresses the immediate spawn parent without node. For control_reply, use the opaque control message id.'),
           message: tool.schema.string().optional().describe('Message text for tell/ask/reply/resume'),
           reply_to: tool.schema.string().optional().describe('Inbound ask id being answered (reply)'),
           message_id: tool.schema.string().optional().describe('Ask id being withdrawn (withdraw)'),
