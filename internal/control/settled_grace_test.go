@@ -447,6 +447,13 @@ func TestSettledStopAnswersOnlyReadsWhileHolding(t *testing.T) {
 	}
 	held.request(4, "status", `{"runtime_id":"run_1"}`)
 	wantEndedEntry(t, held.awaitResponse(4), "status during the grace")
+	for i, method := range []string{"result", "history", "list"} {
+		id := uint64(5 + i)
+		held.request(id, method, `{"runtime_id":"run_1"}`)
+		if resp := held.awaitResponse(id); resp.Error != nil {
+			t.Fatalf("%s during the grace: %+v", method, resp.Error)
+		}
+	}
 
 	_ = held.conn.Close()
 	release()
