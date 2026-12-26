@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/askstore"
+	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	"github.com/sdougbrown/avenor/internal/token"
@@ -37,6 +38,15 @@ const subscriberFlushTimeout = 250 * time.Millisecond
 // cancelAckTimeout bounds how long a cancel waits for its acknowledgement to be
 // written before the run is cancelled anyway.
 const cancelAckTimeout = time.Second
+
+// settledConnGrace bounds how long a settled one-shot server serves its
+// subscribers after the socket is removed: the flush that delivers the terminal event and the hold that keeps its subscribed
+// connections readable share this one deadline, so the two phases cannot add up
+// past it. A client woken by the terminal event still reads the run's outcome on
+// the connection it woke on, which a shutdown that closed it first answers with
+// a lost connection. Tests adjust it to separate an early release from an
+// expiry.
+var settledConnGrace = 500 * time.Millisecond
 
 // SteerHandoffTimeout bounds the backend handoff for a steer prompt so a stuck
 // provider cannot hold the control server or the stable supervisor.
@@ -57,6 +67,7 @@ var beforeControlSocketCleanup = func() {}
 var beforeDirectPermissionClaimWait = func() {}
 var beforeSubscriberFlush = func() {}
 var afterSubscriberFlushEvent = func() {}
+var beforeSettledHold = func() {}
 
 type PermissionAnswer struct {
 	RequestID string `json:"request_id"`
@@ -93,12 +104,20 @@ type ControlServer struct {
 	// environment, so tests can race two attempts with distinct tokens.
 	identityTokenOverride string
 	stopped               bool
+	// readOnlyShutdown marks a settled one-shot server whose Stop is holding
+	// its subscribed connections open: dispatch answers reads and refuses
+	// everything else, because the run those verbs act on has finished.
+	readOnlyShutdown atomic.Bool
 
-	conns      map[*connState]struct{}
-	subs       map[*subscriber]struct{}
-	owner      OwnerCapability
-	recordID   SocketIdentity
-	watch      map[chan events.Event]struct{}
+	conns    map[*connState]struct{}
+	subs     map[*subscriber]struct{}
+	owner    OwnerCapability
+	recordID SocketIdentity
+	watch    map[chan events.Event]struct{}
+	// connGone is closed and replaced by every client disconnect while Stop
+	// holds a settled server's connections open, so that wait wakes on the
+	// teardown instead of polling.
+	connGone   chan struct{}
 	eventState map[string]*runtimeEventState
 
 	cancelFn                  func()
@@ -521,12 +540,16 @@ func (s *ControlServer) Start(socketPath string) error {
 }
 
 func (s *ControlServer) Stop() error {
+	settled := s.settledForShutdown()
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
 		return nil
 	}
 	s.stopped = true
+	if settled {
+		s.readOnlyShutdown.Store(true)
+	}
 	l := s.listener
 	path := s.path
 	socketInfo := s.socketInfo
@@ -537,6 +560,15 @@ func (s *ControlServer) Stop() error {
 	conns := make([]*connState, 0, len(s.conns))
 	for c := range s.conns {
 		conns = append(conns, c)
+	}
+	// A settled one-shot server keeps the connections that subscribed open for
+	// a moment longer, so the client they wake can still read the outcome.
+	var held map[*connState]struct{}
+	if settled {
+		held = make(map[*connState]struct{}, len(s.subs))
+		for sub := range s.subs {
+			held[sub.conn] = struct{}{}
+		}
 	}
 	s.mu.Unlock()
 
@@ -566,19 +598,112 @@ func (s *ControlServer) Stop() error {
 			failures = append(failures, fmt.Errorf("close control listener: %w", err))
 		}
 	}
-	s.flushSubscribers()
+	// The bound starts here because the socket cleanup above can wait on another
+	// process's lock. On a settled one-shot server the flush and the hold share
+	// it, so a stalled flush shortens the hold instead of adding to it.
+	budget := subscriberFlushTimeout
+	if settled {
+		budget = settledConnGrace
+	}
+	deadline := time.Now().Add(budget)
+	drained := s.flushSubscribers(deadline)
+	// A connection that did not drain its queue is dropped from the hold: a
+	// reader that fell behind during the flush has nothing left to ask. Every
+	// connection that is not held is closed now, before the grace begins, so no
+	// client spends it dispatching work at a run that has finished.
+	for c := range held {
+		if _, keptUp := drained[c]; !keptUp {
+			delete(held, c)
+		}
+	}
 	for _, c := range conns {
-		c.cancel()
-		if err := c.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			failures = append(failures, fmt.Errorf("close control connection: %w", err))
+		if _, ok := held[c]; ok {
+			continue
+		}
+		if err := closeControlConn(c); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(held) > 0 {
+		s.holdSettledConnections(held, deadline)
+		for c := range held {
+			if err := closeControlConn(c); err != nil {
+				failures = append(failures, err)
+			}
 		}
 	}
 	return errors.Join(failures...)
 }
 
-func (s *ControlServer) flushSubscribers() {
+// closeControlConn tears one control connection down and reports a close
+// failure that is not the already-closed race.
+func closeControlConn(c *connState) error {
+	c.cancel()
+	if err := c.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		return fmt.Errorf("close control connection: %w", err)
+	}
+	return nil
+}
+
+// settledForShutdown reports whether Stop must hold subscribed connections
+// open. Only a one-shot server whose own run reached a terminal state does: a
+// supervisor's outcomes belong to the runtimes it hosts, and every client there
+// reads them through the handler rather than the socket's last event.
+func (s *ControlServer) settledForShutdown() bool {
+	if s.stableHandler != nil {
+		return false
+	}
+	return s.state.Snapshot().Status == string(runstate.StatusEnded)
+}
+
+// holdSettledConnections keeps held open until each connection has disconnected
+// or the shutdown deadline passes. The listener is already closed, so no new
+// client arrives, and a held connection still answers read methods such as
+// status and result while it waits. The wait parks on the teardown signal
+// disconnect publishes and holds no lock, so a Stop reached from a handler
+// blocks at most the remaining grace instead of deadlocking on it.
+func (s *ControlServer) holdSettledConnections(held map[*connState]struct{}, deadline time.Time) {
+	if len(held) == 0 {
+		return
+	}
+	expired := time.NewTimer(time.Until(deadline))
+	defer expired.Stop()
+	for {
+		s.mu.Lock()
+		remaining := false
+		for c := range held {
+			if _, connected := s.conns[c]; connected {
+				remaining = true
+				break
+			}
+		}
+		gone := s.connGone
+		if gone == nil {
+			gone = make(chan struct{})
+			s.connGone = gone
+		}
+		s.mu.Unlock()
+		if !remaining {
+			return
+		}
+		beforeSettledHold()
+		select {
+		case <-gone:
+		case <-expired.C:
+			return
+		}
+	}
+}
+
+// flushSubscribers drains every subscriber queue and closes it within deadline,
+// and reports the connections whose queues drained in time. It lifts the write
+// deadline it imposes on a connection as soon as that connection's queues have
+// drained, so a response a client writes afterwards is measured against nothing
+// rather than against the flush. The waits run together for the same reason:
+// one stalled reader must not hold another connection's deadline in place while
+// that connection still has time to answer.
+func (s *ControlServer) flushSubscribers(deadline time.Time) map[*connState]struct{} {
 	beforeSubscriberFlush()
-	deadline := time.Now().Add(subscriberFlushTimeout)
 
 	s.mu.Lock()
 	subs := make([]*subscriber, 0, len(s.subs))
@@ -587,10 +712,26 @@ func (s *ControlServer) flushSubscribers() {
 	}
 	s.mu.Unlock()
 
+	type connFlush struct {
+		waiting int
+		stalled bool
+	}
+	flushes := make(map[*connState]*connFlush, len(subs))
+	conns := make([]*connState, 0, len(subs))
+	for _, sub := range subs {
+		flush, seen := flushes[sub.conn]
+		if !seen {
+			flush = &connFlush{}
+			flushes[sub.conn] = flush
+			conns = append(conns, sub.conn)
+		}
+		flush.waiting++
+	}
+
 	// Bound each write first: a subscriber whose reader is gone must fail its
 	// pending write instead of blocking the drain until then.
-	for _, sub := range subs {
-		_ = sub.conn.conn.SetWriteDeadline(deadline)
+	for _, c := range conns {
+		_ = c.conn.SetWriteDeadline(deadline)
 	}
 	for _, sub := range subs {
 		// flushPending skips a subscriber that a concurrent disconnect has
@@ -600,9 +741,31 @@ func (s *ControlServer) flushSubscribers() {
 		sub.closeLocked()
 		sub.mu.Unlock()
 	}
+
+	var mu sync.Mutex
+	drained := make(map[*connState]struct{}, len(conns))
+	var waiting sync.WaitGroup
 	for _, sub := range subs {
-		sub.waitDrained(deadline)
+		waiting.Add(1)
+		go func(sub *subscriber) {
+			defer waiting.Done()
+			ok := sub.waitDrained(deadline)
+			mu.Lock()
+			defer mu.Unlock()
+			flush := flushes[sub.conn]
+			if !ok {
+				flush.stalled = true
+			}
+			flush.waiting--
+			if flush.waiting > 0 || flush.stalled {
+				return
+			}
+			drained[sub.conn] = struct{}{}
+			_ = sub.conn.conn.SetWriteDeadline(time.Time{})
+		}(sub)
 	}
+	waiting.Wait()
+	return drained
 }
 
 // HasClients reports whether the control plane has at least one connected
@@ -1410,7 +1573,31 @@ func (c *connState) runMessageAsync(req Request, messageID string, transport mes
 	return asyncResponse
 }
 
+// readOnlyRPCs are the verbs a settled one-shot server still answers while Stop
+// holds its subscribed connections open: the reads a client woken by the
+// terminal event makes to learn the run's outcome.
+var readOnlyRPCs = map[string]struct{}{
+	"status":  {},
+	"result":  {},
+	"history": {},
+	"list":    {},
+}
+
+// refusesStoppedWork reports whether dispatch must refuse method because a
+// settled one-shot server is stopping. Anything but a read would start work the
+// finished run cannot do, so only the read verbs pass.
+func (s *ControlServer) refusesStoppedWork(method string) bool {
+	if !s.readOnlyShutdown.Load() {
+		return false
+	}
+	_, readOnly := readOnlyRPCs[method]
+	return !readOnly
+}
+
 func (s *ControlServer) dispatch(c *connState, req Request) Response {
+	if s.refusesStoppedWork(req.Method) {
+		return failure(req.ID, CodeControlStopped, ErrControlStopped.Error(), nil)
+	}
 	switch req.Method {
 	case "identity":
 		return success(req.ID, map[string]any{"token": s.identityToken, "spawn_mcp_placement": s.stableHandler != nil})
@@ -2478,6 +2665,10 @@ func (s *ControlServer) ensureOwner(c *connState) bool {
 func (s *ControlServer) disconnect(c *connState) {
 	s.mu.Lock()
 	delete(s.conns, c)
+	if s.connGone != nil {
+		close(s.connGone)
+		s.connGone = nil
+	}
 	c.isOwner = false
 	for sub := range s.subs {
 		if sub.conn == c {
@@ -2528,13 +2719,15 @@ func newSubscriber(conn *connState, runtimeID string, afterSeq int64) *subscribe
 }
 
 // waitDrained blocks until the writer loop has written everything queued at
-// close, or until deadline passes.
-func (s *subscriber) waitDrained(deadline time.Time) {
+// close, and reports whether it did so before deadline.
+func (s *subscriber) waitDrained(deadline time.Time) bool {
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
 	case <-s.done:
+		return true
 	case <-timer.C:
+		return false
 	}
 }
 
