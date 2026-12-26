@@ -755,9 +755,10 @@ omits the parent from its listing. If the tool
 resolved the parent but couldn't send the message, it reports `not-sent`.
 
 Each run follows its own entry in `spawn_parents`, not the conversation’s
-shared `parent_conversation_id`. During a hub outage, a partial listing
-suffices only if the broker confirms both the edge and the selected inbox
-are local. Otherwise the tool reports the incomplete listing.
+shared `parent_conversation_id`. During a hub outage, delivery continues
+only if the parent is a child run on the same supervisor. A native host
+may read its hub inbox instead of its local binding, so the tool reports
+an incomplete listing rather than queueing a message on that binding.
 
 Use `conversation_id` as an opaque key. Use `tell_target` to send once and
 `last_message_target` to read the latest turn. A null target means unavailable;

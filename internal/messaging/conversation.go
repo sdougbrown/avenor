@@ -35,8 +35,8 @@ type Conversation struct {
 	SpawnParents map[string]SpawnParent `json:"spawn_parents,omitempty"`
 }
 
-// SpawnParent is one member's edge. Local requires both a local spawn edge
-// and a selected inbox on this broker, so a partial listing can prove it.
+// SpawnParent is one member's edge. Only a locally supervised child has
+// an inbox that a missing hub route cannot supersede.
 type SpawnParent struct {
 	ConversationID string `json:"conversation_id"`
 	Local          bool   `json:"local,omitempty"`
@@ -122,7 +122,7 @@ func ProjectConversations(peers []Peer) []Conversation {
 			s := p.Source
 			if c.TellTarget == nil && s.TellTarget != nil && *s.TellTarget == p.RunID {
 				c.TellTarget = s.TellTarget
-				localInbox[c.ConversationID] = p.ParentKey != p.RunID && s.Authority != BranchRoute
+				localInbox[c.ConversationID] = s.Kind == "child" && s.Authority == LocalRoute
 			}
 			c.LastSeen = max(c.LastSeen, s.LastSeen)
 			if s.HarnessNamed && !named {

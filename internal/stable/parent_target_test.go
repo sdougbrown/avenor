@@ -16,6 +16,11 @@ import (
 )
 
 func TestMessageParentFollowsImmediateSpawnEdge(t *testing.T) {
+	t.Run("retired parent", func(t *testing.T) { testParentDelivery(t, true) })
+	t.Run("hub outage with live binding", func(t *testing.T) { testParentDelivery(t, false) })
+}
+
+func testParentDelivery(t *testing.T, retire bool) {
 	hub, _ := startTestParentBroker(t)
 	n := nestedSupervisorWithConfig(t, Config{BrokerParentURL: hub.URL(), BrokerParentToken: testLinkToken})
 	local := n.sup.broker
@@ -124,11 +129,25 @@ func TestMessageParentFollowsImmediateSpawnEdge(t *testing.T) {
 	tell(first, host, "")
 	drain(hub, host, 1)
 	tell(caller(bound.RunID), "parent", "no_parent")
-	retireBoundPeer(t, n.sup, bound)
-	tell(first, "parent", "target_unavailable")
-	drain(hub, host, 0)
+	if retire {
+		retireBoundPeer(t, n.sup, bound)
+		tell(first, "parent", "target_unavailable")
+		drain(hub, host, 0)
+	}
 	if err := hub.Stop(); err != nil {
 		t.Fatal(err)
+	}
+	if !retire {
+		r, err := router.NewRouter(first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := r.Execute(ctx, json.RawMessage(`{"action":"tell","target":"parent","message":"offline"}`))
+		var denial *router.ToolError
+		if !errors.As(err, &denial) || denial.Code != "refused" || !strings.Contains(denial.Message, "peer listing is incomplete") {
+			t.Errorf("expected incomplete listing, got %q, %v", result.Outcome, err)
+		}
+		drain(local, bound.RunID, 0)
 	}
 	tell(second, "parent", "")
 	drain(local, child.RuntimeID, 1)
