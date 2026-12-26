@@ -791,6 +791,9 @@ async function serveMessageHook(d, e) {
   if (isReply) {
     return serveReply(d, e)
   }
+  if (e.node && parseTellTarget(e.target) === "parent") {
+    return toolError({ code: "invalid_request", text: 'target "parent" cannot be combined with node' })
+  }
   if (isTell) {
     // A tell's target and text are canonically admitted as strings: labels may
     // contain spaces, and the message may be empty. Both stay on this session's
@@ -805,7 +808,7 @@ async function serveMessageHook(d, e) {
   }
   const ref = parseMessageTarget(e.target)
   if (ref === null) {
-    return askOutcome("not-sent", null, "ask target must be a run id, label, or self without whitespace")
+    return askOutcome("not-sent", null, "ask target must be a run id, label, self or parent without whitespace")
   }
   const message = typeof e.message === "string" ? e.message : ""
   if (message === "") {
@@ -1023,10 +1026,24 @@ function toolError(refusal) {
 async function resolveTarget(d, ref, allowSelf = false) {
   const targetRef = allowSelf && ref === "self" && broker !== null ? broker.runID : ref
   const excludeRunId = allowSelf || broker === null ? "" : broker.runID
-  const listing = await readListing(d, targetRef === excludeRunId ? "" : targetRef)
-  if (listing.incomplete !== "") {
-    return { match: "incomplete", runId: "", candidates: [], generation: "", incomplete: listing.incomplete }
+  const toParent = allowSelf && ref === "parent"
+  const listing = await readListing(d, toParent || targetRef === excludeRunId ? "" : targetRef)
+  const incomplete = { match: "incomplete", runId: "", candidates: [], generation: "", incomplete: listing.incomplete }
+  if (toParent) {
+    const rows = listing.conversations ?? []
+    const caller = rows.find(row => Array.isArray(row.run_ids) && row.run_ids.includes(broker.runID))
+    const edge = caller?.spawn_parents?.[broker.runID]
+    if (listing.incomplete && edge?.local !== true) return incomplete
+    const single = !caller?.spawn_parents && caller?.run_ids.length === 1
+    const id = single ? caller.parent_conversation_id : edge?.conversation_id
+    const parent = id && rows.find(row => row.conversation_id === id)
+    if (!parent?.tell_target) {
+      const hasParent = edge || (single && (id || caller.has_parent)) || listing.sessions?.find(row => row.run_id === broker.runID)?.parent_run_id
+      return { match: hasParent ? "target_unavailable" : "no_parent" }
+    }
+    return { match: "unique", runId: parent.tell_target, label: parent.label, generation: listing.generation }
   }
+  if (listing.incomplete) return incomplete
   const hit = matchSession(listing.sessions ?? [], targetRef, excludeRunId)
   return {
     match: hit.match,
@@ -1071,6 +1088,12 @@ function listingIncomplete(detail, ref) {
  * with no target.
  */
 function targetRefusal(target, ref) {
+  if (target.match === "no_parent") {
+    return { code: target.match, text: "this run has no parent" }
+  }
+  if (target.match === "target_unavailable") {
+    return { code: target.match, text: "no destination available for " + quote(ref) }
+  }
   if (target.match === "unique") {
     return null
   }

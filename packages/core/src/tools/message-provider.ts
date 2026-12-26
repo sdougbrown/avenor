@@ -19,7 +19,7 @@ import { decodePeerRecords } from '../broker-http.js'
 import { ensureRunPaths } from '../paths.js'
 import { Supervisor, retainLiveIdentity, type RunInfo } from '../supervisor.js'
 import { goQuote, newMsgID, type MessageOutcome } from '../messaging-text.js'
-import { peersOnNode, sameNode, ToolError } from '../message.js'
+import { peersOnNode, sameNode, TargetUnavailableError, ToolError } from '../message.js'
 import { isResumableSentinel, isTerminalSentinel, sentinelStatus, translate } from '../run-state.js'
 import { findExternalRunById, listExternalRuns, registerExternalRun } from './run-registry.js'
 import { resumableFromSession } from './sentinel-status.js'
@@ -941,7 +941,9 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     },
 
     async state(targetRunId, conversationId): Promise<RunFacts> {
-      const { peers, detail } = await broker.peers(conversationId ?? targetRunId)
+      // A run-ID probe can be answered locally when the hub is offline.
+      // Still require the selected conversation and inbox to agree below.
+      const { peers, detail } = await broker.peers(targetRunId)
       if (detail) {
         // The listing was incomplete, so the status it holds may be stale or
         // shadowed. Refuse the read the way the Go providers do.
@@ -951,7 +953,12 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
         ? peers.find(entry => entry.conversation_id === conversationId && entry.tell_target === targetRunId)
         : peers.find(entry => entry.run_id === targetRunId && !entry.conversation_id)
       if (!peer) {
-        throw new Error(`run ${targetRunId} is not visible`)
+        throw new TargetUnavailableError(`run ${targetRunId} is not visible`)
+      }
+      // In a merged conversation the status can belong to a different run.
+      // The broker publishes a tell target only for a live inbox.
+      if (conversationId && peer.run_ids?.length !== 1) {
+        return { live: true, resumable: false, status: 'unknown' }
       }
       return peerFacts(peer)
     },

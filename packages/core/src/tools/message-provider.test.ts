@@ -1117,6 +1117,31 @@ describe('child message provider', () => {
     } as any
   }
 
+  it('delivers once to a live parent inbox despite a more recent ended sibling', async () => {
+    const broker = childBroker({
+      peers: async () => ({ projected: true, peers: [
+        { run_id: 'child', conversation_id: 'child', run_ids: ['rt_child'], spawn_parents: { rt_child: { conversation_id: 'host' } } },
+        { run_id: 'host', conversation_id: 'host', run_ids: ['hub', 'ended-sibling'], tell_target: 'hub', status: 'ended' },
+      ] }),
+    })
+    const child = createChildMessageProvider({ surface: 'pi-child', runId: 'rt_child', broker })
+    await executeMessage(child, { action: 'tell', target: 'parent', message: 'update' })
+    expect(broker.tell).toHaveBeenCalledTimes(1)
+    expect(broker.tell).toHaveBeenCalledWith('hub', 'update', expect.any(String))
+  })
+
+  it('reports a parent that ends between resolution and the state read as unavailable', async () => {
+    const caller = { run_id: 'child', conversation_id: 'child', run_ids: ['rt_child'], spawn_parents: { rt_child: { conversation_id: 'host' } } }
+    const host = { run_id: 'host', conversation_id: 'host', run_ids: ['hub'], status: 'running' }
+    const broker = childBroker({
+      peers: async (target?: string) => ({ projected: true, peers: [caller, target ? { ...host, status: 'ended' } : { ...host, tell_target: 'hub' }] }),
+    })
+    const child = createChildMessageProvider({ surface: 'pi-child', runId: 'rt_child', broker })
+    await expect(executeMessage(child, { action: 'tell', target: 'parent', message: 'update' }))
+      .rejects.toMatchObject({ code: 'target_unavailable' })
+    expect(broker.tell).not.toHaveBeenCalled()
+  })
+
   it('resolves a peer by runtime id and by label', async () => {
     const child = createChildMessageProvider({ surface: 'pi-child', runId: 'rt_child', broker: childBroker() })
     expect((await child.resolve('rt_2'))).toMatchObject({ runId: 'rt_2', label: 'mesh-a', match: 'unique' })

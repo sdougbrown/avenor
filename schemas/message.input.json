@@ -14,7 +14,7 @@
         },
         "target": {
           "type": "string",
-          "description": "Recipient: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
+          "description": "Recipient: self, parent (immediate spawn parent, without node), a broker/runtime id, a host-surface public run id, or a peer label."
         },
         "node": {
           "type": "string",
@@ -37,7 +37,7 @@
         },
         "target": {
           "type": "string",
-          "description": "Recipient: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label."
+          "description": "Recipient: self, parent (immediate spawn parent, without node), a broker/runtime id, a host-surface public run id, or a peer label."
         },
         "node": {
           "type": "string",

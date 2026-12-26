@@ -26,7 +26,7 @@ export function repoNameFromGitCommonDir(dir, commonDir) {
   return encodeURIComponent(name).replace(/%../g, "x").length <= 256 ? name : ""
 }
 const TAIL_RUNES = 6
-const RESERVED = ["self", "supervisor"]
+const RESERVED = ["self", "parent", "supervisor"]
 const DISALLOWED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
 
 function boundedRunes(text, limit) {

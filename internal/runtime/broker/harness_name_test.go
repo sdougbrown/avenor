@@ -19,7 +19,7 @@ func TestReservedNamesAreRefusedByBothLabelWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Stop()
-	for _, name := range []string{messaging.ReservedSelfAlias, messaging.SupervisorRunID} {
+	for _, name := range []string{messaging.ReservedSelfAlias, messaging.ReservedParentAlias, messaging.SupervisorRunID} {
 		token, _, err := b.EnsureRun("rt_r", "label")
 		if err != nil {
 			t.Fatal(err)

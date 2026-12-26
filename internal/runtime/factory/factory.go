@@ -96,6 +96,28 @@ func RemovedReplacement(backend string) (replacement string, removed bool) {
 	return replacement, removed
 }
 
+// parentTargetBackends records, for every registered backend, whether a child
+// gets a messaging tool that resolves the "parent" target.
+var parentTargetBackends = map[string]bool{
+	"agy":              true,
+	"claude":           true,
+	"codex-app-server": false,
+	"cursor-acp":       false,
+	"dsh":              false,
+	"fx":               false,
+	"gemini-acp":       false,
+	"opencode-acp":     true,
+	"opencode-http":    false,
+	"pi":               true,
+	"poo":              true,
+}
+
+// SupportsParentTarget reports whether a child on backend can message "parent".
+// A poo child can only when its session started with messaging on.
+func SupportsParentTarget(backend string, messagingOn bool) bool {
+	return parentTargetBackends[backend] && (backend != "poo" || messagingOn)
+}
+
 // noProcessBackends connect to an already-running or in-process runtime and
 // never exec a child process, so a launch wrapper has nothing to prefix.
 var noProcessBackends = map[string]bool{

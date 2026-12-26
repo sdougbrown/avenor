@@ -73,7 +73,7 @@ func TestSessionNameRuleConformance(t *testing.T) {
 	if f.Limit != MaxSessionNameRunes {
 		t.Fatalf("fixture limit = %d, package rule = %d", f.Limit, MaxSessionNameRunes)
 	}
-	reserved := map[string]bool{ReservedSelfAlias: true, SupervisorRunID: true}
+	reserved := map[string]bool{ReservedSelfAlias: true, ReservedParentAlias: true, SupervisorRunID: true}
 	for _, ref := range f.ReservedReferences {
 		if !reserved[ref] {
 			t.Errorf("fixture reserved reference %q is not one of the package's reserved references", ref)

@@ -6,6 +6,7 @@
     "target_not_terminal": "run {run_id} is {status}; wait for it to finish before resuming",
     "not_resumable": "run {run_id} is not resumable (status: {status}); resume only continues done, failed, or blocked runs",
     "unknown_target": "no run matches {target}",
+    "no_parent": "this run has no parent",
     "ambiguous_name": "{target} matches {count} runs: {candidates}",
     "peers_invalid_action": "not a known action (list, rename, last, update, search)",
     "control_reply_unsupported": "control replies are not available on this surface: its provider cannot deliver them",

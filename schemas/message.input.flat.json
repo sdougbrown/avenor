@@ -45,7 +45,7 @@
       "type": "string"
     },
     "target": {
-      "description": "Recipient: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label. Prior run: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label. Opaque control message id, passed through unchanged.",
+      "description": "Recipient: self, parent (immediate spawn parent, without node), a broker/runtime id, a host-surface public run id, or a peer label. Prior run: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label. Opaque control message id, passed through unchanged.",
       "type": "string"
     },
     "timeout_ms": {

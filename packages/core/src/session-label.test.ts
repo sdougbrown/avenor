@@ -56,7 +56,7 @@ describe('session name rule conformance', () => {
   })
 
   it('the fixture reserved references match the shared reserved set', () => {
-    expect([...rule.reservedReferences].sort()).toEqual(['self', 'supervisor'])
+    expect([...rule.reservedReferences].sort()).toEqual(['parent', 'self', 'supervisor'])
     for (const ref of rule.reservedReferences) {
       expect(labelUsable(ref)).toBe(false)
     }

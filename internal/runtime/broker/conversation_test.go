@@ -337,3 +337,28 @@ func TestSessionsServesLastMessageTimesOnlyForBranchListing(t *testing.T) {
 		t.Fatalf("branch-listing /sessions missing positive timestamp for run-1: %v", stamps)
 	}
 }
+
+// Go surfaces read a run's status to decide whether it can take a message;
+// TypeScript and the plugin hook read tell_target. The two must agree for every
+// status the broker accepts.
+func TestTellTargetAgreesWithRunLiveness(t *testing.T) {
+	for _, status := range []string{"running", "idle", "ended"} {
+		b := peerBroker(t)
+		id := map[string]any{"run_id": "host", "token": "secret", "peer": true, "backend": "poo", "session_id": "thread"}
+		if code, answer := peerPost(t, b, "/register", id); code != 200 {
+			t.Fatalf("register: %d %+v", code, answer)
+		}
+		id["status"] = status
+		if code, answer := peerPost(t, b, "/heartbeat", id); code != 200 {
+			t.Fatalf("heartbeat %s: %d %+v", status, code, answer)
+		}
+		rows := readRoster(t, b)
+		if len(rows.Conversations) != 1 || len(rows.Sessions) != 1 || rows.Sessions[0].Status != status {
+			t.Fatalf("%s: %+v", status, rows)
+		}
+		live := messaging.PeerRunFacts(messaging.PeerRecord{Status: rows.Sessions[0].Status}).Live
+		if target := rows.Conversations[0].TellTarget != nil; target != live {
+			t.Errorf("%s: tell target present = %t, live = %t", status, target, live)
+		}
+	}
+}

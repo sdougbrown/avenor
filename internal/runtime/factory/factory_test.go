@@ -152,3 +152,13 @@ func TestNewProviderPooAcceptsLaunchWrapper(t *testing.T) {
 		t.Fatalf("NewProvider(poo) with launch_wrapper: %v", err)
 	}
 }
+
+// A new backend must say whether its children can message "parent", or the
+// spawn prompt silently leaves the recipe out.
+func TestEveryBackendDeclaresParentTargetSupport(t *testing.T) {
+	for _, backend := range KnownBackends() {
+		if _, declared := parentTargetBackends[backend]; !declared {
+			t.Errorf("backend %q is missing from parentTargetBackends", backend)
+		}
+	}
+}

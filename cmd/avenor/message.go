@@ -180,6 +180,9 @@ func selectMessageIdentity(ctx context.Context, inv clicontract.Invocation, iden
 		return hub, nil, hubDir, true, nil
 	}
 	if action == "tell" || action == "ask" || action == "resume" {
+		if target == messaging.ReservedParentAlias && identity.HasLocal {
+			return identity.Local, nil, "", false, nil
+		}
 		opts, prepared := selectTargetProvider(ctx, identity, target, inv.Flags["node"])
 		return opts, prepared, "", false, nil
 	}

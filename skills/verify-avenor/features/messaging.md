@@ -10,6 +10,14 @@ every surface returns the same snake_case result object
 `avenor_message` (MCP surfaces register the same tool as `message`):
 
 - `tell` — deliver text, no reply edge. Result: `sent` with `message_id`.
+- `target: "parent"` — from a spawned child, send
+  `avenor_message({action:"tell", target:"parent", message:"..."})` without
+  listing peers. Verify the parent receives one copy. Rename the parent and
+  repeat with `ask`. Verify the reply and that a peer on another node with
+  the same label receives nothing. Spawn a grandchild and verify its tell
+  reaches only the child. Adding `node` must return `invalid_request`.
+  A top-level caller gets `no_parent`; a child whose parent ended gets
+  `target_unavailable`. Neither call sends a message.
 - `ask` — deliver text and wait for one reply. `timeout_ms` is a whole number of
   milliseconds, `0`–`600000`; absent or zero uses the shared 600 s cap. The wait
   is bounded, but the ask keeps its edge until it is answered, withdrawn, or its
