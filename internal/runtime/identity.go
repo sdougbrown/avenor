@@ -50,8 +50,9 @@ var identityEnvNames = []string{
 }
 
 // brokerEnvNames lists the test-only switches and the broker's parent-link and
-// advertised-address configuration. None of them is ever emitted to a child:
-// the credential grants broker authority, a lone parent URL makes nested
+// advertised-address configuration and credentials. No agent ever receives
+// them; the supervisor launcher forwards a chosen few to a supervisor it starts.
+// The credentials grant broker access, a lone parent URL makes nested
 // supervisor startup fail, and an inherited advertised URL would make a nested
 // supervisor's broker claim its ancestor's public address, which routes relays
 // into the wrong branch.
