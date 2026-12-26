@@ -275,10 +275,12 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 	// copy. The parent URL is deliberately forwarded so the nested supervisor
 	// joins the same hub, and the parent credential rides along only with it:
 	// a lone credential would instead enable this child's parent routes under
-	// the operator's shared secret.
+	// the operator's shared secret. The observer credential is forwarded so an
+	// operator can still read this supervisor's broker; the supervisor scrubs
+	// it from the agents it launches.
 	strippedEnvs := []string{readyEnv, identityEnv}
 	for _, name := range runtime.BrokerEnvNames() {
-		if name == token.EnvBrokerParentURL {
+		if name == token.EnvBrokerParentURL || name == token.EnvBrokerObserverToken {
 			continue
 		}
 		if name == token.EnvBrokerParentToken && strings.TrimSpace(parentURL) != "" {
