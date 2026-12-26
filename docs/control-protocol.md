@@ -213,6 +213,8 @@ Returns `{"subscribed":true}`. Event notifications then arrive on the same conne
 
 A subscribe that arrives once the server has begun shutting down is refused with `-32014` (`control server stopped`) and the connection is closed, so no event ever arrives on it. Subscribe before the run ends if you need the terminal `session.end`.
 
+A one-shot server whose run has settled keeps its subscribed connections open for up to 500 ms after shutdown begins, so a client woken by the terminal event can still read `status`, `history`, and `result` on the connection it woke on. The listener is already closed, so no new client attaches; the hold ends as soon as those clients disconnect. A stable supervisor, whose outcomes are per runtime, closes on shutdown as before.
+
 To replay recent events from one runtime before following it live:
 
 ```json

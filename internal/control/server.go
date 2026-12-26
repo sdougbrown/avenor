@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/askstore"
+	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	"github.com/sdougbrown/avenor/internal/token"
@@ -37,6 +38,12 @@ const subscriberFlushTimeout = 250 * time.Millisecond
 // cancelAckTimeout bounds how long a cancel waits for its acknowledgement to be
 // written before the run is cancelled anyway.
 const cancelAckTimeout = time.Second
+
+// settledConnGrace bounds how long Stop keeps a settled one-shot server's
+// subscribed connections open. A client woken by the terminal event still reads
+// the run's outcome on the connection it woke on, which a shutdown that closed
+// it first answers with a lost connection.
+const settledConnGrace = 500 * time.Millisecond
 
 // SteerHandoffTimeout bounds the backend handoff for a steer prompt so a stuck
 // provider cannot hold the control server or the stable supervisor.
@@ -94,11 +101,15 @@ type ControlServer struct {
 	identityTokenOverride string
 	stopped               bool
 
-	conns      map[*connState]struct{}
-	subs       map[*subscriber]struct{}
-	owner      OwnerCapability
-	recordID   SocketIdentity
-	watch      map[chan events.Event]struct{}
+	conns    map[*connState]struct{}
+	subs     map[*subscriber]struct{}
+	owner    OwnerCapability
+	recordID SocketIdentity
+	watch    map[chan events.Event]struct{}
+	// connGone is closed and replaced by every client disconnect while Stop
+	// holds a settled server's connections open, so that wait wakes on the
+	// teardown instead of polling.
+	connGone   chan struct{}
 	eventState map[string]*runtimeEventState
 
 	cancelFn                  func()
@@ -521,6 +532,7 @@ func (s *ControlServer) Start(socketPath string) error {
 }
 
 func (s *ControlServer) Stop() error {
+	settled := s.settledForShutdown()
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -537,6 +549,15 @@ func (s *ControlServer) Stop() error {
 	conns := make([]*connState, 0, len(s.conns))
 	for c := range s.conns {
 		conns = append(conns, c)
+	}
+	// A settled one-shot server keeps the connections that subscribed open for
+	// a moment longer, so the client they wake can still read the outcome.
+	var held map[*connState]struct{}
+	if settled {
+		held = make(map[*connState]struct{}, len(s.subs))
+		for sub := range s.subs {
+			held[sub.conn] = struct{}{}
+		}
 	}
 	s.mu.Unlock()
 
@@ -567,6 +588,7 @@ func (s *ControlServer) Stop() error {
 		}
 	}
 	s.flushSubscribers()
+	s.holdSettledConnections(held)
 	for _, c := range conns {
 		c.cancel()
 		if err := c.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
@@ -574,6 +596,60 @@ func (s *ControlServer) Stop() error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// settledForShutdown reports whether Stop must hold subscribed connections
+// open. Only a one-shot server whose own run reached a terminal state does: a
+// supervisor's outcomes belong to the runtimes it hosts, and every client there
+// reads them through the handler rather than the socket's last event.
+func (s *ControlServer) settledForShutdown() bool {
+	if s.stableHandler != nil {
+		return false
+	}
+	return s.state.Snapshot().Status == string(runstate.StatusEnded)
+}
+
+// holdSettledConnections keeps held open until each connection has disconnected
+// or settledConnGrace passes. The listener is already closed, so no new client
+// arrives, and a held connection still answers read methods such as status and
+// result while it waits. The wait parks on the teardown signal disconnect
+// publishes and holds no lock, so a Stop reached from a handler blocks at most
+// the grace for that connection instead of deadlocking on it.
+func (s *ControlServer) holdSettledConnections(held map[*connState]struct{}) {
+	if len(held) == 0 {
+		return
+	}
+	// flushSubscribers bounded its writes with a deadline; clearing it lets the
+	// responses read during the grace reach the client.
+	for c := range held {
+		_ = c.conn.SetWriteDeadline(time.Time{})
+	}
+	expired := time.NewTimer(settledConnGrace)
+	defer expired.Stop()
+	for {
+		s.mu.Lock()
+		remaining := false
+		for c := range held {
+			if _, connected := s.conns[c]; connected {
+				remaining = true
+				break
+			}
+		}
+		gone := s.connGone
+		if gone == nil {
+			gone = make(chan struct{})
+			s.connGone = gone
+		}
+		s.mu.Unlock()
+		if !remaining {
+			return
+		}
+		select {
+		case <-gone:
+		case <-expired.C:
+			return
+		}
+	}
 }
 
 func (s *ControlServer) flushSubscribers() {
@@ -2478,6 +2554,10 @@ func (s *ControlServer) ensureOwner(c *connState) bool {
 func (s *ControlServer) disconnect(c *connState) {
 	s.mu.Lock()
 	delete(s.conns, c)
+	if s.connGone != nil {
+		close(s.connGone)
+		s.connGone = nil
+	}
 	c.isOwner = false
 	for sub := range s.subs {
 		if sub.conn == c {
