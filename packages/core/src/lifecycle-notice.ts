@@ -61,11 +61,12 @@ export function codeFence(text: string): string {
 const ANSI_PATTERN =
   /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[a-zA-Z\d]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g
 
-/** The one sanitize rule for a notice body: strip terminal escape sequences,
- * widen a tab to the two spaces every host renders it as, and drop the
- * remaining C0 controls and DEL. Line structure survives, because the body is
- * a whole reply and its lines are what the parent reads. */
-function sanitizeNoticeText(text: string): string {
+/** The one sanitize rule for text a surface shows the parent or the operator:
+ * strip terminal escape sequences, widen a tab to the two spaces every host
+ * renders it as, and drop the remaining C0 controls and DEL. Line structure
+ * survives, because a notice body is a whole reply and its lines are what the
+ * parent reads. Both hosts compose their own sanitize helper over this. */
+export function sanitizeNoticeText(text: string): string {
   return text
     .replace(ANSI_PATTERN, '')
     .replaceAll('\t', '  ')

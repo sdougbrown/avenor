@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { LIFECYCLE_PREFIX, noticeOutput, parseLifecycleNotice } from './lifecycle-notice.js'
+import { LIFECYCLE_PREFIX, noticeOutput, parseLifecycleNotice, sanitizeNoticeText } from './lifecycle-notice.js'
 
 // schemas/lifecycle_notice.conformance.json pins the supervisor's parent
 // lifecycle notice across surfaces: the Go test in internal/stable formats
@@ -126,5 +126,27 @@ describe('lifecycle notice output', () => {
     expect(noticeOutput(undefined)).toBeUndefined()
     expect(noticeOutput('')).toBeUndefined()
     expect(noticeOutput(' \n ')).toBeUndefined()
+  })
+})
+
+// The one sanitize rule every surface applies to text it shows a parent or an
+// operator: the hosts compose their own sanitize helpers over this, so the
+// rule lives here and is tested once.
+describe('notice text sanitizing', () => {
+  it('strips terminal escape sequences', () => {
+    expect(sanitizeNoticeText('\u001b[31mred\u001b[0m')).toBe('red')
+    expect(sanitizeNoticeText('\u001b]0;title\u0007kept')).toBe('kept')
+  })
+
+  it('widens a tab to the two spaces every host renders it as', () => {
+    expect(sanitizeNoticeText('a\tb')).toBe('a  b')
+  })
+
+  it('drops the remaining C0 controls and DEL but keeps line structure', () => {
+    expect(sanitizeNoticeText('one\u0000 two\nthree\u0007\u007f\r four')).toBe('one two\nthree four')
+  })
+
+  it('leaves ordinary text and multi-byte text untouched', () => {
+    expect(sanitizeNoticeText('all green — 完了')).toBe('all green — 完了')
   })
 })

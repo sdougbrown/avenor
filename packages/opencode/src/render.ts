@@ -1,4 +1,4 @@
-import { renderGroup, type GroupResult, extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, resultOutput } from '@dougbots/avenor-core'
+import { renderGroup, type GroupResult, extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, resultOutput, sanitizeNoticeText } from '@dougbots/avenor-core'
 import type {
   InspectResult,
   PeersRouterResult,
@@ -46,10 +46,6 @@ type EventsArgs = { run_id?: string; types?: string[]; limit?: number; superviso
 type ShutdownArgs = { supervisor_id?: string; force?: boolean }
 type WorkflowControllerStatusArgs = { controller_id?: string; supervisor_id?: string }
 
-const ANSI_PATTERN =
-  // eslint-disable-next-line no-control-regex
-  /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[a-zA-Z\d]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g
-
 function asRecord(value: unknown): RecordValue | undefined {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as RecordValue
@@ -66,11 +62,10 @@ function numberValue(value: unknown): number | undefined {
   return undefined
 }
 
-export function sanitizeText(text: string): string {
-  return text
-    .replace(ANSI_PATTERN, '')
-    .replaceAll('\t', '  ')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+/** This host's name for the shared rule core owns; every renderer here goes
+ * through it. */
+function sanitizeText(text: string): string {
+  return sanitizeNoticeText(text)
 }
 
 function itemMarker(count: number): string {
