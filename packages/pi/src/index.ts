@@ -49,6 +49,7 @@ import {
   killTool,
   messageTool,
   normalizeTurnStopReason,
+  noticeOutput,
   parsePromptMode,
   observeRun,
   peersDetails,
@@ -283,14 +284,6 @@ function normalizeMultilinePreview(text: string | undefined, limit = COMPLETION_
   if (!clean) return undefined
   const clipped = clean.length <= limit ? clean : `${clean.slice(0, Math.max(0, limit - 1))}…`
   return clipped
-}
-
-/** A pushed notice's body as the model should read it: the supervisor already
- * clipped and labelled it, so only control sequences are stripped. */
-function noticeOutput(body: string | undefined): string | undefined {
-  if (!body) return undefined
-  const clean = sanitizeText(body)
-  return clean.trim() ? clean : undefined
 }
 
 /**
@@ -1520,6 +1513,21 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     }
 
     /**
+     * A done push that lost the race to the polling tick still carries the
+     * result the tick could only preview. When the tick's completion is still
+     * unsent, rewrite it with the notice's body so the parent reads the result
+     * instead of the clip. A completion with a delivery attempt behind it is
+     * the transition told, and the push is its duplicate.
+     */
+    function upgradeUnsentCompletion(run: TrackedRun, notice: LifecycleNotice): void {
+      const pending = run.pendingNotice
+      const status = run.lastStatus
+      if (pending === undefined || status === undefined || run.idleSend !== undefined) return
+      if (notice.status !== 'done' || noticeOutput(notice.body) === undefined) return
+      pending.text = buildCompletionText({ runId: run.runId, label: run.label }, status, undefined, notice.body)
+    }
+
+    /**
      * Deliver one pushed lifecycle notice for a run this session tracks.
      * Returns false when the notice must stay queued: the run's delivery is
      * owned by an in-flight blocking call right now, and that call renders
@@ -1552,7 +1560,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         )
         return true
       }
-      if (run.notifiedTerminal !== undefined) return true
+      if (run.notifiedTerminal !== undefined) {
+        upgradeUnsentCompletion(run, notice)
+        return true
+      }
       let refreshed: StatusResult | undefined
       try {
         const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
