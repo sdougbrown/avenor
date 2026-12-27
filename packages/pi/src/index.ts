@@ -31,6 +31,7 @@ import {
   attachOwner,
   brokerReceiveTool,
   boundFinalOutput,
+  codeFence,
   createChildMessageProvider,
   createHostMessageProvider,
   dial,
@@ -48,6 +49,7 @@ import {
   killTool,
   messageTool,
   normalizeTurnStopReason,
+  noticeOutput,
   parsePromptMode,
   observeRun,
   peersDetails,
@@ -284,6 +286,16 @@ function normalizeMultilinePreview(text: string | undefined, limit = COMPLETION_
   return clipped
 }
 
+/**
+ * A child's own words inside the completion's quote framing, between a fence
+ * longer than any run of backticks in them: the quote marks the text as the
+ * child's, and the fence keeps a code block it wrote from ending early.
+ */
+function quotedFencedBlock(text: string): string[] {
+  const fence = codeFence(text)
+  return [`> ${fence}text`, ...text.split('\n').map(line => `> ${line}`), `> ${fence}`]
+}
+
 function quotedLines(text: string | undefined): string[] {
   const preview = normalizeMultilinePreview(text)
   if (!preview) return []
@@ -294,13 +306,22 @@ export function buildCompletionText(
   run: { runId: string; label: string },
   result: StatusResult,
   finalOutput?: string,
+  noticeBody?: string,
 ): string {
   const lines = [
     `Sub-agent "${run.label}" finished with status **${result.status}**.`,
   ]
-  const output = normalizeMultilinePreview(finalOutput ?? result.final_output)
-  if (output) {
-    lines.push('', 'Final output:', ...quotedLines(output))
+  // A pushed notice holds the child's whole result, so the completion shows it
+  // as it stands instead of the clipped preview the status carries. Without
+  // one the polled preview is all there is.
+  const notice = noticeOutput(noticeBody)
+  if (notice) {
+    lines.push('', 'Final output:', ...quotedFencedBlock(notice))
+  } else {
+    const output = normalizeMultilinePreview(finalOutput ?? result.final_output)
+    if (output) {
+      lines.push('', 'Final output:', ...quotedLines(output))
+    }
   }
   if (result.stop_reason && result.stop_reason.toUpperCase() !== result.status.toUpperCase()) {
     lines.push(`Stop reason: ${result.stop_reason}`)
@@ -1492,6 +1513,21 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     }
 
     /**
+     * A done push that lost the race to the polling tick still carries the
+     * result the tick could only preview. When the tick's completion is still
+     * unsent, rewrite it with the notice's body so the parent reads the result
+     * instead of the clip. A completion with a delivery attempt behind it is
+     * the transition told, and the push is its duplicate.
+     */
+    function upgradeUnsentCompletion(run: TrackedRun, notice: LifecycleNotice): void {
+      const pending = run.pendingNotice
+      const status = run.lastStatus
+      if (pending === undefined || status === undefined || run.idleSend !== undefined) return
+      if (notice.status !== 'done' || noticeOutput(notice.body) === undefined) return
+      pending.text = buildCompletionText({ runId: run.runId, label: run.label }, status, undefined, notice.body)
+    }
+
+    /**
      * Deliver one pushed lifecycle notice for a run this session tracks.
      * Returns false when the notice must stay queued: the run's delivery is
      * owned by an in-flight blocking call right now, and that call renders
@@ -1524,7 +1560,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         )
         return true
       }
-      if (run.notifiedTerminal !== undefined) return true
+      if (run.notifiedTerminal !== undefined) {
+        upgradeUnsentCompletion(run, notice)
+        return true
+      }
       let refreshed: StatusResult | undefined
       try {
         const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
@@ -1551,7 +1590,12 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       if (!run.pendingNotice) {
         run.pendingNotice = {
           status: refreshed.status as CompletionNotice['status'],
-          text: buildCompletionText({ runId: run.runId, label: run.label }, refreshed, finalOutput),
+          text: buildCompletionText(
+            { runId: run.runId, label: run.label },
+            refreshed,
+            finalOutput,
+            notice.status === 'done' ? notice.body : undefined,
+          ),
         }
       }
       // The polling tick owns the send: its idle-delivery machinery retains

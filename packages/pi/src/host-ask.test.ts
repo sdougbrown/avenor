@@ -500,7 +500,7 @@ describe('pushed lifecycle notices', () => {
     const asks: HostAsk[] = [{
       message_id: 'life-1',
       from_run_id: 'rt1',
-      message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+      message: '[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: all green',
       expects_reply: false,
     }]
     const brokerReceiveTool = drainOnce(asks)
@@ -542,6 +542,7 @@ describe('pushed lifecycle notices', () => {
       asks.push({
         message_id: 'life-2',
         from_run_id: 'rt1',
+        // The wording an older supervisor wrote still parses.
         message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
         expects_reply: false,
       })
@@ -578,7 +579,7 @@ describe('pushed lifecycle notices', () => {
       asks.push({
         message_id: 'life-3',
         from_run_id: 'rt1',
-        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        message: '[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: all green',
         expects_reply: false,
       })
       // The next ask-poll tick drains the queue; the tombstone drops the
@@ -625,7 +626,7 @@ describe('pushed lifecycle notices', () => {
       asks.push({
         message_id: 'life-4',
         from_run_id: 'rt1',
-        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        message: '[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: first line\nsecond line',
         expects_reply: false,
       })
       const result = await harness.registeredTools.avenor_result.execute(
@@ -680,6 +681,108 @@ describe('pushed lifecycle notices', () => {
       // at once instead of blocking on the run's first stopping point.
       expect(text).toContain('Dispatched "worker"')
       expect(text).toContain('delivered to this session automatically')
+    } finally {
+      await harness.eventHandlers.session_shutdown({}, {})
+    }
+  })
+})
+
+describe('pushed lifecycle notice bodies', () => {
+  function spawnDeps(overrides: Record<string, any> = {}) {
+    return {
+      spawnTool: mock(async () => ({ run_id: 'r1', label: 'worker', runtime_id: 'rt1', supervisor_id: '/tmp/avenor.sock' })),
+      ...overrides,
+    }
+  }
+
+  it("renders a pushed notice's result body instead of the polled preview", async () => {
+    // The status poll runs before the ask poll drains the notice and reads the
+    // run as still going — the lag a poll can have behind a notice — so the
+    // push path is the one that builds this completion.
+    const resultLines = Array.from({ length: 40 }, (_, index) => `step ${index}: ${'x'.repeat(40)}`)
+    const asks: HostAsk[] = [{
+      message_id: 'life-body',
+      from_run_id: 'rt1',
+      message: `[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: ${resultLines.join('\n')}`,
+      expects_reply: false,
+    }]
+    let reads = 0
+    const statusTool = mock(async (args: { runId?: string } = {}) => {
+      if (!args.runId) return { runs: [], count: 0 }
+      reads += 1
+      return reads === 1
+        ? { run_id: 'r1', label: 'worker', status: 'running', runtime_id: 'rt1' }
+        : { run_id: 'r1', label: 'worker', status: 'done', runtime_id: 'rt1', final_output: 'all green' }
+    })
+    const harness = await startExtensionHarness({
+      deps: {
+        brokerReceiveTool: drainOnce(asks),
+        messageTool: realMessageTool,
+        hostProviderFor: mock(async () => makeMessageProvider()),
+        ...spawnDeps({ statusTool }),
+      },
+      extOptions: { subAgentEnv: null, pollIntervalMs: 10 },
+    })
+    try {
+      await harness.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker' }, undefined, undefined, harness.ctx)
+      await waitFor(() => harness.sendUserMessage.mock.calls.length > 0)
+      const text = String(harness.sendUserMessage.mock.calls[0][0])
+      expect(text).toContain(resultLines[resultLines.length - 1])
+      expect(text).not.toContain('all green')
+    } finally {
+      await harness.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
+  it('upgrades a completion the polling tick built from the preview when the done notice arrives later', async () => {
+    // The tick can reach the terminal run before its queued notice drains: a
+    // busy session leaves the tick holding a completion it built from the
+    // bounded preview, and the push carrying the whole result arrives after.
+    // What the session reads when that held completion goes out must be the
+    // result the notice carries.
+    const resultLines = Array.from({ length: 40 }, (_, index) => `step ${index}: ${'x'.repeat(40)}`)
+    const asks: HostAsk[] = []
+    const receive = drainOnce(asks)
+    const statusTool = mock(async (args: { runId?: string } = {}) => {
+      if (!args.runId) return { runs: [], count: 0 }
+      return { run_id: 'r1', label: 'worker', status: 'done', runtime_id: 'rt1', final_output: 'all green' }
+    })
+    const harness = await startExtensionHarness({
+      deps: {
+        brokerReceiveTool: receive,
+        messageTool: realMessageTool,
+        hostProviderFor: mock(async () => makeMessageProvider()),
+        ...spawnDeps({ statusTool }),
+      },
+      extOptions: { subAgentEnv: null, pollIntervalMs: 10 },
+      // A session with its own turn in flight: the tick holds a completion
+      // instead of sending it.
+      isIdle: () => false,
+    })
+    try {
+      await harness.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker' }, undefined, undefined, harness.ctx)
+      await waitFor(() => harness.emitted.some(([channel]) => channel === 'avenor:run:terminal'))
+      expect(harness.sendUserMessage.mock.calls.length).toBe(0)
+
+      asks.push({
+        message_id: 'life-upgrade',
+        from_run_id: 'rt1',
+        message: `[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: ${resultLines.join('\n')}`,
+        expects_reply: false,
+      })
+      await waitFor(() => asks.length === 0)
+      // The ask poll finishes one delivery before it receives again, so its
+      // next call is the push's own completion.
+      const drainingCall = receive.mock.calls.length
+      await waitFor(() => receive.mock.calls.length > drainingCall)
+
+      const settled = await harness.eventHandlers.agent_before_settle({ outcome: 'completed', entries: [] })
+      const completion = (settled?.entries ?? []).find(
+        (entry: { customType?: string }) => entry.customType === 'avenor-completion',
+      )
+      expect(String(completion?.content)).toContain(resultLines[resultLines.length - 1])
+      expect(String(completion?.content)).not.toContain('all green')
+      expect(harness.sendUserMessage.mock.calls.length).toBe(0)
     } finally {
       await harness.eventHandlers.session_shutdown({}, {})
     }

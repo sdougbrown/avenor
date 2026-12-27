@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -14,8 +15,11 @@ import (
 )
 
 const (
-	parentNotifyTimeout      = 5 * time.Second
-	parentNotifyPreviewRunes = 400
+	parentNotifyTimeout = 5 * time.Second
+	// parentNotifyOutputTailRunes is what a result longer than
+	// events.MaxFinalOutputRunes contributes: the last of it, where a run's
+	// conclusion is, so the parent reads the outcome without a follow-up call.
+	parentNotifyOutputTailRunes = 1000
 )
 
 type parentLifecycleNotice struct {
@@ -25,7 +29,8 @@ type parentLifecycleNotice struct {
 	status      string
 	stopReason  string
 	detail      string
-	preview     string
+	output      string
+	truncated   bool
 	options     []string
 }
 
@@ -85,18 +90,55 @@ func captureSessionEndNoticeLocked(child *childRuntime, stopReason string) *pare
 		return nil
 	}
 	child.notifiedTurnEnd = true
-	preview := child.finalOutput
-	if preview != "" {
-		preview = events.BoundedRunes(strings.TrimSpace(preview), parentNotifyPreviewRunes)
-	}
+	output, truncated := doneNoticeOutputLocked(child)
 	return &parentLifecycleNotice{
 		parentRunID: child.parentRunID,
 		childID:     child.id,
 		label:       childDisplayLabelLocked(child),
 		status:      "done",
 		stopReason:  stopReason,
-		preview:     preview,
+		output:      output,
+		truncated:   truncated,
 	}
+}
+
+// doneNoticeOutputLocked selects the result text a done notice carries and
+// whether it is only the tail of the reply. A reply of at most
+// events.MaxFinalOutputRunes arrives whole; a longer one contributes its last
+// parentNotifyOutputTailRunes. Only the turn settling now can supply it: the
+// runtime keeps an earlier turn's reply for the result method, and a turn that
+// reported no output must not inherit it. The lossless fullFinalOutput is
+// preferred; the bounded status preview stands in for it only when that is all
+// the runtime holds, and then only as a truncated notice — a cut copy is never
+// presented as the whole result.
+func doneNoticeOutputLocked(child *childRuntime) (string, bool) {
+	if !child.turnOutputReported {
+		return "", false
+	}
+	if full := strings.TrimSpace(child.fullFinalOutput); full != "" {
+		if events.FinalOutputTruncated(full) {
+			return tailRunes(full, parentNotifyOutputTailRunes), true
+		}
+		return full, false
+	}
+	preview := strings.TrimSpace(child.finalOutput)
+	if preview == "" {
+		return "", false
+	}
+	if child.finalOutputTruncated {
+		return tailRunes(preview, parentNotifyOutputTailRunes), true
+	}
+	return preview, false
+}
+
+// tailRunes returns the last limit runes of text, never splitting one.
+func tailRunes(text string, limit int) string {
+	start := len(text)
+	for count := 0; count < limit && start > 0; count++ {
+		_, size := utf8.DecodeLastRuneInString(text[:start])
+		start -= size
+	}
+	return text[start:]
 }
 
 func captureTerminalFallbackNoticeLocked(child *childRuntime) *parentLifecycleNotice {
@@ -110,9 +152,10 @@ func captureTerminalFallbackNoticeLocked(child *childRuntime) *parentLifecycleNo
 		return nil
 	}
 	child.notifiedTerminal = true
-	preview := ""
-	if status == "done" && child.finalOutput != "" {
-		preview = events.BoundedRunes(strings.TrimSpace(child.finalOutput), parentNotifyPreviewRunes)
+	output := ""
+	truncated := false
+	if status == "done" {
+		output, truncated = doneNoticeOutputLocked(child)
 	}
 	return &parentLifecycleNotice{
 		parentRunID: child.parentRunID,
@@ -121,7 +164,8 @@ func captureTerminalFallbackNoticeLocked(child *childRuntime) *parentLifecycleNo
 		status:      status,
 		stopReason:  child.lastStopReason,
 		detail:      child.lastErrorText,
-		preview:     preview,
+		output:      output,
+		truncated:   truncated,
 	}
 }
 
@@ -201,10 +245,16 @@ func formatParentLifecycleNotice(n *parentLifecycleNotice) string {
 	if n.detail != "" {
 		fmt.Fprintf(&b, "Detail: %s\n", n.detail)
 	}
-	if n.preview != "" {
-		fmt.Fprintf(&b, "Output preview: %s\n", n.preview)
+	if n.output != "" {
+		if n.truncated {
+			fmt.Fprintf(&b, "Output (last %d characters, truncated):\n%s\n", parentNotifyOutputTailRunes, n.output)
+		} else {
+			fmt.Fprintf(&b, "Output: %s\n", n.output)
+		}
 	}
-	if n.status == "done" {
+	// The notice carries the result itself unless it had to cut it, so only a
+	// truncated or absent output points the parent at the result call.
+	if n.status == "done" && (n.output == "" || n.truncated) {
 		fmt.Fprintf(&b, "Call result with run_id %q for the full output.", n.childID)
 	}
 	return strings.TrimRight(b.String(), "\n")

@@ -16,7 +16,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
-import { isTerminalStatus } from '@dougbots/avenor-core'
+import { isTerminalStatus, sanitizeNoticeText } from '@dougbots/avenor-core'
 import type {
   InspectResult,
   PromptMode,
@@ -27,10 +27,6 @@ import type {
   RunTranscriptEntry,
   StatusResult,
 } from '@dougbots/avenor-core'
-
-const ANSI_PATTERN =
-  // eslint-disable-next-line no-control-regex
-  /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[a-zA-Z\d]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g
 
 const TRANSCRIPT_SCROLL_STEP = 4
 const ACTION_STATUS_CHARS = 180
@@ -100,11 +96,10 @@ function emptySnapshot(): RunSnapshot {
   }
 }
 
+/** This host's name for the shared rule core owns; every renderer here and in
+ * render.ts and events.ts goes through it. */
 export function sanitizeText(text: string): string {
-  return text
-    .replace(ANSI_PATTERN, '')
-    .replaceAll('\t', '  ')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+  return sanitizeNoticeText(text)
 }
 
 export function clipText(text: string | undefined, limit: number): string | undefined {

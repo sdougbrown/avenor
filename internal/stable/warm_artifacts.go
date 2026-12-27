@@ -273,6 +273,7 @@ func (s *Supervisor) rotateWarmResumeTurn(child *childRuntime, p SpawnParams, re
 	child.lastErrorText = ""
 	child.finalOutput, child.fullFinalOutput = "", ""
 	child.finalOutputTruncated = false
+	child.turnOutputReported = false
 	child.usage = nil
 	child.pendingPermission = false
 	child.permission = nil
