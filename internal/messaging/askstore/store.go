@@ -99,9 +99,11 @@ type edge struct {
 	// is what a later wait on the same id reports.
 	abandoned        bool
 	abandonedOutcome messaging.Outcome
-	// waiting records that a waiter is parked on done. It is the state
-	// Waiting reports, so a test can act only once the wait has registered.
-	waiting bool
+	// A parked waiter has first claim on a reply, even after another
+	// waiter abandoned the ask.
+	waiters int
+	// A refused inbox delivery can only be recovered by a live reader.
+	inboxRefused bool
 }
 
 // fence is a terminal record retained until its deadline.
@@ -355,12 +357,13 @@ func (s *Store) WaitIfBusy(ctx context.Context, key messaging.FenceKey, timeout 
 	}
 	if e := s.active[key]; e != nil {
 		if e.completed {
-			outcome, reply := e.outcome, e.reply
-			if outcome == messaging.OutcomeReplied {
-				s.consumeLocked(e)
+			if e.waiters > 0 || e.reply == nil {
+				s.mu.Unlock()
+				return messaging.WaitResult{Outcome: messaging.OutcomeEdgeAbsent}, nil
 			}
-			s.mu.Unlock()
-			return messaging.WaitResult{Outcome: outcome, Reply: reply}, nil
+			// A reply already terminal on entry survives transport close.
+			defer s.mu.Unlock()
+			return s.takeReplyLocked(e), nil
 		}
 		if e.abandoned {
 			// A wait that already ended leaves the edge open for a late reply;
@@ -369,6 +372,7 @@ func (s *Store) WaitIfBusy(ctx context.Context, key messaging.FenceKey, timeout 
 			s.mu.Unlock()
 			return messaging.WaitResult{Outcome: outcome}, nil
 		}
+		e.waiters++
 		s.mu.Unlock()
 		return s.waitOnEdge(ctx, e, timeout, busy)
 	}
@@ -390,14 +394,6 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, 
 	waitDeadline := time.Now().Add(timeout)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	s.mu.Lock()
-	e.waiting = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		e.waiting = false
-		s.mu.Unlock()
-	}()
 	var checkpoint <-chan time.Time
 	if busy != nil && timeout > busyWait {
 		checkpoint = time.After(busyWait)
@@ -414,16 +410,23 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, 
 			}
 			outcome = messaging.OutcomeSent
 		case <-ctx.Done():
-			s.mu.Lock()
-			s.abandonLocked(e, messaging.OutcomePossiblyPending)
-			s.mu.Unlock()
-			return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, ctx.Err()
 		}
 		break
 	}
-	// A reply can win the lock just as the timer fires. It is already
-	// stored for this waiter and won't be delivered to the inbox.
 	s.mu.Lock()
+	e.waiters--
+	if outcome == messaging.OutcomeSent && !time.Now().Before(waitDeadline) {
+		outcome = messaging.OutcomeTimedOut
+	}
+	// Check cancellation even when done won the select: a disconnected
+	// waiter cannot take the reply.
+	if err := ctx.Err(); err != nil {
+		s.abandonLocked(e, messaging.OutcomePossiblyPending)
+		late := s.inboxLocked(e)
+		s.mu.Unlock()
+		s.deliverAfterWait(ctx, late)
+		return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, err
+	}
 	defer s.mu.Unlock()
 	if !e.completed {
 		if !s.now().Before(e.deadline) {
@@ -433,22 +436,22 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, 
 		if e.abandoned {
 			return messaging.WaitResult{Outcome: e.abandonedOutcome}, nil
 		}
-		if outcome == messaging.OutcomeSent {
-			if err := ctx.Err(); err != nil {
-				s.abandonLocked(e, messaging.OutcomePossiblyPending)
-				return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, err
-			}
-			if !time.Now().Before(waitDeadline) {
-				outcome = messaging.OutcomeTimedOut
-			}
-		}
 		s.abandonLocked(e, outcome)
 		return messaging.WaitResult{Outcome: outcome}, nil
 	}
-	if e.outcome == messaging.OutcomeReplied {
-		s.consumeLocked(e)
+	if e.outcome != messaging.OutcomeReplied {
+		return messaging.WaitResult{Outcome: e.outcome}, nil
 	}
-	return messaging.WaitResult{Outcome: e.outcome, Reply: e.reply}, nil
+	return s.takeReplyLocked(e), nil
+}
+
+func (s *Store) takeReplyLocked(e *edge) messaging.WaitResult {
+	reply := e.claimReply()
+	if reply == nil {
+		return messaging.WaitResult{Outcome: messaging.OutcomeEdgeAbsent}
+	}
+	s.consumeLocked(e)
+	return messaging.WaitResult{Outcome: e.outcome, Reply: reply}
 }
 
 // abandonLocked records that the asker stopped waiting. The ask keeps its edge
@@ -470,25 +473,9 @@ func (s *Store) abandonLocked(e *edge, outcome messaging.Outcome) {
 func (s *Store) Reply(ctx context.Context, key messaging.FenceKey, fromRunID string, payload json.RawMessage) (messaging.Outcome, error) {
 	s.mu.Lock()
 	outcome, err, late := s.replyLocked(key, fromRunID, payload)
-	deliver := s.remoteDeliver
 	s.mu.Unlock()
-	if late != nil && deliver != nil {
-		// The asker's queue may live behind a branch boundary: the delivery is
-		// the caller's, and it happens outside the lock because it can perform
-		// network I/O.
-		remove, derr := deliver(ctx, late.target, late.msg)
-		if derr != nil {
-			return outcome, derr
-		}
-		if remove != nil {
-			// The queued late answer keeps its retraction handle on the terminal
-			// fence, the way a timed-out ask's does.
-			s.mu.Lock()
-			if f, ok := s.terminal[late.fenceKey]; ok {
-				f.remove = remove
-			}
-			s.mu.Unlock()
-		}
+	if late != nil {
+		err = s.deliver(ctx, late)
 	}
 	return outcome, err
 }
@@ -526,65 +513,84 @@ func (s *Store) replyLocked(key messaging.FenceKey, fromRunID string, payload js
 		return messaging.OutcomeNotSent, fmt.Errorf("%w: reply body is not JSON", messaging.ErrInvalidRequest), nil
 	}
 	now := s.now()
+	id := e.key.MessageID
 	if e.abandoned {
-		// The asker stopped waiting, so the answer is an ordinary inbound
-		// message now: it carries the id it answers and its own route key, which
-		// is what lets the asker answer the answer.
-		reply := &messaging.InboundMessage{
-			MessageID: messaging.ReplyID(e.key.MessageID),
-			FromRunID: fromRunID,
-			Sender:    fromRunID,
-			Kind:      "agent_message",
-			Payload:   payload,
-		}
-		var remove func()
-		var late *pendingDelivery
-		if s.remoteDeliver != nil {
-			// The delivery leaves through the caller after the lock is released:
-			// it may cross a branch boundary, and the store performs no network
-			// I/O under its lock.
-			late = &pendingDelivery{target: e.key.Sender, msg: *reply, fenceKey: e.key}
-		} else if s.backend != nil {
-			var err error
-			remove, err = s.backend.Publish(e.key.Sender, *reply)
-			if err != nil {
-				return messaging.OutcomeNotSent, err, nil
-			}
-		}
-		s.recordReplyRouteLocked(e, fromRunID, now)
-		e.reply = reply
-		// Complete through the one path: a waiter still blocked on this edge from
-		// before the abandonment wakes now and reads the payload, instead of
-		// hanging until its own timer reports a timed-out the answer already
-		// resolved.
-		s.completeLocked(e, messaging.OutcomeReplied)
-		s.consumeLocked(e)
-		// A queued late answer keeps its retraction handle on the terminal fence
-		// the way a timed-out ask's does, so a later withdrawal can retract it.
-		if f, ok := s.terminal[e.key]; ok && remove != nil {
-			f.remove = remove
-		}
-		return messaging.OutcomeReplied, nil, late
+		id = messaging.ReplyID(id)
 	}
-	reply := &messaging.InboundMessage{
-		MessageID: e.key.MessageID,
+	e.reply = &messaging.InboundMessage{
+		MessageID: id,
 		FromRunID: fromRunID,
 		Sender:    fromRunID,
 		Kind:      "agent_message",
 		Payload:   payload,
 	}
 	s.recordReplyRouteLocked(e, fromRunID, now)
-	e.reply = reply
 	s.completeLocked(e, messaging.OutcomeReplied)
+	// A fast reply waits for the first Wait, even if it hasn't started yet.
+	if e.abandoned {
+		return messaging.OutcomeReplied, nil, s.inboxLocked(e)
+	}
 	return messaging.OutcomeReplied, nil, nil
 }
 
-// pendingDelivery is a late answer that left through the caller: the asker's
-// queue is the caller's to reach.
+// claimReply transfers the only copy under s.mu. A waiter can claim it
+// even if Reset has detached the edge from the store.
+func (e *edge) claimReply() *messaging.InboundMessage {
+	reply := e.reply
+	e.reply = nil
+	return reply
+}
+
 type pendingDelivery struct {
-	target   string
-	msg      messaging.InboundMessage
-	fenceKey messaging.FenceKey
+	edge *edge
+	msg  *messaging.InboundMessage
+}
+
+// inboxLocked reserves a reply for delivery only when no parked reader
+// can take it. The route always names the answer, not the original ask.
+func (s *Store) inboxLocked(e *edge) *pendingDelivery {
+	if e.waiters != 0 || e.reply == nil || e.inboxRefused {
+		return nil
+	}
+	msg := e.claimReply()
+	msg.MessageID = messaging.ReplyID(e.key.MessageID)
+	return &pendingDelivery{edge: e, msg: msg}
+}
+
+func (s *Store) deliverAfterWait(ctx context.Context, late *pendingDelivery) {
+	if late == nil {
+		return
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), messaging.CleanupDeadline)
+	defer cancel()
+	s.deliver(cleanup, late)
+}
+
+func (s *Store) deliver(ctx context.Context, late *pendingDelivery) error {
+	s.mu.Lock()
+	remote, backend := s.remoteDeliver, s.backend
+	s.mu.Unlock()
+	e := late.edge
+	var err error
+	switch {
+	case remote != nil:
+		_, err = remote(ctx, e.key.Sender, *late.msg)
+	case backend != nil:
+		_, err = backend.Publish(e.key.Sender, *late.msg)
+	default:
+		err = messaging.ErrTargetUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Only a definite refusal leaves a reply for a subsequent Wait. A
+	// relay that failed after sending may already have delivered it.
+	if err != nil && (remote == nil || errors.Is(err, messaging.ErrTargetUnavailable)) {
+		e.inboxRefused = true
+		e.reply = late.msg
+	} else {
+		s.consumeLocked(e)
+	}
+	return err
 }
 
 // recordReplyRouteLocked gives the answer its own route, so the asker can
@@ -718,8 +724,12 @@ func (s *Store) DeleteTellRoute(messageID string) {
 // edge still fences a versioned ID; it reports edge-absent because nothing was
 // pending.
 func (s *Store) Withdraw(key messaging.FenceKey) (messaging.WithdrawResult, error) {
+	var late *pendingDelivery
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		s.deliverAfterWait(context.Background(), late)
+	}()
 	now := s.now()
 	if err := s.generationErrorLocked(key.Generation, key.MessageID, now, true); err != nil {
 		return messaging.WithdrawResult{Outcome: messaging.OutcomeNotSent}, err
@@ -727,13 +737,8 @@ func (s *Store) Withdraw(key messaging.FenceKey) (messaging.WithdrawResult, erro
 	s.reclaimLocked(now)
 	if e := s.active[key]; e != nil {
 		if e.completed {
-			// A reply already won; withdrawal cannot undo it, but the edge is
-			// consumed and its terminal outcome is reported.
-			outcome := e.outcome
-			if outcome == messaging.OutcomeReplied {
-				s.consumeLocked(e)
-			}
-			return messaging.WithdrawResult{Outcome: outcome, Fence: s.ackLocked(key, e.deadline)}, nil
+			late = s.inboxLocked(e)
+			return messaging.WithdrawResult{Outcome: e.outcome, Fence: s.ackLocked(key, e.deadline)}, nil
 		}
 		s.completeLocked(e, messaging.OutcomeWithdrawn)
 		return messaging.WithdrawResult{Outcome: messaging.OutcomeWithdrawn, Fence: s.ackLocked(key, e.deadline)}, nil
@@ -867,7 +872,7 @@ func (s *Store) Waiting(sender, messageID string) (waiting, edge bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.findSenderEdgeLocked(sender, messageID)
-	return e != nil && e.waiting, e != nil
+	return e != nil && e.waiters > 0, e != nil
 }
 
 // findSenderEdgeLocked returns the live edge a sender holds for one message
@@ -987,7 +992,7 @@ func (s *Store) deadlineLocked(now time.Time, req AdmitRequest) (time.Time, erro
 // A lost ask stays deliverable and a later reply falls back to fire-and-forget,
 // as the unextracted broker did.
 func (s *Store) completeLocked(e *edge, outcome messaging.Outcome) {
-	if e.completed {
+	if e.completed || s.active[e.key] != e {
 		return
 	}
 	e.completed = true
@@ -1015,6 +1020,9 @@ func (s *Store) completeLocked(e *edge, outcome messaging.Outcome) {
 // consumeLocked removes a replied edge and records its terminal fence, under
 // the same versioned-ID rule completeLocked applies.
 func (s *Store) consumeLocked(e *edge) {
+	if s.active[e.key] != e {
+		return
+	}
 	delete(s.active, e.key)
 	if versionedID(e.key.MessageID, s.now()) {
 		s.setFenceLocked(e.key, &fence{deadline: e.deadline, outcome: messaging.OutcomeReplied})

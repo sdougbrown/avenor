@@ -153,50 +153,141 @@ func TestOldWaitLeavesReusedAskAfterReset(t *testing.T) {
 	})
 }
 
-func TestReplyOwnershipRace(t *testing.T) {
-	for i := range 200 {
+func TestCancellationHandsReplyToOneOtherReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
 		s := New(Options{})
 		key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
 		admitQuestion(t, s, key)
-		var delivered atomic.Int32
-		s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
-			delivered.Add(1)
-			return func() { delivered.Add(-1) }, nil
-		})
+		backend := &recordingBackend{}
+		s.SetBackend(backend)
+		// Keep two readers parked at the checkpoint until the third cancels.
+		release := make(chan struct{})
+		ready := make(chan struct{}, 2)
+		results := make(chan messaging.WaitResult, 2)
+		for range 2 {
+			go func() {
+				res, err := s.WaitIfBusy(t.Context(), key, time.Minute, func() bool {
+					ready <- struct{}{}
+					<-release
+					return true
+				})
+				if err != nil {
+					t.Error(err)
+				}
+				results <- res
+			}()
+		}
+		<-ready
+		<-ready
 		ctx, cancel := context.WithCancel(t.Context())
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		race := func(fn func()) { wg.Go(func() { <-start; fn() }) }
-		wait := func(ctx context.Context, timeout time.Duration) {
-			res, err := s.Wait(ctx, key, timeout)
-			if err != nil && !errors.Is(err, context.Canceled) {
+		defer cancel()
+		res, err := s.WaitIfBusy(ctx, key, time.Minute, func() bool {
+			if _, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil {
 				t.Error(err)
 			}
-			if res.Reply != nil {
-				delivered.Add(1)
-			}
+			cancel()
+			return true
+		})
+		close(release)
+		if !errors.Is(err, context.Canceled) || res.Reply != nil {
+			t.Fatalf("cancelled reader = %+v, %v", res, err)
 		}
-		var accepted messaging.Outcome
-		race(func() {
-			var err error
-			accepted, err = s.Reply(t.Context(), key, "bob", []byte(`"answer"`))
-			if err != nil {
-				t.Error(err)
+		a, b := <-results, <-results
+		if b.Outcome == messaging.OutcomeReplied {
+			a, b = b, a
+		}
+		if a.Outcome != messaging.OutcomeReplied || a.Reply == nil || b.Outcome != messaging.OutcomeEdgeAbsent || b.Reply != nil || len(backend.published) != 0 {
+			t.Fatalf("readers = %+v, %+v; inbox = %+v", a, b, backend.published)
+		}
+	})
+}
+
+func TestInboxFailureNeverRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want messaging.Outcome
+	}{
+		{"refused", messaging.ErrTargetUnavailable, messaging.OutcomeReplied},
+		{"uncertain", errors.New("relay disconnected"), messaging.OutcomeEdgeAbsent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := New(Options{})
+			key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+			admitQuestion(t, s, key)
+			calls := 0
+			s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+				calls++
+				return nil, tc.err
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if _, err := s.Wait(ctx, key, time.Minute); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			if _, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); !errors.Is(err, tc.err) {
+				t.Fatalf("Reply error = %v", err)
+			}
+			if _, err := s.Withdraw(key); err != nil {
+				t.Fatal(err)
+			}
+			res, err := s.Wait(t.Context(), key, time.Minute)
+			if err != nil || res.Outcome != tc.want || (res.Reply != nil) != (tc.want == messaging.OutcomeReplied) || calls != 1 {
+				t.Fatalf("recovery wait = %+v, %v; delivery attempts = %d", res, err, calls)
 			}
 		})
-		race(func() { wait(ctx, time.Minute) })
-		race(func() { wait(t.Context(), time.Nanosecond) })
-		race(cancel)
-		race(func() { _, _ = s.Withdraw(key) })
-		race(s.Reset)
-		close(start)
-		wg.Wait()
-		var want int32
-		if accepted == messaging.OutcomeReplied {
-			want = 1
-		}
-		if got := delivered.Load(); got != want {
-			t.Fatalf("iteration %d: reply %s, deliveries %d, want %d", i, accepted, got, want)
-		}
 	}
+}
+
+func TestReplyOwnershipRace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for i := range 200 {
+			s := New(Options{})
+			key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+			admitQuestion(t, s, key)
+			var delivered atomic.Int32
+			s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+				delivered.Add(1)
+				return func() { delivered.Add(-1) }, nil
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			race := func(fn func()) { wg.Go(func() { <-start; fn() }) }
+			wait := func(ctx context.Context, timeout time.Duration) {
+				res, err := s.Wait(ctx, key, timeout)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					t.Error(err)
+				}
+				if res.Reply != nil {
+					delivered.Add(1)
+				}
+			}
+			var accepted messaging.Outcome
+			race(func() {
+				var err error
+				accepted, err = s.Reply(t.Context(), key, "bob", []byte(`"answer"`))
+				if err != nil {
+					t.Error(err)
+				}
+			})
+			// Register the readers before Reset can end this generation. Race
+			// the short wait's timer with the other operations at the same tick.
+			wg.Go(func() { wait(ctx, time.Minute) })
+			wg.Go(func() { wait(t.Context(), time.Second) })
+			synctest.Wait()
+			race(cancel)
+			race(func() { _, _ = s.Withdraw(key) })
+			race(s.Reset)
+			time.AfterFunc(time.Second, func() { close(start) })
+			wg.Wait()
+			var want int32
+			if accepted == messaging.OutcomeReplied {
+				want = 1
+			}
+			if got := delivered.Load(); got != want {
+				t.Fatalf("iteration %d: reply %s, deliveries %d, want %d", i, accepted, got, want)
+			}
+		}
+	})
 }
