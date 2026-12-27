@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 // defaultBranchNames are the branch names a session label does not carry.
@@ -176,7 +177,10 @@ const gitTimeout = 5 * time.Second
 func gitOutput(dir string, args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	// git can run commands the repository's own config names.
+	cmd.Env = runtime.ScrubIdentityEnv(cmd.Environ())
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

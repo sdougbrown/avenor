@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 // autocompletion.go implements the supervisor-side evaluation that turns a
@@ -292,6 +294,8 @@ func evalGitContract(req *GitRequirement, workingDir string) error {
 func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
+	// git can run commands the repository's own config names.
+	cmd.Env = runtime.ScrubIdentityEnv(cmd.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

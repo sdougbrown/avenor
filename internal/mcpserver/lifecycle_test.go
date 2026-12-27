@@ -172,16 +172,17 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 // TestSupervisorChildStripsEveryBrokerEnvName pins that the nested strip list
 // is sourced from runtime.BrokerEnvNames: a name added there is stripped from
 // the autostarted supervisor's environment without editing this launcher. The
-// parent URL and the observer credential are deliberately forwarded, so both
-// are skipped here. TestSupervisorForwardsParentLinkWhenURLInEnv pins the
-// parent credential's conditional forwarding.
+// parent URL and the observer and operator credentials are deliberately
+// forwarded, so all three are skipped here.
+// TestSupervisorForwardsParentLinkWhenURLInEnv pins the parent credential's
+// conditional forwarding.
 func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	// An inherited parent URL keeps the credential in the child's environment,
 	// so clear it to test the no-parent-link path whatever the invoking shell set.
 	t.Setenv(token.EnvBrokerParentURL, "")
 	t.Setenv("AVENOR_TEST_UNRELATED_MARKER", "inherited-value")
-	forwarded := map[string]bool{token.EnvBrokerParentURL: true, token.EnvBrokerObserverToken: true}
+	forwarded := map[string]bool{token.EnvBrokerParentURL: true, token.EnvBrokerObserverToken: true, token.EnvBrokerOperatorToken: true}
 	var stripped []string
 	for _, name := range runtime.BrokerEnvNames() {
 		if forwarded[name] {
@@ -220,11 +221,12 @@ func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
 	}
 }
 
-// An operator's observer credential must keep working against a supervisor this
-// launcher starts, so the supervisor's broker has to receive it.
-func TestSupervisorForwardsObserverToken(t *testing.T) {
+// The observer and operator credentials must work against a supervisor this
+// launcher starts, so the supervisor's broker has to receive them.
+func TestSupervisorForwardsObserverAndOperatorTokens(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv(token.EnvBrokerObserverToken, "observer-secret")
+	t.Setenv(token.EnvBrokerOperatorToken, "operator-secret")
 	var child *exec.Cmd
 	origExec := supervisor.ExecCommand
 	supervisor.ExecCommand = func(string, ...string) *exec.Cmd {
@@ -237,8 +239,10 @@ func TestSupervisorForwardsObserverToken(t *testing.T) {
 	if child == nil {
 		t.Fatal("startSupervisor never built a child command")
 	}
-	if !slices.Contains(child.Env, token.EnvBrokerObserverToken+"=observer-secret") {
-		t.Fatal("the observer credential did not reach the supervisor")
+	for _, want := range []string{token.EnvBrokerObserverToken + "=observer-secret", token.EnvBrokerOperatorToken + "=operator-secret"} {
+		if !slices.Contains(child.Env, want) {
+			t.Errorf("%s did not reach the supervisor", want)
+		}
 	}
 }
 
