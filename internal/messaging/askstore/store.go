@@ -822,6 +822,9 @@ func (s *Store) removeRun(runID string, identity any) {
 			s.consumeLocked(e)
 		} else if e.key.Sender == runID || e.target == runID {
 			if e.key.Sender == runID {
+				if identity != nil && e.recipient != identity {
+					continue
+				}
 				e.askerGone = true
 			}
 			s.completeLocked(e, messaging.OutcomeLost)
