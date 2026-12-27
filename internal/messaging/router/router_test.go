@@ -20,8 +20,9 @@ const conformancePath = "../../../schemas/message_route.conformance.json"
 // the case's conditions and provider object and records what the router sent
 // it, so a case asserts request construction as well as the result.
 type fakeProvider struct {
-	caller  messaging.Caller
-	surface messaging.Surface
+	timeoutFacts messaging.WaitResult
+	caller       messaging.Caller
+	surface      messaging.Surface
 
 	resolution messaging.Resolution
 	runFacts   messaging.RunFacts
@@ -80,7 +81,8 @@ func (p *fakeProvider) Send(_ context.Context, req messaging.SendRequest) (messa
 
 func (p *fakeProvider) Wait(_ context.Context, req messaging.WaitRequest) (messaging.WaitResult, error) {
 	p.waited = req
-	result := messaging.WaitResult{Outcome: p.outcome}
+	result := p.timeoutFacts
+	result.Outcome = p.outcome
 	if p.outcome == messaging.OutcomeReplied {
 		fields := map[string]string{"message": p.reply}
 		if p.replyID != "" {
@@ -1183,6 +1185,17 @@ func TestToolFailure(t *testing.T) {
 			t.Fatalf("ToolFailure(plain error) = %#v, %q, true; want false", object, text)
 		}
 	})
+}
+
+func TestAskTimeoutFacts(t *testing.T) {
+	p := &fakeProvider{caller: messaging.Caller{Kind: messaging.CallerBroker, RunID: "caller"}, resolution: messaging.Resolution{RunID: "rt_7", Match: messaging.MatchUnique}, runFacts: messaging.RunFacts{Status: runstate.StatusRunning, Live: true}, outcome: messaging.OutcomeTimedOut, timeoutFacts: messaging.WaitResult{PickedUp: new(bool), TargetStatus: "idle"}}
+	got, err := newTestRouter(t, p).Execute(t.Context(), json.RawMessage(`{"action":"ask","target":"rt_7","message":"ready?"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := got.Output(); out["picked_up"] != false || out["target_status"] != "idle" || !strings.Contains(got.Text, "not picked up") || !strings.Contains(got.Text, "idle") {
+		t.Fatalf("timeout: %v", out)
+	}
 }
 
 // TestAskResultCarriesTheReplyRouteKey pins that an ask reply exposes the

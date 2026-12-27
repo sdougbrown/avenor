@@ -83,6 +83,7 @@ func TestMessagingManifests(t *testing.T) {
 	}{
 		{map[string]any{"action": "tell", "target": "-peer", "message": "-hello\nworld"}, []string{"--action=tell", "--message-stdin", "--target=-peer"}, ptr("-hello\nworld")},
 		{map[string]any{"action": "tell", "target": "-peer", "message": ""}, []string{"--action=tell", "--message-stdin", "--target=-peer"}, ptr("")},
+		{map[string]any{"action": "ask", "return_if_busy": false}, []string{"--action=ask"}, nil},
 		{map[string]any{"action": "ask", "return_if_busy": true}, []string{"--action=ask", "--return-if-busy"}, nil},
 		{map[string]any{"action": "ask", "timeout_ms": 600000}, []string{"--action=ask", "--timeout-ms=600000"}, nil},
 		{map[string]any{"action": "reply", "reply_to": "id", "message": "..."}, []string{"--action=reply", "--message-stdin", "--reply-to=id"}, ptr("...")},

@@ -254,10 +254,13 @@ this field across branches. `target_status` reports the target's status after
 the wait, when known. Older brokers can omit both fields.
 
 Set `return_if_busy: true` on an ask to keep working while the target is
-running. If the broker has seen a recent poll of your inbox, it caps the wait
-at one second. A reply during that wait returns `replied`. If the shorter wait
-expires, `sent` means the broker will deliver the reply to your inbox. You can
-still withdraw the ask. Otherwise the usual timeout applies.
+running. If the target is still running and your inbox still has a consumer
+after one second, the broker returns `sent` and delivers the reply to your
+inbox. You can still withdraw the ask. A faster answer returns `replied`.
+An active delivery loop or a continuing long poll counts as a consumer;
+a one-off receive or `nowait` poll does not. The broker waits normally for
+a target on another branch, a timeout of one second or less, or a missing
+consumer.
 
 Each run gets its own directory under `feed-asks`. The default root is pruned
 when a feed starts: records older than thirty days go, and a run directory left

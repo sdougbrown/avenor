@@ -455,7 +455,7 @@ Every result is the same snake_case object on every surface: `action`, `outcome`
 
 | `outcome` | Means |
 |---|---|
-| `sent` | A tell, reply or control reply was delivered. For `ask` with `return_if_busy: true`, the target was running and your inbox was active. No answer arrived within one second. The reply will arrive as a message; use `message_id` to withdraw the ask. |
+| `sent` | A tell, reply or control reply was delivered. For `ask` with `return_if_busy: true`, the local target was still running and your inbox still had a consumer after one second. The reply will arrive as a message; use `message_id` to withdraw the ask. |
 | `replied` | The ask's reply arrived; `reply` holds its text. |
 | `timed-out` | No reply before `timeout_ms`. When known, `picked_up` says whether the target drained the question from its queue and `target_status` gives its status after the wait. The ask keeps its edge, so an answer that arrives later is delivered to the asker as an ordinary message; `withdraw` still retracts it. |
 | `withdrawn` | The ask was retracted. |

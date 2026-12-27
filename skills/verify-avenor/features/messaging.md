@@ -31,7 +31,9 @@ every surface returns the same snake_case result object
   `return_if_busy: true`, an active inbox and a running target, expect `sent`
   after about one second, then exactly one inbox message when the target
   answers. A faster answer returns `replied`. With an idle target or no inbox
-  consumer, verify the normal timeout still applies.
+  consumer, verify the normal timeout still applies. Stop the consumer or let
+  the target go idle during the first second. An answer at two seconds should
+  return `replied` within a longer wait, not arrive as an inbox message.
 - `reply` — answer an inbound message: `reply_to` is the message id, `message`
   is the answer. An ask this surface received is answered through its claim. A
   tell has no claim: the broker routes the reply back to the tell's sender, so a

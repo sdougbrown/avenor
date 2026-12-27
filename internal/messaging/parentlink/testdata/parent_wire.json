@@ -49,8 +49,8 @@
     },
     {
       "name": "a_timed_out_ask",
-      "fields": ["outcome", "message_id"],
-      "body": {"outcome": "timed-out", "message_id": "<msg-id>"},
+      "fields": ["outcome", "message_id", "target_status"],
+      "body": {"outcome": "timed-out", "message_id": "<msg-id>", "target_status": "running"},
       "outcome": "timed-out"
     },
     {

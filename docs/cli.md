@@ -443,11 +443,12 @@ any other value with `invalid_request`. Zero or omission uses the shared default
 of 600 seconds.
 
 With `ask`, add `--return-if-busy` if you can keep working without the answer.
-If the target is running and the broker has seen a recent poll of your inbox,
-`ask` waits up to one second. A prompt answer returns `replied`; otherwise
-`sent` means the answer will arrive as a message. Without an active inbox,
-the command waits normally. On timeout, check `picked_up` and `target_status`
-when present before you send the question again.
+After one second, `ask` can return `sent` if the target is still running
+and your inbox still has a consumer. The reply then arrives as a message.
+A faster answer returns `replied`. A one-off read does not count as a live
+inbox. The command waits normally for a target on another branch, a timeout
+of one second or less, or an inactive inbox. On timeout, check `picked_up`
+and `target_status` when present before you send the question again.
 
 A host session that names its attachment coordinates instead (`--socket`,
 `--bind-host`, `--bind-session`) resolves the broker URL, run ID and token from
