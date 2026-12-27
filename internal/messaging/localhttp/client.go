@@ -162,11 +162,15 @@ func (t *Transport) Wait(ctx context.Context, req messaging.WaitRequest) (messag
 		return messaging.WaitResult{Outcome: messaging.OutcomeNotSent}, err
 	}
 	timeout := httpbase.WaitTimeout(req.Timeout)
-	status, raw, err := t.roundTrip(ctx, http.MethodPost, pathWait, timeout+messaging.CleanupDeadline, map[string]any{
+	params := map[string]any{
 		"waiting_for": req.MessageID,
 		"generation":  req.Generation,
 		"timeout_ms":  timeout.Milliseconds(),
-	})
+	}
+	if req.ReturnIfBusy {
+		params["return_if_busy"] = true
+	}
+	status, raw, err := t.roundTrip(ctx, http.MethodPost, pathWait, timeout+messaging.CleanupDeadline, params)
 	if err != nil {
 		if t.IsClosed() && httpbase.IsTransportCancelled(err) {
 			return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, nil
@@ -198,7 +202,7 @@ func (t *Transport) Wait(ctx context.Context, req messaging.WaitRequest) (messag
 	if body.Outcome == "" {
 		return messaging.WaitResult{Outcome: body.unenvelopedOutcome()}, body.unsolicited()
 	}
-	result := messaging.WaitResult{Outcome: body.Outcome}
+	result := messaging.WaitResult{Outcome: body.Outcome, PickedUp: body.PickedUp, TargetStatus: body.TargetStatus}
 	if body.Outcome == messaging.OutcomeReplied {
 		result.Reply = &messaging.InboundMessage{
 			MessageID: body.MessageID,
@@ -473,6 +477,8 @@ func (t *Transport) roundTrip(ctx context.Context, method, path string, timeout 
 // envelope is one local router response. Every field is optional so a response
 // carries only the operation's result plus, on failure, its code class.
 type envelope struct {
+	PickedUp          *bool                    `json:"picked_up"`
+	TargetStatus      string                   `json:"target_status"`
 	Status            int                      `json:"-"`
 	Outcome           messaging.Outcome        `json:"outcome"`
 	Code              string                   `json:"code"`

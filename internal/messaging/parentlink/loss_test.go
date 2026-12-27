@@ -56,6 +56,27 @@ func TestLostSendResponseKeepsTheParentRoute(t *testing.T) {
 	}
 }
 
+func TestCrossBranchTimeoutDoesNotGuessPickup(t *testing.T) {
+	parent := startBranch(t, "")
+	a := startBranch(t, parent.url(), "asker")
+	b := startBranch(t, parent.url(), "target")
+	awaitRegistered(t, parent, a.key("asker"), b.key("target"))
+	id := newMsgID(t)
+	if code, body := ask(t, a, "asker", b.key("target"), id); code != http.StatusOK {
+		t.Fatal(body)
+	}
+	code, body := waitReply(t, a, "asker", id, 20)
+	if _, exists := body["picked_up"]; exists || code != http.StatusGatewayTimeout || body["outcome"] != "timed-out" {
+		t.Fatalf("remote timeout: %d %v", code, body)
+	}
+	if code, body := reply(t, b, "target", a.key("asker"), id, "late"); code != http.StatusOK {
+		t.Fatal(body)
+	}
+	if got := queuedAgentMessages(t, a.broker, "asker"); len(got) != 1 {
+		t.Fatalf("late reply: %v", got)
+	}
+}
+
 // TestUnreachableParentSurfacesAsTargetUnavailable pins the parent-loss
 // fallback: a branch whose parent is not listening forwards nothing, reports an
 // ask for a target it cannot reach as target-unavailable instead of hanging, and

@@ -40,17 +40,20 @@ type SendResult struct {
 // WaitRequest blocks until the ask identified by MessageID reaches a terminal
 // state or the bounded timeout expires.
 type WaitRequest struct {
-	Sender     Identity
-	MessageID  string
-	Generation string
-	Timeout    time.Duration
+	ReturnIfBusy bool
+	Sender       Identity
+	MessageID    string
+	Generation   string
+	Timeout      time.Duration
 }
 
 // WaitResult reports the terminal state of a wait. Reply is non-nil only for
 // OutcomeReplied.
 type WaitResult struct {
-	Outcome Outcome
-	Reply   *InboundMessage
+	Outcome      Outcome
+	Reply        *InboundMessage
+	PickedUp     *bool
+	TargetStatus string
 }
 
 // ReplyRequest answers an ask addressed to From, or a tell From received.

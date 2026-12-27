@@ -169,7 +169,10 @@ type RunState struct {
 	// LastPolled records every authenticated poll, regardless of caller. The
 	// take check needs this separate from LastSeen, which tracks peer leases.
 	// It is guarded by Mu.
-	LastPolled          time.Time
+	LastPolled time.Time
+	// lastInboxPoll covers agent inbox consumers, including the supervisor's
+	// in-process delivery loop, without changing the take check's LastPolled.
+	lastInboxPoll       time.Time
 	Reports             []Report
 	Finishes            []Finish
 	Replies             []Reply
@@ -1425,6 +1428,7 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 		st.LastSeen = time.Now()
 		defer func() { st.Mu.Lock(); st.peerPolling = false; st.Mu.Unlock() }()
 	}
+	st.lastInboxPoll = time.Now()
 	if len(st.ControlQueue) == 0 && !body.NoWait {
 		notify := st.Notify
 		st.Mu.Unlock()
@@ -1785,11 +1789,12 @@ func (b *Broker) handleWaitReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var fullBody struct {
-		RunID      string `json:"run_id"`
-		Token      string `json:"token"`
-		WaitingFor string `json:"waiting_for"`
-		Generation string `json:"generation"`
-		TimeoutMS  int64  `json:"timeout_ms"`
+		RunID        string `json:"run_id"`
+		Token        string `json:"token"`
+		WaitingFor   string `json:"waiting_for"`
+		ReturnIfBusy bool   `json:"return_if_busy"`
+		Generation   string `json:"generation"`
+		TimeoutMS    int64  `json:"timeout_ms"`
 	}
 	if err := json.Unmarshal(bodyBytes, &fullBody); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1822,10 +1827,11 @@ func (b *Broker) handleWaitReply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := b.seam().Wait(r.Context(), messaging.WaitRequest{
-		Sender:     messaging.Identity{RunID: fullBody.RunID, Sender: fullBody.RunID},
-		MessageID:  fullBody.WaitingFor,
-		Generation: fullBody.Generation,
-		Timeout:    timeout,
+		Sender:       messaging.Identity{RunID: fullBody.RunID, Sender: fullBody.RunID},
+		MessageID:    fullBody.WaitingFor,
+		ReturnIfBusy: fullBody.ReturnIfBusy,
+		Generation:   fullBody.Generation,
+		Timeout:      timeout,
 	})
 	if err != nil {
 		if errors.Is(err, messaging.ErrGenerationMismatch) {
@@ -1853,12 +1859,21 @@ func (b *Broker) handleWaitReply(w http.ResponseWriter, r *http.Request) {
 			"payload":     res.Reply.Payload,
 			"outcome":     messaging.OutcomeReplied,
 		})
+	case messaging.OutcomeSent:
+		writeJSONBody(w, http.StatusOK, map[string]any{"outcome": res.Outcome, "message_id": fullBody.WaitingFor})
 	case messaging.OutcomeTimedOut:
-		writeJSONBody(w, http.StatusGatewayTimeout, map[string]any{
+		body := map[string]any{
 			"timeout":    true,
 			"message_id": fullBody.WaitingFor,
 			"outcome":    messaging.OutcomeTimedOut,
-		})
+		}
+		if res.PickedUp != nil {
+			body["picked_up"] = *res.PickedUp
+		}
+		if res.TargetStatus != "" {
+			body["target_status"] = res.TargetStatus
+		}
+		writeJSONBody(w, http.StatusGatewayTimeout, body)
 	case messaging.OutcomeWithdrawn:
 		writeJSONBody(w, http.StatusOK, map[string]any{
 			"cancelled":  true,
@@ -2692,6 +2707,7 @@ func (b *Broker) pollAgentMessagesOnce(runID string, onMessage func(wrappedConte
 		return
 	}
 	st.Mu.Lock()
+	st.lastInboxPoll = time.Now()
 	agent, other := partitionAgentMessages(st.ControlQueue)
 	msgs := make([]ControlMessage, 0, len(agent))
 	for _, msg := range agent {
@@ -2735,6 +2751,7 @@ func (b *Broker) DrainAgentMessages(runID string, limit int) ([]ControlMessage, 
 	}
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
+	st.lastInboxPoll = time.Now()
 	agent, rest := partitionDrained(st.ControlQueue, true, limit)
 	st.ControlQueue = rest
 	out := make([]ControlMessage, 0, len(agent))
@@ -3809,8 +3826,62 @@ func (m localMessenger) Send(ctx context.Context, req messaging.SendRequest) (me
 	return messaging.SendResult{Outcome: res.Outcome, MessageID: res.MessageID, Generation: res.Generation}, err
 }
 
+const busyWait = time.Second
+
 func (m localMessenger) Wait(ctx context.Context, req messaging.WaitRequest) (messaging.WaitResult, error) {
-	return m.broker.store.Wait(ctx, m.key(req.Sender, req.MessageID, req.Generation), req.Timeout)
+	b := m.broker
+	key := m.key(req.Sender, req.MessageID, req.Generation)
+	id := b.store.Target(key)
+	target := b.GetRun(id)
+	if target == nil {
+		return b.store.Wait(ctx, key, req.Timeout)
+	}
+	busy := false
+	if req.ReturnIfBusy && (req.Timeout <= 0 || req.Timeout > busyWait) && b.hasInbox(key.Sender) {
+		target.Mu.Lock()
+		busy = !target.descendant && target.Info != nil && target.Info.Status == "running"
+		target.Mu.Unlock()
+		if busy {
+			req.Timeout = busyWait
+		}
+	}
+	res, err := b.store.Wait(ctx, key, req.Timeout)
+	if err != nil || res.Outcome != messaging.OutcomeTimedOut {
+		return res, err
+	}
+	if busy {
+		return messaging.WaitResult{Outcome: messaging.OutcomeSent}, nil
+	}
+	if b.GetRun(id) != target {
+		return res, nil
+	}
+	target.Mu.Lock()
+	defer target.Mu.Unlock()
+	if target.Info != nil && target.Info.Status != "unknown" {
+		res.TargetStatus = target.Info.Status
+	}
+	if target.descendant {
+		return res, nil
+	}
+	pickedUp := true
+	for _, msg := range target.ControlQueue {
+		if msg.ID == key.MessageID && msg.FromRunID == key.Sender {
+			pickedUp = false
+			break
+		}
+	}
+	res.PickedUp = &pickedUp
+	return res, nil
+}
+
+func (b *Broker) hasInbox(id string) bool {
+	st := b.GetRun(id)
+	if st == nil {
+		return false
+	}
+	st.Mu.Lock()
+	defer st.Mu.Unlock()
+	return !st.descendant && !st.peerRetired && time.Since(st.lastInboxPoll) < 3*b.pollTimeout
 }
 
 func (m localMessenger) Withdraw(ctx context.Context, req messaging.WithdrawRequest) (messaging.WithdrawResult, error) {

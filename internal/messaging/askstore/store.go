@@ -387,24 +387,25 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration) 
 	}()
 	select {
 	case <-e.done:
-		s.mu.Lock()
-		outcome, reply := e.outcome, e.reply
-		if outcome == messaging.OutcomeReplied {
-			s.consumeLocked(e)
-		}
-		s.mu.Unlock()
-		return messaging.WaitResult{Outcome: outcome, Reply: reply}, nil
 	case <-timer.C:
-		s.mu.Lock()
-		s.abandonLocked(e, messaging.OutcomeTimedOut)
-		s.mu.Unlock()
-		return messaging.WaitResult{Outcome: messaging.OutcomeTimedOut}, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		s.abandonLocked(e, messaging.OutcomePossiblyPending)
 		s.mu.Unlock()
 		return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, ctx.Err()
 	}
+	// A reply can win the lock just as the timer fires. It is already
+	// stored for this waiter and won't be delivered to the inbox.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !e.completed {
+		s.abandonLocked(e, messaging.OutcomeTimedOut)
+		return messaging.WaitResult{Outcome: messaging.OutcomeTimedOut}, nil
+	}
+	if e.outcome == messaging.OutcomeReplied {
+		s.consumeLocked(e)
+	}
+	return messaging.WaitResult{Outcome: e.outcome, Reply: e.reply}, nil
 }
 
 // abandonLocked records that the asker stopped waiting. The ask keeps its edge
@@ -786,6 +787,16 @@ func (s *Store) Peers() ([]messaging.Peer, error) {
 		return nil, nil
 	}
 	return backend.Peers()
+}
+
+// Target returns the recipient of an open ask, or empty if it has no live edge.
+func (s *Store) Target(key messaging.FenceKey) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.active[key]; e != nil && !e.completed {
+		return e.target
+	}
+	return ""
 }
 
 // Pending reports whether a live edge exists for the sender and message ID in
