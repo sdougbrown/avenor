@@ -3266,7 +3266,6 @@ func (p *workflowPhaseAttempt) finish() {
 }
 
 func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg *looprunner.LoopConfig, timeoutSec, maxRetries int, agent, agentProfile, model, thinking, serverURL, backend string) {
-	defer child.closeRunDone()
 	// Registered first so it runs last: the join closes only after the
 	// teardown defer's post-completion work is done (test teardown joins on
 	// it before reading lifecycle counters).
@@ -3568,7 +3567,6 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 }
 
 func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg *teamrunner.TeamConfig, timeoutSec, maxRetries int, agent, agentProfile, model, thinking, serverURL, backend string) {
-	defer child.closeRunDone()
 	// Registered first so it runs last: the join closes only after the
 	// teardown defer's post-completion work is done (test teardown joins on
 	// it before reading lifecycle counters).
@@ -5166,9 +5164,6 @@ func (s *Supervisor) shutdown(mode string) int {
 			go func(r *childRuntime) {
 				defer wg.Done()
 				<-r.done
-				if r.runDone != nil {
-					<-r.runDone
-				}
 			}(rt)
 		}
 		wg.Wait()
