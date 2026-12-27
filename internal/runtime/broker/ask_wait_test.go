@@ -14,7 +14,7 @@ import (
 // Exercise real queues with virtual time so a reply can arrive between the
 // busy checkpoint and the original deadline without racing the test runner.
 func TestBusyWaitDecision(t *testing.T) {
-	for _, change := range []string{"stopped before", "stopped during", "one receive", "nowait", "idle", "ended", "expired", "fast reply", "live loop", "parked poll", "expired peer", "retired target"} {
+	for _, change := range []string{"stopped before", "stopped during", "one receive", "nowait", "idle", "ended", "expired", "fast reply", "live loop", "parked poll", "expired peer", "retired target", "became busy", "poll gap", "discard"} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b := New("")
@@ -27,6 +27,13 @@ func TestBusyWaitDecision(t *testing.T) {
 				ctx, stop := context.WithCancel(t.Context())
 				defer stop()
 				switch change {
+				case "poll gap":
+					for i := range 2 {
+						if i > 0 {
+							<-time.After(2 * time.Second)
+						}
+						b.handlePollControl(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/poll-control", strings.NewReader(`{"run_id":"sender"}`)))
+					}
 				case "nowait", "parked poll":
 					body := `{"run_id":"sender","nowait":true}`
 					if change == "parked poll" {
@@ -46,6 +53,9 @@ func TestBusyWaitDecision(t *testing.T) {
 					stop()
 					synctest.Wait()
 				}
+				if change == "became busy" {
+					b.UpdateSessionInfo("target", &SessionInfo{Status: "idle"})
+				}
 				m := b.LocalMessenger()
 				from := messaging.Identity{RunID: "sender"}
 				target := messaging.Identity{RunID: "target"}
@@ -54,7 +64,11 @@ func TestBusyWaitDecision(t *testing.T) {
 					t.Fatal(err)
 				}
 				gen := b.Store().Generation()
-				if _, err := m.Send(t.Context(), messaging.SendRequest{MessageID: id, From: from, To: target, Generation: gen, Body: `{"message":"question"}`}); err != nil {
+				body := `{"message":"question"}`
+				if change == "discard" {
+					body = `{"message":""}`
+				}
+				if _, err := m.Send(t.Context(), messaging.SendRequest{MessageID: id, From: from, To: target, Generation: gen, Body: body}); err != nil {
 					t.Fatal(err)
 				}
 				result := make(chan messaging.WaitResult, 1)
@@ -71,6 +85,13 @@ func TestBusyWaitDecision(t *testing.T) {
 				}
 				want := messaging.OutcomeReplied
 				switch change {
+				case "discard":
+					stop()
+					b.pollAgentMessagesOnce("target", func(string) { t.Fatal("empty message delivered") })
+					want = messaging.OutcomeTimedOut
+				case "became busy":
+					b.UpdateSessionInfo("target", &SessionInfo{Status: "running"})
+					want = messaging.OutcomeSent
 				case "stopped during":
 					stop()
 				case "idle", "ended":
@@ -91,7 +112,7 @@ func TestBusyWaitDecision(t *testing.T) {
 					st.peer = true
 					st.peerDeadline = time.Now().Add(500 * time.Millisecond)
 					st.Mu.Unlock()
-				case "live loop", "parked poll":
+				case "live loop", "parked poll", "poll gap":
 					want = messaging.OutcomeSent
 				}
 				if want == messaging.OutcomeReplied {
@@ -108,6 +129,9 @@ func TestBusyWaitDecision(t *testing.T) {
 				got := <-result
 				if got.Outcome != want || want == messaging.OutcomeReplied && (got.Reply == nil || !strings.Contains(string(got.Reply.Payload), "answer")) {
 					t.Fatalf("wait = %+v, want %s", got, want)
+				}
+				if change == "discard" && got.PickedUp != nil {
+					t.Fatal("discard reported as pickup")
 				}
 				if change == "retired target" && got.PickedUp != nil {
 					t.Fatal("retirement reported as pickup")

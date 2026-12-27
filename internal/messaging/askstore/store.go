@@ -387,6 +387,7 @@ func (s *Store) WaitIfBusy(ctx context.Context, key messaging.FenceKey, timeout 
 }
 
 func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, busy func() bool) (messaging.WaitResult, error) {
+	waitDeadline := time.Now().Add(timeout)
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	s.mu.Lock()
@@ -430,9 +431,18 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, 
 			return messaging.WaitResult{Outcome: e.outcome}, nil
 		}
 		if e.abandoned {
-			outcome = e.abandonedOutcome
+			return messaging.WaitResult{Outcome: e.abandonedOutcome}, nil
 		}
-		s.abandonLocked(e, messaging.OutcomeTimedOut)
+		if outcome == messaging.OutcomeSent {
+			if err := ctx.Err(); err != nil {
+				s.abandonLocked(e, messaging.OutcomePossiblyPending)
+				return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, err
+			}
+			if !time.Now().Before(waitDeadline) {
+				outcome = messaging.OutcomeTimedOut
+			}
+		}
+		s.abandonLocked(e, outcome)
 		return messaging.WaitResult{Outcome: outcome}, nil
 	}
 	if e.outcome == messaging.OutcomeReplied {

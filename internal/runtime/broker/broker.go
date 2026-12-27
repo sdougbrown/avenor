@@ -175,6 +175,7 @@ type RunState struct {
 	// A one-shot drain does not establish an inbox for a future reply.
 	inboxConsumers      int
 	lastLongPoll        time.Time
+	continuousPoll      bool
 	Reports             []Report
 	Finishes            []Finish
 	Replies             []Reply
@@ -1385,6 +1386,9 @@ func (b *Broker) handlePushControl(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]bool{"queued": true})
 }
 
+// Pi waits two seconds between long polls. Only repeated polls earn this gap.
+const repollGap = 2500 * time.Millisecond
+
 func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RunID string `json:"run_id"`
@@ -1432,6 +1436,7 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(st.ControlQueue) == 0 && !body.NoWait {
 		st.inboxConsumers++
+		continuing := time.Since(st.lastLongPoll) <= repollGap
 		notify := st.Notify
 		st.Mu.Unlock()
 		select {
@@ -1446,6 +1451,7 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		st.lastLongPoll = time.Now()
+		st.continuousPoll = continuing
 	}
 	if code := st.peerUnavailableLocked(time.Now()); code != "" {
 		st.Mu.Unlock()
@@ -1453,6 +1459,9 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msgs, queued := partitionDrained(st.ControlQueue, body.AgentOnly, body.Limit)
+	for _, msg := range msgs {
+		msg.markPickedUp()
+	}
 	st.ControlQueue = queued
 	if len(st.ControlQueue) > 0 {
 		st.signalLocked()
@@ -2748,6 +2757,7 @@ func (b *Broker) pollAgentMessagesOnce(runID string, onMessage func(wrappedConte
 			meta["from_run_id"] = msg.FromRunID
 		}
 		wrapped := channelwrap.ChannelWrap(payload.Message, channelwrap.AgentName("agent"), meta)
+		msg.markPickedUp()
 		onMessage(wrapped)
 	}
 }
@@ -2767,9 +2777,16 @@ func (b *Broker) DrainAgentMessages(runID string, limit int) ([]ControlMessage, 
 	st.ControlQueue = rest
 	out := make([]ControlMessage, 0, len(agent))
 	for _, msg := range agent {
+		msg.markPickedUp()
 		out = append(out, *msg)
 	}
 	return out, nil
+}
+
+func (msg *ControlMessage) markPickedUp() {
+	if msg.pickedUp != nil {
+		msg.pickedUp.Store(true)
+	}
 }
 
 // partitionDrained splits a control queue into the entries a consumer drains
@@ -2779,9 +2796,6 @@ func (b *Broker) DrainAgentMessages(runID string, limit int) ([]ControlMessage, 
 func partitionDrained(queue []*ControlMessage, agentOnly bool, limit int) (drained, queued []*ControlMessage) {
 	for _, msg := range queue {
 		if (!agentOnly || msg.Type == "agent_message") && (limit <= 0 || len(drained) < limit) {
-			if msg.pickedUp != nil {
-				msg.pickedUp.Store(true)
-			}
 			drained = append(drained, msg)
 			continue
 		}
@@ -3837,16 +3851,13 @@ func (m localMessenger) Wait(ctx context.Context, req messaging.WaitRequest) (me
 	}
 	var check func() bool
 	if req.ReturnIfBusy {
-		eligible := func() bool {
+		check = func() bool {
 			if b.GetRun(id) != target || !b.hasInbox(key.Sender) {
 				return false
 			}
 			target.Mu.Lock()
 			defer target.Mu.Unlock()
 			return !target.descendant && target.peerUnavailableLocked(time.Now()) == "" && target.Info != nil && target.Info.Status == "running"
-		}
-		if eligible() {
-			check = eligible
 		}
 	}
 	res, err := b.store.WaitIfBusy(ctx, key, req.Timeout, check)
@@ -3884,9 +3895,11 @@ func (b *Broker) hasInbox(id string) bool {
 	}
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
-	// Allow a consumer to issue its next long poll between requests.
-	const repollGap = 250 * time.Millisecond
-	return !st.descendant && st.peerUnavailableLocked(time.Now()) == "" && (st.inboxConsumers > 0 || time.Since(st.lastLongPoll) < repollGap)
+	gap := 250 * time.Millisecond
+	if st.continuousPoll {
+		gap = repollGap
+	}
+	return !st.descendant && st.peerUnavailableLocked(time.Now()) == "" && (st.inboxConsumers > 0 || time.Since(st.lastLongPoll) <= gap)
 }
 
 func (m localMessenger) Withdraw(ctx context.Context, req messaging.WithdrawRequest) (messaging.WithdrawResult, error) {

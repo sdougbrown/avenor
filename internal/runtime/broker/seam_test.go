@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -820,8 +821,11 @@ func TestAskWaitInboxAndPickup(t *testing.T) {
 			b.UpdateSessionInfo("target", &SessionInfo{Status: tc.status})
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
+			var loop sync.WaitGroup
 			if tc.poll {
-				go b.PollAgentMessages(ctx, "sender", func(string) { t.Error("unexpected delivery before the late answer") })
+				loop.Go(func() {
+					b.PollAgentMessages(ctx, "sender", func(string) { t.Error("unexpected delivery before the late answer") })
+				})
 				deadline := time.After(5 * time.Second)
 				for !b.hasInbox("sender") {
 					select {
@@ -856,6 +860,7 @@ func TestAskWaitInboxAndPickup(t *testing.T) {
 				}
 			}
 			stop()
+			loop.Wait()
 			sendReply(t, b.Addr(), target, "target", "sender", "question", "late answer")
 			if msgs := pollAgentMessages(t, b.Addr(), "sender", sender); len(msgs) != 1 || !strings.Contains(fmt.Sprint(msgs), "late answer") {
 				t.Fatalf("late answer: %v", msgs)
