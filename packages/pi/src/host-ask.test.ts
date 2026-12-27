@@ -500,7 +500,7 @@ describe('pushed lifecycle notices', () => {
     const asks: HostAsk[] = [{
       message_id: 'life-1',
       from_run_id: 'rt1',
-      message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+      message: '[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: all green',
       expects_reply: false,
     }]
     const brokerReceiveTool = drainOnce(asks)
@@ -542,6 +542,7 @@ describe('pushed lifecycle notices', () => {
       asks.push({
         message_id: 'life-2',
         from_run_id: 'rt1',
+        // The wording an older supervisor wrote still parses.
         message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
         expects_reply: false,
       })
@@ -578,7 +579,7 @@ describe('pushed lifecycle notices', () => {
       asks.push({
         message_id: 'life-3',
         from_run_id: 'rt1',
-        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        message: '[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: all green',
         expects_reply: false,
       })
       // The next ask-poll tick drains the queue; the tombstone drops the
@@ -625,7 +626,7 @@ describe('pushed lifecycle notices', () => {
       asks.push({
         message_id: 'life-4',
         from_run_id: 'rt1',
-        message: '[avenor lifecycle: done] run "worker" (r1)\nOutput preview: all green\nCall result with run_id "r1" for the full output.',
+        message: '[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: first line\nsecond line',
         expects_reply: false,
       })
       const result = await harness.registeredTools.avenor_result.execute(

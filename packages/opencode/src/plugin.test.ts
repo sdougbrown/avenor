@@ -1392,7 +1392,7 @@ describe('AvenorPlugin', () => {
     // not its run id, so the tracked-run lookup must resolve through the
     // runtime mapping the frame header already uses.
     child.stdout.emit('data', Buffer.from(JSON.stringify({
-      text: '[avenor lifecycle: done] run "test run" (rt-1)\nOutput preview: final answer\nCall result with run_id "rt-1" for the full output.',
+      text: '[avenor lifecycle: done] run "test run" (rt-1) (stop_reason=end_turn)\nOutput: final answer',
       from: 'rt-1',
       id: 'life-1',
     })) + '\n')
@@ -1508,7 +1508,7 @@ describe('AvenorPlugin', () => {
     // it instead of duplicating the completion the turn just rendered.
     const child = spawnProcessMock.mock.results[0]?.value as any
     child.stdout.emit('data', Buffer.from(JSON.stringify({
-      text: '[avenor lifecycle: done] run "test run" (rt-1)\nOutput preview: final answer\nCall result with run_id "rt-1" for the full output.',
+      text: '[avenor lifecycle: done] run "test run" (rt-1) (stop_reason=end_turn)\nOutput: final answer',
       from: 'rt-1',
       id: 'life-4',
     })) + '\n')
@@ -1528,7 +1528,7 @@ describe('AvenorPlugin', () => {
     const child = spawnProcessMock.mock.results[0]?.value as any
     expect(child).toBeDefined()
     child.stdout.emit('data', Buffer.from(JSON.stringify({
-      text: '[avenor lifecycle: done] run "elsewhere" (run-9)\nOutput preview: unrelated',
+      text: '[avenor lifecycle: done] run "elsewhere" (run-9)\nOutput: unrelated',
       from: 'run-9',
       id: 'life-5',
     })) + '\n')

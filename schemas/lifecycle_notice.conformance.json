@@ -15,15 +15,48 @@
       "text": "[avenor lifecycle: waiting (pending_permission)] run \"worker\" (rt_1)\nRequest: read /etc/hosts\nOptions: allow_once (Allow once)\nVerify with status using run_id \"rt_1\", then call answer_permission with that run_id and an offered option_id to unblock it."
     },
     {
-      "name": "done-with-preview",
+      "name": "done-with-output",
       "input": {
         "status": "done",
         "label": "worker",
         "childID": "rt_1",
         "stop_reason": "end_turn",
-        "preview": "all green"
+        "output": "all green"
       },
-      "text": "[avenor lifecycle: done] run \"worker\" (rt_1) (stop_reason=end_turn)\nOutput preview: all green\nCall result with run_id \"rt_1\" for the full output."
+      "text": "[avenor lifecycle: done] run \"worker\" (rt_1) (stop_reason=end_turn)\nOutput: all green"
+    },
+    {
+      "name": "done-with-multiline-output",
+      "input": {
+        "status": "done",
+        "label": "worker",
+        "childID": "rt_1",
+        "stop_reason": "end_turn",
+        "output": "first line\nsecond line"
+      },
+      "text": "[avenor lifecycle: done] run \"worker\" (rt_1) (stop_reason=end_turn)\nOutput: first line\nsecond line"
+    },
+    {
+      "name": "done-with-truncated-output",
+      "input": {
+        "status": "done",
+        "label": "worker",
+        "childID": "rt_1",
+        "stop_reason": "end_turn",
+        "output": "the tail",
+        "truncated": true
+      },
+      "text": "[avenor lifecycle: done] run \"worker\" (rt_1) (stop_reason=end_turn)\nOutput (last 1000 characters, truncated):\nthe tail\nCall result with run_id \"rt_1\" for the full output."
+    },
+    {
+      "name": "done-without-output",
+      "input": {
+        "status": "done",
+        "label": "worker",
+        "childID": "rt_1",
+        "stop_reason": "end_turn"
+      },
+      "text": "[avenor lifecycle: done] run \"worker\" (rt_1) (stop_reason=end_turn)\nCall result with run_id \"rt_1\" for the full output."
     },
     {
       "name": "failed-with-detail",
@@ -43,9 +76,9 @@
         "label": "say \"hi\"",
         "childID": "rt_2",
         "stop_reason": "end_turn",
-        "preview": "ok"
+        "output": "ok"
       },
-      "text": "[avenor lifecycle: done] run \"say \\\"hi\\\"\" (rt_2) (stop_reason=end_turn)\nOutput preview: ok\nCall result with run_id \"rt_2\" for the full output."
+      "text": "[avenor lifecycle: done] run \"say \\\"hi\\\"\" (rt_2) (stop_reason=end_turn)\nOutput: ok"
     }
   ]
 }

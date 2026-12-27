@@ -296,11 +296,10 @@ func TestPeerParentReceivesPermissionAndDoneLifecyclePushes(t *testing.T) {
 	if !strings.Contains(second[0], "[avenor lifecycle: done]") {
 		t.Errorf("done push missing header: %q", second[0])
 	}
-	if !strings.Contains(second[0], "all tests green") {
-		t.Errorf("done push missing output preview: %q", second[0])
-	}
-	if !strings.Contains(second[0], `Call result with run_id "rt_1"`) {
-		t.Errorf("done push missing result hint: %q", second[0])
+	// A result that fits the whole-text limit arrives whole, so the parent
+	// needs no follow-up call to read it.
+	if want := "[avenor lifecycle: done] run \"worker-push\" (rt_1) (stop_reason=end_turn)\nOutput: all tests green"; second[0] != want {
+		t.Errorf("done push = %q, want the whole result %q", second[0], want)
 	}
 
 	// Wait for the child runtime to complete teardown, then verify no duplicate

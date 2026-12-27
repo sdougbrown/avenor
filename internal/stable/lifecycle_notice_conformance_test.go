@@ -29,7 +29,8 @@ func TestLifecycleNoticeConformance(t *testing.T) {
 				StopReason string   `json:"stop_reason"`
 				Detail     string   `json:"detail"`
 				Options    []string `json:"options"`
-				Preview    string   `json:"preview"`
+				Output     string   `json:"output"`
+				Truncated  bool     `json:"truncated"`
 			} `json:"input"`
 			Text string `json:"text"`
 		} `json:"notices"`
@@ -48,7 +49,8 @@ func TestLifecycleNoticeConformance(t *testing.T) {
 			stopReason: notice.Input.StopReason,
 			detail:     notice.Input.Detail,
 			options:    notice.Input.Options,
-			preview:    notice.Input.Preview,
+			output:     notice.Input.Output,
+			truncated:  notice.Input.Truncated,
 		})
 		if text != notice.Text {
 			t.Errorf("%s: formatted notice drifted from the fixture:\n got: %q\nwant: %q", notice.Name, text, notice.Text)
