@@ -460,3 +460,73 @@ func TestReplyOwnershipRace(t *testing.T) {
 		}
 	})
 }
+
+// boundBackend records deliveries and refuses one bound to a replaced
+// recipient handle.
+type boundBackend struct {
+	*recordingBackend
+	handle any
+}
+
+func (b *boundBackend) RecipientHandle(string) any { return b.handle }
+
+func (b *boundBackend) Publish(target string, msg messaging.InboundMessage) (func(), error) {
+	if msg.Recipient != nil && msg.Recipient != b.handle {
+		return nil, messaging.ErrTargetUnavailable
+	}
+	return b.recordingBackend.Publish(target, msg)
+}
+
+func TestReplacedRunRefusesBoundReplyAndKeepsItForWait(t *testing.T) {
+	s := New(Options{})
+	first := new(int)
+	backend := &boundBackend{recordingBackend: &recordingBackend{}, handle: first}
+	s.SetBackend(backend)
+	key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+	admitQuestion(t, s, key)
+	backend.handle = new(int) // alice was removed and re-registered
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Wait(ctx, key, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); !errors.Is(err, messaging.ErrTargetUnavailable) {
+		t.Fatalf("Reply = %v, want refused delivery", err)
+	}
+	if len(backend.published) != 1 {
+		t.Fatalf("published = %+v, want only the ask", backend.published)
+	}
+	backend.handle = first
+	if got, err := s.Wait(t.Context(), key, time.Minute); err != nil || got.Outcome != messaging.OutcomeReplied {
+		t.Fatalf("Wait = %+v, %v, want the retained reply", got, err)
+	}
+}
+
+func TestRemoveRunOfLeavesAReplacementRunsAsks(t *testing.T) {
+	for _, completed := range []bool{false, true} {
+		s := New(Options{})
+		first, second := new(int), new(int)
+		backend := &boundBackend{recordingBackend: &recordingBackend{}, handle: first}
+		s.SetBackend(backend)
+		oldKey := messaging.FenceKey{Sender: "alice", MessageID: "old"}
+		admitQuestion(t, s, oldKey)
+		// A replacement registers and admits its own ask under the same id.
+		backend.handle = second
+		newKey := messaging.FenceKey{Sender: "alice", MessageID: "new"}
+		admitQuestion(t, s, newKey)
+		if completed {
+			if _, err := s.Reply(t.Context(), newKey, "bob", []byte(`"answer"`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.RemoveRunOf("alice", first)
+		if !s.Pending("alice", "new") {
+			t.Fatalf("completed=%t: replacement ask was removed", completed)
+		}
+		if completed {
+			if got, _ := s.Wait(t.Context(), newKey, time.Minute); got.Outcome != messaging.OutcomeReplied {
+				t.Fatalf("replacement reply lost: %+v", got)
+			}
+		}
+	}
+}
