@@ -331,8 +331,8 @@ describe('messaging runtime', () => {
     const provider = recordingProvider([])
     provider.state = async () => ({ live: true, resumable: false, status: 'running' })
     let early: boolean | undefined
-    provider.ask = async (_target, _message, _timeout, _signal, _publicId, returnIfBusy) => {
-      early = returnIfBusy
+    provider.ask = async (_target, _message, options) => {
+      early = options?.returnIfBusy
       return { outcome: 'replied', reply: 'yes' }
     }
     const runtime = createMessagingRuntime({ bind: async id => bound(id), boundProvider: () => provider })

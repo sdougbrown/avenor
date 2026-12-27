@@ -24,6 +24,7 @@ import { isResumableSentinel, isTerminalSentinel, sentinelStatus, translate } fr
 import { findExternalRunById, listExternalRuns, registerExternalRun } from './run-registry.js'
 import { resumableFromSession } from './sentinel-status.js'
 import type {
+  AskOptions,
   MessageProvider,
   MessageSurface,
   PeerRecord,
@@ -597,14 +598,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
       }
     },
 
-    async ask(
-      targetRunId: string,
-      message: string,
-      timeoutMs?: number,
-      signal?: AbortSignal,
-      publicRunId?: string,
-      returnIfBusy?: boolean,
-    ): Promise<ProviderResult> {
+    async ask(targetRunId: string, message: string, { timeoutMs, signal, publicRunId, returnIfBusy }: AskOptions = {}): Promise<ProviderResult> {
       const expected = expectedSentinel(publicRunId)
       const messageId = newMsgID()
       const body = JSON.stringify({
@@ -972,7 +966,7 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     },
 
     tell: (targetRunId, message) => broker.tell(targetRunId, message, newMsgID()),
-    ask: (targetRunId, message, timeoutMs, signal, _publicRunId, returnIfBusy) =>
+    ask: (targetRunId, message, { timeoutMs, signal, returnIfBusy } = {}) =>
       broker.ask(targetRunId, message, newMsgID(), timeoutMs, signal, returnIfBusy),
     reply: async (inboundAskId, message, askerRunId) => {
       const result = await broker.reply(askerRunId, inboundAskId, message)

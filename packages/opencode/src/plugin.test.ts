@@ -3659,8 +3659,7 @@ describe('OpenCode message tool parity', () => {
     const ask = mock(async (
       _target: string,
       _message: string,
-      _timeoutMs?: number,
-      _signal?: AbortSignal,
+      _options?: { timeoutMs?: number; signal?: AbortSignal },
     ) => ({ outcome: 'sent', messageId: 'a-1' }))
     providerFactory = () => makeProvider({
       state: async () => ({ live: true, resumable: false, status: 'running' }),
@@ -3675,10 +3674,9 @@ describe('OpenCode message tool parity', () => {
     )
 
     expect(ask).toHaveBeenCalledTimes(1)
-    const [target, message, timeoutMs, signal] = ask.mock.calls[0] as unknown as
-      [string, string, number, AbortSignal]
-    expect([target, message, timeoutMs]).toEqual(['mesh-a', 'hi', 5000])
-    expect(signal).toBe(context.abort)
+    const [target, message, options] = ask.mock.calls[0]!
+    expect([target, message, options?.timeoutMs]).toEqual(['mesh-a', 'hi', 5000])
+    expect(options?.signal).toBe(context.abort)
   })
 
   it('returns the shared result objects for tell, resume, reply and every peers action', async () => {

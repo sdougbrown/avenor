@@ -2643,11 +2643,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               pollGeneration: () => subAgentPollGeneration,
             })
             const ask = centralProvider.ask
-            centralProvider.ask = (target, message, timeout, signal, publicRunId, returnIfBusy) => ask(
-              target, message, timeout,
-              signal ? AbortSignal.any([signal, sessionAbort.signal]) : sessionAbort.signal,
-              publicRunId, returnIfBusy,
-            )
+            centralProvider.ask = (target, message, options) => ask(target, message, {
+              ...options,
+              signal: options?.signal ? AbortSignal.any([options.signal, sessionAbort.signal]) : sessionAbort.signal,
+            })
           }
           combinedProvider ??= combinePeerProviders(() => combinedLocalProvider, centralProvider)
           await registerCentralPeer(centralSessionAbort!.signal)

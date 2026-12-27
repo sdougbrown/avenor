@@ -127,7 +127,7 @@ function fakeProvider(testCase: FixtureCase) {
       if (spec.fence_full === true) return { outcome: 'not-sent', messageId }
       return { outcome: stringOf(spec.outcome) as MessageOutcome, messageId }
     },
-    async ask(targetRunId: string, message: string, timeoutMs?: number): Promise<ProviderResult> {
+    async ask(targetRunId: string, message: string, { timeoutMs }: { timeoutMs?: number } = {}): Promise<ProviderResult> {
       calls.ask = { targetRunId, message, timeoutMs }
       const outcome = stringOf(spec.outcome)
       const result: ProviderResult = { outcome: outcome as MessageOutcome, messageId }

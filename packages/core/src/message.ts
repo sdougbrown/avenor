@@ -162,6 +162,14 @@ export interface RenameRequest {
   default?: boolean
 }
 
+/** Options for one ask. A wrapper forwards the object whole, so it cannot drop one. */
+export interface AskOptions {
+  timeoutMs?: number
+  signal?: AbortSignal
+  publicRunId?: string
+  returnIfBusy?: boolean
+}
+
 /**
  * What one bound surface supplies to the router: who it speaks as, how it
  * resolves and reads state, and the action methods only it can perform.
@@ -173,14 +181,7 @@ export interface MessageProvider extends Partial<import('./group.js').GroupProvi
   resolve(ref: string, operation?: 'tell' | 'last' | 'resume', node?: string): Promise<Resolution>
   state(runId: string, publicRunId?: string): Promise<RunFacts>
   tell(targetRunId: string, message: string, publicRunId?: string): Promise<ProviderResult>
-  ask(
-    targetRunId: string,
-    message: string,
-    timeoutMs?: number,
-    signal?: AbortSignal,
-    publicRunId?: string,
-    returnIfBusy?: boolean,
-  ): Promise<ProviderResult>
+  ask(targetRunId: string, message: string, options?: AskOptions): Promise<ProviderResult>
   reply(inboundAskId: string, message: string, askerRunId?: string): Promise<ProviderResult>
   withdraw(messageId: string): Promise<ProviderResult>
   controlReply?(target: string, payload: unknown): Promise<ProviderResult>
@@ -679,7 +680,12 @@ async function ask(
   const label = resolutionLabel(resolution, input.target ?? '')
   let result: ProviderResult
   try {
-    result = await provider.ask(routeTarget(resolution), input.message ?? '', input.timeout_ms, signal, resolution.publicRunId, input.return_if_busy)
+    result = await provider.ask(routeTarget(resolution), input.message ?? '', {
+      timeoutMs: input.timeout_ms,
+      signal,
+      publicRunId: resolution.publicRunId,
+      returnIfBusy: input.return_if_busy,
+    })
   } catch (err) {
     throw asToolError(err)
   }
