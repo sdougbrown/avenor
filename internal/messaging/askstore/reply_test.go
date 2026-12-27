@@ -2,7 +2,9 @@ package askstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -58,6 +60,9 @@ func TestCancelDuringReplyDeliversToInbox(t *testing.T) {
 			t.Fatalf("Reply = %v, %v", out, err)
 		}
 		synctest.Wait()
+		if len(inbox) != 1 {
+			t.Fatalf("inbox before withdrawal = %+v, want one answer", inbox)
+		}
 		if _, err := s.Withdraw(key); err != nil {
 			t.Fatal(err)
 		}
@@ -90,15 +95,23 @@ func TestTimeoutLeavesReplyForParkedWaiter(t *testing.T) {
 		if res, err := s.Wait(t.Context(), key, time.Second); err != nil || res.Outcome != messaging.OutcomeTimedOut {
 			t.Fatalf("short wait = %+v, %v", res, err)
 		}
-		if out, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil || out != messaging.OutcomeReplied {
+		body, err := messaging.ReplyBody([]byte(`{"message":"answer"}`), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := s.Reply(t.Context(), key, "bob", body); err != nil || out != messaging.OutcomeReplied {
 			t.Fatalf("Reply = %v, %v", out, err)
 		}
 		res := <-done
-		if res.Outcome != messaging.OutcomeReplied || res.Reply == nil || string(res.Reply.Payload) != `"answer"` {
-			t.Fatalf("long wait = %+v", res)
+		if res.Outcome != messaging.OutcomeReplied || res.Reply == nil || res.Reply.MessageID != id {
+			t.Fatalf("long wait = %+v, want original id %q", res.Reply, id)
 		}
-		if from, to, ok := s.TellRoute(res.Reply.MessageID); !ok || from != "bob" || to != key.Sender {
-			t.Errorf("missing route for %q", res.Reply.MessageID)
+		var answer struct{ ID, Message string }
+		if err := json.Unmarshal(res.Reply.Payload, &answer); err != nil || answer.Message != "answer" || answer.ID != messaging.ReplyID(id) {
+			t.Fatalf("reply body = %s, %v", res.Reply.Payload, err)
+		}
+		if from, to, ok := s.TellRoute(answer.ID); !ok || from != "bob" || to != key.Sender {
+			t.Errorf("missing route for %q", answer.ID)
 		}
 		if len(backend.published) != 0 {
 			t.Fatalf("inbox also received %v", backend.published)
@@ -210,6 +223,7 @@ func TestInboxFailureNeverRetries(t *testing.T) {
 	}{
 		{"refused", messaging.ErrTargetUnavailable, messaging.OutcomeReplied},
 		{"uncertain", errors.New("relay disconnected"), messaging.OutcomeEdgeAbsent},
+		{"lost relay response", fmt.Errorf("%w: peer broker unreachable", messaging.ErrTargetUnavailable), messaging.OutcomeEdgeAbsent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := New(Options{})
@@ -236,6 +250,111 @@ func TestInboxFailureNeverRetries(t *testing.T) {
 				t.Fatalf("recovery wait = %+v, %v; delivery attempts = %d", res, err, calls)
 			}
 		})
+	}
+}
+
+func TestTerminalWaitBeatsCancellation(t *testing.T) {
+	for _, want := range []messaging.Outcome{messaging.OutcomeWithdrawn, messaging.OutcomeLost, messaging.OutcomeTimedOut} {
+		t.Run(string(want), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := New(Options{})
+				key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+				admitQuestion(t, s, key)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				got, err := s.WaitIfBusy(ctx, key, time.Minute, func() bool {
+					switch want {
+					case messaging.OutcomeWithdrawn:
+						if _, err := s.Withdraw(key); err != nil {
+							t.Fatal(err)
+						}
+					case messaging.OutcomeLost:
+						s.RemoveRun("bob")
+					case messaging.OutcomeTimedOut:
+						s.Prune(time.Now().Add(DefaultAskTimeout))
+					}
+					cancel()
+					return true
+				})
+				if err != nil || got.Outcome != want {
+					t.Fatalf("Wait = %+v, %v; want %v", got, err, want)
+				}
+			})
+		})
+	}
+}
+
+type refusingBackend struct{ recordingBackend }
+
+func (b *refusingBackend) Publish(string, messaging.InboundMessage) (func(), error) {
+	return nil, messaging.ErrTargetUnavailable
+}
+
+func TestWithdrawReportsFailedHandoff(t *testing.T) {
+	s := New(Options{})
+	key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+	admitQuestion(t, s, key)
+	s.SetBackend(&refusingBackend{})
+	if _, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.Withdraw(key); res.Outcome != messaging.OutcomeReplied || !errors.Is(err, messaging.ErrTargetUnavailable) {
+		t.Errorf("Withdraw = %+v, %v; want replied with delivery error", res, err)
+	}
+	if res, err := s.Wait(t.Context(), key, time.Minute); err != nil || res.Reply == nil || res.Reply.MessageID != key.MessageID {
+		t.Fatalf("recovery = %+v, %v", res.Reply, err)
+	}
+}
+
+func TestRemoveAskerDuringRefusedDelivery(t *testing.T) {
+	s := New(Options{})
+	key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+	admitQuestion(t, s, key)
+	s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+		s.RemoveRun(key.Sender)
+		return nil, messaging.ErrTargetUnavailable
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Wait(ctx, key, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); !errors.Is(err, messaging.ErrTargetUnavailable) {
+		t.Fatal(err)
+	}
+	if s.Pending(key.Sender, key.MessageID) {
+		t.Fatal("refused reply retained for removed asker")
+	}
+	admitQuestion(t, s, key)
+}
+
+func TestUnreadInboxReplySurvivesWithdrawalAndReclaim(t *testing.T) {
+	s := New(Options{})
+	id, err := messaging.NewMsgID(time.Now(), time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := messaging.FenceKey{Sender: "alice", MessageID: id, Generation: s.Generation()}
+	admitQuestion(t, s, key)
+	queued := 0
+	s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+		queued++
+		return func() { queued-- }, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Wait(ctx, key, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.Withdraw(key); err != nil || res.Outcome != messaging.OutcomeReplied {
+		t.Fatalf("Withdraw = %+v, %v", res, err)
+	}
+	s.Prune(time.Now().Add(2 * time.Minute))
+	if queued != 1 {
+		t.Fatalf("queued replies = %d, want 1", queued)
 	}
 }
 
