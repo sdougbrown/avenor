@@ -510,8 +510,6 @@ func TestRemoveRunOfLeavesAReplacementRunsAsks(t *testing.T) {
 		s.SetBackend(backend)
 		oldKey := messaging.FenceKey{Sender: "alice", MessageID: "old"}
 		admitQuestion(t, s, oldKey)
-		inFlight := 0
-		_ = inFlight
 		// A replacement registers and admits its own ask under the same id.
 		backend.handle = second
 		newKey := messaging.FenceKey{Sender: "alice", MessageID: "new"}
