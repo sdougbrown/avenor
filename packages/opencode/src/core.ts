@@ -20,6 +20,7 @@ import {
   formatPromptOutput,
   formatStatusOutput,
   formatWorkflowControllerStatusOutput,
+  sanitizeText,
 } from './render.js'
 import {
   answerPermissionTool,
@@ -38,6 +39,7 @@ import {
   gitToplevel,
   inspectTool,
   isTerminalStatus,
+  codeFence,
   messageTool,
   normalizeTurnStopReason,
   isInvalidNameRefusal,
@@ -219,6 +221,15 @@ function clipTail(text: string | undefined, limit: number): string | undefined {
   return text.slice(text.length - limit)
 }
 
+/** A pushed notice's body as the model should read it: the supervisor already
+ * clipped and labelled it, so only control sequences are stripped and its line
+ * structure stays. */
+function noticeOutput(body: string | undefined): string | undefined {
+  if (!body) return undefined
+  const clean = sanitizeText(body)
+  return clean.trim() ? clean : undefined
+}
+
 export function terminalStatus(snapshot: RunSnapshotView, fallback?: StatusResult): string {
   if (fallback?.status) return fallback.status
   if (snapshot.phase && isTerminalStatus(snapshot.phase)) return snapshot.phase
@@ -345,6 +356,7 @@ function buildCompletionText(
   snapshot: RunSnapshotView,
   status?: StatusResult,
   finalOutput?: string,
+  noticeBody?: string,
 ): string {
   const lines = [
     `Sub-agent "${run.label}" finished with status **${terminalStatus(snapshot, status)}**.`,
@@ -360,9 +372,14 @@ function buildCompletionText(
     lines.push(`Session: \`${sessionId}\``)
   }
 
-  const boundedOutput = clipTail(finalOutput ?? snapshot.final_output, FINAL_OUTPUT_CHARS)
-  if (boundedOutput) {
-    lines.push('', 'Final output:', '```text', boundedOutput, '```')
+  // A pushed notice holds the child's whole result, so the completion shows it
+  // as it stands instead of the clipped preview the inspection carries. Without
+  // one the inspected preview is all there is.
+  const notice = noticeOutput(noticeBody)
+  const output = notice ?? clipTail(finalOutput ?? snapshot.final_output, FINAL_OUTPUT_CHARS)
+  if (output) {
+    const fence = codeFence(output)
+    lines.push('', 'Final output:', `${fence}text`, output, fence)
   }
 
   lines.push(
@@ -1791,7 +1808,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       const fallback = createRunSnapshot()
       fallback.identity = { ...fallback.identity, run_id: run.runId, run_label: run.label }
       fallback.phase = notice.status
-      await notifySession(sessionId, buildCompletionText(run, fallback, { status: notice.status, run_id: run.runId } as StatusResult))
+      await notifySession(sessionId, buildCompletionText(
+        run,
+        fallback,
+        { status: notice.status, run_id: run.runId } as StatusResult,
+        undefined,
+        notice.status === 'done' ? notice.body : undefined,
+      ))
       await stopMonitor(run.runId, 'shutdown')
       unregisterRun(run.runId)
       return
@@ -1800,7 +1823,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     // claiming done for a run that is still going is dropped, so a forged
     // prefix cannot stop the monitoring of a live run.
     if (!snapshot.ended && !(inspection?.status && isTerminalStatus(inspection.status.status))) return
-    await notifySession(sessionId, buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output))
+    await notifySession(sessionId, buildCompletionText(
+      run,
+      snapshot,
+      inspection?.status,
+      inspection?.final_output,
+      notice.status === 'done' ? notice.body : undefined,
+    ))
     retainCompletedRun(run, terminalStatus(snapshot, inspection?.status), inspection?.final_output, snapshot)
     await stopMonitor(run.runId, 'shutdown')
     unregisterRun(run.runId)

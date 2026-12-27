@@ -686,3 +686,51 @@ describe('pushed lifecycle notices', () => {
     }
   })
 })
+
+describe('pushed lifecycle notice bodies', () => {
+  function spawnDeps(overrides: Record<string, any> = {}) {
+    return {
+      spawnTool: mock(async () => ({ run_id: 'r1', label: 'worker', runtime_id: 'rt1', supervisor_id: '/tmp/avenor.sock' })),
+      ...overrides,
+    }
+  }
+
+  it("renders a pushed notice's result body instead of the polled preview", async () => {
+    // The status poll runs before the ask poll drains the notice and reads the
+    // run as still going — the lag a poll can have behind a notice — so the
+    // push path is the one that builds this completion.
+    const resultLines = Array.from({ length: 40 }, (_, index) => `step ${index}: ${'x'.repeat(40)}`)
+    const asks: HostAsk[] = [{
+      message_id: 'life-body',
+      from_run_id: 'rt1',
+      message: `[avenor lifecycle: done] run "worker" (r1) (stop_reason=end_turn)\nOutput: ${resultLines.join('\n')}`,
+      expects_reply: false,
+    }]
+    let reads = 0
+    const statusTool = mock(async (args: { runId?: string } = {}) => {
+      if (!args.runId) return { runs: [], count: 0 }
+      reads += 1
+      return reads === 1
+        ? { run_id: 'r1', label: 'worker', status: 'running', runtime_id: 'rt1' }
+        : { run_id: 'r1', label: 'worker', status: 'done', runtime_id: 'rt1', final_output: 'all green' }
+    })
+    const harness = await startExtensionHarness({
+      deps: {
+        brokerReceiveTool: drainOnce(asks),
+        messageTool: realMessageTool,
+        hostProviderFor: mock(async () => makeMessageProvider()),
+        ...spawnDeps({ statusTool }),
+      },
+      extOptions: { subAgentEnv: null, pollIntervalMs: 10 },
+    })
+    try {
+      await harness.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker' }, undefined, undefined, harness.ctx)
+      await waitFor(() => harness.sendUserMessage.mock.calls.length > 0)
+      const text = String(harness.sendUserMessage.mock.calls[0][0])
+      expect(text).toContain(resultLines[resultLines.length - 1])
+      expect(text).not.toContain('all green')
+    } finally {
+      await harness.eventHandlers.session_shutdown({}, {})
+    }
+  })
+})

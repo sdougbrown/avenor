@@ -66,7 +66,7 @@ function numberValue(value: unknown): number | undefined {
   return undefined
 }
 
-function sanitizeText(text: string): string {
+export function sanitizeText(text: string): string {
   return text
     .replace(ANSI_PATTERN, '')
     .replaceAll('\t', '  ')

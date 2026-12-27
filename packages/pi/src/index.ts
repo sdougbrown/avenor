@@ -31,6 +31,7 @@ import {
   attachOwner,
   brokerReceiveTool,
   boundFinalOutput,
+  codeFence,
   createChildMessageProvider,
   createHostMessageProvider,
   dial,
@@ -284,6 +285,24 @@ function normalizeMultilinePreview(text: string | undefined, limit = COMPLETION_
   return clipped
 }
 
+/** A pushed notice's body as the model should read it: the supervisor already
+ * clipped and labelled it, so only control sequences are stripped. */
+function noticeOutput(body: string | undefined): string | undefined {
+  if (!body) return undefined
+  const clean = sanitizeText(body)
+  return clean.trim() ? clean : undefined
+}
+
+/**
+ * A child's own words inside the completion's quote framing, between a fence
+ * longer than any run of backticks in them: the quote marks the text as the
+ * child's, and the fence keeps a code block it wrote from ending early.
+ */
+function quotedFencedBlock(text: string): string[] {
+  const fence = codeFence(text)
+  return [`> ${fence}text`, ...text.split('\n').map(line => `> ${line}`), `> ${fence}`]
+}
+
 function quotedLines(text: string | undefined): string[] {
   const preview = normalizeMultilinePreview(text)
   if (!preview) return []
@@ -294,13 +313,22 @@ export function buildCompletionText(
   run: { runId: string; label: string },
   result: StatusResult,
   finalOutput?: string,
+  noticeBody?: string,
 ): string {
   const lines = [
     `Sub-agent "${run.label}" finished with status **${result.status}**.`,
   ]
-  const output = normalizeMultilinePreview(finalOutput ?? result.final_output)
-  if (output) {
-    lines.push('', 'Final output:', ...quotedLines(output))
+  // A pushed notice holds the child's whole result, so the completion shows it
+  // as it stands instead of the clipped preview the status carries. Without
+  // one the polled preview is all there is.
+  const notice = noticeOutput(noticeBody)
+  if (notice) {
+    lines.push('', 'Final output:', ...quotedFencedBlock(notice))
+  } else {
+    const output = normalizeMultilinePreview(finalOutput ?? result.final_output)
+    if (output) {
+      lines.push('', 'Final output:', ...quotedLines(output))
+    }
   }
   if (result.stop_reason && result.stop_reason.toUpperCase() !== result.status.toUpperCase()) {
     lines.push(`Stop reason: ${result.stop_reason}`)
@@ -1551,7 +1579,12 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       if (!run.pendingNotice) {
         run.pendingNotice = {
           status: refreshed.status as CompletionNotice['status'],
-          text: buildCompletionText({ runId: run.runId, label: run.label }, refreshed, finalOutput),
+          text: buildCompletionText(
+            { runId: run.runId, label: run.label },
+            refreshed,
+            finalOutput,
+            notice.status === 'done' ? notice.body : undefined,
+          ),
         }
       }
       // The polling tick owns the send: its idle-delivery machinery retains
