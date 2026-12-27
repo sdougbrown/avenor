@@ -3266,6 +3266,7 @@ func (p *workflowPhaseAttempt) finish() {
 }
 
 func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg *looprunner.LoopConfig, timeoutSec, maxRetries int, agent, agentProfile, model, thinking, serverURL, backend string) {
+	defer child.closeRunDone()
 	// Registered first so it runs last: the join closes only after the
 	// teardown defer's post-completion work is done (test teardown joins on
 	// it before reading lifecycle counters).
@@ -3310,16 +3311,14 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 				s.broker.DeleteRun(rid)
 			}
 		}
+		s.finishRunEnded(child)
 		// Close the notification gate and wait for in-flight lifecycle pushes
 		// before retiring the workflow run on the broker; over parentlink,
 		// DeleteRun retracts the child's credential at the parent broker.
-		// Retire it before completing, so a shutdown that returns after the
-		// runtime completes cannot observe the record still live.
 		child.closeAndWaitParentNotifies()
 		if s.broker != nil {
 			s.broker.DeleteRun(child.id)
 		}
-		s.finishRunEnded(child)
 	}()
 
 	if s.broker != nil {
@@ -3569,6 +3568,7 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 }
 
 func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg *teamrunner.TeamConfig, timeoutSec, maxRetries int, agent, agentProfile, model, thinking, serverURL, backend string) {
+	defer child.closeRunDone()
 	// Registered first so it runs last: the join closes only after the
 	// teardown defer's post-completion work is done (test teardown joins on
 	// it before reading lifecycle counters).
@@ -3614,16 +3614,14 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 				s.broker.DeleteRun(rid)
 			}
 		}
+		s.finishRunEnded(child)
 		// Close the notification gate and wait for in-flight lifecycle pushes
 		// before retiring the workflow run on the broker; over parentlink,
 		// DeleteRun retracts the child's credential at the parent broker.
-		// Retire it before completing, so a shutdown that returns after the
-		// runtime completes cannot observe the record still live.
 		child.closeAndWaitParentNotifies()
 		if s.broker != nil {
 			s.broker.DeleteRun(child.id)
 		}
-		s.finishRunEnded(child)
 	}()
 
 	if s.broker != nil {
@@ -5168,6 +5166,9 @@ func (s *Supervisor) shutdown(mode string) int {
 			go func(r *childRuntime) {
 				defer wg.Done()
 				<-r.done
+				if r.runDone != nil {
+					<-r.runDone
+				}
 			}(rt)
 		}
 		wg.Wait()
@@ -5180,6 +5181,9 @@ func (s *Supervisor) shutdown(mode string) int {
 		go func(r *childRuntime) {
 			defer wg.Done()
 			<-r.done
+			if r.runDone != nil {
+				<-r.runDone
+			}
 		}(rt)
 	}
 	allDone := make(chan struct{})
@@ -5193,9 +5197,20 @@ func (s *Supervisor) shutdown(mode string) int {
 	case <-time.After(timeout):
 		remaining := 0
 		for _, rt := range runtimes {
+			finished := false
 			select {
 			case <-rt.done:
+				finished = true
 			default:
+			}
+			if finished && rt.runDone != nil {
+				select {
+				case <-rt.runDone:
+				default:
+					finished = false
+				}
+			}
+			if !finished {
 				remaining++
 			}
 		}
