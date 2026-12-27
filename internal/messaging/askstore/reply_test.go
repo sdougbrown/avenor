@@ -41,12 +41,12 @@ func TestCancelDuringReplyDeliversToInbox(t *testing.T) {
 		key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
 		admitQuestion(t, s, key)
 		var inbox []messaging.InboundMessage
-		s.SetRemoteDeliver(func(ctx context.Context, target string, msg messaging.InboundMessage) (func(), error) {
+		s.SetRemoteDeliver(func(ctx context.Context, target string, msg messaging.InboundMessage) (bool, error) {
 			if ctx.Err() != nil || target != key.Sender {
 				t.Errorf("delivery to %q, context error %v", target, ctx.Err())
 			}
 			inbox = append(inbox, msg)
-			return nil, nil
+			return false, nil
 		})
 		go func() {
 			res, err := s.Wait(ctx, key, time.Minute)
@@ -217,22 +217,23 @@ func TestCancellationHandsReplyToOneOtherReader(t *testing.T) {
 
 func TestInboxFailureNeverRetries(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
-		want messaging.Outcome
+		name        string
+		neverQueued bool
+		err         error
+		want        messaging.Outcome
 	}{
-		{"refused", messaging.ErrTargetUnavailable, messaging.OutcomeReplied},
-		{"uncertain", errors.New("relay disconnected"), messaging.OutcomeEdgeAbsent},
-		{"lost relay response", fmt.Errorf("%w: peer broker unreachable", messaging.ErrTargetUnavailable), messaging.OutcomeEdgeAbsent},
+		{"refused", true, messaging.ErrTargetUnavailable, messaging.OutcomeReplied},
+		{"uncertain", false, errors.New("relay disconnected"), messaging.OutcomeEdgeAbsent},
+		{"lost relay response", false, fmt.Errorf("%w: peer broker unreachable", messaging.ErrTargetUnavailable), messaging.OutcomeEdgeAbsent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := New(Options{})
 			key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
 			admitQuestion(t, s, key)
 			calls := 0
-			s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+			s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (bool, error) {
 				calls++
-				return nil, tc.err
+				return tc.neverQueued, tc.err
 			})
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
@@ -310,9 +311,9 @@ func TestRemoveAskerDuringRefusedDelivery(t *testing.T) {
 	s := New(Options{})
 	key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
 	admitQuestion(t, s, key)
-	s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+	s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (bool, error) {
 		s.RemoveRun(key.Sender)
-		return nil, messaging.ErrTargetUnavailable
+		return true, messaging.ErrTargetUnavailable
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -328,6 +329,16 @@ func TestRemoveAskerDuringRefusedDelivery(t *testing.T) {
 	admitQuestion(t, s, key)
 }
 
+type inboxBackend struct {
+	recordingBackend
+	queued int
+}
+
+func (b *inboxBackend) Publish(string, messaging.InboundMessage) (func(), error) {
+	b.queued++
+	return func() { b.queued-- }, nil
+}
+
 func TestUnreadInboxReplySurvivesWithdrawalAndReclaim(t *testing.T) {
 	s := New(Options{})
 	id, err := messaging.NewMsgID(time.Now(), time.Now().Add(time.Minute))
@@ -336,11 +347,8 @@ func TestUnreadInboxReplySurvivesWithdrawalAndReclaim(t *testing.T) {
 	}
 	key := messaging.FenceKey{Sender: "alice", MessageID: id, Generation: s.Generation()}
 	admitQuestion(t, s, key)
-	queued := 0
-	s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
-		queued++
-		return func() { queued-- }, nil
-	})
+	backend := &inboxBackend{}
+	s.SetBackend(backend)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := s.Wait(ctx, key, time.Minute); !errors.Is(err, context.Canceled) {
@@ -353,8 +361,8 @@ func TestUnreadInboxReplySurvivesWithdrawalAndReclaim(t *testing.T) {
 		t.Fatalf("Withdraw = %+v, %v", res, err)
 	}
 	s.Prune(time.Now().Add(2 * time.Minute))
-	if queued != 1 {
-		t.Fatalf("queued replies = %d, want 1", queued)
+	if backend.queued != 1 {
+		t.Fatalf("queued replies = %d, want 1", backend.queued)
 	}
 }
 
@@ -365,9 +373,9 @@ func TestReplyOwnershipRace(t *testing.T) {
 			key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
 			admitQuestion(t, s, key)
 			var delivered atomic.Int32
-			s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+			s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (bool, error) {
 				delivered.Add(1)
-				return func() { delivered.Add(-1) }, nil
+				return false, nil
 			})
 			ctx, cancel := context.WithCancel(t.Context())
 			start := make(chan struct{})

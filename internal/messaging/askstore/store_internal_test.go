@@ -873,8 +873,8 @@ func TestStoreLateReplySurfacesADeliveryFailure(t *testing.T) {
 	store := New(Options{})
 	backend := &recordingBackend{}
 	store.SetBackend(backend)
-	store.SetRemoteDeliver(func(ctx context.Context, target string, msg messaging.InboundMessage) (func(), error) {
-		return func() {}, deliverErr
+	store.SetRemoteDeliver(func(ctx context.Context, target string, msg messaging.InboundMessage) (bool, error) {
+		return false, deliverErr
 	})
 
 	now := time.Now()

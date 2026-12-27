@@ -64,7 +64,7 @@ type Store struct {
 	fenceCapacity int
 	generation    string
 	backend       Backend
-	remoteDeliver func(ctx context.Context, target string, msg messaging.InboundMessage) (func(), error)
+	remoteDeliver func(ctx context.Context, target string, msg messaging.InboundMessage) (neverQueued bool, err error)
 
 	active   map[messaging.FenceKey]*edge
 	terminal map[messaging.FenceKey]*fence
@@ -206,8 +206,9 @@ func (s *Store) Backend() Backend {
 
 // SetRemoteDeliver installs the late-answer delivery used after the store's
 // lock is released. The broker wires it to a cross-branch-capable seam; a
-// store without one falls back to the backend's Publish.
-func (s *Store) SetRemoteDeliver(fn func(ctx context.Context, target string, msg messaging.InboundMessage) (func(), error)) {
+// store without one falls back to the backend's Publish. Only an explicit
+// neverQueued verdict allows recovery after a delivery error.
+func (s *Store) SetRemoteDeliver(fn func(ctx context.Context, target string, msg messaging.InboundMessage) (neverQueued bool, err error)) {
 	s.mu.Lock()
 	s.remoteDeliver = fn
 	s.mu.Unlock()
@@ -415,6 +416,10 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, 
 	}
 	s.mu.Lock()
 	e.waiters--
+	if e.completed && e.outcome != messaging.OutcomeReplied {
+		s.mu.Unlock()
+		return messaging.WaitResult{Outcome: e.outcome}, nil
+	}
 	if outcome == messaging.OutcomeSent && !time.Now().Before(waitDeadline) {
 		outcome = messaging.OutcomeTimedOut
 	}
@@ -438,9 +443,6 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, 
 		}
 		s.abandonLocked(e, outcome)
 		return messaging.WaitResult{Outcome: outcome}, nil
-	}
-	if e.outcome != messaging.OutcomeReplied {
-		return messaging.WaitResult{Outcome: e.outcome}, nil
 	}
 	return s.takeReplyLocked(e), nil
 }
@@ -513,12 +515,8 @@ func (s *Store) replyLocked(key messaging.FenceKey, fromRunID string, payload js
 		return messaging.OutcomeNotSent, fmt.Errorf("%w: reply body is not JSON", messaging.ErrInvalidRequest), nil
 	}
 	now := s.now()
-	id := e.key.MessageID
-	if e.abandoned {
-		id = messaging.ReplyID(id)
-	}
 	e.reply = &messaging.InboundMessage{
-		MessageID: id,
+		MessageID: e.key.MessageID,
 		FromRunID: fromRunID,
 		Sender:    fromRunID,
 		Kind:      "agent_message",
@@ -553,17 +551,16 @@ func (s *Store) inboxLocked(e *edge) *pendingDelivery {
 		return nil
 	}
 	msg := e.claimReply()
-	msg.MessageID = messaging.ReplyID(e.key.MessageID)
 	return &pendingDelivery{edge: e, msg: msg}
 }
 
-func (s *Store) deliverAfterWait(ctx context.Context, late *pendingDelivery) {
+func (s *Store) deliverAfterWait(ctx context.Context, late *pendingDelivery) error {
 	if late == nil {
-		return
+		return nil
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), messaging.CleanupDeadline)
 	defer cancel()
-	s.deliver(cleanup, late)
+	return s.deliver(cleanup, late)
 }
 
 func (s *Store) deliver(ctx context.Context, late *pendingDelivery) error {
@@ -571,12 +568,15 @@ func (s *Store) deliver(ctx context.Context, late *pendingDelivery) error {
 	remote, backend := s.remoteDeliver, s.backend
 	s.mu.Unlock()
 	e := late.edge
+	msg := *late.msg
+	msg.MessageID = messaging.ReplyID(e.key.MessageID)
 	var err error
+	neverQueued := true
 	switch {
 	case remote != nil:
-		_, err = remote(ctx, e.key.Sender, *late.msg)
+		neverQueued, err = remote(ctx, e.key.Sender, msg)
 	case backend != nil:
-		_, err = backend.Publish(e.key.Sender, *late.msg)
+		_, err = backend.Publish(e.key.Sender, msg)
 	default:
 		err = messaging.ErrTargetUnavailable
 	}
@@ -584,7 +584,7 @@ func (s *Store) deliver(ctx context.Context, late *pendingDelivery) error {
 	defer s.mu.Unlock()
 	// Only a definite refusal leaves a reply for a subsequent Wait. A
 	// relay that failed after sending may already have delivered it.
-	if err != nil && (remote == nil || errors.Is(err, messaging.ErrTargetUnavailable)) {
+	if err != nil && neverQueued && s.active[e.key] == e {
 		e.inboxRefused = true
 		e.reply = late.msg
 	} else {
@@ -723,12 +723,14 @@ func (s *Store) DeleteTellRoute(messageID string) {
 // Withdraw installs a terminal fence for the key. A withdrawal with no live
 // edge still fences a versioned ID; it reports edge-absent because nothing was
 // pending.
-func (s *Store) Withdraw(key messaging.FenceKey) (messaging.WithdrawResult, error) {
+func (s *Store) Withdraw(key messaging.FenceKey) (res messaging.WithdrawResult, err error) {
 	var late *pendingDelivery
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
-		s.deliverAfterWait(context.Background(), late)
+		if late != nil {
+			err = s.deliverAfterWait(context.Background(), late)
+		}
 	}()
 	now := s.now()
 	if err := s.generationErrorLocked(key.Generation, key.MessageID, now, true); err != nil {
@@ -787,7 +789,9 @@ func (s *Store) RemoveRun(runID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.active {
-		if e.key.Sender == runID || e.target == runID {
+		if e.key.Sender == runID && e.completed {
+			s.consumeLocked(e)
+		} else if e.key.Sender == runID || e.target == runID {
 			s.completeLocked(e, messaging.OutcomeLost)
 		}
 	}
