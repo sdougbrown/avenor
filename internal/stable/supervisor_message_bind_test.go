@@ -245,16 +245,15 @@ func TestMessageBindConcurrentBindsShareOneRun(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			if res.Created {
+				created++
+			}
 			if first.RunID == "" {
 				first = res
-				created = 1
 				return
 			}
 			if res.RunID != first.RunID || res.RunToken != first.RunToken {
 				t.Errorf("concurrent bind = %+v, want the first bind's credentials %+v", res, first)
-			}
-			if res.Created {
-				created++
 			}
 		}()
 	}
