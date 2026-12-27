@@ -3756,8 +3756,9 @@ type brokerBackend struct {
 	broker *Broker
 }
 
-// RecipientHandle identifies the run record that owns target now, so a late
-// delivery cannot reach another run that later registered the same ID.
+// RecipientHandle implements askstore.RecipientBinder: it identifies the run
+// record that owns target now, so a late delivery cannot reach another run that
+// later registered the same ID.
 func (x brokerBackend) RecipientHandle(target string) any { return x.broker.GetRun(target) }
 
 func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (func(), error) {

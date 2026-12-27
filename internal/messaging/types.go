@@ -154,8 +154,9 @@ type PreflightResult struct {
 // InboundMessage is a message received over a transport. Payload carries the
 // existing wire payload undecoded so no broker DTO is copied here.
 type InboundMessage struct {
-	// Recipient is the recipient's backend-owned identity when it admitted the
-	// ask, so a later delivery cannot land on another run that reused its ID.
+	// Recipient is the backend's comparable recipient handle (askstore.
+	// RecipientBinder) captured when the ask was admitted, so a later delivery
+	// cannot land on another run that reused its ID.
 	Recipient any `json:"-"`
 	// PickedUp is set by the local queue only when a consumer drains this ask.
 	PickedUp  *atomic.Bool `json:"-"`

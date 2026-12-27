@@ -43,6 +43,14 @@ type Options struct {
 	FenceCapacity int
 }
 
+// RecipientBinder is optionally implemented by a Backend that can name the
+// recipient run record at admission. The handle is opaque and comparable with
+// ==; a late delivery carries it back, and the backend refuses a target whose
+// current record is a different handle, so a reused run ID cannot receive it.
+type RecipientBinder interface {
+	RecipientHandle(target string) any
+}
+
 // Backend supplies the queue and peer state the store does not own. The broker
 // implements it; a test backend can record deliveries instead.
 type Backend interface {
@@ -331,7 +339,7 @@ func (s *Store) Admit(ctx context.Context, req AdmitRequest) (AdmitResult, error
 	if s.backend != nil {
 		e.pickedUp = new(atomic.Bool)
 		msg.PickedUp = e.pickedUp
-		if h, ok := s.backend.(interface{ RecipientHandle(string) any }); ok {
+		if h, ok := s.backend.(RecipientBinder); ok {
 			// Answers go to the asker, so its run identity is the one bound.
 			e.recipient = h.RecipientHandle(req.Sender.RunID)
 		}
