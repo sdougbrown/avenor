@@ -8,12 +8,14 @@ import (
 	"github.com/sdougbrown/avenor/internal/events"
 )
 
-// doneNoticeChild builds the minimal runtime state a done capture reads.
+// doneNoticeChild builds the minimal runtime state a done capture reads. The
+// output marks the turn that reported it, as the fanout's session.end case does.
 func doneNoticeChild(full, preview string, previewTruncated bool) *childRuntime {
 	return &childRuntime{
 		id:                   "rt_1",
 		parentRunID:          "parent",
 		label:                "worker",
+		turnOutputReported:   full != "" || preview != "",
 		fullFinalOutput:      full,
 		finalOutput:          preview,
 		finalOutputTruncated: previewTruncated,
@@ -76,6 +78,18 @@ func TestCaptureDoneNoticeOutput(t *testing.T) {
 			name:       "whole preview alone is the whole result",
 			child:      doneNoticeChild("", "all green", false),
 			wantOutput: "all green",
+		},
+		{
+			// The runtime keeps an earlier turn's reply for result; a turn that
+			// reported no output of its own must not inherit it.
+			name: "a turn that reported nothing inherits no earlier result",
+			child: &childRuntime{
+				id:              "rt_1",
+				parentRunID:     "parent",
+				label:           "worker",
+				fullFinalOutput: "earlier turn",
+				finalOutput:     "earlier turn",
+			},
 		},
 	}
 

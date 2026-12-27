@@ -105,11 +105,16 @@ func captureSessionEndNoticeLocked(child *childRuntime, stopReason string) *pare
 // doneNoticeOutputLocked selects the result text a done notice carries and
 // whether it is only the tail of the reply. A reply of at most
 // events.MaxFinalOutputRunes arrives whole; a longer one contributes its last
-// parentNotifyOutputTailRunes. The lossless fullFinalOutput is preferred; the
-// bounded status preview stands in for it only when that is all the runtime
-// holds, and then only as a truncated notice — a cut copy is never presented as
-// the whole result.
+// parentNotifyOutputTailRunes. Only the turn settling now can supply it: the
+// runtime keeps an earlier turn's reply for the result method, and a turn that
+// reported no output must not inherit it. The lossless fullFinalOutput is
+// preferred; the bounded status preview stands in for it only when that is all
+// the runtime holds, and then only as a truncated notice — a cut copy is never
+// presented as the whole result.
 func doneNoticeOutputLocked(child *childRuntime) (string, bool) {
+	if !child.turnOutputReported {
+		return "", false
+	}
 	if full := strings.TrimSpace(child.fullFinalOutput); full != "" {
 		if events.FinalOutputTruncated(full) {
 			return tailRunes(full, parentNotifyOutputTailRunes), true

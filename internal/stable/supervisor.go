@@ -579,10 +579,14 @@ type childRuntime struct {
 	latestSeq     int64
 	usage         map[string]any
 	// finalOutput is a bounded status preview; fullFinalOutput is returned
-	// only through the explicit result control method.
+	// only through the explicit result control method. Those two outlive the
+	// turn that wrote them; turnOutputReported says the turn now settling is
+	// the one that reported an output, so a notice never presents an earlier
+	// turn's reply as this turn's result.
 	finalOutput          string
 	finalOutputTruncated bool
 	fullFinalOutput      string
+	turnOutputReported   bool
 	// Per-runtime status mirror of control.Snapshot fields. Updated from the
 	// event fanout so RuntimeStatus can surface phase, phase_label, and
 	// pending_permission without consulting the shared ControlState (which
@@ -6133,6 +6137,7 @@ func (w *runtimeFanoutWriter) writeLockedTerminal(ev events.Event, diagnostics *
 			if fullFinalOutput, _ := stamped.Fields["final_output"].(string); fullFinalOutput != "" {
 				w.child.fullFinalOutput = fullFinalOutput
 				w.child.finalOutputTruncated = events.FinalOutputTruncated(fullFinalOutput)
+				w.child.turnOutputReported = true
 			}
 			endNotice = captureSessionEndNoticeLocked(w.child, stopReason)
 		case "avenor.error":
