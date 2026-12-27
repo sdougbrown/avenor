@@ -304,6 +304,18 @@ describe('Avenor Pi extension', () => {
     expect(text).toContain('> clipped preview')
   })
 
+  it('falls back to the polled preview when a pushed notice carries only the result hint', () => {
+    // The body the supervisor writes for a done run that produced no output
+    // holds the result hint and nothing to show, so the preview stands.
+    const text = completionFromNotice(
+      '[avenor lifecycle: done] run "demo" (run-1) (stop_reason=end_turn)\n' +
+      'Call result with run_id "run-1" for the full output.',
+    )
+
+    expect(text).toContain('> clipped preview')
+    expect(text).not.toContain('Call result with run_id "run-1" for the full output.')
+  })
+
   it('builds bounded inspect payloads with final_output exposed', () => {
     const result = makeInspectResult({ final_output: 'x'.repeat(800) })
     result.transcript = Array.from({ length: 40 }, (_, index) => ({

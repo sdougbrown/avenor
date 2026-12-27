@@ -1479,6 +1479,18 @@ describe('AvenorPlugin', () => {
     expect(delivered).toContain('final answer')
   })
 
+  it('falls back to the inspected preview when a pushed notice carries only the result hint', async () => {
+    // The body the supervisor writes for a done run that produced no output
+    // holds the result hint and nothing to show, so the preview stands.
+    const delivered = await pushNotice(
+      '[avenor lifecycle: done] run "test run" (rt-1) (stop_reason=end_turn)\n' +
+      'Call result with run_id "rt-1" for the full output.',
+    )
+
+    expect(delivered).toContain('final answer')
+    expect(delivered).not.toContain('Call result with run_id "rt-1" for the full output.')
+  })
+
   it('prompts the answer route for a pushed permission notice', async () => {
     const hangingStream = makeEventClient([], { hangAfterExhausted: true })
     dialQueue.push(hangingStream)

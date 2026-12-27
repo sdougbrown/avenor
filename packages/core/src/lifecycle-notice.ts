@@ -57,3 +57,40 @@ export function codeFence(text: string): string {
   for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length)
   return '`'.repeat(Math.max(3, longest + 1))
 }
+
+const ANSI_PATTERN =
+  /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[a-zA-Z\d]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g
+
+/** The one sanitize rule for a notice body: strip terminal escape sequences,
+ * widen a tab to the two spaces every host renders it as, and drop the
+ * remaining C0 controls and DEL. Line structure survives, because the body is
+ * a whole reply and its lines are what the parent reads. */
+function sanitizeNoticeText(text: string): string {
+  return text
+    .replace(ANSI_PATTERN, '')
+    .replaceAll('\t', '  ')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
+}
+
+/**
+ * The child's result as a pushed notice body carries it, or undefined when the
+ * body carries no output.
+ *
+ * The supervisor writes the body from the result it captured for the finished
+ * turn: a truncated reply arrives under a labelled `Output` line, a whole one
+ * under `Output:`, and a run that produced nothing contributes the result hint
+ * alone (`Call result with run_id ... for the full output.`), sometimes behind
+ * a `Detail:` line on a failure. Only an `Output` line makes the body an
+ * output, so the hint is never handed to a parent as the child's reply — a
+ * body without one falls back to the preview the status carries.
+ *
+ * The body's own words never decide how the notice parses: this reads the text
+ * after the header, which only parseLifecycleNotice locates.
+ */
+export function noticeOutput(body: string | undefined): string | undefined {
+  if (!body) return undefined
+  const clean = sanitizeNoticeText(body)
+  if (!clean.trim()) return undefined
+  if (!clean.split('\n').some(line => line.startsWith('Output'))) return undefined
+  return clean
+}

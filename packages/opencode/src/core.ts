@@ -20,7 +20,6 @@ import {
   formatPromptOutput,
   formatStatusOutput,
   formatWorkflowControllerStatusOutput,
-  sanitizeText,
 } from './render.js'
 import {
   answerPermissionTool,
@@ -42,6 +41,7 @@ import {
   codeFence,
   messageTool,
   normalizeTurnStopReason,
+  noticeOutput,
   isInvalidNameRefusal,
   isValidBrokerSessionId,
   observeRun,
@@ -219,15 +219,6 @@ function clipTail(text: string | undefined, limit: number): string | undefined {
   if (!text) return undefined
   if (text.length <= limit) return text
   return text.slice(text.length - limit)
-}
-
-/** A pushed notice's body as the model should read it: the supervisor already
- * clipped and labelled it, so only control sequences are stripped and its line
- * structure stays. */
-function noticeOutput(body: string | undefined): string | undefined {
-  if (!body) return undefined
-  const clean = sanitizeText(body)
-  return clean.trim() ? clean : undefined
 }
 
 export function terminalStatus(snapshot: RunSnapshotView, fallback?: StatusResult): string {
