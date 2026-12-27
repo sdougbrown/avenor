@@ -106,7 +106,8 @@ type edge struct {
 	inboxRefused bool
 	// The asker's run has been removed, so nothing may be delivered to it.
 	askerGone bool
-	// The recipient identity the backend reported when the ask was admitted.
+	// The asker's run identity when the ask was admitted, so an answer cannot
+	// reach another run that later reused the ID.
 	recipient any
 }
 
@@ -331,8 +332,8 @@ func (s *Store) Admit(ctx context.Context, req AdmitRequest) (AdmitResult, error
 		e.pickedUp = new(atomic.Bool)
 		msg.PickedUp = e.pickedUp
 		if h, ok := s.backend.(interface{ RecipientHandle(string) any }); ok {
-			e.recipient = h.RecipientHandle(req.Target)
-			msg.Recipient = e.recipient
+			// Answers go to the asker, so its run identity is the one bound.
+			e.recipient = h.RecipientHandle(req.Sender.RunID)
 		}
 		remove, err := s.backend.Publish(req.Target, msg)
 		if err != nil {
