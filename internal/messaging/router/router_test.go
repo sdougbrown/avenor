@@ -578,7 +578,8 @@ func assertRequest(t *testing.T, c messaging.ConformanceCase, provider *fakeProv
 	}
 	request := objectOf(c.Provider["request"])
 	var input struct {
-		Action string `json:"action"`
+		Action       string `json:"action"`
+		ReturnIfBusy bool   `json:"return_if_busy"`
 	}
 	if err := json.Unmarshal(c.Input, &input); err != nil {
 		t.Fatalf("decode case input: %v", err)
@@ -609,6 +610,9 @@ func assertRequest(t *testing.T, c messaging.ConformanceCase, provider *fakeProv
 			sendFailed := c.Expect.Code == "" && (provider.outcome == messaging.OutcomeNotSent || provider.outcome == messaging.OutcomeAuthRejected)
 			if !sendFailed && provider.waited.MessageID == "" {
 				t.Fatal("ask reached no wait")
+			}
+			if !sendFailed && provider.waited.ReturnIfBusy != input.ReturnIfBusy {
+				t.Fatalf("wait return_if_busy = %v, want %v", provider.waited.ReturnIfBusy, input.ReturnIfBusy)
 			}
 			if got := provider.waited.Generation; got != "" && got != "gen-7" {
 				t.Fatalf("wait generation = %q, want gen-7", got)

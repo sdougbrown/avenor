@@ -23,8 +23,15 @@ every surface returns the same snake_case result object
   is bounded, but the ask keeps its edge until it is answered, withdrawn, or its
   acceptance deadline passes (twenty minutes), so an answer that arrives after
   the wait is delivered to the asker as an ordinary inbound message. Results:
-  `replied` (with `reply`), `timed-out`, `withdrawn`, `edge-absent`,
+  `replied` (with `reply`), `sent`, `timed-out`, `withdrawn`, `edge-absent`,
   `possibly-pending`, `lost`, `not-sent`, `auth-rejected`.
+  Leave one ask queued and drain another without answering. Verify `timed-out`
+  reports `picked_up: false` and `true` respectively, plus the current
+  `target_status`. Across branches, verify `picked_up` is absent. With
+  `return_if_busy: true`, an active inbox and a running target, expect `sent`
+  after about one second, then exactly one inbox message when the target
+  answers. A faster answer returns `replied`. With an idle target or no inbox
+  consumer, verify the normal timeout still applies.
 - `reply` — answer an inbound message: `reply_to` is the message id, `message`
   is the answer. An ask this surface received is answered through its claim. A
   tell has no claim: the broker routes the reply back to the tell's sender, so a

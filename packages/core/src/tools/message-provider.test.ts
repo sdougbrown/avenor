@@ -840,6 +840,22 @@ describe('host message provider', () => {
     expect(result.text).toBe('ask "av1.w.1" may still be pending; retry avenor_message action="withdraw" message_id="av1.w.1"')
   })
 
+  it('lets the broker decide whether the inbox can take a busy reply', async () => {
+    for (const outcome of ['sent', 'timed-out', 'replied']) {
+      const client = fakeClient({
+        messageWait: mock(async () => ({ outcome, message_id: 'm', picked_up: true, target_status: 'running' })),
+      })
+      const result = await executeMessage(provider(client), {
+        action: 'ask', target: 'supervisor', message: 'question', timeout_ms: 5000, return_if_busy: true,
+      })
+      expect(client.wait.mock.calls[0][0]).toMatchObject({ timeout_ms: 5000, return_if_busy: true })
+      expect(result.outcome).toBe(outcome)
+      if (outcome === 'sent') expect(result.text).toMatch(/busy.*message.*withdraw/)
+      if (outcome === 'timed-out') expect(result.text).toMatch(/picked up.*running/)
+      expect(client.withdraw).not.toHaveBeenCalled()
+    }
+  })
+
   it('keeps the ask open when the wait ends without a reply', async () => {
     const client = fakeClient({
       messageWait: mock(async () => ({ outcome: 'timed-out', message_id: 'm' })),

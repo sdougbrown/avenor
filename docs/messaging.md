@@ -248,6 +248,17 @@ without a record, reports `edge-absent`. The broker resolves a reply to a tell
 without a claim record. A `timed-out` ask exits 0 and remains open to a later
 reply; use `--action withdraw --message-id MESSAGE_ID` to close it.
 
+On timeout, `picked_up: false` means the question is still queued. `true`
+means a consumer drained it, not that the recipient read it. The broker omits
+this field across branches. `target_status` reports the target's status after
+the wait, when known. Older brokers can omit both fields.
+
+Set `return_if_busy: true` on an ask to keep working while the target is
+running. If the broker has seen a recent poll of your inbox, it caps the wait
+at one second. A reply during that wait returns `replied`. If the shorter wait
+expires, `sent` means the broker will deliver the reply to your inbox. You can
+still withdraw the ask. Otherwise the usual timeout applies.
+
 Each run gets its own directory under `feed-asks`. The default root is pruned
 when a feed starts: records older than thirty days go, and a run directory left
 empty goes with them. That window is a tradeoff rather than a wait bound. A
@@ -399,7 +410,7 @@ The local adapter drives the broker's own router:
 |---|---|
 | `/sessions` | Authenticated preflight and peer listing: the broker's generation, its `messaging_protocol` marker, and the peers the installed messenger can see. A listing the messenger could not finish is reported as `peers_error` beside the partial `sessions` array, and the adapter rejects it instead of treating the partial list as complete. The policy is shared across surfaces: a provider that resolves a target or reads a run state from the listing — the Go child and MCP providers and the TypeScript host and child providers alike — refuses incomplete listings except for a proven local `parent` route. The peers tool serves the partial list beside the detail. |
 | `/send` | Admit one message or ask. A reply (`reply_to` set) may omit `to_run_id`: the broker routes the reply to the sender of the tell or ask the id names, and reports `edge-absent` when no route exists. A reply that names a target but finds no live edge is delivered to that target and reports `sent`, because the answer is already queued for it. A reply that cannot be routed to a local sender relays the way a tell does, so a reply to a cross-branch tell reaches the sender's branch. The reply carries its own route key (`<id>.reply`) and the id it answers, so the recipient can answer the answer; an `ask` result with outcome `replied` exposes that route key as `reply_id`. A message with neither `to_run_id` nor `reply_to` is refused `400 invalid-request`. |
-| `/wait_reply` | Wait for the ask's terminal state. |
+| `/wait_reply` | Wait for a reply. A 504 reports `timed-out` and, when known, `picked_up` and `target_status`. With `return_if_busy: true`, a 200 can also report `sent`. |
 | `/cancel_message` | Withdraw an ask. |
 | `/poll-control` | Drain queued control and agent messages. |
 | `/attach` | Spend one launch's attach credential: `run_id` and `token`, answered once with the run's own `{run_id, token}`. The broker mints these per launch (`MintAttach`) and the provider puts one in a provisioned child's environment, so the first session that presents it is the run's inbound consumer; a second presentation of the same credential is refused `409` with code `attach-consumed`, which is what keeps one run to one poller. The route is unauthenticated in the `/register` sense — the credential is the authentication and it is worthless once spent — and it never accepts the run's own token in place of a launch grant. A grant exists only for a record the broker's own supervisor minted, so a record another writer registered never has one to spend. |

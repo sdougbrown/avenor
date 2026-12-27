@@ -233,6 +233,7 @@ export function quote(value) {
  * internal/messaging.Repair takes them.
  */
 const ASK_TEMPLATES = {
+  sent: 'ask {message_id} delivered to {target}; the target is busy. The reply will arrive as a message. To withdraw, use avenor_message action="withdraw" message_id={message_id}',
   "timed-out": 'no reply to {message_id} from {target} before the timeout; the ask stays open for a later answer, and avenor_message action="withdraw" message_id={message_id} drops it',
   "not-sent": "ask {message_id} was not sent to {target}; nothing is pending",
   "possibly-pending": 'ask {message_id} to {target} may still be pending; if no reply arrives, withdraw it with avenor_message action="withdraw" message_id={message_id}',

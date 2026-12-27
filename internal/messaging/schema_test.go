@@ -175,7 +175,7 @@ func TestSchemaMatchesRouteTable(t *testing.T) {
 				property, _ := rawProperty.(map[string]any)
 				kind := entry.Types[name]
 				switch kind {
-				case "string", "integer", "object":
+				case "string", "integer", "object", "boolean":
 				default:
 					t.Fatalf("%s/%s: property %q declares type %q", fixture.name, action, name, kind)
 				}

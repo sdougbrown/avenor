@@ -87,6 +87,8 @@ export function sameNode(caller: Pick<PeerRecord, 'node_id' | 'node'>, peer: Pee
  * withdrawn.
  */
 export interface ProviderResult {
+  pickedUp?: boolean
+  targetStatus?: string
   action?: string
   outcome: MessageOutcome
   messageId?: string
@@ -177,6 +179,7 @@ export interface MessageProvider extends Partial<import('./group.js').GroupProvi
     timeoutMs?: number,
     signal?: AbortSignal,
     publicRunId?: string,
+    returnIfBusy?: boolean,
   ): Promise<ProviderResult>
   reply(inboundAskId: string, message: string, askerRunId?: string): Promise<ProviderResult>
   withdraw(messageId: string): Promise<ProviderResult>
@@ -228,6 +231,7 @@ export interface MessageInput {
   reply_to?: string
   message_id?: string
   timeout_ms?: number
+  return_if_busy?: boolean
   label?: string
   idempotency_key?: string
   payload?: Record<string, unknown>
@@ -675,7 +679,7 @@ async function ask(
   const label = resolutionLabel(resolution, input.target ?? '')
   let result: ProviderResult
   try {
-    result = await provider.ask(routeTarget(resolution), input.message ?? '', input.timeout_ms, signal, resolution.publicRunId)
+    result = await provider.ask(routeTarget(resolution), input.message ?? '', input.timeout_ms, signal, resolution.publicRunId, input.return_if_busy)
   } catch (err) {
     throw asToolError(err)
   }
@@ -688,6 +692,10 @@ async function ask(
   })
   result.outcome = rendered.outcome
   result.text = rendered.text
+  if (result.outcome === 'timed-out') {
+    if (result.pickedUp !== undefined) result.text += result.pickedUp ? '; picked up' : '; not picked up'
+    if (result.targetStatus) result.text += `; target status: ${result.targetStatus}`
+  }
   return result
 }
 
@@ -1220,6 +1228,8 @@ export function resultOutput(result: ProviderResult): Record<string, unknown> {
   if (result.runId) out.run_id = result.runId
   if (result.label) out.label = result.label
   if (result.reply) out.reply = result.reply
+  if (result.pickedUp !== undefined) out.picked_up = result.pickedUp
+  if (result.targetStatus) out.target_status = result.targetStatus
   if (result.replyId) out.reply_id = result.replyId
   if (result.sentinelFile) out.sentinel_file = result.sentinelFile
   if (result.onEvent) out.on_event = result.onEvent

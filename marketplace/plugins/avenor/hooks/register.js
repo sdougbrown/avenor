@@ -788,6 +788,9 @@ async function serveMessageHook(d, e) {
     // supervisor it is attached to.
     return undefined
   }
+  if (e.return_if_busy !== undefined && (!isAsk || typeof e.return_if_busy !== "boolean")) {
+    return toolError({ code: "invalid_request", text: "return_if_busy is a boolean for ask only" })
+  }
   if (isReply) {
     return serveReply(d, e)
   }
@@ -814,7 +817,7 @@ async function serveMessageHook(d, e) {
   if (message === "") {
     return askOutcome("not-sent", null, "ask message must be a non-empty string")
   }
-  return serveAsk(d, ref, message, e.timeout_ms)
+  return serveAsk(d, ref, message, e)
 }
 
 /**
@@ -862,7 +865,7 @@ async function serveTell(d, ref, message) {
   return tellOutcome("sent", acked, target.label)
 }
 
-async function serveAsk(d, ref, message, rawTimeout) {
+async function serveAsk(d, ref, message, input) {
   let target
   try {
     target = await resolveTarget(d, ref, true)
@@ -874,7 +877,7 @@ async function serveAsk(d, ref, message, rawTimeout) {
   if (refusal !== null) {
     return toolError(refusal)
   }
-  return runAsk(d, target, ref, message, rawTimeout)
+  return runAsk(d, target, ref, message, input)
 }
 
 /**
@@ -882,7 +885,7 @@ async function serveAsk(d, ref, message, rawTimeout) {
  * sentences. The generation the send and the wait both pin comes from the
  * listing the resolution already read, so an ask costs one listing.
  */
-async function runAsk(d, target, ref, message, rawTimeout) {
+async function runAsk(d, target, ref, message, input) {
   const messageId = mintMessageID(await d.clock.now())
   try {
     await brokerPost(d, "/send", buildAgentMessage({
@@ -903,12 +906,16 @@ async function runAsk(d, target, ref, message, rawTimeout) {
     result = await brokerPost(d, "/wait_reply", {
       waiting_for: messageId,
       generation: target.generation,
-      timeout_ms: normalizeAskTimeoutMs(rawTimeout),
+      timeout_ms: normalizeAskTimeoutMs(input.timeout_ms),
+      ...(input.return_if_busy ? { return_if_busy: true } : {}),
     })
   } catch (err) {
     const outcome = askFailureOutcome(httpStatus(err), httpBody(err))
     await logLayer(d, "ask " + messageId + " wait reported " + outcome + ": " + errorText(err))
-    return askOutcome(outcome, messageId, renderAskFailure(messageId, ref, outcome))
+    return askOutcome(outcome, messageId, renderAskFailure(messageId, ref, outcome), httpBody(err))
+  }
+  if (result.outcome === "sent") {
+    return askOutcome("sent", messageId, renderAskFailure(messageId, ref, "sent"))
   }
   return askOutcome("replied", messageId, extractReplyMessage(result))
 }
@@ -965,13 +972,23 @@ async function serveReply(d, e) {
  * snake_case keys, `reply` only when the outcome is replied), rendered the
  * way the MCP surface returns it — as the tool's text.
  */
-function askOutcome(outcome, messageId, replyText) {
+function askOutcome(outcome, messageId, replyText, facts = {}) {
   const shape = {
     action: "ask",
     outcome: outcome,
     ...(messageId !== null ? { message_id: messageId } : {}),
     text: replyText,
     ...(outcome === "replied" ? { reply: replyText } : {}),
+  }
+  if (outcome === "timed-out") {
+    if (typeof facts.picked_up === "boolean") {
+      shape.picked_up = facts.picked_up
+      shape.text += facts.picked_up ? "; picked up" : "; not picked up"
+    }
+    if (typeof facts.target_status === "string" && facts.target_status) {
+      shape.target_status = facts.target_status
+      shape.text += "; target status: " + facts.target_status
+    }
   }
   return { result: JSON.stringify(shape) }
 }

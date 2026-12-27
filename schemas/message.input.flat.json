@@ -44,6 +44,10 @@
       "description": "Message id of the inbound message, as an opaque handle.",
       "type": "string"
     },
+    "return_if_busy": {
+      "description": "Ask only: if the target is running and your inbox is active, return sent after one second and receive the reply as a message.",
+      "type": "boolean"
+    },
     "target": {
       "description": "Recipient: self, parent (immediate spawn parent, without node), a broker/runtime id, a host-surface public run id, or a peer label. Prior run: a reserved self alias, a broker/runtime id, a host-surface public run id, or a peer label. Opaque control message id, passed through unchanged.",
       "type": "string"

@@ -236,9 +236,9 @@ export function combinePeerProviders(localSource: MessageProvider | (() => Messa
     },
     state: (key) => { const r = route(key); return r.provider.state(r.id, r.publicId) },
     tell: (key, message) => { const r = route(key); return r.provider.tell(r.id, message, r.publicId) },
-    ask: (key, message, timeout, signal) => {
+    ask: (key, message, timeout, signal, _publicRunId, returnIfBusy) => {
       const r = route(key)
-      return rememberProvider(r.provider, r.provider.ask(r.id, message, timeout, signal, r.publicId))
+      return rememberProvider(r.provider, r.provider.ask(r.id, message, timeout, signal, r.publicId, returnIfBusy))
     },
     async last(key) {
       const r = route(key)

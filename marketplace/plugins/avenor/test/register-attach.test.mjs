@@ -6,7 +6,7 @@ import test from "node:test";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url));
 
-async function attach(listing) {
+async function attach(listing, wait) {
   const posts = [];
   const logs = []
   const hooks = {}
@@ -34,9 +34,10 @@ async function attach(listing) {
         if (path === "/attach") {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ run_id: "rt_child", token: "run-own" }) }
         }
-        if (path === "/sessions" && listing) {
+        if ((path === "/sessions" || path === "/sessions?target=lead") && listing) {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify(listing) }
         }
+        if (path === "/wait_reply" && wait) return wait()
         if (path === "/send" && listing) {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ queued: true }) }
         }
@@ -48,7 +49,7 @@ async function attach(listing) {
 
   // A query string gives the fixture its own module instance: the layer's
   // state (broker, armed flag, poll loop) is module-scoped.
-  const mod = await import(PLUGIN + "/hooks/register.js?attach-fixture=" + Boolean(listing))
+  const mod = await import(PLUGIN + "/hooks/register.js?attach-fixture=" + Boolean(listing) + Boolean(wait))
   await mod.register((event, matcher, hook) => {
     if (matcher?.tool === "mcp__avenor__message") hooks.message = hook
     hooks[event] = typeof matcher === "function" ? matcher : hook
@@ -59,6 +60,31 @@ async function attach(listing) {
   await new Promise((resolve) => setImmediate(resolve))
   return { hooks, posts, logs, d }
 }
+
+test("ask reports busy delivery only when the broker confirms it", async () => {
+  let response
+  const { hooks, posts, d } = await attach({ generation: "g", sessions: [
+    { run_id: "hub", label: "lead" },
+  ] }, () => response)
+  for (const outcome of ["sent", "replied", "timed-out"]) {
+    const timeout = outcome === "timed-out"
+    response = { status: timeout ? 504 : 200, ok: !timeout, headers: {}, text: JSON.stringify({
+      outcome, ...(timeout ? { picked_up: false, target_status: "idle" } : { payload: { message: "ok" } }),
+    }) }
+    const result = JSON.parse((await hooks.message(d, {
+      action: "ask", target: "lead", message: "hi", return_if_busy: true, timeout_ms: 5000,
+    })).result)
+    assert.equal(posts.at(-1).body.return_if_busy, true)
+    assert.equal(posts.at(-1).body.timeout_ms, 5000)
+    assert.equal(result.outcome, outcome)
+    if (timeout) {
+      assert.equal(result.picked_up, false)
+      assert.equal(result.target_status, "idle")
+      assert.match(result.text, /not picked up.*idle/)
+    } else if (outcome === "sent") assert.match(result.text, /busy.*message.*withdraw/)
+    else assert.equal(result.reply, "ok")
+  }
+})
 
 test("a successful attach joins as the run and writes no name", async () => {
   const { posts, logs } = await attach()

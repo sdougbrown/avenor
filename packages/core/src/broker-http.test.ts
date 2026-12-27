@@ -79,6 +79,16 @@ function stubFetch(handlers: Record<string, (init: RequestInit | undefined) => R
 }
 
 describe('child broker ask', () => {
+  it('sends the wait budget and preserves pickup and status on a broker timeout', async () => {
+    const { calls, fetchImpl } = stubFetch({
+      '/send': () => Response.json({ queued: true, outcome: 'sent' }),
+      '/wait_reply': () => Response.json({ outcome: 'timed-out', picked_up: false, target_status: 'idle' }, { status: 504 }),
+    })
+    const result = await createBrokerChildBroker(env, fetchImpl).ask('target', 'q', 'av1.m.1', 5000, undefined, true)
+    expect(calls.find(call => call.url.endsWith('/wait_reply'))?.body).toMatchObject({ timeout_ms: 5000, return_if_busy: true })
+    expect(result).toMatchObject({ outcome: 'timed-out', pickedUp: false, targetStatus: 'idle' })
+  })
+
   it('sends the ask as the child run and returns the correlated reply', async () => {
     const { calls, fetchImpl } = stubFetch({
       '/send': () => Response.json({ queued: true, outcome: 'sent' }),
