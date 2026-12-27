@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -84,6 +85,7 @@ type Store struct {
 // edge is the store's own ask record. It is deliberately not a copy of the
 // broker's wire DTO: it carries the wait state and the fence deadline.
 type edge struct {
+	pickedUp  *atomic.Bool
 	key       messaging.FenceKey
 	target    string
 	deadline  time.Time
@@ -319,6 +321,8 @@ func (s *Store) Admit(ctx context.Context, req AdmitRequest) (AdmitResult, error
 		done:     make(chan struct{}),
 	}
 	if s.backend != nil {
+		e.pickedUp = new(atomic.Bool)
+		msg.PickedUp = e.pickedUp
 		remove, err := s.backend.Publish(req.Target, msg)
 		if err != nil {
 			result.Outcome = messaging.OutcomeNotSent
@@ -333,6 +337,14 @@ func (s *Store) Admit(ctx context.Context, req AdmitRequest) (AdmitResult, error
 
 // Wait blocks until the ask reaches a terminal state or timeout expires.
 func (s *Store) Wait(ctx context.Context, key messaging.FenceKey, timeout time.Duration) (messaging.WaitResult, error) {
+	return s.WaitIfBusy(ctx, key, timeout, nil)
+}
+
+const busyWait = time.Second
+
+// WaitIfBusy keeps the edge parked through a one-second checkpoint. The
+// broker checks the inbox and target without holding the store lock.
+func (s *Store) WaitIfBusy(ctx context.Context, key messaging.FenceKey, timeout time.Duration, busy func() bool) (messaging.WaitResult, error) {
 	if timeout <= 0 || timeout > messaging.MaxWait {
 		timeout = messaging.MaxWait
 	}
@@ -358,7 +370,7 @@ func (s *Store) Wait(ctx context.Context, key messaging.FenceKey, timeout time.D
 			return messaging.WaitResult{Outcome: outcome}, nil
 		}
 		s.mu.Unlock()
-		return s.waitOnEdge(ctx, e, timeout)
+		return s.waitOnEdge(ctx, e, timeout, busy)
 	}
 	if f, ok := s.terminal[key]; ok {
 		outcome, delivered := f.outcome, f.delivered
@@ -374,7 +386,7 @@ func (s *Store) Wait(ctx context.Context, key messaging.FenceKey, timeout time.D
 	return messaging.WaitResult{Outcome: messaging.OutcomeEdgeAbsent}, nil
 }
 
-func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration) (messaging.WaitResult, error) {
+func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration, busy func() bool) (messaging.WaitResult, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	s.mu.Lock()
@@ -385,22 +397,43 @@ func (s *Store) waitOnEdge(ctx context.Context, e *edge, timeout time.Duration) 
 		e.waiting = false
 		s.mu.Unlock()
 	}()
-	select {
-	case <-e.done:
-	case <-timer.C:
-	case <-ctx.Done():
-		s.mu.Lock()
-		s.abandonLocked(e, messaging.OutcomePossiblyPending)
-		s.mu.Unlock()
-		return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, ctx.Err()
+	var checkpoint <-chan time.Time
+	if busy != nil && timeout > busyWait {
+		checkpoint = time.After(busyWait)
+	}
+	outcome := messaging.OutcomeTimedOut
+	for {
+		select {
+		case <-e.done:
+		case <-timer.C:
+		case <-checkpoint:
+			checkpoint = nil
+			if !busy() {
+				continue
+			}
+			outcome = messaging.OutcomeSent
+		case <-ctx.Done():
+			s.mu.Lock()
+			s.abandonLocked(e, messaging.OutcomePossiblyPending)
+			s.mu.Unlock()
+			return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, ctx.Err()
+		}
+		break
 	}
 	// A reply can win the lock just as the timer fires. It is already
 	// stored for this waiter and won't be delivered to the inbox.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !e.completed {
+		if !s.now().Before(e.deadline) {
+			s.completeLocked(e, messaging.OutcomeTimedOut)
+			return messaging.WaitResult{Outcome: e.outcome}, nil
+		}
+		if e.abandoned {
+			outcome = e.abandonedOutcome
+		}
 		s.abandonLocked(e, messaging.OutcomeTimedOut)
-		return messaging.WaitResult{Outcome: messaging.OutcomeTimedOut}, nil
+		return messaging.WaitResult{Outcome: outcome}, nil
 	}
 	if e.outcome == messaging.OutcomeReplied {
 		s.consumeLocked(e)
@@ -789,14 +822,14 @@ func (s *Store) Peers() ([]messaging.Peer, error) {
 	return backend.Peers()
 }
 
-// Target returns the recipient of an open ask, or empty if it has no live edge.
-func (s *Store) Target(key messaging.FenceKey) string {
+// Delivery identifies the recipient and exact queue entry of an open ask.
+func (s *Store) Delivery(key messaging.FenceKey) (string, *atomic.Bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e := s.active[key]; e != nil && !e.completed {
-		return e.target
+		return e.target, e.pickedUp
 	}
-	return ""
+	return "", nil
 }
 
 // Pending reports whether a live edge exists for the sender and message ID in

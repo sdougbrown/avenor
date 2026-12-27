@@ -818,8 +818,18 @@ func TestAskWaitInboxAndPickup(t *testing.T) {
 			t.Parallel()
 			b, sender, target := startSeamBroker(t)
 			b.UpdateSessionInfo("target", &SessionInfo{Status: tc.status})
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
 			if tc.poll {
-				pollControl(t, b.Addr(), fmt.Sprintf(`{"run_id":"sender","token":%q,"agent_only":true,"nowait":true}`, sender))
+				go b.PollAgentMessages(ctx, "sender", func(string) { t.Error("unexpected delivery before the late answer") })
+				deadline := time.After(5 * time.Second)
+				for !b.hasInbox("sender") {
+					select {
+					case <-deadline:
+						t.Fatal("inbox consumer did not start")
+					case <-time.After(time.Millisecond):
+					}
+				}
 			}
 			if got := sendAsk(t, b.Addr(), sender, "sender", "target", "question", "hi"); got["status"] != http.StatusOK {
 				t.Fatal(got)
@@ -845,6 +855,7 @@ func TestAskWaitInboxAndPickup(t *testing.T) {
 					t.Fatalf("status: %v", got)
 				}
 			}
+			stop()
 			sendReply(t, b.Addr(), target, "target", "sender", "question", "late answer")
 			if msgs := pollAgentMessages(t, b.Addr(), "sender", sender); len(msgs) != 1 || !strings.Contains(fmt.Sprint(msgs), "late answer") {
 				t.Fatalf("late answer: %v", msgs)

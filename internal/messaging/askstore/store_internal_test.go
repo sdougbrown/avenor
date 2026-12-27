@@ -32,6 +32,26 @@ func (c *clock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
+func TestReplyWinsBusyTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Options{})
+		key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+		if _, err := s.Admit(t.Context(), AdmitRequest{Sender: messaging.Identity{RunID: key.Sender}, Target: "bob", MessageID: key.MessageID, Legacy: true}); err != nil {
+			t.Fatal(err)
+		}
+		// The timer fired, but the reply acquires the store lock before the waiter.
+		got, err := s.WaitIfBusy(t.Context(), key, time.Minute, func() bool {
+			if _, err := s.Reply(t.Context(), key, "bob", json.RawMessage(`{"message":"answer"}`)); err != nil {
+				t.Fatal(err)
+			}
+			return true
+		})
+		if err != nil || got.Outcome != messaging.OutcomeReplied || got.Reply == nil || s.Pending(key.Sender, key.MessageID) {
+			t.Fatalf("reply at checkpoint: %+v, %v", got, err)
+		}
+	})
+}
+
 func TestStorePruneTerminatesExpiredWaiter(t *testing.T) {
 	base := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 	clk := &clock{now: base}

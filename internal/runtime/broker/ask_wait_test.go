@@ -1,0 +1,121 @@
+package broker
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/sdougbrown/avenor/internal/messaging"
+)
+
+// Exercise real queues with virtual time so a reply can arrive between the
+// busy checkpoint and the original deadline without racing the test runner.
+func TestBusyWaitDecision(t *testing.T) {
+	for _, change := range []string{"stopped before", "stopped during", "one receive", "nowait", "idle", "ended", "expired", "fast reply", "live loop", "parked poll", "expired peer", "retired target"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := New("")
+				for _, id := range []string{"sender", "target"} {
+					if _, err := b.CreateRun(id, id); err != nil {
+						t.Fatal(err)
+					}
+				}
+				b.UpdateSessionInfo("target", &SessionInfo{Status: "running"})
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				switch change {
+				case "nowait", "parked poll":
+					body := `{"run_id":"sender","nowait":true}`
+					if change == "parked poll" {
+						body = `{"run_id":"sender"}`
+					}
+					go b.handlePollControl(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "POST", "/poll-control", strings.NewReader(body)))
+				default:
+					if _, err := b.DrainAgentMessages("sender", 1); err != nil {
+						t.Fatal(err)
+					}
+					if change != "one receive" {
+						go b.PollAgentMessages(ctx, "sender", func(string) {})
+					}
+				}
+				synctest.Wait()
+				if change == "stopped before" {
+					stop()
+					synctest.Wait()
+				}
+				m := b.LocalMessenger()
+				from := messaging.Identity{RunID: "sender"}
+				target := messaging.Identity{RunID: "target"}
+				id, err := messaging.NewMsgID(time.Now(), time.Time{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				gen := b.Store().Generation()
+				if _, err := m.Send(t.Context(), messaging.SendRequest{MessageID: id, From: from, To: target, Generation: gen, Body: `{"message":"question"}`}); err != nil {
+					t.Fatal(err)
+				}
+				result := make(chan messaging.WaitResult, 1)
+				go func() {
+					r, err := m.Wait(t.Context(), messaging.WaitRequest{Sender: from, MessageID: id, Generation: gen, ReturnIfBusy: true, Timeout: 4 * time.Second})
+					if err != nil {
+						t.Error(err)
+					}
+					result <- r
+				}()
+				synctest.Wait()
+				if waiting, _ := b.Store().Waiting("sender", id); !waiting {
+					t.Fatal("wait did not park")
+				}
+				want := messaging.OutcomeReplied
+				switch change {
+				case "stopped during":
+					stop()
+				case "idle", "ended":
+					b.UpdateSessionInfo("target", &SessionInfo{Status: change})
+				case "expired":
+					b.Store().Prune(time.Now().Add(time.Hour))
+					want = messaging.OutcomeTimedOut
+				case "retired target":
+					st := b.GetRun("target")
+					st.Mu.Lock()
+					st.peer = true
+					st.retirePeerLocked(time.Now())
+					st.Mu.Unlock()
+					want = messaging.OutcomeTimedOut
+				case "expired peer":
+					st := b.GetRun("sender")
+					st.Mu.Lock()
+					st.peer = true
+					st.peerDeadline = time.Now().Add(500 * time.Millisecond)
+					st.Mu.Unlock()
+				case "live loop", "parked poll":
+					want = messaging.OutcomeSent
+				}
+				if want == messaging.OutcomeReplied {
+					delay := 2 * time.Second
+					if change == "fast reply" {
+						delay = 500 * time.Millisecond
+					}
+					time.AfterFunc(delay, func() {
+						if _, err := m.Reply(t.Context(), messaging.ReplyRequest{From: target, ToRunID: "sender", MessageID: id, Body: `{"message":"answer"}`}); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				got := <-result
+				if got.Outcome != want || want == messaging.OutcomeReplied && (got.Reply == nil || !strings.Contains(string(got.Reply.Payload), "answer")) {
+					t.Fatalf("wait = %+v, want %s", got, want)
+				}
+				if change == "retired target" && got.PickedUp != nil {
+					t.Fatal("retirement reported as pickup")
+				}
+				if countAgentMessages(t, b, "sender") != 0 {
+					t.Fatal("inline answer also queued")
+				}
+			})
+		})
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -35,6 +36,7 @@ import (
 
 // ControlMessage is a message pushed from Avenor to the sidecar for delivery to Claude.
 type ControlMessage struct {
+	pickedUp  *atomic.Bool
 	ID        string          `json:"id"`
 	Type      string          `json:"type"`
 	RunID     string          `json:"run_id"`
@@ -170,9 +172,9 @@ type RunState struct {
 	// take check needs this separate from LastSeen, which tracks peer leases.
 	// It is guarded by Mu.
 	LastPolled time.Time
-	// lastInboxPoll covers agent inbox consumers, including the supervisor's
-	// in-process delivery loop, without changing the take check's LastPolled.
-	lastInboxPoll       time.Time
+	// A one-shot drain does not establish an inbox for a future reply.
+	inboxConsumers      int
+	lastLongPoll        time.Time
 	Reports             []Report
 	Finishes            []Finish
 	Replies             []Reply
@@ -1428,17 +1430,22 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 		st.LastSeen = time.Now()
 		defer func() { st.Mu.Lock(); st.peerPolling = false; st.Mu.Unlock() }()
 	}
-	st.lastInboxPoll = time.Now()
 	if len(st.ControlQueue) == 0 && !body.NoWait {
+		st.inboxConsumers++
 		notify := st.Notify
 		st.Mu.Unlock()
 		select {
 		case <-notify:
 		case <-time.After(b.pollTimeout):
 		case <-r.Context().Done():
-			return
 		}
 		st.Mu.Lock()
+		st.inboxConsumers--
+		if r.Context().Err() != nil {
+			st.Mu.Unlock()
+			return
+		}
+		st.lastLongPoll = time.Now()
 	}
 	if code := st.peerUnavailableLocked(time.Now()); code != "" {
 		st.Mu.Unlock()
@@ -2687,6 +2694,12 @@ func (b *Broker) ingest(w http.ResponseWriter, runID string, fn func(*RunState))
 // to the given runID every 2 seconds. Each received message is wrapped with
 // channelwrap and passed to onMessage. The goroutine exits when ctx is done.
 func (b *Broker) PollAgentMessages(ctx context.Context, runID string, onMessage func(wrappedContent string)) {
+	if st := b.GetRun(runID); st != nil {
+		st.Mu.Lock()
+		st.inboxConsumers++
+		st.Mu.Unlock()
+		defer func() { st.Mu.Lock(); st.inboxConsumers--; st.Mu.Unlock() }()
+	}
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -2707,8 +2720,7 @@ func (b *Broker) pollAgentMessagesOnce(runID string, onMessage func(wrappedConte
 		return
 	}
 	st.Mu.Lock()
-	st.lastInboxPoll = time.Now()
-	agent, other := partitionAgentMessages(st.ControlQueue)
+	agent, other := partitionDrained(st.ControlQueue, true, 0)
 	msgs := make([]ControlMessage, 0, len(agent))
 	for _, msg := range agent {
 		msgs = append(msgs, *msg)
@@ -2751,7 +2763,6 @@ func (b *Broker) DrainAgentMessages(runID string, limit int) ([]ControlMessage, 
 	}
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
-	st.lastInboxPoll = time.Now()
 	agent, rest := partitionDrained(st.ControlQueue, true, limit)
 	st.ControlQueue = rest
 	out := make([]ControlMessage, 0, len(agent))
@@ -2768,26 +2779,15 @@ func (b *Broker) DrainAgentMessages(runID string, limit int) ([]ControlMessage, 
 func partitionDrained(queue []*ControlMessage, agentOnly bool, limit int) (drained, queued []*ControlMessage) {
 	for _, msg := range queue {
 		if (!agentOnly || msg.Type == "agent_message") && (limit <= 0 || len(drained) < limit) {
+			if msg.pickedUp != nil {
+				msg.pickedUp.Store(true)
+			}
 			drained = append(drained, msg)
 			continue
 		}
 		queued = append(queued, msg)
 	}
 	return drained, queued
-}
-
-// partitionAgentMessages splits a control queue into the agent messages a drain
-// consumes and the control messages it leaves to the consumers that act on
-// them.
-func partitionAgentMessages(queue []*ControlMessage) (agent, other []*ControlMessage) {
-	for _, msg := range queue {
-		if msg.Type == "agent_message" {
-			agent = append(agent, msg)
-			continue
-		}
-		other = append(other, msg)
-	}
-	return agent, other
 }
 
 func bearerToken(r *http.Request) string {
@@ -3745,6 +3745,7 @@ func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (fun
 		return nil, messaging.ErrTargetUnavailable
 	}
 	queued := &ControlMessage{
+		pickedUp:  msg.PickedUp,
 		ID:        msg.MessageID,
 		Type:      msg.Kind,
 		RunID:     target,
@@ -3826,31 +3827,31 @@ func (m localMessenger) Send(ctx context.Context, req messaging.SendRequest) (me
 	return messaging.SendResult{Outcome: res.Outcome, MessageID: res.MessageID, Generation: res.Generation}, err
 }
 
-const busyWait = time.Second
-
 func (m localMessenger) Wait(ctx context.Context, req messaging.WaitRequest) (messaging.WaitResult, error) {
 	b := m.broker
 	key := m.key(req.Sender, req.MessageID, req.Generation)
-	id := b.store.Target(key)
+	id, pickup := b.store.Delivery(key)
 	target := b.GetRun(id)
 	if target == nil {
 		return b.store.Wait(ctx, key, req.Timeout)
 	}
-	busy := false
-	if req.ReturnIfBusy && (req.Timeout <= 0 || req.Timeout > busyWait) && b.hasInbox(key.Sender) {
-		target.Mu.Lock()
-		busy = !target.descendant && target.Info != nil && target.Info.Status == "running"
-		target.Mu.Unlock()
-		if busy {
-			req.Timeout = busyWait
+	var check func() bool
+	if req.ReturnIfBusy {
+		eligible := func() bool {
+			if b.GetRun(id) != target || !b.hasInbox(key.Sender) {
+				return false
+			}
+			target.Mu.Lock()
+			defer target.Mu.Unlock()
+			return !target.descendant && target.peerUnavailableLocked(time.Now()) == "" && target.Info != nil && target.Info.Status == "running"
+		}
+		if eligible() {
+			check = eligible
 		}
 	}
-	res, err := b.store.Wait(ctx, key, req.Timeout)
+	res, err := b.store.WaitIfBusy(ctx, key, req.Timeout, check)
 	if err != nil || res.Outcome != messaging.OutcomeTimedOut {
 		return res, err
-	}
-	if busy {
-		return messaging.WaitResult{Outcome: messaging.OutcomeSent}, nil
 	}
 	if b.GetRun(id) != target {
 		return res, nil
@@ -3860,17 +3861,19 @@ func (m localMessenger) Wait(ctx context.Context, req messaging.WaitRequest) (me
 	if target.Info != nil && target.Info.Status != "unknown" {
 		res.TargetStatus = target.Info.Status
 	}
-	if target.descendant {
+	if target.descendant || pickup == nil {
 		return res, nil
 	}
-	pickedUp := true
-	for _, msg := range target.ControlQueue {
-		if msg.ID == key.MessageID && msg.FromRunID == key.Sender {
-			pickedUp = false
-			break
+	if pickup.Load() {
+		res.PickedUp = new(true)
+	} else {
+		for _, msg := range target.ControlQueue {
+			if msg.pickedUp == pickup {
+				res.PickedUp = new(false)
+				break
+			}
 		}
 	}
-	res.PickedUp = &pickedUp
 	return res, nil
 }
 
@@ -3881,7 +3884,9 @@ func (b *Broker) hasInbox(id string) bool {
 	}
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
-	return !st.descendant && !st.peerRetired && time.Since(st.lastInboxPoll) < 3*b.pollTimeout
+	// Allow a consumer to issue its next long poll between requests.
+	const repollGap = 250 * time.Millisecond
+	return !st.descendant && st.peerUnavailableLocked(time.Now()) == "" && (st.inboxConsumers > 0 || time.Since(st.lastLongPoll) < repollGap)
 }
 
 func (m localMessenger) Withdraw(ctx context.Context, req messaging.WithdrawRequest) (messaging.WithdrawResult, error) {

@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"time"
 )
 
@@ -153,6 +154,8 @@ type PreflightResult struct {
 // InboundMessage is a message received over a transport. Payload carries the
 // existing wire payload undecoded so no broker DTO is copied here.
 type InboundMessage struct {
+	// PickedUp is set by the local queue only when a consumer drains this ask.
+	PickedUp  *atomic.Bool `json:"-"`
 	MessageID string
 	FromRunID string
 	Sender    string
