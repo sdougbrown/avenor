@@ -104,6 +104,10 @@ type edge struct {
 	waiters int
 	// A refused inbox delivery can only be recovered by a live reader.
 	inboxRefused bool
+	// The asker's run has been removed, so nothing may be delivered to it.
+	askerGone bool
+	// The recipient identity the backend reported when the ask was admitted.
+	recipient any
 }
 
 // fence is a terminal record retained until its deadline.
@@ -326,6 +330,10 @@ func (s *Store) Admit(ctx context.Context, req AdmitRequest) (AdmitResult, error
 	if s.backend != nil {
 		e.pickedUp = new(atomic.Bool)
 		msg.PickedUp = e.pickedUp
+		if h, ok := s.backend.(interface{ RecipientHandle(string) any }); ok {
+			e.recipient = h.RecipientHandle(req.Target)
+			msg.Recipient = e.recipient
+		}
 		remove, err := s.backend.Publish(req.Target, msg)
 		if err != nil {
 			result.Outcome = messaging.OutcomeNotSent
@@ -547,7 +555,7 @@ type pendingDelivery struct {
 // inboxLocked reserves a reply for delivery only when no parked reader
 // can take it. The route always names the answer, not the original ask.
 func (s *Store) inboxLocked(e *edge) *pendingDelivery {
-	if e.waiters != 0 || e.reply == nil || e.inboxRefused {
+	if e.waiters != 0 || e.reply == nil || e.inboxRefused || e.askerGone {
 		return nil
 	}
 	msg := e.claimReply()
@@ -570,6 +578,7 @@ func (s *Store) deliver(ctx context.Context, late *pendingDelivery) error {
 	e := late.edge
 	msg := *late.msg
 	msg.MessageID = messaging.ReplyID(e.key.MessageID)
+	msg.Recipient = e.recipient
 	var err error
 	neverQueued := true
 	switch {
@@ -790,8 +799,13 @@ func (s *Store) RemoveRun(runID string) {
 	defer s.mu.Unlock()
 	for _, e := range s.active {
 		if e.key.Sender == runID && e.completed {
+			e.askerGone = true
+			e.reply = nil
 			s.consumeLocked(e)
 		} else if e.key.Sender == runID || e.target == runID {
+			if e.key.Sender == runID {
+				e.askerGone = true
+			}
 			s.completeLocked(e, messaging.OutcomeLost)
 		}
 	}
@@ -805,8 +819,13 @@ func (s *Store) RemoveRun(runID string) {
 // Reset terminates all waits, clears ask state and rotates the generation.
 func (s *Store) Reset() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var late []*pendingDelivery
 	for _, e := range s.active {
+		if e.completed && e.outcome == messaging.OutcomeReplied && e.reply != nil && e.waiters == 0 {
+			// With no parked waiter, an accepted reply goes to the asker's inbox
+			// once before the edge detaches, so Reset cannot drop it.
+			late = append(late, &pendingDelivery{edge: e, msg: e.claimReply()})
+		}
 		s.completeLocked(e, messaging.OutcomeLost)
 	}
 	s.active = make(map[messaging.FenceKey]*edge)
@@ -817,6 +836,10 @@ func (s *Store) Reset() {
 	s.absentBySender = make(map[string]int)
 	s.absentFences = 0
 	s.generation = messaging.NewGeneration()
+	s.mu.Unlock()
+	for _, p := range late {
+		_ = s.deliverAfterWait(context.Background(), p)
+	}
 }
 
 // Receive drains inbound messages for sender through the installed backend.

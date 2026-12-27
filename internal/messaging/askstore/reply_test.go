@@ -329,6 +329,48 @@ func TestRemoveAskerDuringRefusedDelivery(t *testing.T) {
 	admitQuestion(t, s, key)
 }
 
+// A run ID can be reused after its run is removed or the store is reset, so a
+// wait left over from before must not queue its answer to the new run. A reset
+// hands the reply to the live asker; a removed asker gets nothing.
+func TestDetachedWaitDoesNotDeliverToReusedRun(t *testing.T) {
+	for name, detach := range map[string]func(*Store){
+		"removed": func(s *Store) { s.RemoveRun("alice") },
+		"reset":   (*Store).Reset,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := New(Options{})
+				key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+				admitQuestion(t, s, key)
+				backend := &recordingBackend{}
+				s.SetBackend(backend)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				res, err := s.WaitIfBusy(ctx, key, time.Minute, func() bool {
+					if _, err := s.Reply(t.Context(), key, "bob", []byte(`"old"`)); err != nil {
+						t.Error(err)
+					}
+					detach(s)
+					cancel()
+					return true
+				})
+				if !errors.Is(err, context.Canceled) || res.Reply != nil {
+					t.Fatalf("cancelled wait = %+v, %v", res, err)
+				}
+				// A reset hands an accepted reply to the live asker once. A
+				// removed asker receives nothing.
+				want := 0
+				if name == "reset" {
+					want = 1
+				}
+				if len(backend.published) != want {
+					t.Fatalf("published = %+v, want %d", backend.published, want)
+				}
+			})
+		})
+	}
+}
+
 type inboxBackend struct {
 	recordingBackend
 	queued int

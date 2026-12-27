@@ -3756,6 +3756,10 @@ type brokerBackend struct {
 	broker *Broker
 }
 
+// RecipientHandle identifies the run record that owns target now, so a late
+// delivery cannot reach another run that later registered the same ID.
+func (x brokerBackend) RecipientHandle(target string) any { return x.broker.GetRun(target) }
+
 func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (func(), error) {
 	// A run a registered child broker owns has no queue here. The parent's ask
 	// store still admits the one edge the cross-branch ask owns; the relay that
@@ -3767,6 +3771,9 @@ func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (fun
 	}
 	st := x.broker.GetRun(target)
 	if st == nil {
+		return nil, messaging.ErrTargetUnavailable
+	}
+	if msg.Recipient != nil && msg.Recipient != any(st) {
 		return nil, messaging.ErrTargetUnavailable
 	}
 	queued := &ControlMessage{
