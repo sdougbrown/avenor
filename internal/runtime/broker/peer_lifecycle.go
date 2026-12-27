@@ -64,7 +64,7 @@ func (b *Broker) handleRetirePeer(w http.ResponseWriter, r *http.Request) {
 	}
 	st.retirePeerLocked(time.Now())
 	st.Mu.Unlock()
-	b.recordRemoved(st.RunID, false)
+	b.recordRemoved(st.RunID, false, st)
 	b.pruneRetiredConversationGroups(st)
 	writeJSONBody(w, http.StatusOK, map[string]any{"retired": true})
 }
@@ -123,7 +123,7 @@ func (b *Broker) expirePeers(now time.Time) {
 		}
 		st.Mu.Unlock()
 		if expired {
-			b.recordRemoved(st.RunID, false)
+			b.recordRemoved(st.RunID, false, st)
 			b.pruneRetiredConversationGroups(st)
 		}
 		st.peerActivity.Unlock()

@@ -795,11 +795,20 @@ func (s *Store) fenceAbsentLocked(key messaging.FenceKey, now time.Time) (messag
 
 // RemoveRun terminates every edge the run owns or targets. A waiter sees
 // OutcomeLost because no delivery can reach it afterwards.
-func (s *Store) RemoveRun(runID string) {
+func (s *Store) RemoveRun(runID string) { s.removeRun(runID, nil) }
+
+// RemoveRunOf is RemoveRun for the one run identity being removed: a completed
+// edge accepted by a replacement that reused runID is left untouched.
+func (s *Store) RemoveRunOf(runID string, identity any) { s.removeRun(runID, identity) }
+
+func (s *Store) removeRun(runID string, identity any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.active {
 		if e.key.Sender == runID && e.completed {
+			if identity != nil && e.recipient != identity {
+				continue
+			}
 			e.askerGone = true
 			e.reply = nil
 			s.consumeLocked(e)

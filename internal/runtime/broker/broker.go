@@ -3672,7 +3672,7 @@ func (b *Broker) DeleteRun(runID string) {
 	if !ok {
 		return
 	}
-	b.recordRemoved(runID, descendant)
+	b.recordRemoved(runID, descendant, st)
 	b.pruneRetiredConversationGroups(st)
 }
 
@@ -3680,10 +3680,10 @@ func (b *Broker) DeleteRun(runID string) {
 // and the run-set change a host publishes. It runs after the record left the
 // broker, outside the broker mutex. Registration handlers publish descendant
 // changes once per batch rather than once per record.
-func (b *Broker) recordRemoved(runID string, descendant bool) {
+func (b *Broker) recordRemoved(runID string, descendant bool, st *RunState) {
 	// No owner is left to wait for or cancel this run's asks, and asks
 	// addressed to it can never be answered.
-	b.store.RemoveRun(runID)
+	b.store.RemoveRunOf(runID, any(st))
 	if !descendant {
 		b.runSetChanged()
 	}
@@ -3708,7 +3708,7 @@ func (b *Broker) DeleteRunIfToken(runID, token string) bool {
 	// leaked grant would outlive the run it belongs to.
 	b.attachForget(runID)
 	b.mu.Unlock()
-	b.recordRemoved(runID, descendant)
+	b.recordRemoved(runID, descendant, st)
 	b.pruneRetiredConversationGroups(st)
 	return true
 }
