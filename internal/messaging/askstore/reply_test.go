@@ -1,0 +1,202 @@
+package askstore
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/sdougbrown/avenor/internal/messaging"
+)
+
+func admitQuestion(t *testing.T, s *Store, key messaging.FenceKey) {
+	t.Helper()
+	res, err := s.Admit(t.Context(), AdmitRequest{
+		Sender: messaging.Identity{RunID: key.Sender}, Target: "bob",
+		MessageID: key.MessageID, Generation: key.Generation, Legacy: key.Generation == "",
+	})
+	if err != nil || res.Outcome != messaging.OutcomeSent {
+		t.Fatalf("Admit = %+v, %v", res, err)
+	}
+}
+
+func TestCancelDuringReplyDeliversToInbox(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// Wake the parked select while Reply holds the lock. The waiter
+		// cannot handle cancellation until the reply has completed.
+		var answering bool
+		s := New(Options{Clock: func() time.Time {
+			if answering {
+				cancel()
+			}
+			return time.Now()
+		}})
+		key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+		admitQuestion(t, s, key)
+		var inbox []messaging.InboundMessage
+		s.SetRemoteDeliver(func(ctx context.Context, target string, msg messaging.InboundMessage) (func(), error) {
+			if ctx.Err() != nil || target != key.Sender {
+				t.Errorf("delivery to %q, context error %v", target, ctx.Err())
+			}
+			inbox = append(inbox, msg)
+			return nil, nil
+		})
+		go func() {
+			res, err := s.Wait(ctx, key, time.Minute)
+			if !errors.Is(err, context.Canceled) || res.Outcome != messaging.OutcomePossiblyPending || res.Reply != nil {
+				t.Errorf("cancelled wait = %+v, %v", res, err)
+			}
+		}()
+		synctest.Wait()
+		answering = true
+		if out, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil || out != messaging.OutcomeReplied {
+			t.Fatalf("Reply = %v, %v", out, err)
+		}
+		synctest.Wait()
+		if _, err := s.Withdraw(key); err != nil {
+			t.Fatal(err)
+		}
+		if len(inbox) != 1 || inbox[0].MessageID != messaging.ReplyID(key.MessageID) || string(inbox[0].Payload) != `"answer"` {
+			t.Fatalf("inbox = %+v, want one answer", inbox)
+		}
+	})
+}
+
+func TestTimeoutLeavesReplyForParkedWaiter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Options{})
+		id, err := messaging.NewMsgID(time.Now(), time.Now().Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := messaging.FenceKey{Sender: "alice", MessageID: id, Generation: s.Generation()}
+		admitQuestion(t, s, key)
+		backend := &recordingBackend{}
+		s.SetBackend(backend)
+		done := make(chan messaging.WaitResult, 1)
+		go func() {
+			res, err := s.Wait(t.Context(), key, time.Minute)
+			if err != nil {
+				t.Error(err)
+			}
+			done <- res
+		}()
+		synctest.Wait()
+		if res, err := s.Wait(t.Context(), key, time.Second); err != nil || res.Outcome != messaging.OutcomeTimedOut {
+			t.Fatalf("short wait = %+v, %v", res, err)
+		}
+		if out, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil || out != messaging.OutcomeReplied {
+			t.Fatalf("Reply = %v, %v", out, err)
+		}
+		res := <-done
+		if res.Outcome != messaging.OutcomeReplied || res.Reply == nil || string(res.Reply.Payload) != `"answer"` {
+			t.Fatalf("long wait = %+v", res)
+		}
+		if from, to, ok := s.TellRoute(res.Reply.MessageID); !ok || from != "bob" || to != key.Sender {
+			t.Errorf("missing route for %q", res.Reply.MessageID)
+		}
+		if len(backend.published) != 0 {
+			t.Fatalf("inbox also received %v", backend.published)
+		}
+	})
+}
+
+func TestLateReplyWithoutParkedWaiter(t *testing.T) {
+	s := New(Options{})
+	key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+	admitQuestion(t, s, key)
+	backend := &recordingBackend{}
+	s.SetBackend(backend)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.Wait(ctx, key, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if out, err := s.Reply(t.Context(), key, "bob", []byte(`"answer"`)); err != nil || out != messaging.OutcomeReplied {
+		t.Fatalf("Reply = %v, %v", out, err)
+	}
+	if len(backend.published) != 1 || backend.targets[0] != key.Sender || backend.published[0].MessageID != messaging.ReplyID(key.MessageID) || string(backend.published[0].Payload) != `"answer"` {
+		t.Fatalf("inbox = %+v, want one answer", backend.published)
+	}
+	if res, err := s.Wait(t.Context(), key, time.Minute); err != nil || res.Outcome != messaging.OutcomeEdgeAbsent || res.Reply != nil {
+		t.Fatalf("repeat wait = %+v, %v", res, err)
+	}
+}
+
+func TestOldWaitLeavesReusedAskAfterReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Options{})
+		key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+		admitQuestion(t, s, key)
+		old, err := s.WaitIfBusy(t.Context(), key, time.Minute, func() bool {
+			if out, err := s.Reply(t.Context(), key, "bob", []byte(`"old"`)); err != nil || out != messaging.OutcomeReplied {
+				t.Fatalf("old reply = %v, %v", out, err)
+			}
+			s.Reset()
+			admitQuestion(t, s, key)
+			return true
+		})
+		if err != nil || old.Reply == nil || string(old.Reply.Payload) != `"old"` {
+			t.Fatalf("old wait = %+v, %v", old, err)
+		}
+		if _, err := s.Reply(t.Context(), key, "bob", []byte(`"new"`)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Wait(t.Context(), key, time.Minute); err != nil || got.Reply == nil || string(got.Reply.Payload) != `"new"` {
+			t.Fatalf("new wait = %+v, %v", got, err)
+		}
+	})
+}
+
+func TestReplyOwnershipRace(t *testing.T) {
+	for i := range 200 {
+		s := New(Options{})
+		key := messaging.FenceKey{Sender: "alice", MessageID: "question"}
+		admitQuestion(t, s, key)
+		var delivered atomic.Int32
+		s.SetRemoteDeliver(func(context.Context, string, messaging.InboundMessage) (func(), error) {
+			delivered.Add(1)
+			return func() { delivered.Add(-1) }, nil
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		race := func(fn func()) { wg.Go(func() { <-start; fn() }) }
+		wait := func(ctx context.Context, timeout time.Duration) {
+			res, err := s.Wait(ctx, key, timeout)
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+			if res.Reply != nil {
+				delivered.Add(1)
+			}
+		}
+		var accepted messaging.Outcome
+		race(func() {
+			var err error
+			accepted, err = s.Reply(t.Context(), key, "bob", []byte(`"answer"`))
+			if err != nil {
+				t.Error(err)
+			}
+		})
+		race(func() { wait(ctx, time.Minute) })
+		race(func() { wait(t.Context(), time.Nanosecond) })
+		race(cancel)
+		race(func() { _, _ = s.Withdraw(key) })
+		race(s.Reset)
+		close(start)
+		wg.Wait()
+		var want int32
+		if accepted == messaging.OutcomeReplied {
+			want = 1
+		}
+		if got := delivered.Load(); got != want {
+			t.Fatalf("iteration %d: reply %s, deliveries %d, want %d", i, accepted, got, want)
+		}
+	}
+}

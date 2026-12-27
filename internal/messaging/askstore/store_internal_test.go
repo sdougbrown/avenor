@@ -845,11 +845,9 @@ func TestStoreLateReplyToAbandonedEdgeRecordsTheAskersAnswerRoute(t *testing.T) 
 		if outcome, err := store.Reply(t.Context(), key, "bob", json.RawMessage(`{"message":"late pong"}`)); err != nil || outcome != messaging.OutcomeReplied {
 			t.Fatalf("late Reply = (%q, %v), want replied", outcome, err)
 		}
-		// The first publish is the ask itself, queued to the target at admission;
-		// the second is the late answer, delivered to the asker's queue.
-		if len(backend.published) != 2 || backend.published[1].MessageID != messaging.ReplyID(msgID) ||
-			string(backend.published[1].Payload) != `{"message":"late pong"}` {
-			t.Fatalf("published = %+v, want the late answer delivered to the asker", backend.published)
+		// The parked waiter owns the answer, so only the ask is queued.
+		if len(backend.published) != 1 || backend.published[0].MessageID != msgID {
+			t.Fatalf("published = %+v, want only the ask", backend.published)
 		}
 		sender, target, ok := store.TellRoute(messaging.ReplyID(msgID))
 		if !ok || sender != "bob" || target != "alice" {
