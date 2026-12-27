@@ -443,8 +443,8 @@ any other value with `invalid_request`. Zero or omission uses the shared default
 of 600 seconds.
 
 With `ask`, add `--return-if-busy` if you can keep working without the answer.
-After one second, `ask` can return `sent` if the target is still running
-and your inbox still has a consumer. The reply then arrives as a message.
+After one second, `ask` can return `sent` if the target is running
+and your inbox has a consumer at that point. The reply then arrives as a message.
 A faster answer returns `replied`. A one-off read does not count as a live
 inbox. The command waits normally for a target on another branch, a timeout
 of one second or less, or an inactive inbox. On timeout, check `picked_up`

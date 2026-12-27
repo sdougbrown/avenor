@@ -254,13 +254,15 @@ this field across branches. `target_status` reports the target's status after
 the wait, when known. Older brokers can omit both fields.
 
 Set `return_if_busy: true` on an ask to keep working while the target is
-running. If the target is still running and your inbox still has a consumer
-after one second, the broker returns `sent` and delivers the reply to your
+running. If the target is running and your inbox has a consumer at the
+one-second check, the broker returns `sent` and delivers the reply to your
 inbox. You can still withdraw the ask. A faster answer returns `replied`.
 An active delivery loop or a continuing long poll counts as a consumer;
 a one-off receive or `nowait` poll does not. The broker waits normally for
 a target on another branch, a timeout of one second or less, or a missing
-consumer.
+consumer. DSH always waits normally because it delivers inbox messages only
+from tracked delegations. Pi's supervisor-host inbox also waits normally:
+its individual receives do not establish a continuing consumer.
 
 Each run gets its own directory under `feed-asks`. The default root is pruned
 when a feed starts: records older than thirty days go, and a run directory left

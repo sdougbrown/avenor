@@ -21,6 +21,17 @@ import type { ParentAgent } from './types.js'
 export type MessagingClient = Awaited<ReturnType<typeof getSupervisorClient>>['client']
 type PendingAskMap = Map<string, PendingAsk>
 
+// DSH delivers inbox frames only for tracked delegations. An arbitrary
+// peer's reply must stay with the caller instead of going to that inbox.
+function blockingAsk(args: unknown): unknown {
+  if (args && typeof args === 'object' && 'action' in args && args.action === 'ask'
+    && 'return_if_busy' in args && typeof args.return_if_busy === 'boolean') {
+    const { return_if_busy: _, ...rest } = args
+    return rest
+  }
+  return args
+}
+
 /** The broker identity a host surface answers as when it has no binding. */
 export const HOST_RUN_ID = SUPERVISOR_RUN_ID
 
@@ -129,7 +140,7 @@ export async function createMessagingHost(options: MessagingHostOptions): Promis
 
   return {
     hostRunId: SUPERVISOR_RUN_ID,
-    message: (args) => messageTool(args, provider),
+    message: (args) => messageTool(blockingAsk(args), provider),
     peers: (args) => peersTool(args, provider),
   }
 }
@@ -252,7 +263,7 @@ export function createMessagingRuntime(options: MessagingRuntimeOptions = {}): M
     },
     async message(args, sessionId) {
       if (sessionId === undefined) return (await runtime.host()).message(args)
-      return messageTool(args, await providerFor(sessionId))
+      return messageTool(blockingAsk(args), await providerFor(sessionId))
     },
     async peers(args, sessionId) {
       if (sessionId === undefined) return (await runtime.host()).peers(args)
