@@ -3310,14 +3310,16 @@ func (s *Supervisor) runLoopChild(ctx context.Context, child *childRuntime, cfg 
 				s.broker.DeleteRun(rid)
 			}
 		}
-		s.finishRunEnded(child)
 		// Close the notification gate and wait for in-flight lifecycle pushes
 		// before retiring the workflow run on the broker; over parentlink,
 		// DeleteRun retracts the child's credential at the parent broker.
+		// Retire it before completing, so a shutdown that returns after the
+		// runtime completes cannot observe the record still live.
 		child.closeAndWaitParentNotifies()
 		if s.broker != nil {
 			s.broker.DeleteRun(child.id)
 		}
+		s.finishRunEnded(child)
 	}()
 
 	if s.broker != nil {
@@ -3612,14 +3614,16 @@ func (s *Supervisor) runTeamChild(ctx context.Context, child *childRuntime, cfg 
 				s.broker.DeleteRun(rid)
 			}
 		}
-		s.finishRunEnded(child)
 		// Close the notification gate and wait for in-flight lifecycle pushes
 		// before retiring the workflow run on the broker; over parentlink,
 		// DeleteRun retracts the child's credential at the parent broker.
+		// Retire it before completing, so a shutdown that returns after the
+		// runtime completes cannot observe the record still live.
 		child.closeAndWaitParentNotifies()
 		if s.broker != nil {
 			s.broker.DeleteRun(child.id)
 		}
+		s.finishRunEnded(child)
 	}()
 
 	if s.broker != nil {
