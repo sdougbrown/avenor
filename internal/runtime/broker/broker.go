@@ -533,7 +533,7 @@ func New(globalToken string) *Broker {
 // a child branch owns has no queue here, so the answer relays the way a tell
 // does — the reply's own route, already recorded, is what makes the asker's
 // answer routable. Everything else queues through the broker backend.
-func (b *Broker) lateReplyDeliver(ctx context.Context, target string, msg messaging.InboundMessage) (func(), error) {
+func (b *Broker) lateReplyDeliver(ctx context.Context, target string, msg messaging.InboundMessage) (neverQueued bool, err error) {
 	if link, _ := b.parentSeam(); link != nil && link.Owns(target) {
 		err := b.seam().Tell(ctx, messaging.TellRequest{
 			FromRunID:     msg.FromRunID,
@@ -543,14 +543,13 @@ func (b *Broker) lateReplyDeliver(ctx context.Context, target string, msg messag
 			CorrelationID: msg.MessageID,
 		})
 		if err != nil {
-			// The relay failed, so the recorded route is retracted: a retried
-			// reply is admitted instead of being refused for a message that was
-			// never delivered.
 			b.store.DeleteTellRoute(msg.MessageID)
 		}
-		return func() {}, err
+		// A missing response does not prove the child failed to queue it.
+		return false, err
 	}
-	return b.store.Backend().Publish(target, msg)
+	_, err = b.store.Backend().Publish(target, msg)
+	return err != nil, err
 }
 
 // SetIdentity sets the supervisor identity this broker mints run records under.
@@ -1947,6 +1946,18 @@ func (b *Broker) handleCancelMessage(w http.ResponseWriter, r *http.Request) {
 		Generation: fullBody.Generation,
 	})
 	if err != nil {
+		if res.Outcome == messaging.OutcomeReplied {
+			// The handoff failed, not the ask. The wire code's default
+			// outcome would classify an answered ask as unsent.
+			code := messaging.WireCodeFor(err)
+			writeJSONBody(w, messaging.WireStatusFor(code), map[string]any{
+				"error":   err.Error(),
+				"code":    code,
+				"outcome": res.Outcome,
+				"fence":   fenceBody(res.Fence),
+			})
+			return
+		}
 		if errors.Is(err, messaging.ErrGenerationMismatch) {
 			writeCodedError(w, http.StatusConflict, "generation mismatch", "generation-mismatch")
 			return
@@ -3661,7 +3672,7 @@ func (b *Broker) DeleteRun(runID string) {
 	if !ok {
 		return
 	}
-	b.recordRemoved(runID, descendant)
+	b.recordRemoved(runID, descendant, st)
 	b.pruneRetiredConversationGroups(st)
 }
 
@@ -3669,10 +3680,10 @@ func (b *Broker) DeleteRun(runID string) {
 // and the run-set change a host publishes. It runs after the record left the
 // broker, outside the broker mutex. Registration handlers publish descendant
 // changes once per batch rather than once per record.
-func (b *Broker) recordRemoved(runID string, descendant bool) {
+func (b *Broker) recordRemoved(runID string, descendant bool, st *RunState) {
 	// No owner is left to wait for or cancel this run's asks, and asks
 	// addressed to it can never be answered.
-	b.store.RemoveRun(runID)
+	b.store.RemoveRunOf(runID, any(st))
 	if !descendant {
 		b.runSetChanged()
 	}
@@ -3697,7 +3708,7 @@ func (b *Broker) DeleteRunIfToken(runID, token string) bool {
 	// leaked grant would outlive the run it belongs to.
 	b.attachForget(runID)
 	b.mu.Unlock()
-	b.recordRemoved(runID, descendant)
+	b.recordRemoved(runID, descendant, st)
 	b.pruneRetiredConversationGroups(st)
 	return true
 }
@@ -3745,6 +3756,11 @@ type brokerBackend struct {
 	broker *Broker
 }
 
+// RecipientHandle implements askstore.RecipientBinder: it identifies the run
+// record that owns target now, so a late delivery cannot reach another run that
+// later registered the same ID.
+func (x brokerBackend) RecipientHandle(target string) any { return x.broker.GetRun(target) }
+
 func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (func(), error) {
 	// A run a registered child broker owns has no queue here. The parent's ask
 	// store still admits the one edge the cross-branch ask owns; the relay that
@@ -3756,6 +3772,9 @@ func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (fun
 	}
 	st := x.broker.GetRun(target)
 	if st == nil {
+		return nil, messaging.ErrTargetUnavailable
+	}
+	if msg.Recipient != nil && msg.Recipient != any(st) {
 		return nil, messaging.ErrTargetUnavailable
 	}
 	queued := &ControlMessage{

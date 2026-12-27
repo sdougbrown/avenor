@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -141,5 +142,31 @@ func TestBusyWaitDecision(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A late reply carries the identity of the run that admitted the ask, so a run
+// that later registers the same id never receives it.
+func TestLateReplySkipsAReusedRunID(t *testing.T) {
+	b := New("")
+	if _, _, err := b.ensureRun("alice", "", false); err != nil {
+		t.Fatal(err)
+	}
+	backend := brokerBackend{broker: b}
+	old := backend.RecipientHandle("alice")
+	if old == nil {
+		t.Fatal("first run has no handle")
+	}
+	b.mu.Lock()
+	delete(b.runs, "alice")
+	b.mu.Unlock()
+	if _, _, err := b.ensureRun("alice", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backend.Publish("alice", messaging.InboundMessage{MessageID: "m1", Kind: "agent_message", Recipient: old}); !errors.Is(err, messaging.ErrTargetUnavailable) {
+		t.Fatalf("Publish to reused run = %v, want target unavailable", err)
+	}
+	if _, err := backend.Publish("alice", messaging.InboundMessage{MessageID: "m2", Kind: "agent_message", Recipient: backend.RecipientHandle("alice")}); err != nil {
+		t.Fatalf("Publish to the current run = %v", err)
 	}
 }
