@@ -5176,6 +5176,9 @@ func (s *Supervisor) shutdown(mode string) int {
 		go func(r *childRuntime) {
 			defer wg.Done()
 			<-r.done
+			if r.runDone != nil {
+				<-r.runDone
+			}
 		}(rt)
 	}
 	allDone := make(chan struct{})
@@ -5189,9 +5192,20 @@ func (s *Supervisor) shutdown(mode string) int {
 	case <-time.After(timeout):
 		remaining := 0
 		for _, rt := range runtimes {
+			finished := false
 			select {
 			case <-rt.done:
+				finished = true
 			default:
+			}
+			if finished && rt.runDone != nil {
+				select {
+				case <-rt.runDone:
+				default:
+					finished = false
+				}
+			}
+			if !finished {
 				remaining++
 			}
 		}
