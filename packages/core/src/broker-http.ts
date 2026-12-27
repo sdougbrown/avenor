@@ -32,6 +32,14 @@ export class BrokerHttpError extends Error {
   readonly code: string
   readonly body: string
 
+  envelope(): Record<string, unknown> | undefined {
+    try {
+      return JSON.parse(this.body)
+    } catch {
+      return undefined
+    }
+  }
+
   constructor(path: string, status: number, body: string, code = '') {
     super(`broker ${path}: ${status} ${body}`)
     this.name = 'BrokerHttpError'
@@ -250,6 +258,7 @@ function pinGeneration(env: SubAgentEnv, fetchImpl: typeof fetch): BrokerGenerat
 }
 
 interface BrokerAskArgs {
+  returnIfBusy?: boolean
   toRunId: string
   message: string
   /** Bound on the wait for a reply; ignores a non-positive or non-finite value. */
@@ -448,14 +457,8 @@ function unenvelopedOutcome(status: number): MessageOutcome {
  */
 function brokerErrorOutcome(error: unknown): MessageOutcome | undefined {
   if (!(error instanceof BrokerHttpError)) return undefined
-  try {
-    const parsed = JSON.parse(error.body) as Record<string, unknown> | null
-    if (parsed && typeof parsed.outcome === 'string' && parsed.outcome) {
-      return parsed.outcome as MessageOutcome
-    }
-  } catch {
-    // A body that is not JSON carries no envelope of its own.
-  }
+  const parsed = error.envelope()
+  if (typeof parsed?.outcome === 'string' && parsed.outcome) return parsed.outcome as MessageOutcome
   if (error.code) return knownCodeOutcome(error.code) ?? 'possibly-pending'
   return unenvelopedOutcome(error.status)
 }
@@ -520,13 +523,23 @@ async function brokerAsk(
 
   let reply: unknown
   try {
-    reply = await postBroker(env, '/wait_reply', { waiting_for: messageId, generation }, fetchImpl, signal)
+    reply = await postBroker(env, '/wait_reply', {
+      waiting_for: messageId, generation, timeout_ms: timeoutMs,
+      ...(args.returnIfBusy ? { return_if_busy: true } : {}),
+    }, fetchImpl, combineSignals(args.signal, timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs + ASK_CLEANUP_TIMEOUT_MS) : undefined))
   } catch (error) {
     const timedOut = (error instanceof Error && error.name === 'TimeoutError')
       || brokerErrorOutcome(error) === 'timed-out'
     // The wait ended, but the ask did not: its edge stays open so a late answer
     // still reaches the asker. An aborted wait keeps it open the same way.
-    if (timedOut) return { outcome: 'timed-out', messageId }
+    if (timedOut) {
+      const facts = error instanceof BrokerHttpError ? error.envelope() : undefined
+      return {
+        outcome: 'timed-out', messageId,
+        ...(typeof facts?.picked_up === 'boolean' ? { pickedUp: facts.picked_up } : {}),
+        ...(typeof facts?.target_status === 'string' ? { targetStatus: facts.target_status } : {}),
+      }
+    }
     if (signal?.aborted) return { outcome: 'possibly-pending', messageId }
     const outcome = brokerErrorOutcome(error)
     if (outcome) return { outcome, messageId }
@@ -696,8 +709,8 @@ export function createBrokerChildBroker(
       }
     },
 
-    ask(targetRunId, message, messageId, timeoutMs, signal) {
-      return brokerAsk(env, { toRunId: targetRunId, message, timeoutMs, signal }, messageId, transport, pin)
+    ask(targetRunId, message, messageId, timeoutMs, signal, returnIfBusy) {
+      return brokerAsk(env, { toRunId: targetRunId, message, timeoutMs, signal, returnIfBusy }, messageId, transport, pin)
     },
 
     // A reply carries no generation: the broker completes the edge by looking it

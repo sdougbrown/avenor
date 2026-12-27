@@ -81,13 +81,15 @@ type ControlReplier interface {
 // surface builds a sentence and the caller always learns whether an ask can
 // still be withdrawn.
 type Result struct {
-	Action    string
-	Outcome   messaging.Outcome
-	MessageID string
-	RunID     string // public run id when the surface has one, else the broker run id
-	RuntimeID string // broker/runtime id of the resolved target (peers `last`)
-	Label     string // the resolved target's display name (harness name, else SessionInfo.Label)
-	Reply     string // the reply body, ask/replied only; empty everywhere else
+	PickedUp     *bool
+	TargetStatus string
+	Action       string
+	Outcome      messaging.Outcome
+	MessageID    string
+	RunID        string // public run id when the surface has one, else the broker run id
+	RuntimeID    string // broker/runtime id of the resolved target (peers `last`)
+	Label        string // the resolved target's display name (harness name, else SessionInfo.Label)
+	Reply        string // the reply body, ask/replied only; empty everywhere else
 	// ReplyID is the reply's own route key (ask/replied only), so the asker can
 	// answer the answer. Empty everywhere else.
 	ReplyID string
@@ -350,6 +352,7 @@ func (r *Router) ask(ctx context.Context, input messageInput, res messaging.Reso
 	}
 	send.Generation = r.provider.Generation()
 	wait.Generation = send.Generation
+	wait.ReturnIfBusy = input.ReturnIfBusy
 	wait.Timeout = time.Duration(input.timeoutMS()) * time.Millisecond
 
 	answered, askErr := r.client.Ask(ctx, send, wait)
@@ -363,11 +366,19 @@ func (r *Router) ask(ctx context.Context, input messageInput, res messaging.Reso
 			"message_id": quote(result.MessageID),
 			"target":     quote(label),
 		})
+		if result.Outcome == messaging.OutcomeTimedOut {
+			result.PickedUp, result.TargetStatus = answered.PickedUp, answered.TargetStatus
+			result.Text += askclient.TimeoutDetail(answered.WaitResult)
+		}
 		return result, nil
 	}
 	result.Outcome = answered.Outcome
 	result.MessageID = answered.MessageID
-	reply, renderErr := askclient.RenderReply(messaging.WaitResult{Outcome: answered.Outcome, Reply: answered.Reply})
+	if result.Outcome == messaging.OutcomeSent {
+		result.Text = messaging.RenderOutcome(actionAsk, result.Outcome, map[string]string{"message_id": quote(result.MessageID), "target": quote(label)})
+		return result, nil
+	}
+	reply, renderErr := answered.Text()
 	if renderErr != nil {
 		return Result{}, refused(renderErr)
 	}
@@ -730,6 +741,7 @@ type messageInput struct {
 	Message        string          `json:"message"`
 	ReplyTo        string          `json:"reply_to"`
 	MessageID      string          `json:"message_id"`
+	ReturnIfBusy   bool            `json:"return_if_busy"`
 	TimeoutMS      json.Number     `json:"timeout_ms"`
 	Label          string          `json:"label"`
 	IdempotencyKey string          `json:"idempotency_key"`
@@ -815,6 +827,12 @@ func (r Result) Output() map[string]any {
 	}
 	if r.Reply != "" {
 		out["reply"] = r.Reply
+	}
+	if r.PickedUp != nil {
+		out["picked_up"] = *r.PickedUp
+	}
+	if r.TargetStatus != "" {
+		out["target_status"] = r.TargetStatus
 	}
 	if r.ReplyID != "" {
 		out["reply_id"] = r.ReplyID

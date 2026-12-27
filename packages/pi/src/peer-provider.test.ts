@@ -225,6 +225,17 @@ test('incomplete remote listings cannot fall back to a local match', async () =>
 })
 
 
+test('a combined ask forwards every option to the owning provider', async () => {
+  const remote = provider('central', [{ run_id: 'remote' }], [])
+  const asked: unknown[] = []
+  remote.ask = async (...args) => { asked.push(args); return { outcome: 'sent' } }
+  const p = combinePeerProviders(provider('local', [], []), remote)
+  const r = await p.resolve('remote')
+  const { signal } = new AbortController()
+  await p.ask(r.routeKey ?? r.runId, 'question', { timeoutMs: 5000, signal, returnIfBusy: true })
+  expect(asked).toEqual([['remote', 'question', { timeoutMs: 5000, signal, returnIfBusy: true, publicRunId: undefined }]])
+})
+
 test('withdrawals retain the sending provider and refuse unknown ownership', async () => {
   const sent: string[] = []
   const p = combinePeerProviders(provider('local', [{ run_id: 'child' }], sent), provider('central', [{ run_id: 'remote' }], sent))

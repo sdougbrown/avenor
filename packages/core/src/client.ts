@@ -179,6 +179,7 @@ export interface MessageSendResult {
 }
 
 export interface MessageWaitParams {
+  return_if_busy?: boolean
   message_id: string
   generation: string
   timeout_ms?: number
@@ -193,6 +194,8 @@ export interface MessageInbound {
 }
 
 export interface MessageWaitResult {
+  picked_up?: boolean
+  target_status?: string
   outcome: string
   message_id?: string
   reply?: MessageInbound

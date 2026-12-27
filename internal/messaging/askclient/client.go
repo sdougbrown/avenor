@@ -44,14 +44,13 @@ func New(t messaging.Transport, opts Options) *Client {
 type AskResult struct {
 	MessageID  string
 	Generation string
-	Outcome    messaging.Outcome
-	Reply      *messaging.InboundMessage
+	messaging.WaitResult
 }
 
 // Text renders the ask result as text. It is the single renderer shared by the
 // MCP tool surfaces.
 func (r AskResult) Text() (string, error) {
-	return RenderReply(messaging.WaitResult{Outcome: r.Outcome, Reply: r.Reply})
+	return RenderReply(r.WaitResult)
 }
 
 // Error is a failed ask. Pending reports whether the message ID may still be
@@ -87,6 +86,7 @@ func (e *Error) Pending() bool {
 // waited for still arrives as an ordinary inbound message.
 //
 // Outcome mapping for the callers that adopt this client:
+//   - sent: the broker ended the busy wait and will queue a later reply.
 //   - replied: the legacy any-return is {message_id, from_run_id, payload};
 //     the tool surfaces render `Reply from <target>:\n` plus Text().
 //   - timed-out, withdrawn, edge-absent, lost and possibly-pending return an
@@ -147,8 +147,10 @@ func (c *Client) Ask(ctx context.Context, send messaging.SendRequest, wait messa
 	if waited.Outcome == "" {
 		waited.Outcome = messaging.OutcomePossiblyPending
 	}
-	result.Outcome = waited.Outcome
-	result.Reply = waited.Reply
+	result.WaitResult = waited
+	if wait.ReturnIfBusy && err == nil && waited.Outcome == messaging.OutcomeSent {
+		return result, nil
+	}
 	if err != nil || waited.Outcome != messaging.OutcomeReplied {
 		return result, &Error{
 			MessageID: result.MessageID,
@@ -248,7 +250,7 @@ func RenderReply(res messaging.WaitResult) (string, error) {
 		}
 		return renderFullReply(res.Reply), nil
 	case messaging.OutcomeTimedOut:
-		return "(timeout: no reply received)", nil
+		return "(timeout: no reply received)" + TimeoutDetail(res), nil
 	case messaging.OutcomeWithdrawn:
 		return "(cancelled)", nil
 	case messaging.OutcomeEdgeAbsent:
@@ -259,6 +261,22 @@ func RenderReply(res messaging.WaitResult) (string, error) {
 		return "(ask lost)", nil
 	}
 	return "", fmt.Errorf("askclient: cannot render outcome %q", res.Outcome)
+}
+
+// TimeoutDetail describes only facts the broker could verify at timeout.
+func TimeoutDetail(res messaging.WaitResult) string {
+	var detail string
+	if res.PickedUp != nil {
+		if *res.PickedUp {
+			detail = "; picked up"
+		} else {
+			detail = "; not picked up"
+		}
+	}
+	if res.TargetStatus != "" {
+		detail += "; target status: " + res.TargetStatus
+	}
+	return detail
 }
 
 // ReplyID reports the route key a reply carries, so an asker can answer the

@@ -103,6 +103,8 @@ export function hasWireType(value: unknown, kind: string): boolean {
       return true
     case 'string':
       return typeof value === 'string'
+    case 'boolean':
+      return typeof value === 'boolean'
     case 'integer':
       // Go's wire type is any mathematical integer. A JSON numeral too large
       // for a JS number parses to ±Infinity, which is still a mathematical
@@ -122,6 +124,8 @@ export function hasWireType(value: unknown, kind: string): boolean {
 
 function wrongTypeRepair(repair: RepairRender, kind: string, name: string): string {
   switch (kind) {
+    case 'boolean':
+      return repair('wrong_type_boolean', { name: quote(name) })
     case 'integer':
       return repair('wrong_type_integer', { name: quote(name) })
     case 'object':

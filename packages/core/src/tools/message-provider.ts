@@ -24,6 +24,7 @@ import { isResumableSentinel, isTerminalSentinel, sentinelStatus, translate } fr
 import { findExternalRunById, listExternalRuns, registerExternalRun } from './run-registry.js'
 import { resumableFromSession } from './sentinel-status.js'
 import type {
+  AskOptions,
   MessageProvider,
   MessageSurface,
   PeerRecord,
@@ -48,6 +49,7 @@ export interface MessageClient {
     message_id: string
     generation: string
     timeout_ms?: number
+    return_if_busy?: boolean
   }): Promise<MessageWaitResult>
   messageReply(params: {
     to_run_id: string
@@ -87,6 +89,7 @@ export interface ChildBroker extends Partial<import('../group.js').GroupProvider
     messageId: string,
     timeoutMs?: number,
     signal?: AbortSignal,
+    returnIfBusy?: boolean,
   ): Promise<ProviderResult>
   reply(askerRunId: string | undefined, inboundAskId: string, message: string): Promise<ProviderResult>
   withdraw(messageId: string): Promise<ProviderResult>
@@ -595,13 +598,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
       }
     },
 
-    async ask(
-      targetRunId: string,
-      message: string,
-      timeoutMs?: number,
-      signal?: AbortSignal,
-      publicRunId?: string,
-    ): Promise<ProviderResult> {
+    async ask(targetRunId: string, message: string, { timeoutMs, signal, publicRunId, returnIfBusy }: AskOptions = {}): Promise<ProviderResult> {
       const expected = expectedSentinel(publicRunId)
       const messageId = newMsgID()
       const body = JSON.stringify({
@@ -636,6 +633,7 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
           message_id: messageId,
           generation,
           ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}),
+          ...(returnIfBusy ? { return_if_busy: true } : {}),
         }), signal)
       } catch (error) {
         if (signal?.aborted) return { outcome: 'possibly-pending', messageId }
@@ -655,6 +653,10 @@ export function createHostMessageProvider(options: HostProviderOptions): Message
       const result: ProviderResult = {
         outcome: waited.outcome as MessageOutcome,
         messageId: firstNonEmpty(waited.message_id, messageId),
+      }
+      if (waited.outcome === 'timed-out') {
+        result.pickedUp = waited.picked_up
+        result.targetStatus = waited.target_status
       }
       if (waited.outcome === 'replied') {
         result.reply = renderReply(waited.reply)
@@ -964,7 +966,8 @@ export function createChildMessageProvider(options: ChildProviderOptions): Messa
     },
 
     tell: (targetRunId, message) => broker.tell(targetRunId, message, newMsgID()),
-    ask: (targetRunId, message, timeoutMs, signal) => broker.ask(targetRunId, message, newMsgID(), timeoutMs, signal),
+    ask: (targetRunId, message, { timeoutMs, signal, returnIfBusy } = {}) =>
+      broker.ask(targetRunId, message, newMsgID(), timeoutMs, signal, returnIfBusy),
     reply: async (inboundAskId, message, askerRunId) => {
       const result = await broker.reply(askerRunId, inboundAskId, message)
       if (result.outcome === 'replied' || result.outcome === 'sent') provider.releaseAsk?.(inboundAskId)

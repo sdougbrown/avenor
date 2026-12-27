@@ -442,6 +442,14 @@ to other processes. `--timeout-ms` takes 0 to 600000, and the router refuses
 any other value with `invalid_request`. Zero or omission uses the shared default
 of 600 seconds.
 
+With `ask`, add `--return-if-busy` if you can keep working without the answer.
+After one second, `ask` can return `sent` if the target is running
+and your inbox has a consumer at that point. The reply then arrives as a message.
+A faster answer returns `replied`. A one-off read does not count as a live
+inbox. The command waits normally for a target on another branch, a timeout
+of one second or less, or an inactive inbox. On timeout, check `picked_up`
+and `target_status` when present before you send the question again.
+
 A host session that names its attachment coordinates instead (`--socket`,
 `--bind-host`, `--bind-session`) resolves the broker URL, run ID and token from
 the conversation's live binding for that call, so no credential reaches the

@@ -9,6 +9,7 @@ export { ToolError } from '../message.js'
  * the callers that import it from here.
  */
 export type {
+  AskOptions,
   MessageCallerKind,
   MessageInput,
   MessageSurface,

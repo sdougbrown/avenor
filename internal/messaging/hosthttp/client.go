@@ -130,12 +130,16 @@ func (t *Transport) Wait(ctx context.Context, req messaging.WaitRequest) (messag
 		return messaging.WaitResult{Outcome: messaging.OutcomeNotSent}, err
 	}
 	timeout := httpbase.WaitTimeout(req.Timeout)
-	body, err := t.call(ctx, pathWait, timeout+messaging.CleanupDeadline, map[string]any{
+	params := map[string]any{
 		"epoch":         req.Generation,
 		"sender_run_id": req.Sender.RunID,
 		"message_id":    req.MessageID,
 		"timeout_ms":    timeout.Milliseconds(),
-	})
+	}
+	if req.ReturnIfBusy {
+		params["return_if_busy"] = true
+	}
+	body, err := t.call(ctx, pathWait, timeout+messaging.CleanupDeadline, params)
 	if err != nil {
 		if t.IsClosed() && httpbase.IsTransportCancelled(err) {
 			return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, nil
@@ -152,7 +156,7 @@ func (t *Transport) Wait(ctx context.Context, req messaging.WaitRequest) (messag
 		}
 		return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending}, fmt.Errorf("%w: wait response carries no outcome", ErrMalformedResponse)
 	}
-	result := messaging.WaitResult{Outcome: body.Outcome}
+	result := messaging.WaitResult{Outcome: body.Outcome, PickedUp: body.PickedUp, TargetStatus: body.TargetStatus}
 	if body.Reply != nil {
 		reply := body.Reply.inbound()
 		result.Reply = &reply
@@ -309,16 +313,18 @@ func (t *Transport) call(ctx context.Context, path string, timeout time.Duration
 // envelope is one v1 response. Every field is optional so a response carries
 // only the operation's result plus, on failure, its typed error code.
 type envelope struct {
-	Outcome   messaging.Outcome `json:"outcome"`
-	Error     string            `json:"error"`
-	Message   string            `json:"message"`
-	Protocol  int               `json:"protocol"`
-	Epoch     string            `json:"epoch"`
-	MessageID string            `json:"message_id"`
-	Fence     *httpbase.Fence   `json:"fence"`
-	Reply     *wireMessage      `json:"reply"`
-	Messages  []wireMessage     `json:"messages"`
-	Peers     []wirePeer        `json:"peers"`
+	PickedUp     *bool             `json:"picked_up"`
+	TargetStatus string            `json:"target_status"`
+	Outcome      messaging.Outcome `json:"outcome"`
+	Error        string            `json:"error"`
+	Message      string            `json:"message"`
+	Protocol     int               `json:"protocol"`
+	Epoch        string            `json:"epoch"`
+	MessageID    string            `json:"message_id"`
+	Fence        *httpbase.Fence   `json:"fence"`
+	Reply        *wireMessage      `json:"reply"`
+	Messages     []wireMessage     `json:"messages"`
+	Peers        []wirePeer        `json:"peers"`
 }
 
 type wireMessage struct {

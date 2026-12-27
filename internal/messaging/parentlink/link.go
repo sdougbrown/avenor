@@ -442,7 +442,7 @@ func (l *Link) Wait(ctx context.Context, req messaging.WaitRequest) (messaging.W
 	case messaging.OutcomeTimedOut, messaging.OutcomeWithdrawn, messaging.OutcomeLost, messaging.OutcomeEdgeAbsent:
 		// The parent keeps the terminal fence, so the route stays and a repeat
 		// wait reads the same verdict instead of a locally invented one.
-		return messaging.WaitResult{Outcome: body.Outcome}, nil
+		return messaging.WaitResult{Outcome: body.Outcome, TargetStatus: body.TargetStatus}, nil
 	}
 	return messaging.WaitResult{Outcome: messaging.OutcomePossiblyPending},
 		fmt.Errorf("%w: parent broker answered without a wait outcome", ErrUnsupportedParentProtocol)

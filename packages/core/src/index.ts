@@ -158,6 +158,7 @@ export * from './group.js'
 export { groupTool } from './tools/group.js'
 export { messageTool, createMessageTool } from './tools/message.js'
 export type {
+  AskOptions,
   MessageProvider,
   MessageCallerKind,
   MessageSurface,

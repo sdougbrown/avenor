@@ -2643,10 +2643,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               pollGeneration: () => subAgentPollGeneration,
             })
             const ask = centralProvider.ask
-            centralProvider.ask = (target, message, timeout, signal) => ask(
-              target, message, timeout,
-              signal ? AbortSignal.any([signal, sessionAbort.signal]) : sessionAbort.signal,
-            )
+            centralProvider.ask = (target, message, options) => ask(target, message, {
+              ...options,
+              signal: options?.signal ? AbortSignal.any([options.signal, sessionAbort.signal]) : sessionAbort.signal,
+            })
           }
           combinedProvider ??= combinePeerProviders(() => combinedLocalProvider, centralProvider)
           await registerCentralPeer(centralSessionAbort!.signal)
@@ -3481,6 +3481,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         message: Type.Optional(Type.String({ description: 'Message text for tell/ask/reply/resume' })),
         reply_to: Type.Optional(Type.String({ description: 'Inbound message id being answered (reply)' })),
         message_id: Type.Optional(Type.String({ description: 'Ask id being withdrawn (withdraw)' })),
+        return_if_busy: Type.Optional(Type.Boolean({ description: 'Ask only: return early for a running target if your inbox is active' })),
         timeout_ms: Type.Optional(Type.Integer({ description: 'Bound on the ask wait in milliseconds' })),
         label: Type.Optional(Type.String({ description: 'Override label for the resumed run (resume)' })),
         idempotency_key: Type.Optional(Type.String({ description: 'Forwarded verbatim to the resume authority (resume)' })),

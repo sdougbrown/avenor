@@ -2701,6 +2701,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           message: tool.schema.string().optional().describe('Message text for tell/ask/reply/resume'),
           reply_to: tool.schema.string().optional().describe('Inbound ask id being answered (reply)'),
           message_id: tool.schema.string().optional().describe('Ask id being withdrawn (withdraw)'),
+          return_if_busy: tool.schema.boolean().optional().describe('Ask only: return early for a running target if your inbox is active'),
           timeout_ms: tool.schema.number().int().optional().describe('Bound on the ask wait in milliseconds'),
           label: tool.schema.string().optional().describe('Override label for the resumed run (resume)'),
           idempotency_key: tool.schema.string().optional().describe('Forwarded verbatim to the resume authority (resume)'),

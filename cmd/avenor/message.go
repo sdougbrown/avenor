@@ -31,6 +31,7 @@ func messageCommand() *clicontract.Command {
 			clicontract.Flag{Name: "message-stdin", Kind: clicontract.Bool, Usage: "read the message text from stdin to EOF (mutually exclusive with --message)"},
 			clicontract.Flag{Name: "reply-to", Kind: clicontract.String, Usage: "message id to reply to"},
 			clicontract.Flag{Name: "message-id", Kind: clicontract.String, Usage: "message id to withdraw"},
+			clicontract.Flag{Name: "return-if-busy", Kind: clicontract.Bool, Usage: "ask: return after one second for a running target if the inbox is active"},
 			clicontract.Flag{Name: "timeout-ms", Kind: clicontract.Int, Usage: "wait in milliseconds (maximum 600000)"},
 			clicontract.Flag{Name: "asks-dir", Kind: clicontract.String, Usage: "directory of feed ask records"},
 		),
@@ -55,6 +56,9 @@ func handleMessage(ctx context.Context, inv clicontract.Invocation, _ io.Writer)
 		if inv.Supplied[field.flag] {
 			input[field.key] = inv.Flags[field.flag]
 		}
+	}
+	if inv.Supplied["return-if-busy"] {
+		input["return_if_busy"] = inv.Bools["return-if-busy"]
 	}
 	if inv.Supplied["timeout-ms"] {
 		input["timeout_ms"] = inv.Ints["timeout-ms"]

@@ -34,6 +34,7 @@ var ErrUnsupportedParentProtocol = fmt.Errorf(
 // carries only the operation's result, plus its code class on failure. The
 // parent protocol this link speaks is recorded in testdata/parent_wire.json.
 type envelope struct {
+	TargetStatus     string                   `json:"target_status"`
 	Outcome          messaging.Outcome        `json:"outcome"`
 	Code             string                   `json:"code"`
 	Error            string                   `json:"error"`

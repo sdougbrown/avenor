@@ -35,9 +35,10 @@ type MessageSendResult struct {
 
 // MessageWaitParams is the message_wait request.
 type MessageWaitParams struct {
-	MessageID  string `json:"message_id"`
-	Generation string `json:"generation"`
-	TimeoutMS  int64  `json:"timeout_ms,omitempty"`
+	ReturnIfBusy bool   `json:"return_if_busy,omitempty"`
+	MessageID    string `json:"message_id"`
+	Generation   string `json:"generation"`
+	TimeoutMS    int64  `json:"timeout_ms,omitempty"`
 }
 
 // MessageInbound is one inbound message on the control wire.
@@ -51,9 +52,11 @@ type MessageInbound struct {
 
 // MessageWaitResult is the message_wait response.
 type MessageWaitResult struct {
-	Outcome   string          `json:"outcome"`
-	MessageID string          `json:"message_id,omitempty"`
-	Reply     *MessageInbound `json:"reply,omitempty"`
+	PickedUp     *bool           `json:"picked_up,omitempty"`
+	TargetStatus string          `json:"target_status,omitempty"`
+	Outcome      string          `json:"outcome"`
+	MessageID    string          `json:"message_id,omitempty"`
+	Reply        *MessageInbound `json:"reply,omitempty"`
 }
 
 // MessageReplyParams is the message_reply request.
@@ -266,18 +269,20 @@ func (p MessageSendParams) request(from messaging.Identity) messaging.SendReques
 // NewMessageWaitParams projects a wait request onto the wire shape.
 func NewMessageWaitParams(req messaging.WaitRequest) MessageWaitParams {
 	return MessageWaitParams{
-		MessageID:  req.MessageID,
-		Generation: req.Generation,
-		TimeoutMS:  req.Timeout.Milliseconds(),
+		ReturnIfBusy: req.ReturnIfBusy,
+		MessageID:    req.MessageID,
+		Generation:   req.Generation,
+		TimeoutMS:    req.Timeout.Milliseconds(),
 	}
 }
 
 func (p MessageWaitParams) request(from messaging.Identity) messaging.WaitRequest {
 	return messaging.WaitRequest{
-		Sender:     from,
-		MessageID:  p.MessageID,
-		Generation: p.Generation,
-		Timeout:    time.Duration(p.TimeoutMS) * time.Millisecond,
+		ReturnIfBusy: p.ReturnIfBusy,
+		Sender:       from,
+		MessageID:    p.MessageID,
+		Generation:   p.Generation,
+		Timeout:      time.Duration(p.TimeoutMS) * time.Millisecond,
 	}
 }
 
@@ -383,7 +388,7 @@ func newMessageSendResult(res messaging.SendResult) MessageSendResult {
 }
 
 func newMessageWaitResult(res messaging.WaitResult) MessageWaitResult {
-	out := MessageWaitResult{Outcome: string(res.Outcome)}
+	out := MessageWaitResult{Outcome: string(res.Outcome), PickedUp: res.PickedUp, TargetStatus: res.TargetStatus}
 	if res.Reply != nil {
 		inbound := newMessageInbound(*res.Reply)
 		out.MessageID = inbound.MessageID
@@ -521,7 +526,7 @@ func (r MessageSendResult) SendResult() messaging.SendResult {
 
 // WaitResult decodes a wait response.
 func (r MessageWaitResult) WaitResult() messaging.WaitResult {
-	out := messaging.WaitResult{Outcome: messaging.Outcome(r.Outcome)}
+	out := messaging.WaitResult{Outcome: messaging.Outcome(r.Outcome), PickedUp: r.PickedUp, TargetStatus: r.TargetStatus}
 	if r.Reply != nil {
 		reply := r.Reply.InboundMessage()
 		out.Reply = &reply

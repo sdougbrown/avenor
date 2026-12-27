@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
 
 // awaitUntil polls until condition reports true or the deadline passes.
@@ -53,6 +54,28 @@ func TestLostSendResponseKeepsTheParentRoute(t *testing.T) {
 	status, body = waitReply(t, branch, "asker", msgID, 200)
 	if status != http.StatusGatewayTimeout || body["outcome"] != string(messaging.OutcomeTimedOut) {
 		t.Fatalf("wait after a lost send answer = (%d, %v), want 504 timed_out", status, body)
+	}
+}
+
+func TestCrossBranchTimeoutDoesNotGuessPickup(t *testing.T) {
+	parent := startBranch(t, "")
+	a := startBranch(t, parent.url(), "asker")
+	b := startBranch(t, parent.url(), "target")
+	awaitRegistered(t, parent, a.key("asker"), b.key("target"))
+	parent.broker.UpdateSessionInfo(b.key("target"), &broker.SessionInfo{Status: "running"})
+	id := newMsgID(t)
+	if code, body := ask(t, a, "asker", b.key("target"), id); code != http.StatusOK {
+		t.Fatal(body)
+	}
+	code, body := waitReply(t, a, "asker", id, 20)
+	if _, exists := body["picked_up"]; exists || body["target_status"] != "running" || code != http.StatusGatewayTimeout || body["outcome"] != "timed-out" {
+		t.Fatalf("remote timeout: %d %v", code, body)
+	}
+	if code, body := reply(t, b, "target", a.key("asker"), id, "late"); code != http.StatusOK {
+		t.Fatal(body)
+	}
+	if got := queuedAgentMessages(t, a.broker, "asker"); len(got) != 1 {
+		t.Fatalf("late reply: %v", got)
 	}
 }
 

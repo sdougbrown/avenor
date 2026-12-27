@@ -47,6 +47,10 @@
           "type": "string",
           "description": "Question the recipient answers."
         },
+        "return_if_busy": {
+          "type": "boolean",
+          "description": "Ask only: if the target is running and your inbox is active, return sent after one second and receive the reply as a message."
+        },
         "timeout_ms": {
           "type": "integer",
           "minimum": 0,

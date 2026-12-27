@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,17 +41,20 @@ type SendResult struct {
 // WaitRequest blocks until the ask identified by MessageID reaches a terminal
 // state or the bounded timeout expires.
 type WaitRequest struct {
-	Sender     Identity
-	MessageID  string
-	Generation string
-	Timeout    time.Duration
+	ReturnIfBusy bool
+	Sender       Identity
+	MessageID    string
+	Generation   string
+	Timeout      time.Duration
 }
 
 // WaitResult reports the terminal state of a wait. Reply is non-nil only for
 // OutcomeReplied.
 type WaitResult struct {
-	Outcome Outcome
-	Reply   *InboundMessage
+	Outcome      Outcome
+	Reply        *InboundMessage
+	PickedUp     *bool
+	TargetStatus string
 }
 
 // ReplyRequest answers an ask addressed to From, or a tell From received.
@@ -150,6 +154,8 @@ type PreflightResult struct {
 // InboundMessage is a message received over a transport. Payload carries the
 // existing wire payload undecoded so no broker DTO is copied here.
 type InboundMessage struct {
+	// PickedUp is set by the local queue only when a consumer drains this ask.
+	PickedUp  *atomic.Bool `json:"-"`
 	MessageID string
 	FromRunID string
 	Sender    string

@@ -327,6 +327,20 @@ function bound(sessionId: string): BoundConversation {
 }
 
 describe('messaging runtime', () => {
+  it('waits for peer answers even when the caller requests return_if_busy', async () => {
+    const provider = recordingProvider([])
+    provider.state = async () => ({ live: true, resumable: false, status: 'running' })
+    let early: boolean | undefined
+    provider.ask = async (_target, _message, options) => {
+      early = options?.returnIfBusy
+      return { outcome: 'replied', reply: 'yes' }
+    }
+    const runtime = createMessagingRuntime({ bind: async id => bound(id), boundProvider: () => provider })
+    const result = await runtime.message({ action: 'ask', target: 'peer', message: 'ready?', return_if_busy: true }, 'sess-1')
+    expect(result).toMatchObject({ outcome: 'replied', reply: 'yes' })
+    expect(early).toBeUndefined()
+  })
+
   it('binds one session once and reuses the run id', async () => {
     let binds = 0
     const runtime = createMessagingRuntime({

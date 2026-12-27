@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -801,6 +802,70 @@ func TestMessengerTransportResolvesTheSeamPerCall(t *testing.T) {
 	}
 	if waits := rec.Waits(); len(waits) != 1 || waits[0].MessageID != msgID {
 		t.Fatalf("waits = %+v, want the wait through the seam", waits)
+	}
+}
+
+func TestAskWaitInboxAndPickup(t *testing.T) {
+	for _, tc := range []struct {
+		name, status       string
+		poll, drain, early bool
+	}{
+		{"busy with inbox", "running", true, false, true},
+		{"busy without inbox", "running", false, false, false},
+		{"idle with inbox", "idle", true, true, false},
+		{"unknown with inbox", "", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b, sender, target := startSeamBroker(t)
+			b.UpdateSessionInfo("target", &SessionInfo{Status: tc.status})
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			var loop sync.WaitGroup
+			if tc.poll {
+				loop.Go(func() {
+					b.PollAgentMessages(ctx, "sender", func(string) { t.Error("unexpected delivery before the late answer") })
+				})
+				deadline := time.After(5 * time.Second)
+				for !b.hasInbox("sender") {
+					select {
+					case <-deadline:
+						t.Fatal("inbox consumer did not start")
+					case <-time.After(time.Millisecond):
+					}
+				}
+			}
+			if got := sendAsk(t, b.Addr(), sender, "sender", "target", "question", "hi"); got["status"] != http.StatusOK {
+				t.Fatal(got)
+			}
+			if tc.drain && len(pollAgentMessages(t, b.Addr(), "target", target)) != 1 {
+				t.Fatal("missing question")
+			}
+			ms := 1300
+			if tc.early {
+				ms = 30000
+			}
+			start := time.Now()
+			code, got := postBrokerTimeout(t, b.Addr(), "wait_reply", fmt.Sprintf(`{"run_id":"sender","token":%q,"waiting_for":"question","return_if_busy":true,"timeout_ms":%d}`, sender, ms), 5*time.Second)
+			if tc.early {
+				if code != http.StatusOK || got["outcome"] != "sent" || time.Since(start) < 900*time.Millisecond {
+					t.Fatalf("busy wait: %d %v", code, got)
+				}
+			} else {
+				if code != http.StatusGatewayTimeout || got["outcome"] != "timed-out" || got["picked_up"] != tc.drain || time.Since(start) < time.Duration(ms)*time.Millisecond {
+					t.Fatalf("full wait: %d %v", code, got)
+				}
+				if status, present := got["target_status"]; present != (tc.status != "") || present && status != tc.status {
+					t.Fatalf("status: %v", got)
+				}
+			}
+			stop()
+			loop.Wait()
+			sendReply(t, b.Addr(), target, "target", "sender", "question", "late answer")
+			if msgs := pollAgentMessages(t, b.Addr(), "sender", sender); len(msgs) != 1 || !strings.Contains(fmt.Sprint(msgs), "late answer") {
+				t.Fatalf("late answer: %v", msgs)
+			}
+		})
 	}
 }
 
