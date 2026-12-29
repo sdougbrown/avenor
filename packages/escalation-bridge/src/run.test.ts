@@ -463,7 +463,9 @@ describe('runBridge', () => {
       }),
     )
     expect(code).toBe(0)
-    expect(fs.statSync(dir).mode & 0o777).toBe(0o700)
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(dir).mode & 0o777).toBe(0o700)
+    }
   })
 
   test('accepts a pre-existing decision dir that is not group- or other-writable', () => {
@@ -480,7 +482,7 @@ describe('runBridge', () => {
     ).resolves.toBe(0)
   })
 
-  test.each([0o775, 0o757])(
+  test.skipIf(process.platform === 'win32').each([0o775, 0o757])(
     'refuses a group- or other-writable pre-existing decision dir (%o)',
     async (mode) => {
       const dir = setupDir()

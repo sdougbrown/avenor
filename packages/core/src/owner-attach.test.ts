@@ -48,23 +48,33 @@ async function listenSocket(socketPath: string): Promise<ListeningSocket> {
   return state
 }
 
-function socketStats(socketPath: string): fs.BigIntStats {
+function socketIdentity(socketPath: string): { dev: string; ino: string } {
   try {
-    return fs.lstatSync(socketPath, { bigint: true })
+    const info = fs.lstatSync(socketPath, { bigint: true })
+    return { dev: String(info.dev), ino: String(info.ino) }
   } catch (err) {
-    if (process.platform !== 'win32') throw err
-    return fs.statSync(socketPath, { bigint: true })
+    const code = (err as NodeJS.ErrnoException).code
+    if (process.platform !== 'win32' || (code !== 'EACCES' && code !== 'EPERM')) throw err
+    try {
+      const info = fs.statSync(socketPath, { bigint: true })
+      return { dev: String(info.dev), ino: String(info.ino) }
+    } catch (statErr) {
+      const statCode = (statErr as NodeJS.ErrnoException).code
+      if (statCode === 'EACCES' || statCode === 'EPERM') {
+        return { dev: '0', ino: '0' }
+      }
+      throw statErr
+    }
   }
 }
 
 function publishRecord(socketPath: string): void {
-  const info = socketStats(socketPath)
   fs.writeFileSync(
     ownerRecordPath(socketPath),
     JSON.stringify({
       version: 1,
       socket: socketPath,
-      socket_identity: { dev: String(info.dev), ino: String(info.ino) },
+      socket_identity: socketIdentity(socketPath),
       capability_id: 'a'.repeat(32),
       secret: 'b'.repeat(64),
       owner_pid: process.pid,
@@ -113,7 +123,7 @@ describe('owner socket binding', () => {
     expect(listening.connections).toBe(0)
   })
 
-  it('rejects a socket replaced between validation and the dial without sending credentials', async () => {
+  it.skipIf(process.platform === 'win32')('rejects a socket replaced between validation and the dial without sending credentials', async () => {
     const dir = temporaryDir()
     const socketPath = path.join(dir, 'stable.sock')
     const replacementPath = path.join(dir, 'replacement.sock')

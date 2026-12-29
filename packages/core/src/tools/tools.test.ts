@@ -3,6 +3,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { findAvenorBinary, Supervisor } from '../supervisor.js'
+import { resolveFakeAvenorBinary } from '../../test/fixtures/fake-avenor-bin.js'
 import { spawnTool } from './spawn.js'
 import { statusTool, translateStatus } from './status.js'
 import { answerPermissionTool } from './answer-permission.js'
@@ -12,7 +13,7 @@ import { shutdownTool } from './shutdown.js'
 function useFakeAvenorUnlessRealIntegration(): void {
   if (process.env.AVENOR_REAL_INTEGRATION === '1') return
   process.env.AVENOR_HOME = path.join(os.tmpdir(), `avenor-core-test-${process.pid}`)
-  process.env.AVENOR_BIN = path.resolve(import.meta.dir, '..', '..', 'test', 'fixtures', 'fake-avenor.ts')
+  process.env.AVENOR_BIN = resolveFakeAvenorBinary()
 }
 
 useFakeAvenorUnlessRealIntegration()

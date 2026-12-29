@@ -5,6 +5,7 @@ import * as net from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { createOwnerGate } from '../test/fixtures/owner-gate.js'
+import { resolveFakeAvenorBinary } from '../test/fixtures/fake-avenor-bin.js'
 import {
   findAvenorBinary,
   installerBinaryPath,
@@ -22,7 +23,7 @@ import { socketsRoot } from './paths.js'
 function useFakeAvenorUnlessRealIntegration(): void {
   if (process.env.AVENOR_REAL_INTEGRATION === '1') return
   process.env.AVENOR_HOME = path.join(os.tmpdir(), `avenor-core-test-${process.pid}`)
-  process.env.AVENOR_BIN = path.resolve(import.meta.dir, '..', 'test', 'fixtures', 'fake-avenor.ts')
+  process.env.AVENOR_BIN = resolveFakeAvenorBinary()
 }
 
 useFakeAvenorUnlessRealIntegration()
@@ -367,7 +368,7 @@ describe.skipIf(skipIfNoBinary)('Supervisor singleton', () => {
     expect((sup as any).client).toBeNull()
   })
 
-  it('failed cold startup does not poison future calls', async () => {
+  it.skipIf(process.platform === 'win32')('failed cold startup does not poison future calls', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-fail-test-'))
     const failingScript = path.join(tmpDir, 'failing-avenor.sh')
     fs.writeFileSync(failingScript, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
@@ -686,7 +687,7 @@ describe.skipIf(process.env.AVENOR_REAL_INTEGRATION === '1')('Owned start agains
     }
   })
 
-  it('attaches the winner when the child exits during startup', async () => {
+  it.skipIf(process.platform === 'win32')('attaches the winner when the child exits during startup', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-exit-startup-'))
     const launcher = path.join(tmpDir, 'exit-during-startup.sh')
     const socketPath = path.join(socketsRoot(), `avenor-mcp-${process.pid}.sock`)

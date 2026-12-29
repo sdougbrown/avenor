@@ -54,6 +54,28 @@ export function fail(id: number | undefined, code: number, message: string, data
  * record and the authenticate_owner handshake a launcher needs before it may
  * call a gated method.
  */
+function socketIdentity(socketPath: string): { dev: string; ino: string } {
+  try {
+    const info = fs.lstatSync(socketPath, { bigint: true })
+    return { dev: String(info.dev), ino: String(info.ino) }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (process.platform !== 'win32' || (code !== 'EACCES' && code !== 'EPERM')) {
+      throw err
+    }
+    try {
+      const info = fs.statSync(socketPath, { bigint: true })
+      return { dev: String(info.dev), ino: String(info.ino) }
+    } catch (statErr) {
+      const statCode = (statErr as NodeJS.ErrnoException).code
+      if (statCode === 'EACCES' || statCode === 'EPERM') {
+        return { dev: '0', ino: '0' }
+      }
+      throw statErr
+    }
+  }
+}
+
 export function createOwnerGate(options: OwnerGateOptions): OwnerGate {
   const capabilityId = crypto.randomBytes(16).toString('hex')
   const secret = crypto.randomBytes(32).toString('hex')
@@ -62,11 +84,10 @@ export function createOwnerGate(options: OwnerGateOptions): OwnerGate {
 
   return {
     publish(): void {
-      const info = fs.statSync(options.socketPath, { bigint: true })
       const body = {
         version: 1,
         socket: options.socketPath,
-        socket_identity: { dev: String(info.dev), ino: String(info.ino) },
+        socket_identity: socketIdentity(options.socketPath),
         capability_id: capabilityId,
         secret: recordSecret,
         owner_pid: process.pid,
