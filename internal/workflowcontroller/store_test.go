@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -111,8 +112,10 @@ func TestCreateKeepsControllerStatePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat controller dir: %v", err)
 	}
-	if got := info.Mode().Perm(); got != workflow.StateDirPerm {
-		t.Fatalf("controller dir mode = %o, want %o", got, workflow.StateDirPerm)
+	if runtime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != workflow.StateDirPerm {
+			t.Fatalf("controller dir mode = %o, want %o", got, workflow.StateDirPerm)
+		}
 	}
 	// The projection is derived, but it lives beside owner-only state, so it
 	// must not be readable by other local users either.
@@ -121,8 +124,10 @@ func TestCreateKeepsControllerStatePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat controller projection: %v", err)
 	}
-	if got := projInfo.Mode().Perm(); got != workflow.StateFilePerm {
-		t.Fatalf("controller projection mode = %o, want %o", got, workflow.StateFilePerm)
+	if runtime.GOOS != "windows" {
+		if got := projInfo.Mode().Perm(); got != workflow.StateFilePerm {
+			t.Fatalf("controller projection mode = %o, want %o", got, workflow.StateFilePerm)
+		}
 	}
 
 	// A projection an earlier version wrote readable must be tightened the next
@@ -137,8 +142,10 @@ func TestCreateKeepsControllerStatePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat re-rendered projection: %v", err)
 	}
-	if got := projInfo.Mode().Perm(); got != workflow.StateFilePerm {
-		t.Fatalf("re-rendered projection mode = %o, want %o", got, workflow.StateFilePerm)
+	if runtime.GOOS != "windows" {
+		if got := projInfo.Mode().Perm(); got != workflow.StateFilePerm {
+			t.Fatalf("re-rendered projection mode = %o, want %o", got, workflow.StateFilePerm)
+		}
 	}
 
 	// The event log carries prompts and request tokens, so a legacy readable log
@@ -154,8 +161,10 @@ func TestCreateKeepsControllerStatePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat event log: %v", err)
 	}
-	if got := logInfo.Mode().Perm(); got != workflow.StateFilePerm {
-		t.Fatalf("event log mode = %o, want %o", got, workflow.StateFilePerm)
+	if runtime.GOOS != "windows" {
+		if got := logInfo.Mode().Perm(); got != workflow.StateFilePerm {
+			t.Fatalf("event log mode = %o, want %o", got, workflow.StateFilePerm)
+		}
 	}
 }
 
@@ -1013,6 +1022,9 @@ func TestControllerStateFilesAreOwnerOnly(t *testing.T) {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatalf("stat %s: %v", path, err)
+		}
+		if runtime.GOOS == "windows" {
+			continue
 		}
 		if perm := info.Mode().Perm(); perm != 0o600 {
 			t.Fatalf("%s mode = %o, want 600", path, perm)
