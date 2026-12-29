@@ -8,7 +8,7 @@ import spawnInputSchema from '../../../schemas/spawn.input.json'
  * from here, so a reworded field cannot land on one surface only.
  */
 
-export type SpawnSurface = 'go' | 'mcp' | 'pi' | 'opencode'
+export type SpawnSurface = 'go' | 'pi' | 'opencode'
 
 type SpawnSchemaProperty = {
   type: string

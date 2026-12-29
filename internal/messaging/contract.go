@@ -34,7 +34,9 @@ const (
 	SurfacePiHost       Surface = "pi-host"
 	SurfacePiChild      Surface = "pi-child"
 	SurfaceOpenCode     Surface = "opencode"
-	SurfaceMCPTS        Surface = "mcp-ts"
+	// SurfaceMCPTS stays in the wire contract so asks recorded by the
+	// retired JavaScript MCP server can still resolve.
+	SurfaceMCPTS Surface = "mcp-ts"
 	// SurfaceFeed identifies the broker-backed feed surface.
 	SurfaceFeed Surface = "feed"
 )
