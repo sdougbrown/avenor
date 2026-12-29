@@ -8,6 +8,7 @@ import {
   attachOwner,
   attachOwnerWithSeams,
   ForeignPeerError,
+  loadOwnerRecord,
   OwnerSocketAbsentError,
   ownerRecordPath,
   StaleOwnerRecordError,
@@ -117,6 +118,49 @@ describe('owner socket binding', () => {
     expect(replacement.connections).toBe(1)
     expect(replacement.bytes).toBe(0)
     expect(original.connections).toBe(0)
+  })
+})
+
+describe('owner attach without a POSIX effective uid', () => {
+  function withoutPOSIXEUID<T>(fn: () => T): T {
+    const original = process.geteuid
+    Object.defineProperty(process, 'geteuid', { value: undefined, configurable: true })
+    try {
+      return fn()
+    } finally {
+      Object.defineProperty(process, 'geteuid', { value: original, configurable: true })
+    }
+  }
+
+  it('validates a 0666 owner record when geteuid is unavailable', async () => {
+    const dir = temporaryDir()
+    const socketPath = path.join(dir, 'win.sock')
+    await listenSocket(socketPath)
+    publishRecord(socketPath)
+    fs.chmodSync(ownerRecordPath(socketPath), 0o666)
+
+    const record = withoutPOSIXEUID(() => loadOwnerRecord(socketPath))
+    expect(record.socket).toBe(socketPath)
+  })
+
+  it('binds a socket without POSIX uid checks when geteuid is unavailable', async () => {
+    const dir = temporaryDir()
+    const socketPath = path.join(dir, 'win-bind.sock')
+    const listening = await listenSocket(socketPath)
+    publishRecord(socketPath)
+    fs.chmodSync(ownerRecordPath(socketPath), 0o666)
+    const stop = new Error('before dial')
+
+    await expect(
+      withoutPOSIXEUID(() =>
+        attachOwnerWithSeams(socketPath, {
+          beforeDial: () => {
+            throw stop
+          },
+        }),
+      ),
+    ).rejects.toBe(stop)
+    expect(listening.connections).toBe(0)
   })
 })
 

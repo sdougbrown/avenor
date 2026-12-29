@@ -76,6 +76,23 @@ jobs:
           GO_TEST_SHARD_TOTAL: 2
         run: mise run go-test-shard
 
+  windows-cross:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Cross-build and vet for Windows
+        run: |
+          set -euo pipefail
+          GOOS=windows GOARCH=amd64 go build ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+
   go-race:
     strategy:
       # internal/stable dominates the race step and is split across its own
