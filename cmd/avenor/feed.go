@@ -91,7 +91,7 @@ func handleFeedBroker(ctx context.Context, inv clicontract.Invocation, stderr io
 		return nil, usageErrorf("avenor feed broker: broker URL, run id, and token are required")
 	}
 	lockDir := orDefault(inv.Flags["lock-dir"], feed.DefaultLockDir(appdir.StateHome()))
-	signal.Ignore(syscall.SIGPIPE)
+	ignoreSIGPIPE()
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	out := io.Writer(os.Stdout)
@@ -237,7 +237,7 @@ func handleFeedStatus(ctx context.Context, inv clicontract.Invocation, stderr io
 		}
 	}()
 
-	signal.Ignore(syscall.SIGPIPE)
+	ignoreSIGPIPE()
 	runner := feed.Status{
 		Source: &feedStatusSource{client: c, events: events},
 		Out:    os.Stdout,

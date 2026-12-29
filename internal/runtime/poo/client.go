@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/events"
@@ -475,7 +474,7 @@ func (c *client) shutdown() error {
 		_ = c.stdin.Close()
 		if !c.waitForExit(exitGrace) {
 			if c.proc.Process != nil {
-				_ = c.proc.Process.Signal(syscall.SIGTERM)
+				_ = runtime.SignalTerminate(c.proc.Process)
 			}
 			if !c.waitForExit(killGrace) {
 				if c.proc.Process != nil {
