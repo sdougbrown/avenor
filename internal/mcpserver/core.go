@@ -156,12 +156,11 @@ func (c *Core) Close() error {
 	c.lifecycle = nil
 	c.controlClient = nil
 	c.closed = true
-	c.supervisorMu.Unlock()
-
 	c.auxMu.Lock()
 	cleanups := c.auxCleanups
 	c.auxCleanups = nil
 	c.auxMu.Unlock()
+	c.supervisorMu.Unlock()
 	for _, cleanup := range cleanups {
 		if cleanup != nil {
 			cleanup()
@@ -185,11 +184,19 @@ func (c *Core) SupervisorClient(ctx context.Context, supervisorID string) (Contr
 	if err != nil {
 		return nil, "", err
 	}
-	if cleanup != nil {
-		c.auxMu.Lock()
-		c.auxCleanups = append(c.auxCleanups, cleanup)
-		c.auxMu.Unlock()
+	if cleanup == nil {
+		return cl, path, nil
 	}
+	c.supervisorMu.Lock()
+	if c.closed {
+		c.supervisorMu.Unlock()
+		cleanup()
+		return nil, "", fmt.Errorf("control client not available")
+	}
+	c.auxMu.Lock()
+	c.auxCleanups = append(c.auxCleanups, cleanup)
+	c.auxMu.Unlock()
+	c.supervisorMu.Unlock()
 	return cl, path, nil
 }
 
@@ -197,8 +204,21 @@ func (c *Core) isStdio() bool {
 	return c.opts.TransportMode == "" || c.opts.TransportMode == "stdio"
 }
 
-// ExecuteTool runs one named transport-neutral tool call.
+// ExecuteTool runs one named transport-neutral tool call. Typed tool failures
+// are normalized into a ToolResult with IsError set; transport and internal
+// failures stay Go errors.
 func (c *Core) ExecuteTool(ctx context.Context, name string, rawArgs json.RawMessage, call CallContext) (ToolResult, error) {
+	res, err := c.executeTool(ctx, name, rawArgs, call)
+	if err != nil {
+		if toolRes, ok := toolResultFromError(err); ok {
+			return toolRes, nil
+		}
+		return ToolResult{}, err
+	}
+	return res, nil
+}
+
+func (c *Core) executeTool(ctx context.Context, name string, rawArgs json.RawMessage, call CallContext) (ToolResult, error) {
 	if len(rawArgs) == 0 {
 		rawArgs = json.RawMessage("{}")
 	}
@@ -354,8 +374,8 @@ func (c *Core) executeInspect(ctx context.Context, args inspectArgs) (runview.In
 		}
 	}
 
-	eventRI := ri
-	if eventRI == nil {
+	var eventRI *RunInfo
+	if ri == nil {
 		eventRI = &RunInfo{
 			RunID:        key,
 			Label:        stringField(status, "label"),
@@ -363,6 +383,9 @@ func (c *Core) executeInspect(ctx context.Context, args inspectArgs) (runview.In
 			SupervisorID: supervisorPath,
 			SentinelPath: stringField(status, "sentinel_file"),
 		}
+	} else {
+		copied := *ri
+		eventRI = &copied
 	}
 	if eventRI.EventLogPath == "" {
 		eventRI.EventLogPath = stringField(status, "event_path")
@@ -1164,26 +1187,36 @@ func (c *Core) executeShutdown(ctx context.Context, args shutdownArgs) (map[stri
 
 	c.supervisorMu.Lock()
 	lifecycle := c.lifecycle
+	controlClient := c.controlClient
 	defaultSupervisorPath := c.defaultSupervisorPath
 	supervisorPath := args.SupervisorID
 	if supervisorPath == "" {
 		supervisorPath = defaultSupervisorPath
 	}
-	c.supervisorMu.Unlock()
 	useLifecycle := lifecycle != nil &&
 		(args.SupervisorID == "" || supervisorPath == defaultSupervisorPath)
 	if useLifecycle {
+		// Hold supervisorMu across the shutdown so a concurrent acquisition
+		// cannot install a replacement lifecycle that this shutdown then clears.
 		shutdownErr := lifecycle.ShutdownWithMode(mode)
-		c.supervisorMu.Lock()
-		c.lifecycle = nil
-		c.controlClient = nil
-		c.defaultSupervisorPath = c.opts.SupervisorSocket
+		if c.lifecycle == lifecycle {
+			c.lifecycle = nil
+		}
+		if c.controlClient == controlClient {
+			c.controlClient = nil
+		}
+		if c.defaultSupervisorPath == defaultSupervisorPath {
+			c.defaultSupervisorPath = c.opts.SupervisorSocket
+		}
 		c.supervisorMu.Unlock()
 		if shutdownErr != nil {
 			return nil, fmt.Errorf("shutdown: %w", shutdownErr)
 		}
-	} else if err := cl.Shutdown(mode); err != nil {
-		return nil, fmt.Errorf("shutdown: %w", err)
+	} else {
+		c.supervisorMu.Unlock()
+		if err := cl.Shutdown(mode); err != nil {
+			return nil, fmt.Errorf("shutdown: %w", err)
+		}
 	}
 
 	var cleanedUp []string
@@ -1687,16 +1720,24 @@ func (c *Core) persistentControlClientForTest() ControlClient {
 
 func (c *Core) getClientForSupervisor(supervisorID string) (ControlClient, func(), error) {
 	cl, cleanup, _, err := c.acquireSupervisor(supervisorID, ownerAccess)
-	return cl, cleanup, err
+	return cl, orNoopCleanup(cleanup), err
 }
 
 func (c *Core) getReadClientForSupervisor(supervisorID string) (ControlClient, func(), error) {
 	cl, cleanup, _, err := c.acquireSupervisor(supervisorID, readAccess)
-	return cl, cleanup, err
+	return cl, orNoopCleanup(cleanup), err
 }
 
 func (c *Core) getClientForSupervisorWithPath(supervisorID string) (ControlClient, func(), string, error) {
-	return c.acquireSupervisor(supervisorID, ownerAccess)
+	cl, cleanup, path, err := c.acquireSupervisor(supervisorID, ownerAccess)
+	return cl, orNoopCleanup(cleanup), path, err
+}
+
+func orNoopCleanup(cleanup func()) func() {
+	if cleanup == nil {
+		return func() {}
+	}
+	return cleanup
 }
 
 func (c *Core) acquireSupervisor(supervisorID string, access supervisorAccess) (ControlClient, func(), string, error) {
@@ -1737,7 +1778,7 @@ func (c *Core) acquireSupervisor(supervisorID string, access supervisorAccess) (
 			}
 			c.controlClient = cl
 		}
-		return c.controlClient, func() {}, c.defaultSupervisorPath, nil
+		return c.controlClient, nil, c.defaultSupervisorPath, nil
 	}
 
 	if c.controlClient == nil || c.controlClient.Closed() {
@@ -1760,7 +1801,7 @@ func (c *Core) acquireSupervisor(supervisorID string, access supervisorAccess) (
 		c.controlClient = ownerClient
 		c.defaultSupervisorPath = lc.SocketPath
 	}
-	return c.controlClient, func() {}, c.defaultSupervisorPath, nil
+	return c.controlClient, nil, c.defaultSupervisorPath, nil
 }
 
 func (c *Core) getSupervisorPath(supervisorID string) string {

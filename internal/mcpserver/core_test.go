@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/avenor/client"
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -417,5 +419,485 @@ func TestCoreCloseReleasesSupervisorResources(t *testing.T) {
 	}
 	if fake.closeCalls != 1 {
 		t.Fatalf("second Close re-closed client: calls = %d, want 1", fake.closeCalls)
+	}
+}
+
+// inspectRaceClient answers one status read without mutating shared state, so
+// concurrent inspect calls exercise only Core and registry synchronization.
+type inspectRaceClient struct {
+	ControlClient
+}
+
+func (c *inspectRaceClient) Closed() bool                    { return false }
+func (c *inspectRaceClient) Close() error                    { return nil }
+func (c *inspectRaceClient) List() ([]map[string]any, error) { return nil, nil }
+func (c *inspectRaceClient) Status(runtimeID string) (map[string]any, error) {
+	return map[string]any{
+		"runtime_id": runtimeID,
+		"status":     "running",
+		"phase":      "working",
+		"label":      "shared",
+		"event_path": "/nonexistent/avenor-inspect-race.log",
+	}, nil
+}
+
+func TestCoreInspectConcurrentRegistryReadDoesNotMutateSharedEntry(t *testing.T) {
+	core := newInspectCore(t, &inspectRaceClient{})
+	if err := core.registry.Store(&RunInfo{
+		RunID:     "run_shared",
+		Label:     "shared",
+		RuntimeID: "rt_shared",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := core.ExecuteTool(context.Background(), "inspect", json.RawMessage(`{"run_id":"run_shared"}`), CallContext{})
+			if err != nil {
+				errs <- fmt.Errorf("inspect: %w", err)
+				return
+			}
+			if res.IsError {
+				errs <- fmt.Errorf("inspect returned tool error: %+v", res)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+
+	if got := core.registry.Lookup("", "run_shared"); got != nil && got.EventLogPath != "" {
+		t.Fatalf("registry EventLogPath = %q, want it untouched by inspect fallback", got.EventLogPath)
+	}
+}
+
+type gatedShutdownClient struct {
+	ControlClient
+	mu              sync.Mutex
+	shuttingDown    bool
+	closed          bool
+	shutdownCalls   int
+	closeCalls      int
+	shutdownEntered chan struct{}
+	shutdownRelease chan struct{}
+	enteredOnce     sync.Once
+}
+
+func newGatedShutdownClient() *gatedShutdownClient {
+	return &gatedShutdownClient{
+		shutdownEntered: make(chan struct{}),
+		shutdownRelease: make(chan struct{}),
+	}
+}
+
+func (c *gatedShutdownClient) Closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed || c.shuttingDown
+}
+
+func (c *gatedShutdownClient) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	c.closeCalls++
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *gatedShutdownClient) Shutdown(string) error {
+	c.mu.Lock()
+	c.shuttingDown = true
+	c.shutdownCalls++
+	c.mu.Unlock()
+	c.enteredOnce.Do(func() { close(c.shutdownEntered) })
+	<-c.shutdownRelease
+	return nil
+}
+
+type replacementLifecycleClient struct {
+	ControlClient
+	mu     sync.Mutex
+	closed bool
+}
+
+func (c *replacementLifecycleClient) Closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+func (c *replacementLifecycleClient) Close() error {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	return nil
+}
+
+func TestCoreShutdownSerializesSupervisorReplacement(t *testing.T) {
+	oldClient := newGatedShutdownClient()
+	core, err := NewCore(CoreOptions{ControlClient: oldClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close() })
+	core.supervisorMu.Lock()
+	core.lifecycle = &supervisorLifecycle{SocketPath: "/old.sock", Client: oldClient, Shared: true}
+	core.defaultSupervisorPath = "/old.sock"
+	core.supervisorMu.Unlock()
+
+	replacement := &replacementLifecycleClient{}
+	const replacementPath = "/replacement.sock"
+	replacementStarted := make(chan struct{}, 1)
+	origStart := startSupervisorFunc
+	defer func() { startSupervisorFunc = origStart }()
+	startSupervisorFunc = func(string, time.Duration, string) (*supervisorLifecycle, error) {
+		select {
+		case replacementStarted <- struct{}{}:
+		default:
+		}
+		return &supervisorLifecycle{SocketPath: replacementPath, Client: replacement, Shared: true}, nil
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		_, err := core.ExecuteTool(context.Background(), "shutdown", json.RawMessage(`{}`), CallContext{})
+		shutdownDone <- err
+	}()
+	select {
+	case <-oldClient.shutdownEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("shutdown never entered lifecycle shutdown")
+	}
+
+	type acquireResult struct {
+		cl   ControlClient
+		path string
+		err  error
+	}
+	acquireDone := make(chan acquireResult, 1)
+	go func() {
+		cl, cleanup, path, err := core.acquireSupervisor("", ownerAccess)
+		if cleanup != nil {
+			cleanup()
+		}
+		acquireDone <- acquireResult{cl: cl, path: path, err: err}
+	}()
+
+	select {
+	case <-replacementStarted:
+		// A replacement started while shutdown was still active.
+	case <-time.After(50 * time.Millisecond):
+		// Serialized: acquisition waits behind shutdown.
+	}
+	close(oldClient.shutdownRelease)
+
+	if err := <-shutdownDone; err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	got := <-acquireDone
+	if got.err != nil {
+		t.Fatalf("concurrent client acquisition: %v", got.err)
+	}
+	if got.path != replacementPath {
+		t.Fatalf("acquired supervisor path = %q, want %q", got.path, replacementPath)
+	}
+
+	core.supervisorMu.Lock()
+	lifecycle := core.lifecycle
+	controlClient := core.controlClient
+	path := core.defaultSupervisorPath
+	core.supervisorMu.Unlock()
+	if lifecycle == nil || lifecycle.Client != replacement {
+		t.Fatalf("lifecycle after shutdown = %v, want the replacement lifecycle preserved", lifecycle)
+	}
+	if controlClient != replacement {
+		t.Fatalf("control client after shutdown = %v, want the replacement client preserved", controlClient)
+	}
+	if path != replacementPath {
+		t.Fatalf("default supervisor path after shutdown = %q, want %q", path, replacementPath)
+	}
+}
+
+func TestCoreSupervisorClientRejectsRegistrationAfterClose(t *testing.T) {
+	sockets := stubSocketsRoot(t, shortSocketDir(t))
+	socketPath := filepath.Join(sockets, "avenor-mcp-close.sock")
+	_, _, _, stop := startStubSupervisorListener(t, socketPath)
+	defer stop()
+
+	origAttach := attachSupervisorClient
+	defer func() { attachSupervisorClient = origAttach }()
+	dialed := make(chan *client.Client, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(closeRelease)
+	attachSupervisorClient = func(p string) (*client.Client, error) {
+		cl, err := origAttach(p)
+		if err != nil {
+			return nil, err
+		}
+		dialed <- cl
+		<-release
+		return cl, nil
+	}
+
+	core, err := NewCore(CoreOptions{NoAutostart: true, ControlClient: &fakeClient{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close() })
+
+	type result struct {
+		cl   ControlClient
+		path string
+		err  error
+	}
+	resCh := make(chan result, 1)
+	go func() {
+		cl, path, err := core.SupervisorClient(context.Background(), socketPath)
+		resCh <- result{cl: cl, path: path, err: err}
+	}()
+
+	var dialedClient *client.Client
+	select {
+	case dialedClient = <-dialed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SupervisorClient never dialed")
+	}
+	if err := core.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	closeRelease()
+
+	select {
+	case got := <-resCh:
+		if got.err == nil {
+			t.Fatalf("SupervisorClient after Close = path %q, want error", got.path)
+		}
+		if got.cl != nil {
+			t.Fatalf("SupervisorClient after Close returned client %v, want nil", got.cl)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SupervisorClient did not return after release")
+	}
+	if !dialedClient.Closed() {
+		t.Fatal("dialed client was not closed when Close won the registration race")
+	}
+	core.auxMu.Lock()
+	aux := len(core.auxCleanups)
+	core.auxMu.Unlock()
+	if aux != 0 {
+		t.Fatalf("auxCleanups = %d, want 0", aux)
+	}
+}
+
+func TestCoreSupervisorClientDefaultLookupsDoNotAccumulateCleanups(t *testing.T) {
+	fake := &fakeClient{}
+	core, err := NewCore(CoreOptions{NoAutostart: true, ControlClient: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close() })
+
+	for i := 0; i < 4; i++ {
+		cl, _, err := core.SupervisorClient(context.Background(), "")
+		if err != nil {
+			t.Fatalf("SupervisorClient %d: %v", i, err)
+		}
+		if cl != fake {
+			t.Fatalf("SupervisorClient %d client = %v, want shared fake client", i, cl)
+		}
+	}
+	core.auxMu.Lock()
+	aux := len(core.auxCleanups)
+	core.auxMu.Unlock()
+	if aux != 0 {
+		t.Fatalf("auxCleanups = %d, want 0 for default supervisor lookups", aux)
+	}
+}
+
+func TestCoreExecuteToolNormalizesAmbiguousNameError(t *testing.T) {
+	fake := &fakeClient{listResult: []map[string]any{
+		{"runtime_id": "rt_dup_a", "label": "dup", "sentinel_file": "/tmp/avenor-run-a.done"},
+		{"runtime_id": "rt_dup_b", "label": "dup", "sentinel_file": "/tmp/avenor-run-b.done"},
+	}}
+	core := newInspectCore(t, fake)
+	res, err := core.ExecuteTool(context.Background(), "status", json.RawMessage(`{"run_id":"dup"}`), CallContext{})
+	if err != nil {
+		t.Fatalf("ExecuteTool returned Go error for ambiguous_name: %v", err)
+	}
+	if !res.IsError || res.ErrorCode != "ambiguous_name" {
+		t.Fatalf("result = %+v, want IsError true with code ambiguous_name", res)
+	}
+	if res.Text == "" {
+		t.Fatal("ambiguous_name tool result has empty text")
+	}
+	object, ok := res.Structured.(map[string]any)
+	if !ok {
+		t.Fatalf("Structured = %T, want map[string]any", res.Structured)
+	}
+	if object["code"] != "ambiguous_name" || object["text"] != res.Text {
+		t.Fatalf("Structured = %#v, want code/text matching result", object)
+	}
+}
+
+type spawnWaitCancelClient struct {
+	ControlClient
+	mu          sync.Mutex
+	statusCalls int
+	cancels     []string
+	waitStarted chan struct{}
+	waitOnce    sync.Once
+}
+
+func newSpawnWaitCancelClient() *spawnWaitCancelClient {
+	return &spawnWaitCancelClient{waitStarted: make(chan struct{})}
+}
+
+func (c *spawnWaitCancelClient) Closed() bool                    { return false }
+func (c *spawnWaitCancelClient) Close() error                    { return nil }
+func (c *spawnWaitCancelClient) List() ([]map[string]any, error) { return nil, nil }
+func (c *spawnWaitCancelClient) Status(runtimeID string) (map[string]any, error) {
+	c.mu.Lock()
+	c.statusCalls++
+	n := c.statusCalls
+	c.mu.Unlock()
+	if n >= 2 {
+		c.waitOnce.Do(func() { close(c.waitStarted) })
+	}
+	return map[string]any{
+		"runtime_id": runtimeID,
+		"status":     "running",
+		"phase":      "working",
+	}, nil
+}
+func (c *spawnWaitCancelClient) Spawn(params map[string]any) (map[string]any, error) {
+	label, _ := params["label"].(string)
+	return map[string]any{"runtime_id": "rt_" + label, "session_id": "ses_" + label}, nil
+}
+func (c *spawnWaitCancelClient) SpawnMCP(params map[string]any) (map[string]any, error) {
+	return c.Spawn(params)
+}
+func (c *spawnWaitCancelClient) Cancel(runtimeID string) error {
+	c.mu.Lock()
+	c.cancels = append(c.cancels, runtimeID)
+	c.mu.Unlock()
+	return nil
+}
+
+func TestCoreSpawnWaitCancellationLeavesRunDiscoverable(t *testing.T) {
+	cl := newSpawnWaitCancelClient()
+	core, err := NewCore(CoreOptions{NoAutostart: true, ControlClient: cl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type spawnOutcome struct {
+		res ToolResult
+		err error
+	}
+	done := make(chan spawnOutcome, 1)
+	go func() {
+		raw, _ := json.Marshal(map[string]any{"dir": t.TempDir(), "label": "wait-cancel", "prompt": "work"})
+		res, err := core.ExecuteTool(ctx, "spawn", raw, CallContext{SpawnExtra: SpawnExtra{Wait: true}})
+		done <- spawnOutcome{res: res, err: err}
+	}()
+
+	select {
+	case <-cl.waitStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("spawn never entered wait")
+	}
+	cancel()
+
+	select {
+	case got := <-done:
+		if got.err == nil {
+			t.Fatalf("cancelled spawn wait returned nil error, result %+v", got.res)
+		}
+		if !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("cancelled spawn wait error = %v, want context.Canceled", got.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("spawn wait did not return promptly after cancellation")
+	}
+
+	cl.mu.Lock()
+	cancels := append([]string(nil), cl.cancels...)
+	cl.mu.Unlock()
+	if len(cancels) != 0 {
+		t.Fatalf("cancelled spawn wait cancelled runs %v, want none", cancels)
+	}
+
+	res, err := core.ExecuteTool(context.Background(), "status", json.RawMessage(`{"run_id":"wait-cancel"}`), CallContext{})
+	if err != nil {
+		t.Fatalf("status after cancelled spawn wait: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("status after cancelled spawn wait returned tool error: %+v", res)
+	}
+	out, ok := res.Structured.(statusToolOutput)
+	if !ok {
+		t.Fatalf("status Structured = %T, want statusToolOutput", res.Structured)
+	}
+	if out.Label == nil || *out.Label != "wait-cancel" {
+		t.Fatalf("status label = %v, want wait-cancel", out.Label)
+	}
+}
+
+func TestCoreExecuteToolSurfaceIsolation(t *testing.T) {
+	cl := newConcurrentCoreClient()
+	core, err := NewCore(CoreOptions{NoAutostart: true, ControlClient: cl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close() })
+
+	sidecarText := messaging.Repair("control_reply_unsupported", nil)
+	const workers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		surface := messaging.SurfaceSidecar
+		if i%2 == 1 {
+			surface = messaging.SurfaceMCP
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			raw := json.RawMessage(`{"action":"control_reply","target":"msg-1"}`)
+			res, err := core.ExecuteTool(context.Background(), "message", raw, CallContext{Surface: surface})
+			if err != nil {
+				errs <- fmt.Errorf("surface %s: %w", surface, err)
+				return
+			}
+			if !res.IsError || res.ErrorCode != "unsupported_action" {
+				errs <- fmt.Errorf("surface %s result = %+v, want unsupported_action tool error", surface, res)
+				return
+			}
+			if surface == messaging.SurfaceSidecar {
+				if res.Text != sidecarText {
+					errs <- fmt.Errorf("surface %s text = %q, want %q", surface, res.Text, sidecarText)
+				}
+			} else if res.Text == sidecarText || !strings.Contains(res.Text, "no surface can deliver one") {
+				errs <- fmt.Errorf("surface %s text = %q, want the non-sidecar permission denial", surface, res.Text)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
 	}
 }
