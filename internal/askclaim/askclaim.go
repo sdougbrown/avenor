@@ -231,10 +231,16 @@ const AskClaimMaxAge = 30 * 24 * time.Hour
 // did not happen rather than a reason to stop.
 func PruneRoot(root string, maxAge time.Duration) error {
 	entries, err := os.ReadDir(root)
-	if os.IsNotExist(err) {
-		return nil
-	}
 	if err != nil {
+		if os.IsNotExist(err) {
+			// Windows reports a regular-file root as ERROR_PATH_NOT_FOUND,
+			// which os.IsNotExist treats as an absent directory. Only a
+			// missing root is benign; a file in its place is an error.
+			if info, statErr := os.Stat(root); statErr == nil && !info.IsDir() {
+				return fmt.Errorf("read ask claim root %s: not a directory", root)
+			}
+			return nil
+		}
 		return err
 	}
 	cutoff := time.Now().Add(-maxAge)
