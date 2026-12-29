@@ -1,0 +1,78 @@
+{
+  "identity": {},
+  "limits": {
+    "transcript_entries": 5,
+    "text_chars": 4000,
+    "tool_preview_chars": 3,
+    "tools": 24,
+    "permissions": 16,
+    "legacy_keys": 128
+  },
+  "ended": true,
+  "assistant_text": "answer",
+  "thought_text": "",
+  "user_text": "",
+  "transcript": [
+    {
+      "kind": "permission",
+      "event": "permission.response",
+      "source_event": "permission.response",
+      "request_id": "p",
+      "text": "allow_once"
+    },
+    {
+      "kind": "tool",
+      "event": "tool.call_update",
+      "source_event": "avenor.message.update",
+      "status": "completed",
+      "text": "out",
+      "ts": 4
+    },
+    {
+      "kind": "status",
+      "event": "agent.status",
+      "source_event": "agent.status",
+      "text": "writing"
+    },
+    {
+      "kind": "assistant",
+      "event": "agent.message_chunk",
+      "source_event": "agent.message_chunk",
+      "text": "answer"
+    },
+    {
+      "kind": "session",
+      "event": "session.end",
+      "source_event": "session.end",
+      "text": "end_turn",
+      "status": "end_turn"
+    }
+  ],
+  "tools": [
+    {
+      "key": "t",
+      "id": "t",
+      "title": "bash",
+      "status": "completed",
+      "preview": "out",
+      "started_at": 1,
+      "updated_at": 4,
+      "ended_at": 4,
+      "live": false
+    }
+  ],
+  "live_tools": [],
+  "permissions": [
+    {
+      "request_id": "p",
+      "options": [],
+      "kind": "allow_once"
+    }
+  ],
+  "last_event": "session.end",
+  "last_ts": 4,
+  "phase": "done",
+  "phase_label": "writing",
+  "stop_reason": "end_turn",
+  "final_output": "answer"
+}

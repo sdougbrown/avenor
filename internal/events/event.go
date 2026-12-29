@@ -1,6 +1,9 @@
 package events
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"unicode/utf8"
+)
 
 type Event struct {
 	Event     string         `json:"event"`
@@ -54,6 +57,19 @@ func FinalOutputTruncated(text string) bool {
 
 func BoundedFinalOutput(text string) string {
 	return BoundedRunes(text, MaxFinalOutputRunes)
+}
+
+// TailRunes returns the last limit runes of text, never splitting one.
+func TailRunes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	start := len(text)
+	for count := 0; count < limit && start > 0; count++ {
+		_, size := utf8.DecodeLastRuneInString(text[:start])
+		start -= size
+	}
+	return text[start:]
 }
 
 // BoundedRunes cuts text to at most limit whole runes, never splitting one.

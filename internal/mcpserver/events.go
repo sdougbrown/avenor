@@ -2,21 +2,108 @@ package mcpserver
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
+	"github.com/sdougbrown/avenor/client"
 	"github.com/sdougbrown/avenor/internal/events"
+	"github.com/sdougbrown/avenor/internal/runview"
 )
+
+type historyControlClient interface {
+	HistoryContext(context.Context, string, *int64, int) (client.HistoryResult, error)
+}
+
+// History is runtime-scoped, unlike a durable log. Check ownership after
+// reading so a concurrent resume cannot supply the previous turn's events.
+func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, after *int64, limit int) (client.HistoryResult, bool, error) {
+	h, ok := cl.(historyControlClient)
+	if !ok || ri == nil || ri.RuntimeID == "" {
+		return client.HistoryResult{}, false, nil
+	}
+	result, err := h.HistoryContext(ctx, ri.RuntimeID, after, limit)
+	if err != nil {
+		var rpc *client.RPCError
+		if errors.As(err, &rpc) && rpc.Code == -32601 {
+			return client.HistoryResult{}, false, nil
+		}
+		return client.HistoryResult{}, false, err
+	}
+	if len(result.Events) > 0 {
+		status, err := cl.Status(ri.RuntimeID)
+		if err != nil {
+			return client.HistoryResult{}, false, err
+		}
+		path := stringField(status, "sentinel_file")
+		if (ri.SentinelPath != "" && path != ri.SentinelPath) || (ri.SentinelPath == "" && s.registry.OtherTurnOwnsSentinel(ri.SupervisorID, ri.RuntimeID, ri.RunID, path)) {
+			return client.HistoryResult{}, false, nil
+		}
+	}
+	return result, true, nil
+}
+
+type eventPage struct {
+	types    []string
+	afterSeq *int64
+	matched  []map[string]any
+	maxSeq   int64
+}
+
+func (p *eventPage) add(event map[string]any) {
+	seq, ok := events.Int64(event["seq"])
+	p.maxSeq = max(p.maxSeq, seq)
+	if p.afterSeq != nil && (!ok || seq <= *p.afterSeq) {
+		return
+	}
+	if len(p.types) > 0 && !slices.Contains(p.types, stringField(event, "type")) && !slices.Contains(p.types, stringField(event, "event")) {
+		return
+	}
+	if output := stringField(event, "final_output"); output != "" {
+		if preview := events.BoundedFinalOutput(output); preview != output {
+			event = maps.Clone(event)
+			event["final_output"], event["final_output_truncated"] = preview, true
+		}
+	}
+	p.matched = append(p.matched, event)
+}
+
+func (p *eventPage) page(limit int) ([]map[string]any, int64) {
+	rows := p.matched
+	if rows == nil {
+		rows = []map[string]any{}
+	}
+	if p.afterSeq == nil {
+		// Tail mode resumes from the source maximum, even with a type filter.
+		if limit > 0 && len(rows) > limit {
+			rows = rows[len(rows)-limit:]
+		}
+		return rows, p.maxSeq
+	}
+	// Cursor mode returns the oldest matches first; an empty page stays put.
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	latest := *p.afterSeq
+	for _, row := range rows {
+		seq, _ := events.Int64(row["seq"])
+		latest = max(latest, seq)
+	}
+	return rows, latest
+}
 
 func readEvents(path string, types []string, limit int, afterSeq *int64) ([]map[string]any, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			if afterSeq != nil {
-				return []map[string]any{}, *afterSeq, nil
+				return nil, *afterSeq, nil
 			}
 			return nil, 0, nil
 		}
@@ -24,8 +111,7 @@ func readEvents(path string, types []string, limit int, afterSeq *int64) ([]map[
 	}
 	defer f.Close()
 
-	var matched []map[string]any
-	var fileMaxSeq int64
+	page := eventPage{types: types, afterSeq: afterSeq}
 	scanner := bufio.NewScanner(f)
 	const maxCapacity = 1024 * 1024 // 1 MiB
 	buf := make([]byte, 4096)
@@ -40,100 +126,21 @@ func readEvents(path string, types []string, limit int, afterSeq *int64) ([]map[
 			continue
 		}
 
-		// fileMaxSeq is the safe resume point: the highest seq anywhere in the
-		// file, regardless of the type filter.
-		if seq, ok := parseSeq(event); ok && seq > fileMaxSeq {
-			fileMaxSeq = seq
-		}
-
-		if len(types) > 0 {
-			found := false
-			for _, t := range types {
-				if et, ok := event["type"].(string); ok && et == t {
-					found = true
-					break
-				}
-				if ev, ok := event["event"].(string); ok && ev == t {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		// A cursor (including 0) resumes the stream: keep only events with a seq
-		// greater than the cursor. Events without a seq are dropped — they
-		// cannot be positioned on the sequence.
-		if afterSeq != nil {
-			seq, ok := parseSeq(event)
-			if !ok || seq <= *afterSeq {
-				continue
-			}
-		}
-		// events is an attachment/display surface. Durable NDJSON keeps
-		// the original reply, while this presentation copy remains bounded.
-		if finalOutput, _ := event["final_output"].(string); finalOutput != "" {
-			preview := events.BoundedFinalOutput(finalOutput)
-			event["final_output"] = preview
-			if preview != finalOutput {
-				event["final_output_truncated"] = true
-			}
-		}
-		matched = append(matched, event)
+		page.add(event)
 	}
 
 	if err := scanner.Err(); err != nil {
 		return nil, 0, fmt.Errorf("scan event log: %w", err)
 	}
 
-	if afterSeq != nil {
-		// Cursor mode pages oldest-first: take the first limit matches.
-		if limit > 0 && len(matched) > limit {
-			matched = matched[:limit]
-		}
-	} else if limit > 0 && len(matched) > limit {
-		matched = matched[len(matched)-limit:]
-	}
-
-	// latestSeq is the safe resume point. Without a cursor it is the highest
-	// seq anywhere in the file (fileMaxSeq), regardless of the type filter —
-	// 0 for a file with no sequence numbers. With a cursor, an empty page
-	// returns the cursor itself so the caller can stop; otherwise it is the
-	// highest seq among the returned events.
-	var latestSeq int64
-	if afterSeq == nil {
-		latestSeq = fileMaxSeq
-	} else if len(matched) == 0 {
-		latestSeq = *afterSeq
-	} else {
-		for _, e := range matched {
-			if seq, ok := parseSeq(e); ok && seq > latestSeq {
-				latestSeq = seq
-			}
-		}
-	}
-
-	if matched == nil {
-		matched = []map[string]any{}
-	}
-
-	return matched, latestSeq, nil
-}
-
-// parseSeq extracts an event's sequence number. JSON numbers decode to
-// float64; the value is integral by construction.
-func parseSeq(event map[string]any) (int64, bool) {
-	seq, ok := event["seq"].(float64)
-	if !ok {
-		return 0, false
-	}
-	return int64(seq), true
+	rows, latest := page.page(limit)
+	return rows, latest, nil
 }
 
 // readFinalOutput scans a durable log without Scanner's token ceiling. It is
 // used only by the explicit result fallback, never by an inspector or event
-// attachment path, so a large terminal reply is returned exactly.
+// attachment path, so a large terminal reply is returned exactly. If the
+// log lacks a terminal reply, return the reduced preview with complete=false.
 func readFinalOutput(path string) (string, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -146,23 +153,28 @@ func readFinalOutput(path string) (string, bool, error) {
 
 	reader := bufio.NewReader(f)
 	var output string
-	var found bool
+	r := runview.NewReducer(nil)
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		if len(strings.TrimSpace(string(line))) > 0 {
 			var event map[string]any
 			if err := json.Unmarshal(line, &event); err == nil {
-				if name, _ := event["event"].(string); name == "session.end" {
-					if text, ok := event["final_output"].(string); ok {
-						output = text
-						found = true
-					}
+				r.Apply(event)
+				if text := stringField(event, "final_output"); event["event"] == "session.end" && text != "" {
+					output = text
 				}
 			}
 		}
 		if readErr != nil {
 			if readErr == io.EOF {
-				return output, found, nil
+				if output != "" {
+					return output, true, nil
+				}
+				v := r.Snapshot()
+				if v.FinalOutput != "" {
+					return v.FinalOutput, false, nil
+				}
+				return v.AssistantText, false, nil
 			}
 			return "", false, fmt.Errorf("read event log: %w", readErr)
 		}

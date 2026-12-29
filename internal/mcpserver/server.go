@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -28,6 +29,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/runtime"
+	"github.com/sdougbrown/avenor/internal/runview"
 	"github.com/sdougbrown/avenor/internal/shellquote"
 	"github.com/sdougbrown/avenor/internal/spawnselection"
 	"github.com/sdougbrown/avenor/internal/workflowtool"
@@ -892,7 +894,7 @@ func (s *Server) runInfoFromListEntry(entry map[string]any, supervisorPath strin
 		SessionID:    stringField(entry, "session_id"),
 		SupervisorID: supervisorPath,
 		SentinelPath: sentinelFile,
-		EventLogPath: stringField(entry, "on_event"),
+		EventLogPath: cmp.Or(stringField(entry, "on_event"), stringField(entry, "event_path")),
 		Identity:     identity,
 	})
 	info.Dir = stringField(entry, "dir")
@@ -1036,7 +1038,8 @@ func (s *Server) retrieveFinalOutput(cl ControlClient, supervisorPath, runID str
 	// Status provides a bounded preview only. Call Result for full output when
 	// the control plane supports it.
 	fullResultRetrieved := false
-	if output, found := s.recoverFinalOutput(supervisorPath, runID); found {
+	output, found := s.recoverFinalOutput(supervisorPath, runID)
+	if found {
 		status["final_output"] = output
 		status["final_output_truncated"] = false
 		fullResultRetrieved = true
@@ -1055,7 +1058,7 @@ func (s *Server) retrieveFinalOutput(cl ControlClient, supervisorPath, runID str
 				path = info.SentinelPath
 			}
 			matchesTurn := (info == nil && path == "") || (path != "" && stringField(result, "sentinel_file") == path)
-			if output, ok := result["final_output"].(string); ok && matchesTurn {
+			if output := stringField(result, "final_output"); output != "" && matchesTurn {
 				status["final_output"] = output
 				status["final_output_truncated"] = false
 				fullResultRetrieved = true
@@ -1065,6 +1068,9 @@ func (s *Server) retrieveFinalOutput(cl ControlClient, supervisorPath, runID str
 	// Older supervisors lack Result and do not specify whether previews are
 	// bounded. Do not present a preview as complete without a full source.
 	if !fullResultRetrieved {
+		if output != "" && stringField(status, "final_output") == "" {
+			status["final_output"] = output
+		}
 		if _, ok := status["final_output"].(string); ok {
 			status["final_output_truncated"] = true
 		}
@@ -1121,6 +1127,16 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 
 	if isTerminalStatus(status) && !hasPendingPermission(status) {
 		s.retrieveFinalOutput(cl, supervisorPath, key, status)
+		if stringField(status, "final_output") == "" && status["_historical_turn"] != true {
+			if ri == nil {
+				ri = &RunInfo{RuntimeID: stringField(status, "runtime_id"), SupervisorID: supervisorPath, RunID: key, SentinelPath: stringField(status, "sentinel_file"), EventLogPath: stringField(status, "event_path")}
+			}
+			if history, ok, _ := s.runHistory(ctx, cl, ri, nil, control.EventHistoryLimit); ok {
+				if preview := runview.BuildInspect(status, history.Events, nil).FinalOutput; preview != "" {
+					status["final_output"], status["final_output_truncated"] = preview, true
+				}
+			}
+		}
 	}
 	result := resultFromStatus(status, timedOut)
 	if clamped && timedOut {
@@ -1736,6 +1752,7 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 	// The registry fast path only covers a run ID that resolves to a unique
 	// cached entry; any other key needs the supervisor to establish a match
 	// before the event log can be read locally.
+	var cl ControlClient
 	ri := s.registry.LookupUnique(args.RunID)
 	if ri != nil && args.SupervisorID != "" && ri.SupervisorID != args.SupervisorID {
 		ri = nil
@@ -1744,7 +1761,9 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		// Acquire the client before resolving the supervisor path: the
 		// acquisition may autostart the default supervisor, and a rehydrated
 		// entry must be scoped to the path it was found on.
-		cl, cleanup, err := s.getReadClientForSupervisor(args.SupervisorID)
+		var cleanup func()
+		var err error
+		cl, cleanup, err = s.getReadClientForSupervisor(args.SupervisorID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1771,6 +1790,34 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 	}
 
 	events, latestSeq, err := readEvents(ri.EventLogPath, args.Types, limit, args.AfterSeq)
+	if events == nil && ri.RuntimeID != "" {
+		if cl == nil {
+			var cleanup func()
+			var dialErr error
+			cl, cleanup, dialErr = s.getReadClientForSupervisor(ri.SupervisorID)
+			if dialErr == nil {
+				defer cleanup()
+			}
+		}
+		// History takes the newest N before filtering. Cursor and filtered
+		// pages need the retained window, not just its tail.
+		window := limit
+		if args.AfterSeq != nil || len(args.Types) > 0 {
+			window = control.EventHistoryLimit
+		}
+		history, ok, historyErr := s.runHistory(ctx, cl, ri, args.AfterSeq, window)
+		if historyErr != nil {
+			return nil, nil, fmt.Errorf("read history: %w", historyErr)
+		}
+		if ok {
+			page := eventPage{types: args.Types, afterSeq: args.AfterSeq, maxSeq: history.LatestSeq}
+			for _, event := range history.Events {
+				page.add(event)
+			}
+			events, latestSeq = page.page(limit)
+			err = nil
+		}
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read events: %w", err)
 	}

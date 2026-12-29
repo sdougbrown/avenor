@@ -812,6 +812,25 @@ func (c *Client) ListContext(ctx context.Context) ([]map[string]any, error) {
 	return result, err
 }
 
+// HistoryResult is the supervisor's retained event window for one runtime.
+type HistoryResult struct {
+	RuntimeID string           `json:"runtime_id"`
+	Events    []map[string]any `json:"events"`
+	LatestSeq int64            `json:"latest_seq"`
+}
+
+// HistoryContext reads the newest limit events after the cursor. Unknown
+// runtimes have empty history; unsupported methods return an *RPCError.
+func (c *Client) HistoryContext(ctx context.Context, runtimeID string, afterSeq *int64, limit int) (HistoryResult, error) {
+	params := map[string]any{"runtime_id": runtimeID, "limit": limit}
+	if afterSeq != nil {
+		params["after_seq"] = *afterSeq
+	}
+	var result HistoryResult
+	err := c.CallContext(ctx, "history", params, &result)
+	return result, err
+}
+
 // Spawn creates a new runtime in the stable supervisor.
 func (c *Client) Spawn(params map[string]any) (map[string]any, error) {
 	var result map[string]any

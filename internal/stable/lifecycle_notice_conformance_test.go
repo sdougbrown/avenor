@@ -58,5 +58,35 @@ func TestLifecycleNoticeConformance(t *testing.T) {
 		if !strings.HasPrefix(text, fixture.Prefix) {
 			t.Errorf("%s: notice does not open with the reserved prefix %q: %q", notice.Name, fixture.Prefix, text)
 		}
+		_, body, _ := strings.Cut(notice.Text, "\n")
+		parsed, ok := ParseLifecycleNotice(notice.Text)
+		if !ok || parsed.Status != notice.Input.Status || parsed.ChildID != notice.Input.ChildID || parsed.Body != body {
+			t.Errorf("%s: parsed %+v, ok=%t", notice.Name, parsed, ok)
+		}
+		if got := SanitizeNoticeText("\x1b[32m" + body + "\x1b[0m\x07"); got != body {
+			t.Errorf("%s: sanitized %q, want %q", notice.Name, got, body)
+		}
+		output, found := NoticeOutput(parsed.Body)
+		if found != (notice.Input.Output != "") || (found && output != body) {
+			t.Errorf("%s: output %q, found=%t", notice.Name, output, found)
+		}
+	}
+}
+
+func TestLifecycleNoticeHeaderAndDisplay(t *testing.T) {
+	for _, text := range []string{"ordinary tell", "mentions [avenor lifecycle: done]", "[avenor lifecycle: done] no header", "[avenor lifecycle: done] run \"label\"\n (fake)"} {
+		if _, ok := ParseLifecycleNotice(text); ok {
+			t.Errorf("accepted %q as a lifecycle notice", text)
+		}
+	}
+	if _, ok := NoticeOutput("Detail: missing Output: text"); ok {
+		t.Error("detail alone is not output")
+	}
+	got, ok := NoticeOutput("\x1b]0;title\x07Detail: test\r\n\x1b[31mOutput preview: one\t完了\x00\x7f")
+	if !ok || got != "Detail: test\nOutput preview: one  完了" {
+		t.Errorf("unexpected output: %q, %t", got, ok)
+	}
+	if CodeFence("ok") != "```" || CodeFence("```\n````\n```") != "`````" {
+		t.Error("unsafe Markdown fence")
 	}
 }

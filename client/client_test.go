@@ -283,6 +283,21 @@ func TestClientList(t *testing.T) {
 	}
 }
 
+func TestHistoryContextUnsupported(t *testing.T) {
+	path, stop := startTestServer(t)
+	defer stop()
+	c, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, err = c.HistoryContext(t.Context(), "rt_1", nil, 10)
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != -32601 {
+		t.Fatalf("expected method not found, got %v", err)
+	}
+}
+
 func TestClientShutdown(t *testing.T) {
 	path, cleanup := startTestServer(t)
 	defer cleanup()
