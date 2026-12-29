@@ -3,26 +3,34 @@ package feed
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// nestedSocket is the socket a nested supervisor is dialed at under the test
+// root, using the platform path separator filepath.Join produces.
+func nestedSocket(pid int) string {
+	return filepath.Join("/sockets", fmt.Sprintf("avenor-mcp-%d.sock", pid))
+}
 
 // TestCountNestedWalksActivePiChildren counts every active run on each nested
 // supervisor, recursing through pi children and stopping at a seen PID.
 func TestCountNestedWalksActivePiChildren(t *testing.T) {
 	socketDir := "/sockets"
 	graphs := map[string][]map[string]any{
-		"/sockets/avenor-mcp-100.sock": {
+		nestedSocket(100): {
 			{"status": "running", "backend": "pi", "pid": float64(200)},
 			{"status": "done", "backend": "pi", "pid": float64(201)},
 			{"status": "running", "backend": "poo", "pid": float64(202)},
 		},
-		"/sockets/avenor-mcp-200.sock": {
+		nestedSocket(200): {
 			{"status": "running", "backend": "pi", "pid": float64(100)}, // cycle back to the root
 			{"status": "running", "backend": "pi", "pid": float64(300)},
 		},
-		"/sockets/avenor-mcp-300.sock": {
+		nestedSocket(300): {
 			{"status": "idle", "backend": "pi", "pid": float64(400)},
 		},
 	}
@@ -48,7 +56,7 @@ func TestCountNestedSkipsUnreadableSupervisors(t *testing.T) {
 		{"status": "running", "backend": "pi", "pid": float64(100)},
 	}
 	dial := func(_ context.Context, socket string) ([]map[string]any, error) {
-		if socket == "/sockets/avenor-mcp-100.sock" {
+		if socket == nestedSocket(100) {
 			return []map[string]any{
 				{"status": "running", "backend": "pi", "pid": float64(200)},
 				{"status": "running", "backend": "pi", "pid": float64(300)},
@@ -154,7 +162,7 @@ func TestCountNestedDialsChildrenConcurrently(t *testing.T) {
 	started := make(chan struct{}, wantConcurrent)
 	release := make(chan struct{})
 	dial := func(ctx context.Context, socket string) ([]map[string]any, error) {
-		if socket == "/sockets/avenor-mcp-1.sock" {
+		if socket == nestedSocket(1) {
 			return children, nil
 		}
 		started <- struct{}{}
@@ -247,11 +255,11 @@ func TestCountNestedClaimsAChildOnce(t *testing.T) {
 	var childDials atomic.Int32
 	dial := func(_ context.Context, socket string) ([]map[string]any, error) {
 		switch socket {
-		case "/sockets/avenor-mcp-1.sock", "/sockets/avenor-mcp-2.sock":
+		case nestedSocket(1), nestedSocket(2):
 			started <- struct{}{}
 			<-release
 			return []map[string]any{{"status": "running", "backend": "pi", "pid": float64(3)}}, nil
-		case "/sockets/avenor-mcp-3.sock":
+		case nestedSocket(3):
 			childDials.Add(1)
 		}
 		return nil, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -419,8 +420,8 @@ func TestRunNestedAbortPropagatesDirectiveAndReason(t *testing.T) {
 			return PhaseAttemptResult{}, nil
 		},
 		NestedRun: func(ctx context.Context, configPath string, runType string) (NestedResult, error) {
-			if configPath != "/tmp/configs/team.json" {
-				t.Fatalf("configPath = %q, want /tmp/configs/team.json", configPath)
+			if configPath != filepath.Join("/tmp/configs", "team.json") {
+				t.Fatalf("configPath = %q, want %q", configPath, filepath.Join("/tmp/configs", "team.json"))
 			}
 			if runType != "team" {
 				t.Fatalf("runType = %q, want team", runType)

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -508,8 +509,10 @@ func TestCursorRewriteTightensMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat after: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("cursor mode = %04o, want 0600", perm)
+	if goruntime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0o600 {
+			t.Fatalf("cursor mode = %04o, want 0600", perm)
+		}
 	}
 }
 

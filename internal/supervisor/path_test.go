@@ -14,12 +14,13 @@ import (
 // should compute the name, and the derived path is never a flag, an env value or
 // a tool argument.
 func TestConversationSocketDerivesTheDocumentedPath(t *testing.T) {
-	t.Setenv("AVENOR_HOME", "/scratch/avenor")
+	root := t.TempDir()
+	t.Setenv("AVENOR_HOME", root)
 	got, err := ConversationSocket("poo", "ses_example")
 	if err != nil {
 		t.Fatalf("ConversationSocket: %v", err)
 	}
-	want := filepath.Join("/scratch/avenor", "sockets", "avenor-conv-d64c3472666b1df07e73.sock")
+	want := filepath.Join(root, "sockets", "avenor-conv-d64c3472666b1df07e73.sock")
 	if got != want {
 		t.Fatalf("ConversationSocket(poo, ses_example) = %q, want %q", got, want)
 	}
@@ -29,7 +30,7 @@ func TestConversationSocketDerivesTheDocumentedPath(t *testing.T) {
 // distinct: the native host and the session id are both part of the derivation,
 // and neither collides with the other's pair.
 func TestConversationSocketSeparatesConversations(t *testing.T) {
-	t.Setenv("AVENOR_HOME", "/scratch/avenor")
+	t.Setenv("AVENOR_HOME", t.TempDir())
 	seen := map[string]string{}
 	for _, pair := range []struct{ host, session string }{
 		{"poo", "ses_example"},
@@ -53,13 +54,14 @@ func TestConversationSocketSeparatesConversations(t *testing.T) {
 // socket has to keep: a bounded single-file name in the sockets root, so a
 // 200-byte session id still yields a path under the unix socketname limit.
 func TestConversationSocketStaysInsideTheSocketsRoot(t *testing.T) {
-	t.Setenv("AVENOR_HOME", "/scratch/avenor")
+	root := t.TempDir()
+	t.Setenv("AVENOR_HOME", root)
 	session := strings.Repeat("s", 200)
 	path, err := ConversationSocket("poo", session)
 	if err != nil {
 		t.Fatalf("ConversationSocket: %v", err)
 	}
-	if dir := filepath.Dir(path); dir != filepath.Join("/scratch/avenor", "sockets") {
+	if dir := filepath.Dir(path); dir != filepath.Join(root, "sockets") {
 		t.Fatalf("socket directory = %q, want the sockets root", dir)
 	}
 	name := filepath.Base(path)
@@ -78,6 +80,7 @@ func TestConversationSocketFallsBackToTheHomeRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("AVENOR_HOME", "")
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	path, err := ConversationSocket("poo", "ses_example")
 	if err != nil {
 		t.Fatalf("ConversationSocket: %v", err)
@@ -100,13 +103,16 @@ func TestConversationSocketRefusesAnIncompletePair(t *testing.T) {
 // TestSocketDirHonoursAvenorHome pins the one root rule the derived sockets and
 // the default supervisor socket share.
 func TestSocketDirHonoursAvenorHome(t *testing.T) {
-	t.Setenv("AVENOR_HOME", "/scratch/avenor")
-	if got, want := mustSocketDir(t), filepath.Join("/scratch/avenor", "sockets"); got != want {
+	root := t.TempDir()
+	t.Setenv("AVENOR_HOME", root)
+	if got, want := mustSocketDir(t), filepath.Join(root, "sockets"); got != want {
 		t.Fatalf("SocketDir() = %q, want %q", got, want)
 	}
+	home := t.TempDir()
 	t.Setenv("AVENOR_HOME", "")
-	t.Setenv("HOME", "/scratch/home")
-	if got, want := mustSocketDir(t), filepath.Join("/scratch/home", ".avenor", "sockets"); got != want {
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if got, want := mustSocketDir(t), filepath.Join(home, ".avenor", "sockets"); got != want {
 		t.Fatalf("SocketDir() = %q, want %q", got, want)
 	}
 }

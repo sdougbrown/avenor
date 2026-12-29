@@ -17,6 +17,7 @@ import (
 func TestStartDefaultSocketKeepsTheHomeRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("AVENOR_HOME", filepath.Join(home, "elsewhere"))
 
 	var args []string

@@ -1263,8 +1263,8 @@ func TestRunNestedAbortPropagatesDirectiveAndReason(t *testing.T) {
 			return PhaseAttemptResult{}, nil
 		},
 		NestedRun: func(ctx context.Context, configPath string, runType string) (NestedResult, error) {
-			if configPath != "/tmp/configs/child.json" {
-				t.Fatalf("configPath = %q, want /tmp/configs/child.json", configPath)
+			if configPath != filepath.Join("/tmp/configs", "child.json") {
+				t.Fatalf("configPath = %q, want %q", configPath, filepath.Join("/tmp/configs", "child.json"))
 			}
 			if runType != "loop" {
 				t.Fatalf("runType = %q, want loop", runType)

@@ -22,7 +22,7 @@ import (
 // a fixed buffer well below the filesystem's own limit.
 func conversationScratch(t *testing.T) string {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "avconv-")
+	root, err := os.MkdirTemp("", "avconv-")
 	if err != nil {
 		t.Fatal(err)
 	}

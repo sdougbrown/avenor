@@ -31,7 +31,7 @@ type conversationDrive struct {
 func newConversationDrive(t *testing.T) *conversationDrive {
 	t.Helper()
 	bin := buildAvenorBinary(t)
-	root, err := os.MkdirTemp("/tmp", "avconv-")
+	root, err := os.MkdirTemp("", "avconv-")
 	if err != nil {
 		t.Fatal(err)
 	}
