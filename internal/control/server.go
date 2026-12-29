@@ -15,7 +15,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/admission"
@@ -328,52 +327,6 @@ func runtimeIDFromParams(params json.RawMessage) string {
 
 func (s *ControlServer) SetCancelFunc(fn func()) { s.cancelFn = fn }
 
-// lockControlSocket serializes every mutation of a socket path. Start holds it
-// through stale-path removal and bind; Stop holds it through owned-path removal.
-func lockControlSocket(socketPath string) (*os.File, error) {
-	beforeControlSocketLock()
-	lockFile, err := os.OpenFile(socketPath+".control.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open control socket lock: %w", err)
-	}
-	if err := validateControlLock(lockFile); err != nil {
-		_ = lockFile.Close()
-		return nil, err
-	}
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
-		_ = lockFile.Close()
-		return nil, fmt.Errorf("lock control socket: %w", err)
-	}
-	return lockFile, nil
-}
-
-// validateControlLock validates the opened lock inode rather than its path, and
-// converges an inherited permissive mode without replacing the file.
-func validateControlLock(lockFile *os.File) error {
-	info, err := lockFile.Stat()
-	if err != nil {
-		return fmt.Errorf("stat control socket lock: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("control socket lock is not a regular file")
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != uint32(os.Geteuid()) {
-		return fmt.Errorf("control socket lock is not owned by uid %d", os.Geteuid())
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		if err := lockFile.Chmod(0o600); err != nil {
-			return fmt.Errorf("chmod control socket lock: %w", err)
-		}
-	}
-	return nil
-}
-
-func unlockControlSocket(lockFile *os.File) {
-	_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-	_ = lockFile.Close()
-}
-
 // removeOwnedSocket removes path only while l still proves it is the active
 // listener and path still names that listener's identity. The caller must hold
 // the control socket lock. A path that no longer names this listener belongs to
@@ -414,14 +367,14 @@ func (s *ControlServer) Start(socketPath string) error {
 	}
 	// Serialize stale-socket inspection, bind and publication across
 	// independent starters. Only the holder may unlink and bind.
-	lockFile, err := lockControlSocket(socketPath)
+	unlock, err := lockControlSocket(socketPath)
 	if err != nil {
 		return err
 	}
 	locked := true
 	defer func() {
 		if locked {
-			unlockControlSocket(lockFile)
+			unlockControlSocket(unlock)
 		}
 	}()
 
@@ -429,7 +382,7 @@ func (s *ControlServer) Start(socketPath string) error {
 		if c, dialErr := dialControlSocket("unix", socketPath, 250*time.Millisecond); dialErr == nil {
 			_ = c.Close()
 			return fmt.Errorf("%w: %s", ErrSocketInUse, socketPath)
-		} else if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+		} else if !isConnRefused(dialErr) {
 			// A timeout or transient error does not prove the socket is stale.
 			// Leave it intact rather than risking an active peer's path.
 			return fmt.Errorf("probe existing control socket %s: %w", socketPath, dialErr)
@@ -440,9 +393,7 @@ func (s *ControlServer) Start(socketPath string) error {
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("stat control socket: %w", err)
 	}
-	oldMask := syscall.Umask(0o077)
-	l, err := net.Listen("unix", socketPath)
-	syscall.Umask(oldMask)
+	l, err := listenControlSocket(socketPath)
 	if err != nil {
 		return err
 	}
@@ -452,18 +403,13 @@ func (s *ControlServer) Start(socketPath string) error {
 	if unixListener, ok := l.(*net.UnixListener); ok {
 		unixListener.SetUnlinkOnClose(false)
 	}
-	if err := os.Chmod(socketPath, 0o600); err != nil {
-		_ = l.Close()
-		_ = os.Remove(socketPath)
-		return fmt.Errorf("chmod control socket: %w", err)
-	}
 	info, err := os.Stat(socketPath)
 	if err != nil {
 		_ = l.Close()
 		_ = os.Remove(socketPath)
 		return fmt.Errorf("stat control socket: %w", err)
 	}
-	identity, err := socketIdentity(info)
+	identity, err := SocketIdentityForPath(socketPath)
 	if err != nil {
 		_ = l.Close()
 		_ = os.Remove(socketPath)
@@ -495,7 +441,7 @@ func (s *ControlServer) Start(socketPath string) error {
 	if err := s.publishOwnerRecord(socketPath, identity); err != nil {
 		recordErr := s.removeOwnerRecord(socketPath, identity, s.owner.ID)
 		socketErr := removeOwnedSocket(l, socketPath, info)
-		unlockControlSocket(lockFile)
+		unlockControlSocket(unlock)
 		locked = false
 		closeErr := l.Close()
 		return errors.Join(err, recordErr, socketErr, closeErr)
@@ -506,7 +452,7 @@ func (s *ControlServer) Start(socketPath string) error {
 		s.mu.Unlock()
 		recordErr := s.removeOwnerRecord(socketPath, identity, s.owner.ID)
 		socketErr := removeOwnedSocket(l, socketPath, info)
-		unlockControlSocket(lockFile)
+		unlockControlSocket(unlock)
 		locked = false
 		return errors.Join(ErrControlStopped, recordErr, socketErr, l.Close())
 	}
@@ -519,21 +465,13 @@ func (s *ControlServer) Start(socketPath string) error {
 	// to this process without ordering by time.
 	s.identityToken = identityToken
 	s.mu.Unlock()
-	unlockControlSocket(lockFile)
+	unlockControlSocket(unlock)
 	locked = false
 
-	// startSupervisor supplies this one-shot inherited descriptor. Signalling
-	// only after bind and publication lets its parent distinguish this child
-	// from a competing stable process that bound the same path first.
-	readyFDValue := os.Getenv("AVENOR_CONTROL_READY_FD")
-	_ = os.Unsetenv("AVENOR_CONTROL_READY_FD")
-	if readyFD, err := strconv.Atoi(readyFDValue); err == nil && readyFD >= 3 {
-		ready := os.NewFile(uintptr(readyFD), "avenor-control-ready")
-		if ready != nil {
-			_, _ = ready.Write([]byte{1})
-			_ = ready.Close()
-		}
-	}
+	// startSupervisor supplies a one-shot readiness channel. Signalling only
+	// after bind and publication lets its parent distinguish this child from a
+	// competing stable process that bound the same path first.
+	acknowledgeControlReady(identityToken)
 
 	go s.acceptLoop()
 	return nil
@@ -579,7 +517,7 @@ func (s *ControlServer) Stop() error {
 	// The record removal takes the same lock, so a competing Start cannot rename
 	// its own record into place between the identity check and the unlink.
 	if l != nil && path != "" {
-		lockFile, lockErr := lockControlSocket(path)
+		unlock, lockErr := lockControlSocket(path)
 		if lockErr != nil {
 			failures = append(failures, lockErr)
 		} else {
@@ -590,7 +528,7 @@ func (s *ControlServer) Stop() error {
 			if err := removeOwnedSocket(l, path, socketInfo); err != nil {
 				failures = append(failures, err)
 			}
-			unlockControlSocket(lockFile)
+			unlockControlSocket(unlock)
 		}
 	}
 	if l != nil {

@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"encoding/json"
 	"os"
-	"strconv"
-	"syscall"
 	"testing"
 
 	"github.com/sdougbrown/avenor/client"
@@ -27,18 +25,14 @@ func publishOwnerRecordForStub(t *testing.T, socketPath string) control.OwnerCap
 // lets a test pose as another process's owner.
 func writeOwnerRecord(t *testing.T, socketPath string, cap control.OwnerCapability, ownerPID int) {
 	t.Helper()
-	info, err := os.Lstat(socketPath)
+	identity, err := control.SocketIdentityForPath(socketPath)
 	if err != nil {
 		t.Fatalf("stat stub socket: %v", err)
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatalf("stat stub socket: unsupported stat type %T", info.Sys())
 	}
 	record := control.OwnerRecord{
 		Version:        1,
 		Socket:         socketPath,
-		SocketIdentity: control.SocketIdentity{Dev: strconv.FormatUint(uint64(st.Dev), 10), Ino: strconv.FormatUint(st.Ino, 10)},
+		SocketIdentity: identity,
 		CapabilityID:   cap.ID,
 		Secret:         cap.Secret,
 		OwnerPID:       ownerPID,

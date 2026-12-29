@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/control"
@@ -273,13 +271,9 @@ func requireRecordSocket(socketPath string, record OwnerRecord) error {
 	if info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("%w: %s is not a socket", control.ErrStaleOwnerRecord, socketPath)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("%w: stat %s: unsupported stat type", control.ErrStaleOwnerRecord, socketPath)
-	}
-	live := control.SocketIdentity{
-		Dev: strconv.FormatUint(uint64(st.Dev), 10),
-		Ino: strconv.FormatUint(st.Ino, 10),
+	live, err := control.SocketIdentityForPath(socketPath)
+	if err != nil {
+		return fmt.Errorf("%w: stat %s: %v", control.ErrStaleOwnerRecord, socketPath, err)
 	}
 	if live != record.SocketIdentity {
 		return fmt.Errorf("%w: %s does not match the published record", control.ErrStaleOwnerRecord, socketPath)

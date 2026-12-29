@@ -8,8 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"syscall"
 
 	"github.com/sdougbrown/avenor/internal/durablefile"
 	"github.com/sdougbrown/avenor/internal/token"
@@ -78,17 +76,6 @@ var (
 // OwnerRecordPath is the record published beside socketPath.
 func OwnerRecordPath(socketPath string) string { return socketPath + ".owner.json" }
 
-func socketIdentity(info os.FileInfo) (SocketIdentity, error) {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return SocketIdentity{}, fmt.Errorf("stat socket: unsupported stat type %T", info.Sys())
-	}
-	return SocketIdentity{
-		Dev: strconv.FormatUint(uint64(st.Dev), 10),
-		Ino: strconv.FormatUint(st.Ino, 10),
-	}, nil
-}
-
 // publishOwnerRecord writes this server's credential beside socketPath. The
 // caller holds the control lock and the listener is live.
 func (s *ControlServer) publishOwnerRecord(socketPath string, identity SocketIdentity) error {
@@ -135,12 +122,8 @@ func inspectRecord(path string) (os.FileInfo, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: %s is not a regular file", ErrStaleOwnerRecord, path)
 	}
-	if info.Mode().Perm() != 0o600 {
-		return nil, fmt.Errorf("%w: %s has mode %04o, want 0600", ErrStaleOwnerRecord, path, info.Mode().Perm())
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st.Uid != uint32(os.Geteuid()) {
-		return nil, fmt.Errorf("%w: %s is not owned by uid %d", ErrStaleOwnerRecord, path, os.Geteuid())
+	if err := inspectRecordOwnership(path, info); err != nil {
+		return nil, err
 	}
 	if info.Size() > ownerRecordMaxBytes {
 		return nil, fmt.Errorf("%w: %s is too large", ErrStaleOwnerRecord, path)

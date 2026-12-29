@@ -42,6 +42,15 @@ const EnvNodeToken = "AVENOR_NODE_TOKEN"
 // MCP spawn path and the control server that reads it back agree on the name.
 const EnvControlIdentityToken = "AVENOR_CONTROL_IDENTITY_TOKEN"
 
+// EnvControlReadyFD names the inherited pipe descriptor a control server
+// signals once it has bound and published its socket on Unix.
+const EnvControlReadyFD = "AVENOR_CONTROL_READY_FD"
+
+// EnvControlReadyAddr names the loopback TCP address a control server dials and
+// writes its identity token to once bound, used where cmd.ExtraFiles is not
+// supported.
+const EnvControlReadyAddr = "AVENOR_CONTROL_READY_ADDR"
+
 // NewHexToken returns a 256-bit random token encoded as 64 lowercase hex
 // characters. Subcommands that mint credentials (parent-link tokens, control
 // identity tokens) share this generator so the token format lives in one place.

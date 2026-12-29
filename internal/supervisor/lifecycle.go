@@ -11,18 +11,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/avenor/client"
 	"github.com/sdougbrown/avenor/internal/control"
+	"github.com/sdougbrown/avenor/internal/durablefile"
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/token"
 )
@@ -186,19 +185,11 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 	// The lock covers the health check/startup sequence, not the lifetime of
 	// the supervisor. A waiter must be able to acquire it after startup and
 	// attach to the winner instead of blocking until the winner shuts down.
-	lockPath := socketPath + ".start.lock"
-	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	unlock, err := durablefile.Lock(socketPath + ".start.lock")
 	if err != nil {
-		return nil, fmt.Errorf("open supervisor startup lock: %w", err)
-	}
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
-		lockFile.Close()
 		return nil, fmt.Errorf("lock supervisor startup: %w", err)
 	}
-	defer func() {
-		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
-		_ = lockFile.Close()
-	}()
+	defer func() { _ = unlock() }()
 
 	if cl, state, err := Attach(socketPath, ProbeDial); state == Live {
 		return &Lifecycle{
@@ -237,32 +228,25 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 
 	cmd := ExecCommand(exePath, args...)
 	cmd.Stderr = os.Stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if opts.ShutdownOnParentExit {
-		shutdownOnParentExit(cmd.SysProcAttr)
-	}
+	configureSupervisorCmd(cmd, opts.ShutdownOnParentExit)
 
 	// A healthy socket alone does not prove this child owns it: an independent
 	// stable process can bind between the preflight check above and cmd.Start.
-	// Have ControlServer.Start acknowledge its successful bind over an inherited
-	// pipe before accepting the child as the owner.
-	readyReader, readyWriter, err := os.Pipe()
-	if err != nil {
-		return nil, fmt.Errorf("create supervisor readiness pipe: %w", err)
-	}
-	defer readyReader.Close()
+	// Have ControlServer.Start acknowledge its successful bind over the
+	// platform readiness channel before accepting the child as the owner.
 	identityToken, err := token.NewHexToken()
 	if err != nil {
-		_ = readyWriter.Close()
 		return nil, err
 	}
-	readyFD := 3 + len(cmd.ExtraFiles)
-	cmd.ExtraFiles = append(cmd.ExtraFiles, readyWriter)
+	readiness, readyEntries, err := prepareSupervisorReadiness(cmd, identityToken)
+	if err != nil {
+		return nil, err
+	}
+	defer readiness.close()
 	env := cmd.Env
 	if env == nil {
 		env = os.Environ()
 	}
-	const readyEnv = "AVENOR_CONTROL_READY_FD="
 	const identityEnv = token.EnvControlIdentityToken + "="
 	parentURL := ""
 	for _, entry := range env {
@@ -278,7 +262,7 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 	// the operator's shared secret. The observer and operator credentials are
 	// forwarded so their holder can still use this supervisor's broker; the
 	// supervisor scrubs both from the agents it launches.
-	strippedEnvs := []string{readyEnv, identityEnv}
+	strippedEnvs := []string{token.EnvControlReadyFD + "=", token.EnvControlReadyAddr + "=", identityEnv}
 	for _, name := range runtime.BrokerEnvNames() {
 		if name == token.EnvBrokerParentURL || name == token.EnvBrokerObserverToken || name == token.EnvBrokerOperatorToken {
 			continue
@@ -295,7 +279,7 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 	for _, name := range runtime.PeerEnvNames() {
 		strippedEnvs = append(strippedEnvs, name+"=")
 	}
-	cmd.Env = make([]string, 0, len(env)+2)
+	cmd.Env = make([]string, 0, len(env)+len(readyEntries)+1)
 	for _, entry := range env {
 		skip := false
 		for _, prefix := range strippedEnvs {
@@ -308,27 +292,18 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env,
-		fmt.Sprintf("%s%d", readyEnv, readyFD),
-		identityEnv+identityToken,
-	)
+	cmd.Env = append(cmd.Env, readyEntries...)
+	cmd.Env = append(cmd.Env, identityEnv+identityToken)
 
 	if err := cmd.Start(); err != nil {
-		_ = readyWriter.Close()
 		return nil, fmt.Errorf("start supervisor: %w", err)
 	}
-	_ = readyWriter.Close()
 
 	exited := make(chan error, 1)
 	go func() {
 		exited <- cmd.Wait()
 	}()
-	ready := make(chan error, 1)
-	go func() {
-		var signal [1]byte
-		_, err := readyReader.Read(signal[:])
-		ready <- err
-	}()
+	ready := readiness.start()
 
 	backoff := 50 * time.Millisecond
 	deadline := time.After(StartupTimeout)
@@ -348,7 +323,7 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 			// declaring failure, and never unlink or shut down its socket.
 			return attachWinner(socketPath)
 		case <-deadline:
-			_ = cmd.Process.Kill()
+			killSupervisorProcess(cmd)
 			<-exited
 			return nil, fmt.Errorf("supervisor startup timed out after %s", StartupTimeout)
 		default:
@@ -388,7 +363,7 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 							// its own record; a genuine fault in this child fails the same
 							// way once it is settled.
 							if cmd.Process != nil {
-								_ = cmd.Process.Kill()
+								killSupervisorProcess(cmd)
 								<-exited
 							}
 							if isOwnerCapabilityRejection(authErr) {
@@ -405,7 +380,7 @@ func Start(socketPath string, idleTimeout time.Duration, mcpLaunchWrapperPolicyP
 						// we spawned before attaching; it may still be running with its
 						// original socket unlinked and must not become an orphan.
 						if cmd.Process != nil {
-							_ = cmd.Process.Kill()
+							killSupervisorProcess(cmd)
 							<-exited
 						}
 						_ = cl.Close()
@@ -480,7 +455,7 @@ func attachWinner(socketPath string) (*Lifecycle, error) {
 // listener holds the path. Anything else is uncertain and never authorizes a
 // replacement.
 func classifyProbeError(err error) State {
-	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist) {
+	if isSocketDeadErr(err) {
 		return Dead
 	}
 	return Uncertain
@@ -489,7 +464,7 @@ func classifyProbeError(err error) State {
 // classifyAttachError separates a live socket this process may not authenticate
 // to from one that vanished between the probe and the attach.
 func classifyAttachError(err error) State {
-	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist) {
+	if isSocketDeadErr(err) {
 		return Dead
 	}
 	if isOwnerCapabilityRejection(err) || IsOwnerRecordError(err) {
@@ -582,11 +557,7 @@ func (l *Lifecycle) shutdownWithMode(mode string) error {
 		case <-l.Exited:
 			l.Waited = true
 		case <-time.After(3 * time.Second):
-			if pgid, err := syscall.Getpgid(l.Cmd.Process.Pid); err == nil {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			} else {
-				_ = l.Cmd.Process.Kill()
-			}
+			killSupervisorProcess(l.Cmd)
 			<-l.Exited
 			l.Waited = true
 		}

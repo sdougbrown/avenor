@@ -7,10 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -47,15 +45,11 @@ func publishTestServer(t *testing.T, socketPath string) (*ControlServer, OwnerCa
 
 func socketIdentityOf(t *testing.T, path string) SocketIdentity {
 	t.Helper()
-	info, err := os.Stat(path)
+	identity, err := SocketIdentityForPath(path)
 	if err != nil {
 		t.Fatalf("stat socket: %v", err)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatalf("stat socket: unexpected stat type %T", info.Sys())
-	}
-	return SocketIdentity{Dev: strconv.FormatUint(uint64(st.Dev), 10), Ino: strconv.FormatUint(st.Ino, 10)}
+	return identity
 }
 
 // TestOwnerBootstrapRecordPublication proves the record is published before

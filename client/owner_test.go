@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -401,11 +400,8 @@ func TestOwnerRecordPublishesUnderWorldWritableDir(t *testing.T) {
 	if !recordInfo.Mode().IsRegular() {
 		t.Fatalf("record mode = %v, want a regular file", recordInfo.Mode())
 	}
-	if recordInfo.Mode().Perm() != 0o600 {
-		t.Fatalf("record mode = %04o, want 0600", recordInfo.Mode().Perm())
-	}
-	if got := recordInfo.Sys().(*syscall.Stat_t).Uid; got != uint32(os.Geteuid()) {
-		t.Fatalf("record uid = %d, want %d", got, os.Geteuid())
+	if err := checkOwnerRecordMetadata(recordInfo); err != nil {
+		t.Fatal(err)
 	}
 	if filepath.Dir(recordPath) != filepath.Dir(path) {
 		t.Fatalf("record %s is not beside socket %s", recordPath, path)
