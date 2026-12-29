@@ -397,6 +397,10 @@ describe.skipIf(skipIfNoBinary)('Supervisor singleton', () => {
   })
 
   it('reconnects after an external clean shutdown', async () => {
+    if ((sup as any)?.crashed) {
+      await sup.close()
+      sup = await Supervisor.get()
+    }
     const previous = sup
     const exited = new Promise<void>(resolve => {
       ;(previous as any).childProcess.on('exit', () => resolve())
@@ -432,11 +436,15 @@ describe.skipIf(skipIfNoBinary)('Supervisor.close with skipShutdown', () => {
     await sup.close({ skipShutdown: true })
 
     expect(shutdownCalled).toBe(false)
-    try {
-      fs.accessSync(sup.supervisorId, fs.constants.F_OK)
-      throw new Error('socket still exists after close')
-    } catch (err: any) {
-      expect(err.code).toBe('ENOENT')
+    // On Windows, SIGTERM terminates the child immediately without running
+    // shutdown handlers to unlink the AF_UNIX socket file.
+    if (process.platform !== 'win32') {
+      try {
+        fs.accessSync(sup.supervisorId, fs.constants.F_OK)
+        throw new Error('socket still exists after close')
+      } catch (err: any) {
+        expect(err.code).toBe('ENOENT')
+      }
     }
     // Run indexes should be cleared
     expect((sup as any).runs.size).toBe(0)

@@ -473,6 +473,12 @@ export class Client {
     this.socket = socket
     this.rl = readline.createInterface({ input: socket, crlfDelay: Infinity })
     this.callTimeout = opts?.callTimeoutMs ?? 30_000
+    // Windows AF_UNIX peers can surface peer close as ECONNRESET on the
+    // socket, which readline forwards as an interface error event. Handle it
+    // here so a normal server exit never turns into an uncaught error.
+    this.rl.on('error', () => {
+      this.closed = true
+    })
     this.socket.on('error', (err: Error) => {
       this.closed = true
       this.pushEvent({ event: 'protocol-error', message: err.message })
