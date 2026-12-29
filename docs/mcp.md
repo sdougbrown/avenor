@@ -317,7 +317,7 @@ client that still sends that name is refused with `unexpected additional
 properties ["repo_dir"]` rather than having it ignored.
 :::
 
-`schemas/spawn.input.json` is the single source for every field above: the server publishes that file, and the three JavaScript surfaces read their field text from it. Reword or add a spawn field there, not in this list.
+`schemas/spawn.input.json` is the single source for every field above: the server publishes its filtered copy, and the Pi and OpenCode JavaScript surfaces read their field text from it. Reword or add a spawn field there, not in this list.
 
 #### Direct and roster modes
 
