@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -521,7 +520,7 @@ func cleanupEscaped(t *testing.T, dir string) {
 		}
 		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 		if err == nil && pid > 1 {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			killTestProcessGroup(pid)
 		}
 	})
 }
@@ -1125,7 +1124,7 @@ func assertCheckProcessGone(t *testing.T, dir string) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		if testProcessGone(pid) {
 			return
 		}
 		if time.Now().After(deadline) {
