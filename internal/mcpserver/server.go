@@ -914,6 +914,18 @@ func stringField(entry map[string]any, key string) string {
 	return value
 }
 
+// Missing status paths cannot establish a turn change. Without a sentinel of
+// our own, only a path registered to another turn proves a mismatch.
+func (s *Server) otherTurnOwnsSentinel(ri *RunInfo, path string) bool {
+	if path == "" {
+		return false
+	}
+	if ri.SentinelPath != "" {
+		return path != ri.SentinelPath
+	}
+	return s.registry.OtherTurnOwnsSentinel(ri.SupervisorID, ri.RuntimeID, ri.RunID, path)
+}
+
 func (s *Server) queryRunStatus(cl ControlClient, supervisorPath, runID string) (map[string]any, error) {
 	ri := s.registry.Lookup(supervisorPath, runID)
 	if ri != nil {
@@ -927,13 +939,7 @@ func (s *Server) queryRunStatus(cl ControlClient, supervisorPath, runID string) 
 			}
 			return nil, fmt.Errorf("status: %w", err)
 		}
-		// A run with no sentinel of its own is historical only when another
-		// registered turn owns the runtime's current sentinel; an unknown
-		// sentinel belongs to no turn this server knows, so the live status
-		// still answers for it.
-		if path := stringField(result, "sentinel_file"); path != "" &&
-			((ri.SentinelPath != "" && path != ri.SentinelPath) ||
-				(ri.SentinelPath == "" && s.registry.OtherTurnOwnsSentinel(supervisorPath, ri.RuntimeID, ri.RunID, path))) {
+		if s.otherTurnOwnsSentinel(ri, stringField(result, "sentinel_file")) {
 			if ts, ok := terminalStatusFromRunInfo(ri); ok {
 				ts["_historical_turn"] = true
 				return ts, nil

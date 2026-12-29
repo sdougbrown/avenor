@@ -37,7 +37,7 @@ func TestEventsHistoryFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "absent")
-	if err := s.registry.Store(&RunInfo{RunID: "public", RuntimeID: "rt_1", EventLogPath: path}); err != nil {
+	if err := s.registry.Store(&RunInfo{RunID: "public", RuntimeID: "rt_1", EventLogPath: path, SentinelPath: path + ".sentinel"}); err != nil {
 		t.Fatal(err)
 	}
 	check := func(cursor *int64, wantSeq, wantLatest int64) {

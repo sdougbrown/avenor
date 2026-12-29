@@ -41,8 +41,7 @@ func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, 
 		if err != nil {
 			return client.HistoryResult{}, false, err
 		}
-		path := stringField(status, "sentinel_file")
-		if (ri.SentinelPath != "" && path != ri.SentinelPath) || (ri.SentinelPath == "" && s.registry.OtherTurnOwnsSentinel(ri.SupervisorID, ri.RuntimeID, ri.RunID, path)) {
+		if s.otherTurnOwnsSentinel(ri, stringField(status, "sentinel_file")) {
 			return client.HistoryResult{}, false, nil
 		}
 	}
