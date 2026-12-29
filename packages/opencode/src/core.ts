@@ -1,12 +1,6 @@
 import type { Hooks, ToolContext } from '@opencode-ai/plugin'
 import { tool } from '@opencode-ai/plugin'
 
-import * as readline from 'node:readline'
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
-import type { ChildProcess } from 'node:child_process'
-import { spawnAvenorProcess as defaultSpawnProcess, runAvenorCommand as defaultRunCommand } from './process.js'
 import {
   formatAnswerPermissionOutput,
   formatEventsOutput,
@@ -22,71 +16,58 @@ import {
   formatWorkflowControllerStatusOutput,
 } from './render.js'
 import {
-  answerPermissionTool,
+  BridgeClient,
   boundFinalOutput,
-  BrokerHttpError,
-  createBrokerChildBroker,
-  createChildMessageProvider,
-  createHostMessageProvider,
-  createRunSnapshot,
-  defaultHostLabel,
-  dial,
-  eventsTool,
-  extractTurnText,
-  findAvenorBinary,
-  getSupervisorClient,
-  gitToplevel,
-  inspectTool,
-  isTerminalStatus,
   codeFence,
-  messageTool,
+  extractTurnText,
+  isValidBrokerSessionId,
+  isTerminalStatus,
   normalizeTurnStopReason,
   noticeOutput,
-  isInvalidNameRefusal,
-  isValidBrokerSessionId,
-  observeRun,
-  parseLifecycleNotice,
   parsePromptMode,
   PEER_MESSAGE_NOTICE,
-  peersTool,
-  groupTool,
-  postBroker,
-  publishHarnessName,
-  publishLastTurn,
-  promptTool,
-  resultTool,
   sanitize,
-  takenLabelsFromListing,
-  type MessageProvider,
-  type ProviderResult,
-  type LifecycleNotice,
-  type RunObserver,
-  type RunSnapshot,
-  type RunSnapshotView,
-  shutdownTool,
-  killTool,
-  spawnTool,
-  statusTool,
-  Supervisor,
-  ToolError,
-  type StatusResult,
-  THINKING_LEVELS,
   spawnFieldDescription,
   spawnFieldEnum,
+  THINKING_LEVELS,
+  ToolError,
   validateSpawnSelection,
-  runWorkflowTool,
+  type BridgeInboundAskNotification,
+  type BridgeInitResult,
+  type BridgeLifecycleNoticeNotification,
+  type BridgeNotification,
+  type BridgeNoticeNotification,
+  type BridgeRunClosedNotification,
+  type BridgeRunSnapshotNotification,
+  type BridgeToolCallResult,
+  type GroupResult,
+  type InspectResult,
+  type LifecycleNotice,
+  type PeersRouterResult,
+  type ResultResult,
+  type RunSnapshotView,
+  type StatusResult,
 } from '@dougbots/avenor-core'
-import {
-  combinePeerProviders,
-  createTopLevelPeerEnv,
-  readClientConfig,
-  registerTopLevelPeer,
-  createActivityPublisher,
-  type SubAgentEnv,
-  type TopLevelClientConfig,
-} from '@dougbots/avenor-peers'
 
 import type { PanelRun, PanelSnapshot, PanelTranscript } from './panel-rpc.js'
+
+/** The bridge methods this plugin calls; tests supply a fake. */
+export type OpenCodeBridge = Pick<
+  BridgeClient,
+  | 'start'
+  | 'toolCall'
+  | 'sessionBind'
+  | 'sessionUnbind'
+  | 'sessionInbound'
+  | 'sessionActivity'
+  | 'sessionHarnessName'
+  | 'sessionLastTurn'
+  | 'inboundDeliveryFailed'
+  | 'runWatch'
+  | 'runUnwatch'
+  | 'onNotification'
+  | 'close'
+>
 
 type TrackedRun = {
   runId: string
@@ -108,9 +89,9 @@ type TrackedRun = {
   lastSnapshot?: RunSnapshotView
   /**
    * The child carries a parent route to this session's bound run, so the
-   * supervisor pushes its lifecycle transitions into the inbox the session's
-   * feed consumes. True only when the spawn named the parent run; a run
-   * without a route is supervised by this plugin's monitor prompts alone.
+   * supervisor pushes its lifecycle transitions into the inbox the bridge
+   * consumes. True only when the spawn named the parent run; a run without a
+   * route is supervised by this plugin's monitor prompts alone.
    */
   parentRoute?: boolean
   /** The permission request the session was already told about. */
@@ -123,77 +104,20 @@ type TrackedRun = {
   blocking?: boolean
 }
 
-/** The owner connection's provider: execution and resume authority only. */
-type OwnerBinding = {
-  provider: MessageProvider
-  supervisorId: string
-  generation: string
-}
-
-/**
- * One bound conversation: the broker run this conversation acts as, with the
- * credentials its messaging tools and its one inbound consumer authenticate
- * with. The only identity a conversation ever holds is the one its own bind
- * minted.
- */
+/** One bound conversation: the broker run this conversation acts as. */
 type ConversationBinding = {
+  supervisorSocket?: string
   sessionId: string
-  supervisorId: string
-  brokerUrl: string
   runId: string
-  runToken: string
-  generation: string
+  label: string
+  dir?: string
 }
 
-/** The one `avenor feed broker` consumer a bound conversation runs. */
-type FeedProcess = {
-  child: ChildProcess
-  runId: string
-  brokerUrl: string
-  /**
-   * The consumer's inbox lock is released: its process closed, or it never
-   * started. A replacement may claim the inbox only after this, because the
-   * feed's lock makes a second consumer exit as a duplicate.
-   */
-  released: boolean
-  readonly delivering: boolean
-  /**
-   * Retire this consumer: no record it has read is delivered and no further
-   * record is read. The lines it had queued belong to the identity it served,
-   * so they are dropped rather than handed to whatever consumer replaced it.
-   */
-  retire(): void
-  /**
-   * Hand the session's inbox to the replacement waiting behind this consumer,
-   * but only once this process is gone and — unless it was retired — the record
-   * it was delivering has landed. Safe to call repeatedly; it acts only while
-   * this consumer still owns the slot or is the one the session waits on.
-   */
-  settle(): void
-}
-
-/** The process seams a test can replace; production uses node's own. */
+/** The process seams a test can replace; production uses a real bridge. */
 export interface AvenorCoreOptions {
   retainPanelHistory?: boolean
-  /** Enable background recovery on adapters that can dispose the core. */
-  peerRecoveryIntervalMs?: number
-  peerIdleTimeoutMs?: number
-  now?: () => number
-  /** Start one long-lived child; defaults to node:child_process spawn. */
-  spawnProcess?: (argv: string[], env: NodeJS.ProcessEnv) => ChildProcess
-  /** Run one short-lived CLI call to completion; defaults to spawn + collect. */
-  runCommand?: (
-    argv: string[],
-    env: NodeJS.ProcessEnv,
-    signal?: AbortSignal,
-    stdin?: string,
-  ) => Promise<{ code: number | null; stdout: string; stderr: string }>
-  /** Read the git top-level of a directory; defaults to the shared git reader,
-   * which answers an empty string outside a repository. Injectable so tests can
-   * place the conversation in a repository without running git. */
-  gitToplevel?: (dir: string) => Promise<string>
-  /** Node client config override; omitted reads the default client.json when no child env is set. */
-  nodeClientConfig?: TopLevelClientConfig | null
+  /** The bridge client; production creates one lazily, tests inject a fake. */
+  bridge?: OpenCodeBridge
 }
 
 type MonitorStopReason = 'permission-routed' | 'shutdown' | 'abort' | 'result'
@@ -206,14 +130,38 @@ type MonitorOutcome = {
 }
 
 type ActiveMonitor = {
-  observer?: RunObserver
   stopReason?: MonitorStopReason
   promise: Promise<MonitorOutcome>
+  wake?: () => void
 }
 
 const FINAL_OUTPUT_CHARS = 1_500
 const METADATA_TEXT_CHARS = 400
 const TRANSCRIPT_PREVIEW_ENTRIES = 3
+
+const EMPTY_SNAPSHOT_LIMITS = {
+  transcript_entries: 64,
+  text_chars: 4_000,
+  tool_preview_chars: 1_000,
+  tools: 24,
+  permissions: 16,
+  legacy_keys: 128,
+}
+
+function emptySnapshot(identity: RunSnapshotView['identity'] = {}): RunSnapshotView {
+  return {
+    identity,
+    limits: { ...EMPTY_SNAPSHOT_LIMITS },
+    ended: false,
+    assistant_text: '',
+    thought_text: '',
+    user_text: '',
+    transcript: [],
+    tools: [],
+    live_tools: [],
+    permissions: [],
+  }
+}
 
 function clipTail(text: string | undefined, limit: number): string | undefined {
   if (!text) return undefined
@@ -236,7 +184,7 @@ function formatLiveTool(snapshot: RunSnapshotView): string | undefined {
   return preview ? `${base}${status}: ${preview}` : `${base}${status}`
 }
 
-function formatTranscriptEntry(entry: RunSnapshot['transcript'][number]): string | undefined {
+function formatTranscriptEntry(entry: RunSnapshotView['transcript'][number]): string | undefined {
   const text = clipTail(entry.text?.trim(), 120)
   switch (entry.kind) {
     case 'assistant':
@@ -386,16 +334,15 @@ const CHANNEL_RE = /<channel\s+source="([^"]*)"(?:\s+from_run_id="([^"]*)")?(?:\
 
 /**
  * One inbound message's frame. The text below the header is a peer's words, so
- * it is marked as such and never read as an operator instruction. The feed's
- * trailing note for an ask names avenor_message and the reply arguments; the
- * preface says to answer here with this host's own avenor_message tool using
- * those arguments without parsing the peer's text, and the feed's own refusal
- * wording passes through intact.
+ * it is marked as such and never read as an operator instruction. The host
+ * names the reply arguments; the preface says to answer here with this host's
+ * own avenor_message tool using those arguments without parsing the peer's
+ * text, and the refusal wording passes through intact.
  */
 function formatAgentMessage(source: string, fromRunId: string, content: string, messageId: string): string {
   const label = sanitize(source.replace(/^agent-/, '') || source)
   const shortId = sanitize(fromRunId ? fromRunId.slice(0, 8) : '')
-  // The id arrives from the feed record, so every mention of it in this
+  // The id arrives from the inbound frame, so every mention of it in this
   // trusted frame is a JSON string literal: quotes, backslashes and newlines
   // in a crafted id cannot break out of the instruction it rides in.
   const quotedId = JSON.stringify(messageId)
@@ -545,10 +492,66 @@ export type AvenorCore = Hooks & {
   formatChannelBlocks(text: string): string
 }
 
+type WatchState = {
+  run: TrackedRun
+  watchId?: string
+  snapshot?: RunSnapshotView
+  closed?: { reason: string; retryable: boolean }
+  listeners: Set<() => void>
+}
+
+type InboundTask = {
+  messageId: string
+  reportFailure: boolean
+  deliver: () => Promise<void>
+}
+
+type InboundQueue = {
+  active: boolean
+  tasks: InboundTask[]
+  draining: boolean
+}
+
+type GoInspection = {
+  run_id?: string
+  label?: string
+  status: StatusResult
+  snapshot?: RunSnapshotView
+  final_output?: string
+}
+
+type GoSpawnResult = {
+  run_id: string
+  label: string
+  supervisor_id?: string
+  runtime_id?: string
+  parent_route?: boolean
+  parent_warning?: string
+}
+
+type GoMessageResult = {
+  action?: string
+  outcome?: string
+  text?: string
+  message_id?: string
+  run_id?: string
+  label?: string
+  reply?: string
+  picked_up?: boolean
+  target_status?: string
+  reply_id?: string
+  sentinel_file?: string
+  on_event?: string
+}
+
 export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = {}): AvenorCore {
-  const spawnAvenorProcess = options.spawnProcess ?? defaultSpawnProcess
-  const runAvenorCommand = options.runCommand ?? defaultRunCommand
-  const readGitToplevel = options.gitToplevel ?? gitToplevel
+  const bridge = options.bridge ?? new BridgeClient({ host: 'opencode' })
+  let bridgeInit: Promise<BridgeInitResult> | undefined
+  function ensureStarted(): Promise<BridgeInitResult> {
+    if (!bridgeInit) bridgeInit = bridge.start()
+    return bridgeInit
+  }
+
   const trackedRuns = new Map<string, TrackedRun>()
   const completedRuns = new Map<string, { sessionID: string; run: PanelRun; transcript: PanelTranscript }>()
   const activeMonitors = new Map<string, ActiveMonitor>()
@@ -581,7 +584,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (!options.retainPanelHistory || trackedRuns.get(run.runId) !== run) return
     const observed = run.lastSnapshot
     const snapshot = observed?.ended || !fallback ? observed : fallback
-    const terminal = isTerminalStatus(status) ? status : terminalStatus(snapshot ?? createRunSnapshot())
+    const terminal = isTerminalStatus(status) ? status : terminalStatus(snapshot ?? emptySnapshot())
     completedRuns.set(run.runId, {
       sessionID: run.orchestratorSessionId,
       run: { runId: run.runId, label: run.label, status: terminal },
@@ -638,14 +641,31 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     run.backend = run.effectiveBackend ?? run.backend
   }
 
-  async function primeTrackedRun(run: TrackedRun, options: { captureLatestSeq?: boolean } = {}): Promise<StatusResult | undefined> {
+  async function callBridgeTool(
+    toolName: string,
+    args: object,
+    callOptions: { sessionId?: string; signal?: AbortSignal } = {},
+  ): Promise<BridgeToolCallResult> {
+    await ensureStarted()
+    const result = await bridge.toolCall(toolName, args, callOptions)
+    if (result.is_error) {
+      throw new ToolError(result.error_code || 'refused', result.text || result.error_code || 'the call was refused')
+    }
+    return result
+  }
+
+  async function primeTrackedRun(run: TrackedRun, opts: { captureLatestSeq?: boolean } = {}): Promise<StatusResult | undefined> {
     try {
-      const raw = await statusTool({ runId: run.runId, supervisorId: run.supervisorId })
+      const result = await callBridgeTool('status', {
+        run_id: run.runId,
+        ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
+      })
+      const raw = result.structured as StatusResult | StatusResult[] | undefined
       const status = Array.isArray(raw) ? raw[0] : raw
       if (!status) return undefined
       registerSessionId(status.session_id, status.runtime_id, run.runId)
       updateRunIdentity(run, status)
-      if (status.latest_seq !== undefined && options.captureLatestSeq) {
+      if (status.latest_seq !== undefined && opts.captureLatestSeq) {
         run.latestSeq = status.latest_seq
       }
       return status
@@ -654,48 +674,115 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
   }
 
-  async function createObserver(run: TrackedRun): Promise<RunObserver> {
-    if (!run.supervisorId) {
-      run.supervisorId = Supervisor.currentInstance()?.supervisorId
-    }
-    if (!run.runtimeId) {
-      await primeTrackedRun(run)
-    }
-    if (!run.supervisorId || !run.runtimeId) {
-      throw new Error(`unable to observe run ${run.runId}`)
-    }
-    const client = await dial(run.supervisorId)
-    return observeRun(client, {
-      runtime_id: run.runtimeId,
-      replay: true,
-      ...(run.latestSeq !== undefined ? { after_seq: run.latestSeq } : {}),
-      close_client: true,
-    })
-  }
-
-  async function stopMonitor(runId: string, reason: MonitorStopReason): Promise<void> {
-    const active = activeMonitors.get(runId)
-    if (!active) return
-    active.stopReason = active.stopReason ?? reason
-    await active.observer?.close().catch(() => {})
-  }
-
-  async function loadInspection(run: TrackedRun): Promise<Awaited<ReturnType<typeof inspectTool>> | undefined> {
+  async function loadInspection(run: TrackedRun): Promise<GoInspection | undefined> {
     try {
-      const inspection = await inspectTool({
-        runId: run.runId,
-        supervisorId: run.supervisorId,
+      const result = await callBridgeTool('inspect', {
+        run_id: run.runId,
+        ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
       })
-      updateRunIdentity(run, inspection.status)
+      const inspection = result.structured as GoInspection | undefined
+      if (!inspection) return undefined
+      if (inspection.status) updateRunIdentity(run, inspection.status)
       return inspection
     } catch {
       return undefined
     }
   }
 
+  // --- Run watches -----------------------------------------------------------
+
+  const watchesByRun = new Map<string, WatchState>()
+  const watchesById = new Map<string, WatchState>()
+
+  function notifyWatch(state: WatchState): void {
+    for (const listener of [...state.listeners]) {
+      try { listener() } catch { /* isolate listeners */ }
+    }
+  }
+
+  function applyWatchSnapshot(state: WatchState, snapshot: RunSnapshotView): void {
+    const current = state.snapshot ?? state.run.lastSnapshot
+    if (
+      current?.latest_seq !== undefined &&
+      snapshot.latest_seq !== undefined &&
+      snapshot.latest_seq < current.latest_seq &&
+      !snapshot.ended
+    ) {
+      return
+    }
+    state.snapshot = snapshot
+    syncRunSnapshot(state.run, snapshot)
+    notifyWatch(state)
+  }
+
+  function notificationWatch({ watch_id, run_id }: { watch_id: string; run_id: string }): WatchState | undefined {
+    const state = watchesById.get(watch_id) ?? watchesByRun.get(run_id)
+    return watch_id && state?.watchId && state.watchId !== watch_id ? undefined : state
+  }
+
+  function handleRunSnapshot(params: BridgeRunSnapshotNotification['params']): void {
+    const state = notificationWatch(params)
+    if (!state) return
+    applyWatchSnapshot(state, params.snapshot as RunSnapshotView)
+  }
+
+  function handleRunClosed(params: BridgeRunClosedNotification['params']): void {
+    const state = notificationWatch(params)
+    if (!state) return
+    if (params.final_snapshot) applyWatchSnapshot(state, params.final_snapshot as RunSnapshotView)
+    state.closed = { reason: params.reason, retryable: params.retryable }
+    watchesById.delete(params.watch_id)
+    if (state.watchId) watchesById.delete(state.watchId)
+    if (watchesByRun.get(state.run.runId) === state) watchesByRun.delete(state.run.runId)
+    notifyWatch(state)
+  }
+
+  async function releaseWatch(state: WatchState | undefined): Promise<void> {
+    if (!state) return
+    if (watchesByRun.get(state.run.runId) === state) watchesByRun.delete(state.run.runId)
+    if (state.watchId) {
+      if (watchesById.get(state.watchId) === state) watchesById.delete(state.watchId)
+      if (!state.closed) await bridge.runUnwatch(state.watchId).catch(() => {})
+    }
+  }
+
+  async function ensureWatch(run: TrackedRun): Promise<WatchState> {
+    const existing = watchesByRun.get(run.runId)
+    if (existing) return existing
+    const state: WatchState = { run, listeners: new Set() }
+    watchesByRun.set(run.runId, state)
+    try {
+      await ensureStarted()
+      const result = await bridge.runWatch({
+        run_id: run.runId,
+        ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
+      })
+      state.watchId = result.watch_id
+      watchesById.set(result.watch_id, state)
+      if (result.snapshot) applyWatchSnapshot(state, result.snapshot as RunSnapshotView)
+      return state
+    } catch (error) {
+      if (watchesByRun.get(run.runId) === state) watchesByRun.delete(run.runId)
+      throw error
+    }
+  }
+
+  async function stopMonitor(runId: string, reason: MonitorStopReason): Promise<void> {
+    const active = activeMonitors.get(runId)
+    if (!active) return
+    activeMonitors.delete(runId)
+    const watch = watchesByRun.get(runId)
+    if (watch) {
+      watch.run.monitoring = false
+      watchesByRun.delete(runId)
+    }
+    active.stopReason = active.stopReason ?? reason
+    active.wake?.()
+  }
+
   async function observeTrackedRun(
     run: TrackedRun,
-    options: {
+    observeOptions: {
       abort?: AbortSignal
       onSnapshot?: (snapshot: RunSnapshotView) => void
     } = {},
@@ -704,108 +791,97 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     if (existing) return existing.promise
 
     run.monitoring = true
-    const handle: ActiveMonitor = { promise: Promise.resolve({ kind: 'stopped', snapshot: run.lastSnapshot ?? createRunSnapshot() }) }
+    const handle: ActiveMonitor = { promise: Promise.resolve({ kind: 'stopped', snapshot: run.lastSnapshot ?? emptySnapshot() }) }
+    activeMonitors.set(run.runId, handle)
 
-    handle.promise = (async () => {
-      let observer: RunObserver | undefined
-      let unsubscribe: (() => void) | undefined
+    handle.promise = (async (): Promise<MonitorOutcome> => {
+      let watch: WatchState | undefined
       let abortListener: (() => void) | undefined
+      let resolveWait: (() => void) | undefined
+
+      const wake = (): void => {
+        const resolve = resolveWait
+        resolveWait = undefined
+        resolve?.()
+      }
+      handle.wake = wake
+      const waitForChange = (): Promise<void> => new Promise<void>(resolve => { resolveWait = resolve })
+      const notifySnapshot = (snapshot: RunSnapshotView): void => {
+        syncRunSnapshot(run, snapshot)
+        observeOptions.onSnapshot?.(snapshot)
+      }
+      const stoppedOutcome = (snapshot: RunSnapshotView): MonitorOutcome | undefined => {
+        if (handle.stopReason === 'permission-routed') return { kind: 'waiting', snapshot, notified: true }
+        if (handle.stopReason === 'abort') return { kind: 'aborted', snapshot }
+        if (handle.stopReason === 'shutdown') return { kind: 'shutdown', snapshot }
+        if (handle.stopReason === 'result') return { kind: 'stopped', snapshot }
+        return undefined
+      }
+      const classify = (state: WatchState): MonitorOutcome | undefined => {
+        const snapshot = state.snapshot ?? run.lastSnapshot
+        if (handle.stopReason) {
+          if (snapshot) {
+            syncRunSnapshot(run, snapshot)
+            return stoppedOutcome(snapshot)
+          }
+          return stoppedOutcome(run.lastSnapshot ?? emptySnapshot()) ?? { kind: 'stopped', snapshot: emptySnapshot() }
+        }
+        if (!snapshot) return undefined
+        notifySnapshot(snapshot)
+        if (snapshot.pending_permission || snapshot.phase === 'waiting') {
+          return { kind: 'waiting', snapshot }
+        }
+        if (snapshot.ended) {
+          return { kind: 'terminal', snapshot }
+        }
+        if (state.closed) {
+          return { kind: 'stopped', snapshot }
+        }
+        return undefined
+      }
 
       try {
-        observer = await createObserver(run)
-        handle.observer = observer
-
-        if (handle.stopReason) {
-          await observer.close()
-          const current = observer.snapshot()
-          syncRunSnapshot(run, current)
-          if (handle.stopReason === 'permission-routed') {
-            return { kind: 'waiting', snapshot: current, notified: true }
-          }
-          if (handle.stopReason === 'abort') {
-            return { kind: 'aborted', snapshot: current }
-          }
-          if (handle.stopReason === 'result') {
-            return { kind: 'stopped', snapshot: current }
-          }
-          return { kind: 'shutdown', snapshot: current }
-        }
-
-        if (options.abort) {
+        watch = await ensureWatch(run)
+        if (watch.snapshot) notifySnapshot(watch.snapshot)
+        if (observeOptions.abort) {
           const onAbort = () => {
             void stopMonitor(run.runId, 'abort')
           }
-          options.abort.addEventListener('abort', onAbort, { once: true })
-          abortListener = () => options.abort?.removeEventListener('abort', onAbort)
-          if (options.abort.aborted) {
+          observeOptions.abort.addEventListener('abort', onAbort, { once: true })
+          abortListener = () => observeOptions.abort?.removeEventListener('abort', onAbort)
+          if (observeOptions.abort.aborted) {
             await stopMonitor(run.runId, 'abort')
           }
+          if (handle.stopReason) wake()
         }
-
-        unsubscribe = observer.subscribe((snapshot) => {
-          syncRunSnapshot(run, snapshot)
-          options.onSnapshot?.(snapshot)
-        })
-
         while (true) {
-          const snapshot = await observer.next()
-          if (!snapshot) {
-            const current = observer.snapshot()
-            syncRunSnapshot(run, current)
-            if (handle.stopReason === 'permission-routed') {
-              return { kind: 'waiting', snapshot: current, notified: true }
-            }
-            if (handle.stopReason === 'abort') {
-              return { kind: 'aborted', snapshot: current }
-            }
-            if (handle.stopReason === 'shutdown') {
-              return { kind: 'shutdown', snapshot: current }
-            }
-            if (handle.stopReason === 'result') {
-              return { kind: 'stopped', snapshot: current }
-            }
-            if (current.pending_permission || current.phase === 'waiting') {
-              return { kind: 'waiting', snapshot: current }
-            }
-            if (current.ended) {
-              return { kind: 'terminal', snapshot: current }
-            }
-            return { kind: 'stopped', snapshot: current }
-          }
-
-          syncRunSnapshot(run, snapshot)
-          if (snapshot.pending_permission || snapshot.phase === 'waiting') {
-            return { kind: 'waiting', snapshot }
-          }
-          if (snapshot.ended) {
-            return { kind: 'terminal', snapshot }
-          }
+          const outcome = classify(watch)
+          if (outcome) return outcome
+          watch.listeners.add(wake)
+          await waitForChange()
+          watch.listeners.delete(wake)
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        const snapshot = observer?.snapshot() ?? run.lastSnapshot ?? {
-          ...createRunSnapshot(),
-          identity: {
-            run_id: run.runId,
-            run_label: run.label,
-            runtime_id: run.runtimeId,
-            agent: run.agent,
-          },
-        }
+        const snapshot = watch?.snapshot ?? run.lastSnapshot ?? emptySnapshot({
+          run_id: run.runId,
+          run_label: run.label,
+          runtime_id: run.runtimeId,
+          agent: run.agent,
+        })
         syncRunSnapshot(run, snapshot)
         return { kind: 'error', snapshot, error: message }
       } finally {
         abortListener?.()
-        unsubscribe?.()
-        await observer?.close().catch(() => {})
+        watch?.listeners.delete(wake)
         if (activeMonitors.get(run.runId) === handle) {
           activeMonitors.delete(run.runId)
+          run.monitoring = false
         }
-        run.monitoring = false
+        if (watch) await releaseWatch(watch)
       }
     })()
 
-    activeMonitors.set(run.runId, handle)
     return handle.promise
   }
 
@@ -826,8 +902,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   /**
    * A notification prompt is best effort: a host that refuses it is reported
    * and its caller carries on, because a failed notice must not change what
-   * the tracking state does next. Feed delivery is a different path — a record
-   * nobody accepted stops the feed that produced it.
+   * the tracking state does next.
    */
   async function notifySession(sessionId: string, text: string): Promise<void> {
     try {
@@ -840,16 +915,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   async function monitorRun(run: TrackedRun): Promise<void> {
     const outcome = await observeTrackedRun(run)
 
-    // While the child's parent route is live — the session's feed is
-    // consuming the inbox the supervisor pushes lifecycle transitions onto —
-    // the pushes are the notification and this monitor only tracks state.
-    // When the feed is down, this monitor falls back to prompting the
-    // session itself, exactly as it does for a route-less run. Whatever this
-    // monitor reports, it leaves the mark the push dedupe reads, so a queued
-    // notice for a transition the session was just told about is dropped.
-    // Liveness is read at the decision, not at monitor start: a dispatch
-    // monitor starts mid-turn, before the session's first idle binds the
-    // feed, so a start-time snapshot would be stale for every one.
+    // While the child's parent route is live — the bridge's inbound consumer
+    // drains the inbox the supervisor pushes lifecycle transitions onto — the
+    // pushes are the notification and this monitor only tracks state. When
+    // the channel is down, this monitor falls back to prompting the session
+    // itself, exactly as it does for a route-less run. Whatever this monitor
+    // reports, it leaves the mark the push dedupe reads, so a queued notice
+    // for a transition the session was just told about is dropped.
     if (outcome.kind === 'error') {
       if (!pushChannelLive(run)) {
         await notifySession(
@@ -873,8 +945,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       if (pushChannelLive(run)) {
         // The push path owns the notification and the bookkeeping: it
         // renders the completion, retains it for the panel, and unregisters
-        // the run when the queued notice is delivered. Unregistering here
-        // would strand the run's own notice as an untracked raw frame.
+        // the run when the notice is delivered.
         return
       }
       // Mark before rendering: the notify below awaits, and a queued notice
@@ -887,9 +958,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         buildCompletionText(run, snapshot, inspection?.status, inspection?.final_output),
       )
       retainCompletedRun(run, terminalStatus(outcome.snapshot, inspection?.status), inspection?.final_output, outcome.snapshot)
-      // The run leaves tracking here and its runtime mapping is dropped with
-      // it, so the supervisor's queued done notice needs the tombstone under
-      // both ids to be dropped instead of delivered as a raw frame.
       unregisterRun(run.runId)
       return
     }
@@ -907,935 +975,342 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }))
   }
 
-  // One broker run per conversation: the run its own bind minted. Messaging
-  // and the one inbound consumer act as that run and nothing else.
+  // --- Conversation bindings, inbound delivery ---------------------------------
+
   const conversationBindings = new Map<string, ConversationBinding>()
-  // Top-level hub peer identities, separate from the local bound supervisor
-  // identity kept for delegation and child lifecycle traffic.
-  type TopLevelPeer = {
-    env: SubAgentEnv
-    provider: MessageProvider
-    activityWrites: Promise<void>
-    lastActivity?: { status: 'idle' | 'running'; dir: string }
-    feed?: ChildProcess
-    recordPath?: string
-  }
-  const topLevelPeers = new Map<string, TopLevelPeer>()
-  const topLevelPeerInFlight = new Map<string, Promise<TopLevelPeer | null>>()
-  const combinedConversationProviders = new Map<string, MessageProvider>()
-  const topLevelPeerDirs = new Map<string, string>()
-  const topLevelPeerStatuses = new Map<string, 'idle' | 'running'>()
-  const topLevelClientConfig: TopLevelClientConfig | null = options.nodeClientConfig !== undefined
-    ? options.nodeClientConfig
-    : process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN || process.env.AVENOR_RUNTIME_ID
-      ? null
-      : readClientConfig(process.env)
-
-  function peerRecordPath(sessionId: string): string {
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId)) return ''
-    const home = process.env.AVENOR_HOME || path.join(os.homedir(), '.avenor')
-    return path.join(home, 'peers', 'opencode', sessionId, 'identity.json')
-  }
-
-  function writeTopLevelPeerRecord(sessionId: string, env: SubAgentEnv, label: string): string {
-    const file = peerRecordPath(sessionId)
-    if (!file) return ''
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-      const temp = file + '.tmp-' + process.pid
-      fs.writeFileSync(temp, JSON.stringify({
-        version: 1,
-        session_id: sessionId,
-        broker_url: env.brokerUrl,
-        run_id: env.runId,
-        run_token: env.token,
-        label,
-        provisioned: false,
-        created_at: Date.now(),
-      }, null, 2) + '\n', { mode: 0o600 })
-      fs.renameSync(temp, file)
-      return file
-    } catch (error) {
-      console.error('[avenor] top-level peer record failed:', error instanceof Error ? error.message : error)
-      return ''
-    }
-  }
-
-  function startTopLevelFeed(sessionId: string, peer: TopLevelPeer): void {
-    if (topLevelPeers.get(sessionId) !== peer) return
-    const child = spawnAvenorProcess(
-      [findAvenorBinary(), 'feed', 'broker'],
-      childEnv({ brokerUrl: peer.env.brokerUrl, runId: peer.env.runId, token: peer.env.token }),
-    )
-    peer.feed = child
-    const queue: string[] = []
-    let draining = false
-    const reader = child.stdout ? readline.createInterface({ input: child.stdout }) : undefined
-    const drain = async (): Promise<void> => {
-      if (draining) return
-      draining = true
-      try {
-        while (queue.length > 0 && topLevelPeers.get(sessionId) === peer) {
-          const line = queue.shift() ?? ''
-          let record: { text?: unknown; from?: unknown; id?: unknown }
-          try { record = JSON.parse(line) as typeof record } catch { continue }
-          const text = typeof record.text === 'string' ? record.text : ''
-          const id = typeof record.id === 'string' ? record.id : ''
-          const from = typeof record.from === 'string' && record.from ? record.from : 'unknown'
-          if (!text || !id) continue
-          try {
-            await host.promptAsync(sessionId, formatAgentMessage('agent', from, text, id))
-          } catch (error) {
-            console.error(`[avenor] top-level prompt failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
-            if (topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
-            return
-          }
-        }
-      } finally {
-        draining = false
-        if (topLevelPeers.get(sessionId) === peer) {
-          if (queue.length > 0) void drain()
-          else {
-            try { reader?.resume() } catch {}
-          }
-        }
-      }
-    }
-    reader?.on('line', (line) => {
-      if (topLevelPeers.get(sessionId) !== peer) return
-      queue.push(line)
-      reader.pause()
-      void drain()
-    })
-    let stderrPending = ''
-    let terminalDiagnostic = false
-    child.stderr?.on('data', chunk => {
-      stderrPending += String(chunk)
-      const lines = stderrPending.split('\n')
-      stderrPending = lines.pop() ?? ''
-      for (const line of lines) {
-        if (!line.trim()) continue
-        console.error(`[avenor] top-level feed ${peer.env.runId}: ${line}`)
-        if (line.startsWith('feed broker: terminal')) terminalDiagnostic = true
-      }
-      if (terminalDiagnostic && topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
-    })
-    child.on('error', error => {
-      console.error(`[avenor] top-level feed ${peer.env.runId} failed to start:`, error instanceof Error ? error.message : error)
-      if (topLevelPeers.get(sessionId) === peer) stopTopLevelPeer(sessionId)
-    })
-    child.on('exit', (code) => {
-      if (topLevelPeers.get(sessionId) === peer && peer.feed === child) {
-        console.error(`[avenor] top-level feed ${peer.env.runId} exited (code ${code}); dropping peer so the next call re-registers`)
-        stopTopLevelPeer(sessionId)
-      }
-    })
-  }
-
-  const publishActivity = createActivityPublisher()
-  function publishTopLevelActivity(sessionId: string, status: 'idle' | 'running'): void {
-    if (!topLevelClientConfig || disposed || !isValidBrokerSessionId(sessionId)) return
-    topLevelPeerStatuses.set(sessionId, status)
-    const peer = topLevelPeers.get(sessionId)
-    if (!peer) return
-    const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
-    const prev = peer.lastActivity
-    if (prev && prev.status === status && prev.dir === dir) return
-    const next = { status, dir }
-    peer.lastActivity = next
-    peer.activityWrites = peer.activityWrites.then(async () => {
-      if (topLevelPeers.get(sessionId) !== peer) return
-      try {
-        await publishActivity(peer.env, {
-          backend: 'opencode', session_id: sessionId, dir, status, pending_permission: false,
-        }, fetch)
-      } catch {
-        if (peer.lastActivity === next) peer.lastActivity = undefined
-      }
-    })
-  }
-
-  function stopTopLevelPeer(sessionId: string): void {
-    topLevelPeerStatuses.delete(sessionId)
-    const peer = topLevelPeers.get(sessionId)
-    if (!peer) return
-    topLevelPeers.delete(sessionId)
-    combinedConversationProviders.delete(sessionId)
-    if (peer.feed) peer.feed.kill()
-    if (peer.recordPath) {
-      try {
-        const stored = JSON.parse(fs.readFileSync(peer.recordPath, 'utf8')) as { run_id?: unknown }
-        if (stored.run_id === peer.env.runId) fs.rmSync(peer.recordPath, { force: true })
-      } catch {}
-    }
-    topLevelPeerDirs.delete(sessionId)
-    void postBroker(peer.env, '/retire', {}, fetch, AbortSignal.timeout(5000)).catch(() => {})
-  }
-
-  async function ensureTopLevelPeer(sessionId: string): Promise<TopLevelPeer | null> {
-    if (!topLevelClientConfig) return null
-    const inFlight = topLevelPeerInFlight.get(sessionId)
-    if (inFlight) return inFlight
-    const existing = topLevelPeers.get(sessionId)
-    if (existing) return existing
-    const promise = (async () => {
-      try {
-        const env = createTopLevelPeerEnv(topLevelClientConfig.broker_url, topLevelClientConfig.node_token, 'opencode')
-        await registerTopLevelPeer(env, fetch, undefined, { backend: 'opencode', sessionId })
-        if (disposed) return null
-        const provider = createChildMessageProvider({
-          surface: 'opencode',
-          runId: env.runId,
-          broker: createBrokerChildBroker(env),
-        })
-        const peer: TopLevelPeer = { env, provider, activityWrites: Promise.resolve() }
-        topLevelPeers.set(sessionId, peer)
-        publishTopLevelActivity(sessionId, topLevelPeerStatuses.get(sessionId) ?? 'idle')
-        const dir = topLevelPeerDirs.get(sessionId) ?? process.cwd()
-        const toplevel = await readGitToplevel(dir).catch(() => '')
-        const taken = await takenSessionLabels(sessionId, env.runId)
-        const label = defaultHostLabel({ host: 'opencode', dir, toplevel, runId: env.runId, taken })
-        if (label) {
-          await postBroker(env, '/rename', { name: label, default: true }, fetch, AbortSignal.timeout(5000))
-            .catch(() => {})
-        }
-        if (topLevelPeers.get(sessionId) !== peer) return null
-        peer.recordPath = writeTopLevelPeerRecord(sessionId, env, label)
-        startTopLevelFeed(sessionId, peer)
-        return peer
-      } catch (error) {
-        stopTopLevelPeer(sessionId)
-        console.error(`[avenor] top-level peer registration failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
-        return null
-      } finally {
-        topLevelPeerInFlight.delete(sessionId)
-      }
-    })()
-    topLevelPeerInFlight.set(sessionId, promise)
-    return promise
-  }
-  // The per-conversation messaging provider: built at bind time around the
-  // shared broker adapter, so tell, ask, withdraw, peers, rename and last all
-  // speak as this conversation. Replies are absent from it on purpose: a
-  // reply's authorization is the feed's Go claim store, so the reply action
-  // runs the `avenor message` CLI instead of this provider.
-  const conversationProviders = new Map<string, MessageProvider>()
   const bindInFlight = new Map<string, Promise<ConversationBinding>>()
-  const conversationFeeds = new Map<string, FeedProcess>()
-  // The consumer a session may not replace yet: its process still holds the
-  // feed's lock, or the records it already read are still delivering. A
-  // replacement that started before either finished would take the inbox as a
-  // duplicate or overtake the older record it had not delivered.
-  const handedOffFeeds = new Map<string, FeedProcess>()
-  // The consumer a session is waiting to start at that close. One per session:
-  // a later bind retargets it rather than queueing a second.
-  const pendingFeeds = new Map<string, { binding: ConversationBinding; epoch: number }>()
-  // The owner client the current bindings were minted under. A different
-  // client means a fresh supervisor singleton, so every binding names a run
-  // on a broker that no longer exists and must not be reused.
-  let bindingsClient: Awaited<ReturnType<typeof getSupervisorClient>>['client'] | undefined
-  // Bumped whenever every binding is dropped. A bind or a handoff that started
-  // under an older epoch is stale even when its client object is unchanged, so
-  // a late answer can never revive a stopped feed.
-  let bindEpoch = 0
-  // Which conversations to re-enrol survives losing a supervisor, unlike the
-  // bindings and credentials. Explicit shutdown and unload forget both.
-  let enrolledSessions = new Map<string, { idleSince?: number; parkedAtEpoch?: number }>()
-  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
+  const inboundQueues = new Map<string, InboundQueue>()
+  const sessionDirs = new Map<string, string>()
+  const sessionStatuses = new Map<string, 'idle' | 'running'>()
+  const lastActivity = new Map<string, string>()
+  const activityChains = new Map<string, Promise<void>>()
   let disposed = false
-  const now = options.now ?? Date.now
+  let bindEpoch = 0
 
-  function schedulePeerRecovery(sessions = enrolledSessions): void {
-    const delay = options.peerRecoveryIntervalMs
-    if (delay === undefined || recoveryTimer || sessions.size === 0 || sessions !== enrolledSessions) return
-    recoveryTimer = setTimeout(async () => {
-      // Keep the timer slot occupied while recovering: a successful bind must
-      // not schedule an overlapping pass. A shutdown replaces the enrolments.
-      try {
-        const checkedAt = now()
-        for (const [sessionId, enrollment] of [...sessions]) {
-          if (sessions !== enrolledSessions) break
-          if (sessions.get(sessionId) !== enrollment) continue
-          if (options.peerIdleTimeoutMs !== undefined && enrollment.idleSince !== undefined &&
-              checkedAt - enrollment.idleSince >= options.peerIdleTimeoutMs) {
-            if (!conversationFeeds.get(sessionId)?.delivering && !handedOffFeeds.get(sessionId)?.delivering) {
-              expirePeer(sessionId)
-            }
-            continue
-          }
-          if (bindingsClient?.isClosed() || (enrollment.parkedAtEpoch !== bindEpoch &&
-              !conversationFeeds.has(sessionId) && !pendingFeeds.has(sessionId))) {
-            await bindConversation(sessionId, { reanswer: true }).catch(error => {
-              if (sessions === enrolledSessions && sessions.get(sessionId) === enrollment) console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
-            })
+  function checkBinding(epoch: number, lateSession?: string): void {
+    if (!disposed && epoch === bindEpoch) return
+    if (lateSession && !conversationBindings.has(lateSession) && !bindInFlight.has(lateSession)) {
+      void bridge.sessionUnbind(lateSession).catch(() => {})
+    }
+    throw new Error('Conversation binding reset')
+  }
+
+  function inboundQueue(sessionId: string): InboundQueue {
+    let queue = inboundQueues.get(sessionId)
+    if (!queue) {
+      queue = { active: true, tasks: [], draining: false }
+      inboundQueues.set(sessionId, queue)
+    }
+    return queue
+  }
+
+  function enqueueInbound(sessionId: string, task: InboundTask): void {
+    const queue = inboundQueue(sessionId)
+    if (!queue.active) return
+    queue.tasks.push(task)
+    void drainInbound(sessionId, queue)
+  }
+
+  async function drainInbound(sessionId: string, queue: InboundQueue): Promise<void> {
+    if (queue.draining) return
+    queue.draining = true
+    try {
+      while (queue.active && queue.tasks.length > 0) {
+        const task = queue.tasks.shift()!
+        try {
+          await task.deliver()
+        } catch (error) {
+          const reason = promptFailureText(error)
+          console.error(`[avenor] inbound delivery failed for session ${sessionId}:`, reason)
+          if (task.reportFailure) {
+            queue.active = false
+            queue.tasks.length = 0
+            await bridge.inboundDeliveryFailed({
+              session_id: sessionId,
+              message_id: task.messageId,
+              reason,
+            }).catch(() => {})
           }
         }
-      } finally {
-        if (sessions === enrolledSessions) {
-          recoveryTimer = undefined
-          schedulePeerRecovery(sessions)
-        }
       }
-    }, delay)
-    recoveryTimer.unref()
-  }
-
-  function stopPeerRecovery(): void {
-    clearTimeout(recoveryTimer)
-    recoveryTimer = undefined
-    enrolledSessions = new Map()
-    resetConversationBindings()
-  }
-
-  /**
-   * Retire one consumer, and free its slot only while the slot still names it.
-   * A named feed is retired even when a replacement already owns the slot: its
-   * queued rows must not land after its own delivery was refused. Its
-   * replacement is never killed and never waited on by this path.
-   */
-  function retireFeed(sessionId: string, feed: FeedProcess): void {
-    feed.retire()
-    if (conversationFeeds.get(sessionId) === feed) {
-      conversationFeeds.delete(sessionId)
-      feed.child.kill()
-      // The replacement waits for this exact process's close: until then the
-      // dead consumer still holds the inbox lock.
-      if (!feed.released) handedOffFeeds.set(sessionId, feed)
+    } finally {
+      queue.draining = false
+      if (queue.active && queue.tasks.length > 0) void drainInbound(sessionId, queue)
     }
-    // A retired consumer's queued rows are already dropped, so only its close
-    // is still owed; a close that already landed releases the inbox now.
-    feed.settle()
   }
 
-  function stopFeed(sessionId: string, feed?: FeedProcess): void {
-    const target = feed ?? conversationFeeds.get(sessionId)
-    if (!target) return
-    retireFeed(sessionId, target)
-  }
-
-  function expirePeer(sessionId: string): void {
-    stopTopLevelPeer(sessionId)
-    enrolledSessions.delete(sessionId)
-    pendingFeeds.delete(sessionId)
-    bindInFlight.delete(sessionId)
-    conversationBindings.delete(sessionId)
-    conversationProviders.delete(sessionId)
-    combinedConversationProviders.delete(sessionId)
-    conversationTurns.delete(sessionId)
-    publishedTitles.delete(sessionId)
-    refusedTitles.delete(sessionId)
-    stopFeed(sessionId)
-  }
-
-  /**
-   * Drop every conversation binding and its consumer. The supervisor the
-   * bindings were minted under is gone, so each run's credential is dead and
-   * nothing of it — provider, feed, inbox — may serve another turn.
-   */
-  function resetConversationBindings(): void {
-    // Every bind or handoff still in flight belongs to the identity dropped
-    // here, so it is stale from this point on whatever client object it holds.
-    bindEpoch++
-    // Nothing queued for the dropped identity may start, even from a feed whose
-    // close is still outstanding.
-    pendingFeeds.clear()
-    for (const sessionId of [...conversationFeeds.keys()]) stopFeed(sessionId)
-    // A consumer whose process already closed still waiting on its last
-    // delivery is nobody's slot any more, but it belongs to the same dead
-    // identity: drop its queue too. Its close (or the close already seen) is
-    // still what frees the inbox for whatever binds next.
-    for (const feed of [...handedOffFeeds.values()]) {
-      feed.retire()
-      feed.child.kill()
-      feed.settle()
-    }
-    conversationBindings.clear()
-    conversationProviders.clear()
-    combinedConversationProviders.clear()
-    bindInFlight.clear()
-    conversationTurns.clear()
-    publishedTitles.clear()
-    refusedTitles.clear()
-  }
-
-  /** The per-conversation messaging provider over the shared broker adapter. */
-  function buildConversationProvider(binding: ConversationBinding): MessageProvider {
-    return createChildMessageProvider({
-      surface: 'opencode',
-      runId: binding.runId,
-      broker: createBrokerChildBroker({
-        brokerUrl: binding.brokerUrl,
-        runId: binding.runId,
-        token: binding.runToken,
-      }),
-    })
-  }
-
-  async function bindConversation(sessionId: string, opts: { reanswer?: boolean } = {}): Promise<ConversationBinding> {
-    if (disposed) throw new Error('Avenor plugin unloaded')
-    const enrollment = enrolledSessions.get(sessionId)
-    function checkEnrollment() {
-      if (enrollment && enrolledSessions.get(sessionId) !== enrollment) {
-        throw new Error('conversation bind superseded by peer expiry')
-      }
-    }
-    // The identity this call was made under. A reset that lands while the owner
-    // client lookup is in flight drops every binding that call could mint, and
-    // the answer may name the same client object, so only this epoch proves it
-    // is stale.
-    const lookupEpoch = bindEpoch
-    // Resolving the owner client here is the safe local bootstrap: the same
-    // lazily started singleton every avenor tool uses. It also carries the
-    // restart signal: a different client means a fresh singleton whose broker
-    // no longer holds the old runs, so every stale binding must go.
-    const { client, supervisorId } = await getSupervisorClient(undefined, { owner: true })
-    // A reset raced even the lookup: the shutdown already dropped this
-    // conversation, so its late answer must not bind a run or revive a feed.
-    if (lookupEpoch !== bindEpoch) {
-      throw new Error('conversation bind superseded by a supervisor restart')
-    }
-    checkEnrollment()
-    // A lookup that itself discovered a fresh singleton dropped the stale
-    // bindings above, so the bind it is about to mint belongs to the new epoch.
-    if (bindingsClient !== undefined && bindingsClient !== client) resetConversationBindings()
-    bindingsClient = client
-    if (!opts.reanswer) {
-      const cached = conversationBindings.get(sessionId)
-      if (cached) return cached
-    }
-    const inFlight = bindInFlight.get(sessionId)
-    if (inFlight) return inFlight
-    // The binding this rebind replaces, if any: a re-answer that lands on a
-    // different run is a new identity, and the old run's per-session records
-    // must not carry over.
-    const previous = conversationBindings.get(sessionId)
+  async function restoreInbound(sessionId: string): Promise<void> {
     const epoch = bindEpoch
-    const promise = (async () => {
-      const bound = await client.messageBind({ host: 'opencode', session_id: sessionId })
-      // A reset raced this bind: the dropped bindings win even though this call
-      // still holds the same client object, so the stale credentials are
-      // refused, never served, cached or used to start a consumer.
-      if (bindingsClient !== client || epoch !== bindEpoch) {
-        throw new Error('conversation bind superseded by a supervisor restart')
-      }
-      checkEnrollment()
-      const binding: ConversationBinding = {
-        sessionId,
-        supervisorId,
-        brokerUrl: bound.broker_url,
-        runId: bound.run_id,
-        runToken: bound.run_token,
-        generation: bound.generation,
-      }
-      if (previous && previous.runId !== binding.runId) {
-        // A different run is a new identity: the old run's turn record and
-        // name do not carry over, and the fresh run is named and claimed from
-        // scratch. A same-run re-answer keeps both.
+    if (disposed) return
+    const binding = conversationBindings.get(sessionId)
+    if (!binding) return
+    const queue = inboundQueue(sessionId)
+    if (queue.active) return
+    try {
+      await ensureStarted()
+      checkBinding(epoch)
+      await bridge.sessionInbound(sessionId, true)
+      checkBinding(epoch)
+      queue.active = true
+      return
+    } catch (error) {
+      console.error(`[avenor] inbound restart failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
+    }
+    // A session the bridge no longer holds re-binds explicitly; a different
+    // run is a new identity and drops the old turn and name records.
+    try {
+      await ensureStarted()
+      checkBinding(epoch)
+      const bound = await bridge.sessionBind({
+        session_id: sessionId,
+        ...(binding.dir ? { dir: binding.dir } : {}),
+        start_inbound: true,
+      })
+      checkBinding(epoch, sessionId)
+      if (bound.run_id !== binding.runId) {
         conversationTurns.delete(sessionId)
         publishedTitles.delete(sessionId)
         refusedTitles.delete(sessionId)
       }
-      conversationBindings.set(sessionId, binding)
-      conversationProviders.set(sessionId, buildConversationProvider(binding))
-      combinedConversationProviders.delete(sessionId)
-      if (options.peerRecoveryIntervalMs !== undefined && !enrolledSessions.has(sessionId)) {
-        enrolledSessions.set(sessionId, { idleSince: now() })
+      conversationBindings.set(sessionId, { ...binding, runId: bound.run_id, label: bound.label, supervisorSocket: bound.supervisor_socket })
+      queue.active = true
+      void publishCurrentTitle(sessionId)
+    } catch (rebindError) {
+      console.error(`[avenor] inbound rebind failed for session ${sessionId}:`, rebindError instanceof Error ? rebindError.message : rebindError)
+    }
+  }
+
+  /** Publish the bound conversation's native activity when it changes. */
+  function publishActivity(sessionId: string, status: 'idle' | 'running', dir?: string): void {
+    if (typeof sessionId !== 'string' || !sessionId) return
+    sessionStatuses.set(sessionId, status)
+    if (dir !== undefined) sessionDirs.set(sessionId, dir)
+    if (disposed || !conversationBindings.has(sessionId) || !isValidBrokerSessionId(sessionId)) return
+    const resolvedDir = sessionDirs.get(sessionId)
+    const key = resolvedDir ? `${status}\0${resolvedDir}` : status
+    if (lastActivity.get(sessionId) === key) return
+    lastActivity.set(sessionId, key)
+    const previous = activityChains.get(sessionId) ?? Promise.resolve()
+    const next = previous.then(async () => {
+      if (disposed || !conversationBindings.has(sessionId)) return
+      try {
+        await ensureStarted()
+        const result = await bridge.sessionActivity({
+          session_id: sessionId,
+          status,
+          pending_permission: false,
+          ...(resolvedDir ? { dir: resolvedDir } : {}),
+        })
+        if (!result.ok) throw new Error(result.error)
+      } catch {
+        if (lastActivity.get(sessionId) === key) lastActivity.delete(sessionId)
       }
-      if (enrollment) delete enrollment.parkedAtEpoch
-      schedulePeerRecovery()
-      ensureFeed(sessionId, binding, epoch)
+    })
+    activityChains.set(sessionId, next)
+  }
+
+  function bindingChanged(sessionId: string, previous: ConversationBinding | undefined, binding: ConversationBinding): void {
+    if (previous && previous.runId !== binding.runId) {
+      // A different run is a new identity: the old run's turn record and name
+      // do not carry over, and the fresh run is named from scratch.
+      conversationTurns.delete(sessionId)
+      publishedTitles.delete(sessionId)
+      refusedTitles.delete(sessionId)
+      lastActivity.delete(sessionId)
+    }
+  }
+
+  async function bindConversation(sessionId: string, opts: { dir?: string } = {}): Promise<ConversationBinding> {
+    if (disposed) throw new Error('Avenor plugin unloaded')
+    const epoch = bindEpoch
+    const cached = conversationBindings.get(sessionId)
+    if (cached) {
+      if (opts.dir !== undefined) sessionDirs.set(sessionId, opts.dir)
+      if (opts.dir === undefined || cached.dir === opts.dir) return cached
+      const inflight = bindInFlight.get(sessionId)
+      if (inflight) return inflight
+      const previous = cached
+      const promise = (async () => {
+        await ensureStarted()
+        checkBinding(epoch)
+        const bound = await bridge.sessionBind({ session_id: sessionId, dir: opts.dir, start_inbound: true })
+        checkBinding(epoch, sessionId)
+        const updated: ConversationBinding = { ...previous, runId: bound.run_id, label: bound.label, dir: opts.dir, supervisorSocket: bound.supervisor_socket }
+        bindingChanged(sessionId, previous, updated)
+        conversationBindings.set(sessionId, updated)
+        inboundQueue(sessionId).active = true
+        publishActivity(sessionId, sessionStatuses.get(sessionId) ?? 'idle', opts.dir)
+        void publishCurrentTitle(sessionId)
+        return updated
+      })()
+      bindInFlight.set(sessionId, promise)
+      try {
+        return await promise
+      } finally {
+        if (bindInFlight.get(sessionId) === promise) bindInFlight.delete(sessionId)
+      }
+    }
+    const inflight = bindInFlight.get(sessionId)
+    if (inflight) return inflight
+    const promise = (async () => {
+      await ensureStarted()
+      checkBinding(epoch)
+      const bound = await bridge.sessionBind({
+        session_id: sessionId,
+        ...(opts.dir !== undefined ? { dir: opts.dir } : {}),
+        start_inbound: true,
+      })
+      checkBinding(epoch, sessionId)
+      const binding: ConversationBinding = {
+        supervisorSocket: bound.supervisor_socket,
+        sessionId,
+        runId: bound.run_id,
+        label: bound.label,
+        ...(opts.dir !== undefined ? { dir: opts.dir } : {}),
+      }
+      bindingChanged(sessionId, undefined, binding)
+      conversationBindings.set(sessionId, binding)
+      inboundQueue(sessionId).active = true
+      publishActivity(sessionId, sessionStatuses.get(sessionId) ?? 'idle', opts.dir)
       void publishCurrentTitle(sessionId)
       return binding
     })()
     bindInFlight.set(sessionId, promise)
-    void promise.catch(() => {}).then(() => {
-      if (bindInFlight.get(sessionId) === promise) bindInFlight.delete(sessionId)
-    })
-    return promise
-  }
-
-  /**
-   * Re-bind an already-bound conversation whose feed has died: the bind is
-   * re-answered (or re-minted, after a supervisor restart), the credentials
-   * switch only when the run changed, and the feed starts again. A session
-   * that never opted into messaging never binds here, so an idle alone mints
-   * nothing. A bind failure is logged and retried at the next idle: a
-   * conversation without a bind has no inbox and never falls back to another
-   * run's identity.
-   */
-  async function restartConversationFeed(sessionId: string): Promise<void> {
-    if (!conversationBindings.has(sessionId) || conversationFeeds.has(sessionId) || pendingFeeds.has(sessionId)) return
-    // A dead consumer forces a re-answer of the bind, so a reclaimed or
-    // re-minted run is noticed and its new identity takes over; a same-run
-    // re-answer keeps the session's turn and name records.
-    await bindConversation(sessionId, { reanswer: true }).catch(error => {
-      console.error(`[avenor] conversation rebind failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
-    })
-  }
-
-  /**
-   * The provider a messaging or peers call routes through: the bound
-   * conversation speaks as its own run for every such action. A bind that
-   * cannot land leaves the conversation with no participant, so the tool
-   * fails closed with the shared refusal instead of falling back to another
-   * run's identity.
-   */
-  async function conversationToolProvider(sessionId: string): Promise<MessageProvider> {
-    let localProvider: MessageProvider | undefined
     try {
-      await bindConversation(sessionId)
-      localProvider = conversationProviders.get(sessionId)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (!topLevelClientConfig) {
-        throw new ToolError(
-          'refused',
-          `the conversation's broker binding is unavailable: ${message}`,
-        )
+      return await promise
+    } finally {
+      if (bindInFlight.get(sessionId) === promise) bindInFlight.delete(sessionId)
+    }
+  }
+
+  function resetConversationBindings(): void {
+    bindEpoch++
+    for (const sessionId of new Set([...conversationBindings.keys(), ...bindInFlight.keys()])) {
+      const queue = inboundQueue(sessionId)
+      queue.active = false
+      queue.tasks.length = 0
+      if (conversationBindings.has(sessionId)) void bridge.sessionUnbind(sessionId).catch(() => {})
+    }
+    conversationBindings.clear()
+    bindInFlight.clear()
+    conversationTurns.clear()
+    publishedTitles.clear()
+    refusedTitles.clear()
+    lastActivity.clear()
+    activityChains.clear()
+  }
+
+  // --- Inbound notifications --------------------------------------------------
+
+  function inboundAskContent(ask: BridgeInboundAskNotification['params']): string {
+    let text = ask.message
+    if (ask.expects_reply) {
+      const quotedSender = JSON.stringify(ask.from_run_id)
+      const quotedId = JSON.stringify(ask.message_id)
+      if (ask.answerable) {
+        text += `\n\nThis message is an ask from ${quotedSender}. To answer, call avenor_message with {"action": "reply", "reply_to": ${quotedId}, "message": "..."}. If avenor_message is not one of your tools, call call_cli with {"command": "avenor_message", "args": {"action": "reply", "reply_to": ${quotedId}, "message": "..."}}.`
+      } else {
+        text += `\n\nThis message is an ask from ${quotedSender}, but it cannot be answered here.`
       }
-      console.error(`[avenor] conversation bind failed for session ${sessionId}; continuing with top-level peer: ${message}`)
     }
-    const topLevel = await ensureTopLevelPeer(sessionId)
-    if (topLevel && localProvider) {
-      const cached = combinedConversationProviders.get(sessionId)
-      if (cached) return cached
-      const combined = combinePeerProviders(localProvider, topLevel.provider)
-      combinedConversationProviders.set(sessionId, combined)
-      return combined
-    }
-    if (topLevel) return topLevel.provider
-    if (!localProvider) {
-      throw new ToolError('refused', "the conversation's broker binding is unavailable")
-    }
-    return localProvider
+    return text
   }
 
-  /** The conversation run's delivery environment, or undefined before a bind. */
-  function conversationDelivery(sessionId: string): { brokerUrl: string; runId: string; token: string; supervisorId: string } | undefined {
-    const binding = conversationBindings.get(sessionId)
-    if (!binding) return undefined
-    return { brokerUrl: binding.brokerUrl, runId: binding.runId, token: binding.runToken, supervisorId: binding.supervisorId }
+  function resolveTrackedRun(from: string): TrackedRun | undefined {
+    const resolvedRunId = trackedRuns.has(from) ? from
+      : sessionIdToRunId.get(from)
+        ?? runtimeIdToRunId.get(from)
+    return resolvedRunId ? trackedRuns.get(resolvedRunId) : undefined
   }
 
-  /**
-   * Whether a spawn is routed to the supervisor that holds this conversation's
-   * bound run — the only broker where naming that run as the spawn parent is
-   * meaningful. Identity is the supervisor's socket path, canonicalized and
-   * compared by the shared supervisor class, which is the same test the shared
-   * spawn tool makes before reusing the live singleton; a label or a caller's
-   * spelling of a path never matches. A spawn routed anywhere else runs
-   * without a parent route: that broker would mint a parent record nothing
-   * serves, so the child is told no parent it could never reach.
-   */
-  function spawnSharesConversationSupervisor(
-    binding: ConversationBinding,
-    requestedSupervisorId: string | undefined,
-  ): boolean {
-    if (requestedSupervisorId === undefined) return true
-    if (!Supervisor.isCurrentInstance(requestedSupervisorId)) return false
-    return Supervisor.currentInstance()?.supervisorId === binding.supervisorId
-  }
-
-  /**
-   * Whether a shutdown names the supervisor this plugin's conversation bindings
-   * were minted on. Identity is the canonical socket path compared by the
-   * shared supervisor class, never the caller's spelling or a label; a shutdown
-   * aimed elsewhere says nothing about this plugin's conversations.
-   */
-  function shutdownDropsConversations(requestedSupervisorId: string | undefined): boolean {
-    if (requestedSupervisorId === undefined) return true
-    const live = Supervisor.currentInstance()
-    if (!live) return false
-    if (!Supervisor.isCurrentInstance(requestedSupervisorId)) return false
-    for (const binding of conversationBindings.values()) {
-      if (binding.supervisorId !== live.supervisorId) return false
-    }
-    return true
-  }
-
-  /** The credentials a spawned feed or `avenor message` call authenticates with.
-   *
-   * Every inherited AVENOR_* variable — including unrelated owner or
-   * supervisor credentials the host process may carry — is scrubbed: the child
-   * authenticates only as its own bound run through the trio set here. All
-   * other variables are preserved, so noncredential wiring like
-   * XDG_STATE_HOME still puts the feed's claim records in the same default
-   * root the reply path reads.
-   */
-  function childEnv(delivery: { brokerUrl: string; runId: string; token: string }): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = {}
-    for (const [key, value] of Object.entries(process.env)) {
-      if (key.startsWith('AVENOR_') && key !== 'AVENOR_HOME') continue
-      env[key] = value
-    }
-    env.AVENOR_BROKER_URL = delivery.brokerUrl
-    env.AVENOR_RUN_ID = delivery.runId
-    env.AVENOR_BROKER_TOKEN = delivery.token
-    return env
-  }
-
-  /**
-   * Run one `avenor message` reply call as the bound conversation. The CLI's
-   * router claim-guards the reply against the feed's Go claim store, so a
-   * reply is answerable exactly when the feed delivered the ask here. The
-   * token travels in the child's environment and the reply text on its stdin,
-   * so neither is readable in the child's argv.
-   * An interrupted call is an uncertainty, not an absence: the edge may have
-   * completed, so the result reports possibly-pending.
-   */
-  async function replyViaCli(
-    sessionId: string,
-    args: { reply_to?: unknown; message?: unknown },
-    signal?: AbortSignal,
-    supervisorId?: string,
-  ): Promise<ProviderResult> {
-    const delivery = conversationDelivery(sessionId)
-    const peer = topLevelPeers.get(sessionId)
-    if (!delivery && !peer) {
-      throw new ToolError('refused', "the conversation's broker binding is unavailable")
-    }
-    // A call that arrived already cancelled starts no process and sends
-    // nothing: the ask edge was never created, so not-sent is the honest
-    // report rather than an uncertainty about a send that never happened.
-    if (signal?.aborted) {
-      return { action: 'reply', outcome: 'not-sent', messageId: String(args.reply_to ?? '') }
-    }
-    const argv = [
-      findAvenorBinary(),
-      'message',
-      '--action=reply',
-      `--reply-to=${String(args.reply_to ?? '')}`,
-      ...(delivery ? [
-        `--bind-host=opencode`,
-        `--bind-session=${sessionId}`,
-        ...(supervisorId ? [`--socket=${supervisorId}`] : []),
-      ] : []),
-      // The text itself never appears here: the CLI reads it from the child's
-      // stdin, which keeps it out of argv for every local process to read.
-      '--message-stdin',
-    ]
-    const text = typeof args.message === 'string' ? args.message : ''
-    let replyEnv: NodeJS.ProcessEnv
-    if (delivery) replyEnv = childEnv(delivery)
-    else if (peer) {
-      replyEnv = {}
-      for (const [key, value] of Object.entries(process.env)) {
-        if (key.startsWith('AVENOR_')) continue
-        replyEnv[key] = value
-      }
-      replyEnv.AVENOR_BROKER_URL = peer.env.brokerUrl
-      replyEnv.AVENOR_RUN_ID = peer.env.runId
-      replyEnv.AVENOR_BROKER_TOKEN = peer.env.token
-    } else {
-      throw new ToolError('refused', "the conversation's broker binding is unavailable")
-    }
-    const { code, stdout } = await runAvenorCommand(argv, replyEnv, signal, text)
-    let parsed: Record<string, unknown> = {}
-    try { parsed = JSON.parse(stdout) as Record<string, unknown> } catch { parsed = {} }
-    if (code === null) {
-      return { action: 'reply', outcome: 'possibly-pending', messageId: String(args.reply_to ?? '') }
-    }
-    if (code !== 0) {
-      const codeName = typeof parsed.code === 'string' && parsed.code ? parsed.code : 'refused'
-      const text = typeof parsed.text === 'string' && parsed.text ? parsed.text : 'the reply was refused'
-      throw new ToolError(codeName, text)
-    }
-    return {
-      action: 'reply',
-      outcome: (typeof parsed.outcome === 'string' ? parsed.outcome : 'unknown') as ProviderResult['outcome'],
-      messageId: typeof parsed.message_id === 'string' && parsed.message_id ? parsed.message_id : String(args.reply_to ?? ''),
-      ...(typeof parsed.reply === 'string' ? { reply: parsed.reply } : {}),
-      ...(typeof parsed.reply_id === 'string' ? { replyId: parsed.reply_id } : {}),
-      ...(typeof parsed.text === 'string' ? { text: parsed.text } : {}),
-    }
-  }
-
-  /**
-   * The one consumer of a conversation's inbox: the real `avenor feed broker`
-   * child, authenticated as the conversation's own run. Its lock keeps a
-   * second consumer out, its parent-loss detection ends it with the host, and
-   * its records arrive as JSON lines on stdout. A feed that exits is logged;
-   * the next idle rebinds explicitly rather than respawning in a loop.
-   */
-  function ensureFeed(sessionId: string, binding: ConversationBinding, epoch: number): void {
-    if (epoch !== bindEpoch) return
-    const existing = conversationFeeds.get(sessionId)
-    if (existing) {
-      if (existing.runId === binding.runId && existing.brokerUrl === binding.brokerUrl) return
-      stopFeed(sessionId, existing)
-    }
-    // A previous consumer's process is still closing and holds the inbox lock:
-    // the replacement is handed off to exactly that close, and a later bind
-    // retargets the one consumer waiting there.
-    if (handedOffFeeds.has(sessionId)) {
-      pendingFeeds.set(sessionId, { binding, epoch })
-      return
-    }
-    spawnFeed(sessionId, binding, epoch)
-  }
-
-  /**
-   * Start the consumer a session is waiting to run once the previous one is
-   * gone and its last delivery landed. The handoff is one close event and one
-   * queued consumer: nothing polls, and a reset drops the queue before it can
-   * start.
-   */
-  function startPendingFeed(sessionId: string): void {
-    if (handedOffFeeds.has(sessionId)) return
-    const pending = pendingFeeds.get(sessionId)
-    if (!pending) return
-    pendingFeeds.delete(sessionId)
-    spawnFeed(sessionId, pending.binding, pending.epoch)
-  }
-
-  /** Start one consumer, or do nothing when the binding it serves is stale. */
-  function spawnFeed(sessionId: string, binding: ConversationBinding, epoch: number): void {
-    if (epoch !== bindEpoch) return
-    const child = spawnAvenorProcess(
-      [findAvenorBinary(), 'feed', 'broker'],
-      childEnv({ brokerUrl: binding.brokerUrl, runId: binding.runId, token: binding.runToken }),
+  function handleInboundAsk(params: BridgeInboundAskNotification['params']): void {
+    const sessionId = params.session_id
+    const from = params.from_run_id || 'unknown'
+    const runInfo = resolveTrackedRun(params.from_run_id)
+    const frame = formatAgentMessage(
+      runInfo?.agent ?? 'agent',
+      from,
+      inboundAskContent(params),
+      params.message_id,
     )
-    // Records are delivered one at a time in arrival order: the reader pauses
-    // the feed's stdout for the duration of a delivery, so the next record is
-    // never offered to the host while the previous prompt is still open and
-    // the lines waiting are only those a single read chunk already carried.
-    // Nothing polls here — the paused stream is the backpressure.
-    const pending: string[] = []
-    let retired = false
-    let draining = false
-    let readerClosed = false
-    const reader = child.stdout ? readline.createInterface({ input: child.stdout }) : undefined
-    const settle = (): void => {
-      // A process that has not closed still holds the inbox lock.
-      if (!feed.released) return
-      // A consumer that ended on its own keeps the inbox until the record it
-      // was delivering lands: its replacement's newer record must not overtake
-      // it. A retired consumer's queue is already dropped, so it owes only the
-      // close above.
-      if (!retired && draining) return
-      const ownsSlot = conversationFeeds.get(sessionId) === feed
-      const handedOff = handedOffFeeds.get(sessionId) === feed
-      // A consumer a replacement already superseded owns neither.
-      if (!ownsSlot && !handedOff) return
-      if (ownsSlot) conversationFeeds.delete(sessionId)
-      if (handedOff) handedOffFeeds.delete(sessionId)
-      startPendingFeed(sessionId)
-    }
-    const feed: FeedProcess = {
-      child,
-      runId: binding.runId,
-      brokerUrl: binding.brokerUrl,
-      released: false,
-      get delivering() { return draining },
-      retire() {
-        retired = true
-        pending.length = 0
-        reader?.close()
-      },
-      settle,
-    }
-    reader?.on('close', () => {
-      readerClosed = true
+    enqueueInbound(sessionId, {
+      messageId: params.message_id,
+      reportFailure: true,
+      deliver: () => host.promptAsync(sessionId, frame),
     })
-    conversationFeeds.set(sessionId, feed)
-    /** A consumer that already owns the slot is this one's replacement. */
-    const superseded = (): boolean => {
-      const owned = conversationFeeds.get(sessionId)
-      return owned !== undefined && owned !== feed
+  }
+
+  function handleLifecycleNotice(params: BridgeLifecycleNoticeNotification['params']): void {
+    const sessionId = params.session_id
+    const notice: LifecycleNotice = {
+      status: params.notice.status,
+      childId: params.notice.child_id,
+      body: params.notice.body,
     }
-    const drain = async (): Promise<void> => {
-      if (draining) return
-      draining = true
-      try {
-        while (!retired && !superseded() && pending.length > 0) {
-          await deliverFeedRecord(sessionId, feed, pending.shift() ?? '')
-        }
-      } finally {
-        draining = false
-        // A retired or replaced feed stays paused: nothing of it may be read
-        // or delivered any more. A reader already closed by its process ending
-        // has no line left to resume, so asking it to would throw.
-        if (!retired && !superseded() && !readerClosed) reader?.resume()
-        // The old process is closed and its last queued record has landed: the
-        // replacement waiting behind it may now claim the inbox in order.
-        settle()
-      }
+    const noticeText = params.raw_text ?? `[avenor lifecycle: ${notice.status}]`
+    if (suppressedLifecycle.has(notice.childId)) {
+      suppressedLifecycle.delete(notice.childId)
+      return
     }
-    reader?.on('line', line => {
-      pending.push(line)
-      reader.pause()
-      // A delivery that throws out of its own handling stops this consumer, as
-      // a refused prompt does: the feed it came from is the one at fault.
-      void drain().catch(error => {
-        console.error(`[avenor] feed delivery failed for session ${sessionId}:`, error instanceof Error ? error.message : error)
-        stopFeed(sessionId, feed)
+    const tracked = trackedRuns.get(notice.childId)
+      ?? trackedRuns.get(runtimeIdToRunId.get(notice.childId) ?? '')
+      ?? trackedRuns.get(sessionIdToRunId.get(notice.childId) ?? '')
+    if (tracked) {
+      enqueueInbound(sessionId, {
+        messageId: params.message_id ?? '',
+        reportFailure: false,
+        deliver: async () => {
+          try {
+            await deliverLifecycleNotice(sessionId, tracked, notice)
+          } catch (error) {
+            console.error(`[avenor] lifecycle push for session ${sessionId} failed:`, error instanceof Error ? error.message : error)
+          }
+        },
       })
-    })
-    // A spawn that fails to start (a missing or non-executable binary, for
-    // instance) must not reach the host as an unhandled 'error' event; the
-    // slot is freed like any other dead consumer so the next idle rebinds. A
-    // process that never started holds no lock, so no replacement waits on it.
-    child.on('error', error => {
-      console.error(`[avenor] feed ${binding.runId} failed to start:`, error instanceof Error ? error.message : error)
-      feed.released = true
-      stopFeed(sessionId, feed)
-      // Nothing was ever launched, so no lock is held and a waiting replacement
-      // does not need the close event this process may never emit.
-      startPendingFeed(sessionId)
-    })
-    // Feed diagnostics arrive as lines, possibly split across chunks, so they
-    // are buffered here and one complete line is handled at a time. A terminal
-    // diagnostic split across chunks is still recognized.
-    let stderrPending = ''
-    child.stderr?.on('data', chunk => {
-      stderrPending += String(chunk)
-      const complete = stderrPending.split('\n')
-      stderrPending = complete.pop() ?? ''
-      for (const raw of complete) {
-        handleFeedDiagnostic(sessionId, feed, binding.runId, raw)
-      }
-    })
-    child.on('close', () => {
-      if (stderrPending.trim()) handleFeedDiagnostic(sessionId, feed, binding.runId, stderrPending)
-      stderrPending = ''
-      // The process is gone and its inbox lock released. The rows it already
-      // read may still be delivering, so the session waits on this consumer
-      // until both are done rather than letting a replacement overtake them.
-      feed.released = true
-      if (conversationFeeds.get(sessionId) === feed) {
-        conversationFeeds.delete(sessionId)
-        handedOffFeeds.set(sessionId, feed)
-      }
-      settle()
-    })
-    child.on('exit', (code, signalName) => {
-      // Only the feed this slot still names logs its exit: a replaced or reset
-      // consumer's death is its replacement's business.
-      if (conversationFeeds.get(sessionId) === feed) {
-        conversationFeeds.delete(sessionId)
-        console.error(`[avenor] feed for session ${sessionId} exited (code ${code ?? 'null'}${signalName ? ` signal ${signalName}` : ''}); the next idle rebinds`)
-      }
-      // Exit is not EOF: the reader stays open so a record already written to
-      // the feed's stdout is still read and delivered. The process's close is
-      // what releases the inbox for a replacement.
-      if (!feed.released) handedOffFeeds.set(sessionId, feed)
+      return
+    }
+    const runInfo = resolveTrackedRun(notice.childId)
+    const frame = formatAgentMessage(runInfo?.agent ?? 'agent', notice.childId, noticeText, params.message_id ?? '')
+    enqueueInbound(sessionId, {
+      messageId: params.message_id ?? '',
+      reportFailure: true,
+      deliver: () => host.promptAsync(sessionId, frame),
     })
   }
 
-  /**
-   * One buffered feed diagnostic line. The feed's terminal diagnostic is
-   * authoritative: the broker refused this consumer for good and the feed
-   * parks without polling again, so leaving it running would advertise an
-   * identity no consumer serves. Park recovery until session activity or a
-   * supervisor replacement. Matching is the stable prefix the feed
-   * itself writes, never parsed peer text, and a replacement's slot is never
-   * touched.
-   */
-  function handleFeedDiagnostic(sessionId: string, feed: FeedProcess, runId: string, raw: string): void {
-    const line = raw.trim()
-    if (!line) return
-    if (line.startsWith('feed broker: terminal')) {
-      if (conversationFeeds.get(sessionId) === feed) {
-        const enrollment = enrolledSessions.get(sessionId)
-        if (enrollment) enrollment.parkedAtEpoch = bindEpoch
-        console.error(`[avenor] feed ${runId} retired: ${line}; waiting for session activity or supervisor replacement`)
-        stopFeed(sessionId, feed)
-      }
-      return
-    }
-    console.error(`[avenor] feed ${runId}: ${line}`)
+  function handleBridgeNotice(params: BridgeNoticeNotification['params']): void {
+    console.error(`[avenor] bridge notice (${params.scope}/${params.code}): ${params.message}`)
   }
 
-  /**
-   * Whether this session's feed is consuming the inbox the child's pushes
-   * arrive on. A run with a parent route is notified through those pushes
-   * only while the feed is live; when it is not, the monitor falls back to
-   * prompting the session itself, as it does for a route-less run.
-   */
-  function pushChannelLive(run: TrackedRun): boolean {
-    return run.parentRoute === true && conversationFeeds.has(run.orchestratorSessionId)
+  function handleNotification(notification: BridgeNotification): void {
+    switch (notification.method) {
+      case 'run.snapshot':
+        handleRunSnapshot(notification.params)
+        return
+      case 'run.closed':
+        handleRunClosed(notification.params)
+        return
+      case 'inbound.ask':
+        handleInboundAsk(notification.params)
+        return
+      case 'lifecycle.notice':
+        handleLifecycleNotice(notification.params)
+        return
+      case 'bridge.notice':
+        handleBridgeNotice(notification.params)
+        return
+    }
   }
 
-  /**
-   * Deliver one pushed lifecycle notice for a run this plugin tracks. The
-   * push is the notification: it renders the host-tailored frame (the same
-   * texts the monitor would have sent) and owns the terminal bookkeeping,
-   * so the monitor never prompts for a route-live run. Every claim is
-   * corroborated against the run's fetched status before it renders — the
-   * notice text is never a source of state, so a forged prefix cannot
-   * inject status text or corrupt bookkeeping. A queued permission notice
-   * for a request the session was already told about — by an explicit
-   * blocking spawn's own result — is skipped; the mark the blocking path
-   * leaves is what dedupes it.
-   */
-  async function deliverLifecycleNotice(sessionId: string, run: TrackedRun, notice: LifecycleNotice): Promise<void> {
-    // A blocking tool call owns this run's delivery right now and renders the
-    // transition itself when it returns; delivering here would double it. The
-    // notice is simply not consumed further — the dedupe marks the blocking
-    // path leaves cover the run's remaining queued notices.
-    if (run.blocking) return
-    if (notice.status === 'waiting (pending_permission)') {
-      const snapshot = (await loadInspection(run))?.snapshot ?? run.lastSnapshot
-      if (!snapshot) return
-      // Corroborate: the claimed waiting state must be real. The run may have
-      // answered the permission — or ended entirely — before its queued
-      // notice was delivered; rendering a waiting prompt then would only be
-      // contradicted by the done notice behind it.
-      if (snapshot.ended || !snapshot.pending_permission) return
-      const requestKey = snapshot.pending_permission.request_id
-      if (requestKey !== undefined && requestKey === run.notifiedPermKey) return
-      if (requestKey !== undefined) run.notifiedPermKey = requestKey
-      await notifySession(sessionId, buildWaitingText(run, snapshot))
-      return
-    }
-    const inspection = await loadInspection(run)
-    const snapshot = inspection?.snapshot ?? run.lastSnapshot
-    if (!snapshot) {
-      // The inspection failed and the monitor left no snapshot: refusing to
-      // render would silently consume the notice — the supervisor dedupes
-      // transitions and will never re-push it. Render the completion from the
-      // status the notice itself carries instead; the model can still follow
-      // up with avenor_status for detail.
-      const fallback = createRunSnapshot()
-      fallback.identity = { ...fallback.identity, run_id: run.runId, run_label: run.label }
-      fallback.phase = notice.status
-      await notifySession(sessionId, buildCompletionText(
-        run,
-        fallback,
-        { status: notice.status, run_id: run.runId } as StatusResult,
-        undefined,
-        notice.status === 'done' ? notice.body : undefined,
-      ))
-      await stopMonitor(run.runId, 'shutdown')
-      unregisterRun(run.runId)
-      return
-    }
-    // Corroborate the terminal claim against the fetched state: a notice
-    // claiming done for a run that is still going is dropped, so a forged
-    // prefix cannot stop the monitoring of a live run.
-    if (!snapshot.ended && !(inspection?.status && isTerminalStatus(inspection.status.status))) return
-    await notifySession(sessionId, buildCompletionText(
-      run,
-      snapshot,
-      inspection?.status,
-      inspection?.final_output,
-      notice.status === 'done' ? notice.body : undefined,
-    ))
-    retainCompletedRun(run, terminalStatus(snapshot, inspection?.status), inspection?.final_output, snapshot)
-    await stopMonitor(run.runId, 'shutdown')
-    unregisterRun(run.runId)
-  }
+  const unsubscribeNotifications = bridge.onNotification(handleNotification)
+
+  // --- Lifecycle notice delivery ----------------------------------------------
 
   /**
    * Terminal statuses a path that is not the push channel already reported to
    * its session, keyed by the run's id and its runtime id. The broker stamps
    * a lifecycle notice with the child's runtime id, while the reporting path
-   * knows the run id, so both must key the dedupe. A run the reporting path
-   * unregisters is no longer tracked — and its runtime mapping is dropped
-   * with it — so a queued done notice would otherwise fall through to the
-   * raw frame below and duplicate the result the turn just rendered. Bounded
-   * like the reply table: neither id is ever reused, so an evicted entry at
-   * worst lets one stale notice through.
+   * knows the run id, so both must key the dedupe.
    */
   const suppressedLifecycle = new Map<string, string>()
   const MAX_SUPPRESSED_LIFECYCLE = 128
@@ -1850,124 +1325,72 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
   }
 
-  /**
-   * Deliver one feed record into its session, rendered as an inbound frame.
-   */
-  async function deliverFeedRecord(sessionId: string, feed: FeedProcess, line: string): Promise<void> {
-    let record: { text?: unknown; from?: unknown; id?: unknown }
-    try { record = JSON.parse(line) as typeof record } catch { return }
-    const text = typeof record.text === 'string' ? record.text : ''
-    const id = typeof record.id === 'string' ? record.id : ''
-    const from = typeof record.from === 'string' && record.from ? record.from : 'unknown'
-    if (!text || !id) return
-    // A lifecycle notice for a run this plugin tracks is the push path's
-    // notification: it renders here and never reaches the model as a peer
-    // frame. The tombstone is consulted before the tracked resolution: the
-    // monitor's fallback path sets it while the run is still registered (its
-    // render awaits are still in flight), so a notice drained in that window
-    // must be dropped, not routed to the tracked run again. The header's
-    // child id resolves the tracked run — the sender the broker stamps is the
-    // child's runtime id and the header names the same id. A notice for an
-    // untracked run falls through, except one whose transition a blocking
-    // spawn result already reported — that duplicate is dropped. Any other
-    // untracked notice (a plugin reload dropped the tracking, or the record
-    // names a foreign run) is delivered verbatim, so the transition is still
-    // heard.
-    const notice = parseLifecycleNotice(text)
-    if (notice !== undefined) {
-      if (suppressedLifecycle.has(from) || suppressedLifecycle.has(notice.childId)) {
-        suppressedLifecycle.delete(from)
-        suppressedLifecycle.delete(notice.childId)
-        return
-      }
-      const tracked = trackedRuns.get(notice.childId)
-        ?? trackedRuns.get(runtimeIdToRunId.get(notice.childId) ?? '')
-        ?? trackedRuns.get(sessionIdToRunId.get(notice.childId) ?? '')
-      if (tracked) {
-        try {
-          await deliverLifecycleNotice(sessionId, tracked, notice)
-        } catch (error) {
-          console.error(`[avenor] lifecycle push for session ${sessionId} failed:`, error instanceof Error ? error.message : error)
-        }
-        return
-      }
-    }
-    // Only a run this host tracks supplies a name it knows; the row's sender
-    // field is the broker's stamp, but a peer must not be able to name itself
-    // in the header the model reads.
-    const resolvedRunId = trackedRuns.has(from) ? from
-      : sessionIdToRunId.get(from)
-      ?? runtimeIdToRunId.get(from)
-    const runInfo = resolvedRunId ? trackedRuns.get(resolvedRunId) : undefined
-    const frame = formatAgentMessage(runInfo?.agent ?? 'agent', from, text, id)
-    try {
-      await host.promptAsync(sessionId, frame)
-    } catch (error) {
-      // A delivery failure stops the feed it arrived from, and only that one:
-      // a stale feed's late failure must never stop its replacement.
-      console.error(`[avenor] prompt failed for session ${sessionId}; stopping its feed:`, error instanceof Error ? error.message : error)
-      stopFeed(sessionId, feed)
-    }
+  function pushChannelLive(run: TrackedRun): boolean {
+    if (run.parentRoute !== true) return false
+    const binding = conversationBindings.get(run.orchestratorSessionId)
+    if (!binding) return false
+    return inboundQueue(run.orchestratorSessionId).active
   }
 
-  // The owner authority: one provider over this plugin's owner connection,
-  // rebuilt when the supervisor's client changes (a shutdown followed by a
-  // fresh singleton, or a closed socket), so a revoked generation is never
-  // reused. It serves only owned execution and resume; messaging and peers
-  // ride the bound conversation's own identity instead.
-  let ownerProvider: { client: unknown; binding: OwnerBinding } | undefined
-  // Bumped by every owner bind that has to preflight. A bind whose sequence is
-  // stale by the time its preflight resolves raced a later one, and its client
-  // may name a generation the supervisor has already revoked.
-  let ownerBindSeq = 0
-
-  async function ownerHostProvider(): Promise<OwnerBinding> {
-    const { client, supervisorId } = await getSupervisorClient(undefined, { owner: true })
-    if (ownerProvider && ownerProvider.client === client) return ownerProvider.binding
-    const seq = ++ownerBindSeq
-    const preflight = await client.messagePreflight()
-    // A later bind started while this one preflighted, so this client may name
-    // a generation the supervisor already revoked. The winner's binding is what
-    // every later call must use; with no winner cached yet, the binding below
-    // serves only this call and is never cached, so the client cannot revive.
-    const stale = seq !== ownerBindSeq
-    if (stale && ownerProvider) return ownerProvider.binding
-    const binding: OwnerBinding = {
-      provider: createHostMessageProvider({
-        surface: 'opencode',
-        supervisorId,
-        generation: preflight.generation,
-        client,
-      }),
-      supervisorId,
-      generation: preflight.generation,
+  async function deliverLifecycleNotice(sessionId: string, run: TrackedRun, notice: LifecycleNotice): Promise<void> {
+    if (run.blocking) return
+    if (notice.status === 'waiting (pending_permission)') {
+      const inspection = await loadInspection(run)
+      const snapshot = inspection?.snapshot ?? run.lastSnapshot
+      if (!snapshot) return
+      // Corroborate: the claimed waiting state must be real. The run may have
+      // answered the permission — or ended entirely — before its queued
+      // notice was delivered.
+      if (snapshot.ended || !snapshot.pending_permission) return
+      const requestKey = snapshot.pending_permission.request_id
+      if (requestKey !== undefined && requestKey === run.notifiedPermKey) return
+      if (requestKey !== undefined) run.notifiedPermKey = requestKey
+      await notifySession(sessionId, buildWaitingText(run, snapshot))
+      return
     }
-    if (stale) return binding
-    ownerProvider = { client, binding }
-    return binding
+    const inspection = await loadInspection(run)
+    const snapshot = inspection?.snapshot ?? run.lastSnapshot
+    if (!snapshot) {
+      // The inspection failed and the monitor left no snapshot: render the
+      // completion from the status the notice itself carries instead.
+      const fallback = emptySnapshot({ run_id: run.runId, run_label: run.label })
+      fallback.phase = notice.status
+      await notifySession(sessionId, buildCompletionText(
+        run,
+        fallback,
+        { status: notice.status, run_id: run.runId } as StatusResult,
+        undefined,
+        notice.status === 'done' ? notice.body : undefined,
+      ))
+      await stopMonitor(run.runId, 'shutdown')
+      unregisterRun(run.runId)
+      return
+    }
+    // Corroborate the terminal claim against the fetched state: a notice
+    // claiming done for a run that is still going is dropped.
+    if (!snapshot.ended && !(inspection?.status && isTerminalStatus(inspection.status.status))) return
+    await notifySession(sessionId, buildCompletionText(
+      run,
+      snapshot,
+      inspection?.status,
+      inspection?.final_output,
+      notice.status === 'done' ? notice.body : undefined,
+    ))
+    retainCompletedRun(run, terminalStatus(snapshot, inspection?.status), inspection?.final_output, snapshot)
+    await stopMonitor(run.runId, 'shutdown')
+    unregisterRun(run.runId)
   }
 
-  /**
-   * The provider a resume routes through: resume keeps the owner authority —
-   * a broker-authenticated run may continue only a run it spawned, and the
-   * bound conversation holds messaging credentials only. The resumed run
-   * belongs to whichever session resumed it, so its monitor prompts that
-   * session rather than any host-bound one.
-   */
-  async function resumeProvider(sessionId: string): Promise<MessageProvider> {
-    const owner = await ownerHostProvider()
-    return {
-      ...owner.provider,
-      onResumed: (result: ProviderResult) => trackResumed(sessionId, owner.supervisorId, result),
-    }
-  }
+  // --- Resumed runs and the conversation turn producer ------------------------
 
-  async function trackResumed(sessionId: string, supervisorId: string, result: ProviderResult): Promise<void> {
+  async function trackResumed(sessionId: string, supervisorId: string | undefined, result: GoMessageResult): Promise<void> {
+    const runId = result.run_id ?? ''
+    if (!runId) return
     const run: TrackedRun = {
-      runId: result.runId ?? '',
+      runId,
       orchestratorSessionId: sessionId,
-      label: result.label ?? result.runId ?? '',
-      supervisorId,
+      label: result.label ?? runId,
+      ...(supervisorId ? { supervisorId } : {}),
       monitoring: false,
     }
     trackedRuns.set(run.runId, run)
@@ -1975,10 +1398,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     void monitorRun(run).catch(console.error)
   }
 
-  // The conversation's own turn producer: each session publishes its settled
-  // assistant turns as its own bound run through the broker's peer publish
-  // route, ordered by a per-conversation sequence, so peers read last turns of
-  // the conversation they name.
   type TurnState = {
     sequence: number
     chain: Promise<void>
@@ -2015,8 +1434,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   /**
    * Translate the ai-sdk finish spellings onto the words the shared normaliser
-   * knows. They are adapter vocabulary, not pi spellings, so they are mapped
-   * here rather than in the shared table a Pi child's session.end also uses.
+   * knows.
    */
   function normalizeFinish(stopReason: string): string {
     switch (stopReason) {
@@ -2031,19 +1449,12 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
   }
 
-  /**
-   * The text parts of one assistant message, read by id. The read is bounded to
-   * the message the event carried, never the session's whole history.
-   */
   async function settledTurnText(sessionId: string, messageId: string): Promise<string[]> {
     const message = await host.getMessage(sessionId, messageId)
     const raw = message?.parts ?? message?.content
     return extractTextParts(raw)
   }
 
-  // The conversation's own last-turn producer. It publishes the turn the event
-  // carries for any bound session, only once the assistant message has
-  // completed. A failure is logged, never rethrown.
   async function publishHostTurn(info: Record<string, unknown>, settledText?: string[]): Promise<void> {
     if (info.role !== 'assistant') return
     // A compaction summary is an assistant message on the same session that
@@ -2069,10 +1480,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     await publish
   }
 
-  /**
-   * One queued publish. The newest-turn gate is read here rather than before
-   * queueing, so it sees the turn the publish ahead of it claimed.
-   */
   async function publishTurn(
     binding: ConversationBinding,
     state: TurnState,
@@ -2089,10 +1496,15 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
       ])
       const bounded = boundFinalOutput(turn.text)
       const sequence = ++state.sequence
-      await publishLastTurn(
-        { brokerUrl: binding.brokerUrl, runId: binding.runId, token: binding.runToken },
-        { sequence, final_output: bounded, stop_reason: turn.stopReason, truncated: turn.text.length > bounded.length },
-      )
+      await ensureStarted()
+      const result = await bridge.sessionLastTurn({
+        session_id: binding.sessionId,
+        sequence,
+        final_output: bounded,
+        stop_reason: turn.stopReason,
+        truncated: turn.text.length > bounded.length,
+      })
+      if (!result.ok) throw new Error(result.error)
       // Claimed only once the broker accepted the turn, so a transient failure
       // leaves it unclaimed and the next event for it is retried.
       state.publishedTurn = { created, id: messageId }
@@ -2101,22 +1513,24 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
   }
 
+  // --- Session events and titles ---------------------------------------------
+
   const onSessionStatus = (payload: unknown): void => {
     const { sessionID, status } = (payload ?? {}) as { sessionID?: unknown; status?: { type?: unknown } }
     if (typeof sessionID !== 'string' || !sessionID) return
-    if (status?.type === 'busy' || status?.type === 'retry') publishTopLevelActivity(sessionID, 'running')
-    else if (status?.type === 'idle') publishTopLevelActivity(sessionID, 'idle')
+    if (status?.type === 'busy' || status?.type === 'retry') publishActivity(sessionID, 'running')
+    else if (status?.type === 'idle') publishActivity(sessionID, 'idle')
   }
 
   const onSessionIdle = async (sessionID: string): Promise<void> => {
-    publishTopLevelActivity(sessionID, 'idle')
-    const enrollment = enrolledSessions.get(sessionID)
-    if (enrollment && enrollment.idleSince === undefined) enrollment.idleSince = now()
-    await restartConversationFeed(sessionID)
+    publishActivity(sessionID, 'idle')
+    if (conversationBindings.has(sessionID)) {
+      await restoreInbound(sessionID)
+    }
 
     for (const run of trackedRuns.values()) {
       if (run.orchestratorSessionId === sessionID && !run.monitoring) {
-        monitorRun(run).catch(console.error)
+        void monitorRun(run).catch(console.error)
       }
     }
   }
@@ -2173,8 +1587,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   // The harness owns the session's user-defined name, and the broker lets it
   // outrank any name the model set for itself. A native rename publishes the
   // human title as the bound conversation run's harness name; an unchanged
-  // title is not republished and a failed publish is retried on the next
-  // rename event.
+  // title is not republished and a refused name is retried only on a new title.
   let titlePublishChain: Promise<void> = Promise.resolve()
   const publishedTitles = new Map<string, { name: string | undefined }>()
   const refusedTitles = new Map<string, { name: string | undefined }>()
@@ -2186,17 +1599,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   // under an older version answers with a name the human has already replaced,
   // so its answer is dropped instead of published over the newer one.
   const titleVersions = new Map<string, number>()
-  // The sessions whose default-label derivation was already attempted, marked
-  // before the git read starts: a later appearance re-runs it never — not when
-  // the derivation named the session, and not when it found nothing to name (a
-  // directory with no usable name in it, for instance).
-  const derivationAttempts = new Set<string>()
-  // The chain the default-label work queues onto — the same shape the title
-  // publishes use: one read-git → read-taken → derive → publish at a time, so
-  // two conversations appearing together cannot read the same taken-set and
-  // name themselves alike; each derivation runs after the previous
-  // conversation's publish.
-  let labelPublishChain: Promise<void> = Promise.resolve()
 
   function titleVersion(sessionId: string): number {
     return titleVersions.get(sessionId) ?? 0
@@ -2217,21 +1619,17 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     publishedTitles.set(sessionId, attempt)
     titlePublishChain = titlePublishChain.then(async () => {
       try {
-        const binding = conversationBindings.get(sessionId)
-        if (!binding) return
-        await publishHarnessName(
-          { brokerUrl: binding.brokerUrl, runId: binding.runId, token: binding.runToken },
-          title,
-        )
-        refusedTitles.delete(sessionId)
-      } catch (error) {
-        if (isInvalidNameRefusal(error)) {
-          // Retrying a name the broker refuses only costs a failed POST per
-          // rename event; a different title is sent again.
-          refusedTitles.set(sessionId, { name: title ?? undefined })
-          console.error('[avenor] session_name_set refused:', error instanceof Error ? error.message : error)
+        if (!conversationBindings.has(sessionId)) return
+        await ensureStarted()
+        const result = await bridge.sessionHarnessName({ session_id: sessionId, title: title ?? '' })
+        if (result.refused) {
+          refusedTitles.set(sessionId, { name: title })
+          console.error('[avenor] session_name_set refused:', result.message ?? 'the broker refused the session title')
           return
         }
+        if (!result.ok) throw new Error(result.error)
+        refusedTitles.delete(sessionId)
+      } catch (error) {
         // A later publish may already hold a newer record; only forget this
         // attempt's own record so the newer title is not published twice.
         if (publishedTitles.get(sessionId) === attempt) publishedTitles.delete(sessionId)
@@ -2270,97 +1668,22 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     await publishSessionTitle(sessionID, title)
   }
 
-
   /**
-   * The labels the broker already holds, read through the conversation's own
-   * bound identity — the same read a bound session's peers list serves, leaving
-   * out the conversation's own run. A read that fails, or comes back marked
-   * incomplete, is no information (null), and the derived label takes its
-   * run-id tail rather than guess at labels the listing did not carry.
-   */
-  async function takenSessionLabels(sessionId: string, ownRunId: string): Promise<Set<string> | null> {
-    const provider = conversationProviders.get(sessionId)
-    if (!provider) return null
-    try {
-      return takenLabelsFromListing(await provider.peers(), ownRunId) ?? null
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * Bind a conversation the moment the host shows it: the session's created
-   * event, or the session's first turn when the plugin loaded after the
-   * session already existed. Binding gives the conversation its run, feed and
-   * name before its first messaging call, and an already-bound session takes
-   * no second identity. A conversation no human has named is named from the
-   * directory the appearing event carries — "opencode-<repo>"
-   * through the shared default-label rule, with a run-id tail where the name
-   * alone is not unique: a native title — remembered from an earlier rename or
-   * read at bind time — always outranks the derived label, and a later rename
-   * outranks a published default. Safe to run without awaiting: the caller
-   * keeps the event pump moving while the bind and the git reads behind the
-   * label proceed here.
+   * Bind a conversation the moment the host shows it. Binding gives the bound
+   * run its default name via the bridge, starts its inbox, and publishes its
+   * native title when known. A native title outranks the derived label.
    */
   const onSessionAppeared = async (sessionID: string, directory?: string, executing = false): Promise<void> => {
-    if (directory) topLevelPeerDirs.set(sessionID, directory)
-    if (executing) publishTopLevelActivity(sessionID, 'running')
-    if (!disposed && executing && options.peerRecoveryIntervalMs !== undefined) {
-      const enrollment = enrolledSessions.get(sessionID)
-      if (enrollment) enrollment.idleSince = undefined
-      else enrolledSessions.set(sessionID, {})
-    }
+    if (directory !== undefined) sessionDirs.set(sessionID, directory)
+    if (executing) sessionStatuses.set(sessionID, 'running')
+    if (disposed) return
     try {
-      await bindConversation(sessionID, {
-        reanswer: executing && enrolledSessions.get(sessionID)?.parkedAtEpoch === bindEpoch,
-      })
-      void ensureTopLevelPeer(sessionID)
+      await bindConversation(sessionID, directory !== undefined ? { dir: directory } : {})
     } catch (error) {
       console.error(`[avenor] conversation bind failed for session ${sessionID}:`, error instanceof Error ? error.message : error)
-      void ensureTopLevelPeer(sessionID)
       return
     }
-    if (directory === undefined || typeof sessionTitles.get(sessionID) === 'string') return
-    if (derivationAttempts.has(sessionID)) return
-    derivationAttempts.add(sessionID)
-    // The narrowing copy keeps dir a string inside the asynchronous naming
-    // work below.
-    const dir = directory
-    // Queued behind any earlier conversation's naming work, so the peers read
-    // sees what the previous publish landed.
-    const naming = labelPublishChain.then(async () => {
-      const binding = conversationBindings.get(sessionID)
-      if (!binding) return
-      // The bind's own title read resolves while git runs: the version captured
-      // here gates the publish on a native name arriving during the derivation.
-      const version = titleVersion(sessionID)
-      const toplevel = await readGitToplevel(dir)
-      if (titleVersion(sessionID) !== version || typeof sessionTitles.get(sessionID) === 'string') return
-      // A binding dropped while git ran belongs to a run that is gone: a label
-      // derived from it must not be published or remembered for the rebind.
-      if (conversationBindings.get(sessionID) !== binding) return
-      // The bound conversation's own credential reads the labels the broker
-      // holds, so a second conversation in the same work takes the run-id tail
-      // instead of a name a peer already answers to. The gate runs again after
-      // the read: a native title landing during it must not be overwritten
-      // either.
-      const taken = await takenSessionLabels(sessionID, binding.runId)
-      if (titleVersion(sessionID) !== version || typeof sessionTitles.get(sessionID) === 'string') return
-      if (conversationBindings.get(sessionID) !== binding) return
-      const label = defaultHostLabel({
-        host: 'opencode',
-        dir,
-        toplevel,
-        runId: binding.runId,
-        taken,
-      })
-      if (label === '') return
-      await publishSessionTitle(sessionID, label)
-    })
-    // A failed naming step must not hold later conversations' labels: the
-    // chain keeps a resolved tail while the caller still sees the rejection.
-    labelPublishChain = naming.catch(() => {})
-    await naming
+    publishActivity(sessionID, executing ? 'running' : sessionStatuses.get(sessionID) ?? 'idle', directory)
   }
 
   /**
@@ -2402,9 +1725,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         }
         return
       }
-      // OpenCode's per-message completion event is this surface's turn_end: it
-      // carries the assistant message that settled, so the turn is published
-      // from the event instead of re-derived from the session.
+      // OpenCode's per-message completion event is this surface's turn_end.
       if (event.type === 'message.updated') {
         const info = (event.properties as { info?: unknown } | undefined)?.info
         if (info !== null && typeof info === 'object') {
@@ -2419,8 +1740,8 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
       // The V1 generation has no created event, so the turn's end is where a
       // session first appears: it binds here through the same handler. The
-      // event carries no directory, so the derived default label is simply not
-      // published on this generation — a native title still publishes at bind.
+      // event carries no directory, so nothing is derived here — a native
+      // title still publishes at bind.
       await onSessionAppeared(sessionID)
       await onSessionIdle(sessionID)
     },
@@ -2431,7 +1752,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
     'chat.message': async (message: any, _output: any) => {
       const sessionID = message?.sessionID ?? message?.info?.sessionID
-      if (topLevelPeers.has(sessionID)) publishTopLevelActivity(sessionID, 'running')
+      if (typeof sessionID === 'string' && sessionID) publishActivity(sessionID, 'running')
       onChatMessage(message)
     },
 
@@ -2447,20 +1768,20 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         description:
           `Dispatch an agent run via avenor. Identity comes from one of two modes. In direct mode pass any of agent, model, and backend, and omitted values use runtime defaults. In roster mode pass roster_file with roster_entry, which names all three and rejects them as arguments. Optional thinking accepts ${[...THINKING_LEVELS].slice(0, -1).join(', ')}, or ${THINKING_LEVELS[THINKING_LEVELS.length - 1]}; unsupported backends reject explicit values. Returns at once; the run's lifecycle transitions (a pending permission, done, failed) are pushed into this session's inbox automatically — answer a permission push with avenor_answer_permission and follow a done push with avenor_result for the full output. Set wait=true to block until the run settles or asks for a permission.`,
         args: {
-    agent: tool.schema.string().optional().describe(spawnFieldDescription('agent')),
-    prompt: tool.schema.string().optional().describe(spawnFieldDescription('prompt')),
-    prompt_file: tool.schema.string().optional().describe(spawnFieldDescription('prompt_file')),
-    dir: tool.schema.string().min(1).optional().describe(spawnFieldDescription('dir')),
-    label: tool.schema.string().optional().describe(spawnFieldDescription('label')),
-    timeout: tool.schema.string().optional().describe(spawnFieldDescription('timeout')),
-    model: tool.schema.string().optional().describe(spawnFieldDescription('model')),
-    thinking: tool.schema.enum([...THINKING_LEVELS]).optional().describe(spawnFieldDescription('thinking')),
-    backend: tool.schema.enum(spawnFieldEnum('backend') as [string, ...string[]]).optional().describe(spawnFieldDescription('backend')),
-    roster_file: tool.schema.string().optional().describe(spawnFieldDescription('roster_file')),
-    roster_entry: tool.schema.string().optional().describe(spawnFieldDescription('roster_entry')),
-    server_url: tool.schema.string().optional().describe(spawnFieldDescription('server_url')),
-    supervisor_id: tool.schema.string().optional().describe(spawnFieldDescription('supervisor_id')),
-    wait: tool.schema.boolean().optional().describe(spawnFieldDescription('wait')),
+          agent: tool.schema.string().optional().describe(spawnFieldDescription('agent')),
+          prompt: tool.schema.string().optional().describe(spawnFieldDescription('prompt')),
+          prompt_file: tool.schema.string().optional().describe(spawnFieldDescription('prompt_file')),
+          dir: tool.schema.string().min(1).optional().describe(spawnFieldDescription('dir')),
+          label: tool.schema.string().optional().describe(spawnFieldDescription('label')),
+          timeout: tool.schema.string().optional().describe(spawnFieldDescription('timeout')),
+          model: tool.schema.string().optional().describe(spawnFieldDescription('model')),
+          thinking: tool.schema.enum([...THINKING_LEVELS]).optional().describe(spawnFieldDescription('thinking')),
+          backend: tool.schema.enum(spawnFieldEnum('backend') as [string, ...string[]]).optional().describe(spawnFieldDescription('backend')),
+          roster_file: tool.schema.string().optional().describe(spawnFieldDescription('roster_file')),
+          roster_entry: tool.schema.string().optional().describe(spawnFieldDescription('roster_entry')),
+          server_url: tool.schema.string().optional().describe(spawnFieldDescription('server_url')),
+          supervisor_id: tool.schema.string().optional().describe(spawnFieldDescription('supervisor_id')),
+          wait: tool.schema.boolean().optional().describe(spawnFieldDescription('wait')),
         },
         async execute(args, context: ToolContext) {
           validateSpawnSelection({
@@ -2471,47 +1792,45 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             roster_entry: args.roster_entry,
           })
 
-          // The conversation's own bound run is the spawn parent, so a child's
-          // lifecycle transitions ride the same inbox the session's feed
-          // consumes, and its messages do too. A bind that cannot land leaves
-          // no parent route at all: execution continues, and the result says
-          // so rather than advertising pushes no consumer serves. The
-          // messaging switch itself stays owned by the spawn option on the
-          // backend side; this surface only names the parent.
-          let ownerRunId: string | undefined
+          let binding: ConversationBinding | undefined
           let parentWarning: string | undefined
           try {
-            const binding = await bindConversation(context.sessionID)
-            // A parent route only resolves on the broker that holds the parent
-            // run. A spawn pointed at another supervisor runs there without
-            // one, rather than handing that broker a run id it would mint an
-            // unserved parent record for.
-            if (spawnSharesConversationSupervisor(binding, args.supervisor_id)) {
-              ownerRunId = binding.runId
-            } else {
-              parentWarning = `Lifecycle pushes are disabled for this run: the target supervisor ${args.supervisor_id} cannot reach this session's peer (bound on ${binding.supervisorId}). Supervise it with avenor_result or avenor_status.`
-              console.error(`[avenor] spawn targets supervisor ${args.supervisor_id}; the conversation's parent run lives on ${binding.supervisorId}, so the child starts without a parent route`)
-            }
+            binding = await bindConversation(
+              context.sessionID,
+              context.directory ? { dir: context.directory } : {},
+            )
           } catch (error) {
             parentWarning = `Lifecycle pushes are unavailable for this run: the session's broker binding failed (${error instanceof Error ? error.message : String(error)}). Supervise it with avenor_result or avenor_status.`
             console.error('[avenor] conversation bind failed; messaging unavailable for this session:', error instanceof Error ? error.message : error)
           }
-          const result = await spawnTool({
+
+          const spawnArgs: Record<string, unknown> = {
             ...(args.agent !== undefined ? { agent: args.agent } : {}),
             ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
-            ...(args.prompt_file !== undefined ? { promptFile: args.prompt_file } : {}),
+            ...(args.prompt_file !== undefined ? { prompt_file: args.prompt_file } : {}),
             ...(args.label !== undefined ? { label: args.label } : {}),
             dir: args.dir ?? context.directory,
             ...(args.timeout !== undefined ? { timeout: args.timeout } : {}),
             ...(args.model !== undefined ? { model: args.model } : {}),
             ...(args.thinking !== undefined ? { thinking: args.thinking } : {}),
             ...(args.backend !== undefined ? { backend: args.backend } : {}),
-            ...(args.roster_file !== undefined ? { rosterFile: args.roster_file } : {}),
-            ...(args.roster_entry !== undefined ? { rosterEntry: args.roster_entry } : {}),
-            ...(args.server_url !== undefined ? { serverUrl: args.server_url } : {}),
-            ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
-            ...(ownerRunId !== undefined ? { parent_run_id: ownerRunId } : {}),
+            ...(args.roster_file !== undefined ? { roster_file: args.roster_file } : {}),
+            ...(args.roster_entry !== undefined ? { roster_entry: args.roster_entry } : {}),
+            ...(args.server_url !== undefined ? { server_url: args.server_url } : {}),
+            ...(args.supervisor_id !== undefined ? { supervisor_id: args.supervisor_id } : {}),
+            ...(binding ? { messaging: true } : {}),
+          }
+          const response = await callBridgeTool('spawn', spawnArgs, {
+            ...(binding ? { sessionId: context.sessionID } : {}),
+            signal: context.abort,
           })
+          const result = (response.structured ?? {}) as GoSpawnResult
+          if (!result.run_id) {
+            throw new ToolError('invalid_response', response.text || 'spawn returned no run id')
+          }
+          if (!parentWarning && typeof result.parent_warning === 'string' && result.parent_warning) {
+            parentWarning = result.parent_warning
+          }
 
           const run: TrackedRun = {
             runId: result.run_id,
@@ -2525,7 +1844,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
             label: result.label,
             supervisorId: result.supervisor_id || args.supervisor_id,
             monitoring: false,
-            ...(ownerRunId !== undefined ? { parentRoute: true } : {}),
+            parentRoute: Boolean(result.parent_route) && !parentWarning,
           }
           trackedRuns.set(result.run_id, run)
           registerSessionId(undefined, result.runtime_id, result.run_id)
@@ -2566,10 +1885,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           }
 
           // The blocking path reports the transition itself, so it leaves the
-          // mark the push dedupe reads: a queued lifecycle notice for a
-          // transition this turn already rendered is dropped, not delivered
-          // twice. A waiting run stays tracked, so its later done push is
-          // the completion notification; only the terminal mark is needed.
+          // mark the push dedupe reads.
           if (outcome.kind === 'waiting' && outcome.snapshot.pending_permission?.request_id !== undefined) {
             run.notifiedPermKey = outcome.snapshot.pending_permission.request_id
           }
@@ -2633,13 +1949,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           view: tool.schema.enum(['lifecycle', 'full']).optional().describe('Response detail (default full for compatibility)'),
           supervisor_id: tool.schema.string().optional().describe('Reuse an existing supervisor by socket path'),
         },
-        async execute(args, _context) {
-          const result = await statusTool({
-            runId: args.run_id,
-            supervisorId: args.supervisor_id,
+        async execute(args, context) {
+          const result = await callBridgeTool('status', {
+            run_id: args.run_id,
             view: args.view,
-          })
-          return formatStatusOutput(args, result)
+            supervisor_id: args.supervisor_id,
+          }, { signal: context.abort })
+          return formatStatusOutput(args, (result.structured ?? {}) as StatusResult)
         },
       }),
 
@@ -2659,13 +1975,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           // while this call renders the transition itself is deferred.
           if (run) run.blocking = true
           try {
-            const result = await resultTool({
-              runId: args.run_id,
-              supervisorId: args.supervisor_id,
+            const response = await callBridgeTool('result', {
+              run_id: args.run_id,
               wait: args.wait,
               timeout: args.timeout,
-              signal: context.abort,
-            })
+              supervisor_id: args.supervisor_id,
+            }, { signal: context.abort })
+            const result = (response.structured ?? {}) as ResultResult
             if (result.ready) {
               if (run && options.retainPanelHistory && trackedRuns.get(run.runId) === run) {
                 const inspection = run.lastSnapshot?.ended ? undefined : await loadInspection(run)
@@ -2699,15 +2015,15 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           supervisor_id: tool.schema.string().optional().describe('Reuse an existing supervisor by socket path'),
           message: tool.schema.string().optional().describe('Optional write-in response text. Required only when the selected option declares requiresMessage: true.'),
         },
-        async execute(args, _context) {
-          const result = await answerPermissionTool({
-            runId: args.run_id,
-            optionId: args.option_id,
-            requestId: args.request_id,
-            supervisorId: args.supervisor_id,
+        async execute(args, context) {
+          const response = await callBridgeTool('answer_permission', {
+            run_id: args.run_id,
+            option_id: args.option_id,
+            request_id: args.request_id,
+            supervisor_id: args.supervisor_id,
             message: args.message,
-          })
-          return formatAnswerPermissionOutput(args, result)
+          }, { signal: context.abort })
+          return formatAnswerPermissionOutput(args, (response.structured ?? { ok: false }) as { ok: boolean })
         },
       }),
 
@@ -2729,25 +2045,29 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         },
         async execute(args, context) {
           const action = (args as { action?: unknown }).action
+          let response: BridgeToolCallResult
           if (action === 'resume') {
-            // Resume is owner-only: a broker-authenticated conversation may
-            // continue only a run it spawned, which the owner authority owns.
-            const provider = await resumeProvider(context.sessionID)
-            const result = await messageTool(args, provider, { signal: context.abort })
-            return formatMessageOutput(args, result)
+            // Resume keeps the owner authority; the bridge routes it through
+            // the supervisor for this surface rather than the bound peer.
+            response = await callBridgeTool('message', args, { signal: context.abort })
+          } else {
+            try {
+              await bindConversation(context.sessionID, context.directory ? { dir: context.directory } : {})
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              throw new ToolError('refused', `the conversation's broker binding is unavailable: ${message}`)
+            }
+            response = await callBridgeTool('message', args, {
+              sessionId: context.sessionID,
+              signal: context.abort,
+            })
           }
-          if (action === 'reply') {
-            // A reply is answered through the feed's Go claim store, so it
-            // runs the `avenor message` CLI as this conversation rather than
-            // the shared adapter the other actions use.
-            await conversationToolProvider(context.sessionID)
-            const delivery = conversationDelivery(context.sessionID)
-            const result = await replyViaCli(context.sessionID, args, context.abort, delivery?.supervisorId)
-            return formatMessageOutput(args, result)
+          const structured = { ...((response.structured ?? {}) as GoMessageResult) }
+          if (!structured.text && response.text) structured.text = response.text
+          if (action === 'resume' && structured.outcome === 'resumed' && structured.run_id) {
+            void trackResumed(context.sessionID, undefined, structured)
           }
-          const provider = await conversationToolProvider(context.sessionID)
-          const result = await messageTool(args, provider, { signal: context.abort })
-          return formatMessageOutput(args, result)
+          return formatMessageOutput(args, structured)
         },
       }),
 
@@ -2776,7 +2096,31 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           reason: tool.schema.string().optional(),
         },
         async execute(args, context) {
-          return formatGroupOutput(await groupTool(args, await conversationToolProvider(context.sessionID)))
+          try {
+            await bindConversation(context.sessionID, context.directory ? { dir: context.directory } : {})
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            throw new ToolError('refused', `the conversation's broker binding is unavailable: ${message}`)
+          }
+          const response = await callBridgeTool('group', args, {
+            sessionId: context.sessionID,
+            signal: context.abort,
+          })
+          const structured = (response.structured ?? {}) as Partial<GroupResult>
+          const action = structured.action ?? (args.action as GroupResult['action']) ?? 'list'
+          const result: GroupResult = {
+            ...(structured as GroupResult),
+            action,
+            outcome: structured.outcome ?? 'ok',
+          }
+          const formatted = formatGroupOutput(result, response.text)
+          return {
+            title: formatted.title,
+            output: response.text || formatted.output,
+            metadata: response.structured && typeof response.structured === 'object'
+              ? response.structured as Record<string, unknown>
+              : formatted.metadata,
+          }
         },
       }),
 
@@ -2795,10 +2139,47 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           harness: tool.schema.string().optional().describe("Harness filter matched against each peer's backend (search)"),
         },
         async execute(args, context) {
-          // Discovery rides the conversation's own identity, never the shared
-          // supervisor: list, rename and last all act as the bound run.
-          const provider = await conversationToolProvider(context.sessionID)
-          return formatPeersOutput(args, await peersTool(args, provider))
+          try {
+            await bindConversation(context.sessionID, context.directory ? { dir: context.directory } : {})
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            throw new ToolError('refused', `the conversation's broker binding is unavailable: ${message}`)
+          }
+          const response = await callBridgeTool('peers', args, {
+            sessionId: context.sessionID,
+            signal: context.abort,
+          })
+          const structured = (response.structured ?? {}) as Record<string, any>
+          const action = (args.action ?? 'list') as PeersRouterResult['action']
+          const adapted: PeersRouterResult = {
+            action,
+            text: action === 'list' || action === 'search' ? '' : response.text,
+            peers: action === 'list'
+              ? (structured.peers ?? [])
+              : action === 'search'
+                ? (structured.search?.matches ?? [])
+                : [],
+            ...(structured.renamed ? { renamed: structured.renamed } : {}),
+            ...(structured.updated ? { updated: structured.updated } : {}),
+            ...(structured.search
+              ? {
+                search: {
+                  query: structured.search.query ?? '',
+                  repo: structured.search.repo ?? '',
+                  harness: structured.search.harness ?? '',
+                  ...(structured.search.node ? { node: structured.search.node } : {}),
+                  matches: structured.search.matches ?? [],
+                },
+              }
+              : {}),
+            ...(structured.last ? { last: structured.last } : {}),
+            ...(structured.matched_on ? { matched_on: structured.matched_on } : {}),
+          }
+          const formatted = formatPeersOutput(args, adapted)
+          return {
+            ...formatted,
+            ...(response.text ? { output: response.text } : {}),
+          }
         },
       }),
 
@@ -2810,14 +2191,15 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           limit: tool.schema.number().optional().describe('Max events to return (default 50)'),
           supervisor_id: tool.schema.string().optional().describe('Reuse an existing supervisor by socket path'),
         },
-        async execute(args, _context) {
-          const result = await eventsTool({
-            runId: args.run_id,
+        async execute(args, context) {
+          const response = await callBridgeTool('events', {
+            run_id: args.run_id,
             types: args.types,
             limit: args.limit,
-            supervisorId: args.supervisor_id,
-          })
-          return formatEventsOutput(args, result)
+            supervisor_id: args.supervisor_id,
+          }, { signal: context.abort })
+          const structured = (response.structured ?? { events: [] }) as { events: Array<Record<string, unknown>> }
+          return formatEventsOutput(args, structured)
         },
       }),
 
@@ -2829,14 +2211,14 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           after_seq: tool.schema.number().optional().describe('Only include events after this sequence number'),
           supervisor_id: tool.schema.string().optional().describe('Reuse an existing supervisor by socket path'),
         },
-        async execute(args, _context) {
-          const result = await inspectTool({
-            runId: args.run_id,
+        async execute(args, context) {
+          const response = await callBridgeTool('inspect', {
+            run_id: args.run_id,
             limit: args.limit,
             after_seq: args.after_seq,
-            supervisorId: args.supervisor_id,
-          })
-          return formatInspectOutput(args, result)
+            supervisor_id: args.supervisor_id,
+          }, { signal: context.abort })
+          return formatInspectOutput(args, (response.structured ?? {}) as InspectResult)
         },
       }),
 
@@ -2846,9 +2228,12 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           run_id: tool.schema.string().min(1).describe('Run ID or label of the run to terminate'),
           supervisor_id: tool.schema.string().optional().describe('Supervisor ID for multi-supervisor mode'),
         },
-        async execute(args, _context) {
-          const result = await killTool({ runId: args.run_id, supervisorId: args.supervisor_id })
-          return formatKillOutput(args, result)
+        async execute(args, context) {
+          const response = await callBridgeTool('kill', {
+            run_id: args.run_id,
+            supervisor_id: args.supervisor_id,
+          }, { signal: context.abort })
+          return formatKillOutput(args, (response.structured ?? { killed: false, run_id: args.run_id }) as { killed: boolean; run_id: string; runtime_id?: string })
         },
       }),
 
@@ -2861,14 +2246,19 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           mode: tool.schema.enum(['steer', 'follow-up', 'interrupt']).optional().describe('Delivery mode (default follow-up)'),
           supervisor_id: tool.schema.string().optional().describe('Supervisor ID for multi-supervisor mode'),
         },
-        async execute(args, _context) {
-          const result = await promptTool({
-            runId: args.run_id,
+        async execute(args, context) {
+          const response = await callBridgeTool('prompt', {
+            run_id: args.run_id,
             prompt: args.prompt,
             mode: parsePromptMode(args.mode),
-            supervisorId: args.supervisor_id,
+            supervisor_id: args.supervisor_id,
+          }, { signal: context.abort })
+          return formatPromptOutput(args, (response.structured ?? { accepted: true, run_id: args.run_id, runtime_id: '', mode: args.mode ?? 'follow-up' }) as {
+            accepted: boolean
+            run_id: string
+            runtime_id: string
+            mode: string
           })
-          return formatPromptOutput(args, result)
         },
       }),
 
@@ -2878,18 +2268,19 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           supervisor_id: tool.schema.string().optional().describe('Supervisor to shut down (defaults to singleton)'),
           force: tool.schema.boolean().optional().describe('Force shutdown instead of graceful'),
         },
-        async execute(args, _context) {
+        async execute(args, context) {
           await stopTrackedRuns((run) => !args.supervisor_id || run.supervisorId === args.supervisor_id)
           // A supervisor going away means every conversation binding names a
-          // dead run — but only the supervisor these bindings were minted on
-          // can revoke them. A shutdown aimed at another supervisor leaves this
-          // one's conversations, feeds and credentials untouched.
-          if (shutdownDropsConversations(args.supervisor_id)) stopPeerRecovery()
-          const result = await shutdownTool({
-            supervisorId: args.supervisor_id,
+          // dead run. A shutdown aimed at an explicit other supervisor leaves
+          // the bound conversations untouched.
+          if (args.supervisor_id === undefined || [...conversationBindings.values()].some(binding => binding.supervisorSocket === args.supervisor_id)) {
+            resetConversationBindings()
+          }
+          const response = await callBridgeTool('shutdown', {
+            supervisor_id: args.supervisor_id,
             force: args.force,
-          })
-          return formatShutdownOutput(args, result)
+          }, { signal: context.abort })
+          return formatShutdownOutput(args, (response.structured ?? { ok: false, cleaned_up: [] }) as { ok: boolean; cleaned_up: string[] })
         },
       }),
 
@@ -2925,12 +2316,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
           artifacts: tool.schema.unknown().optional().describe('Staged evidence artifacts as JSON (complete)'),
           supervisor_id: tool.schema.string().optional().describe('Supervisor ID for multi-supervisor mode'),
         },
-        async execute(args, _context) {
-          const result = await runWorkflowTool(args)
+        async execute(args, context) {
+          const response = await callBridgeTool('workflow', args, { signal: context.abort })
+          const value = response.structured
           if (args.action === 'controller_status') {
-            return formatWorkflowControllerStatusOutput(args, result.value)
+            return formatWorkflowControllerStatusOutput(args, (value ?? {}) as Record<string, unknown>)
           }
-          return { title: 'workflow', output: JSON.stringify(result.value, null, 2) }
+          return { title: 'workflow', output: JSON.stringify(value, null, 2) }
         },
       }),
     },
@@ -2940,15 +2332,26 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     ...hooks,
     dispose() {
       disposed = true
-      stopPeerRecovery()
-      for (const sessionId of [...topLevelPeers.keys()]) stopTopLevelPeer(sessionId)
+      bindEpoch++
+      unsubscribeNotifications()
+      for (const active of activeMonitors.values()) {
+        active.stopReason = active.stopReason ?? 'shutdown'
+        active.wake?.()
+      }
+      for (const state of [...watchesByRun.values()]) void releaseWatch(state)
+      activeMonitors.clear()
+      for (const queue of inboundQueues.values()) {
+        queue.active = false
+        queue.tasks.length = 0
+      }
+      void bridge.close().catch(() => {})
     },
     panelSnapshot,
     // Handlers the V2 adapter registers through its own domains. The hooks
     // above carry the same behavior for the V1 generation, except where the
     // generations differ: V1 has no created event, so its hook binds on the
-    // idle that ends a turn, and with no directory available the derived
-    // default label is never published there.
+    // idle that ends a turn, and with no directory available nothing is
+    // derived there — a native title still publishes at bind.
     onSessionStatus,
     onSessionIdle,
     onSessionAppeared,

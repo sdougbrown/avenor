@@ -100,6 +100,9 @@ func PeerListing(peers []Peer, err error) ([]PeerRecord, error) {
 // PeerRecords reads the conversation projection when supplied, even when
 // empty. The raw listing is only a compatibility path.
 func PeerRecords(listing PeersResult, callerRunID string, err error) ([]PeerRecord, error) {
+	if listing.Records != nil {
+		return listing.Records, err
+	}
 	if listing.Conversations == nil {
 		records, err := PeerListing(listing.Peers, err)
 		for i := range records {

@@ -76,6 +76,16 @@ func (p *MessageProvider) Prepare(ctx context.Context) error {
 // Close releases the provider's transport. The surface's shutdown calls it.
 func (p *MessageProvider) Close() error { return p.transport.Close() }
 
+func (p *MessageProvider) Heartbeat(ctx context.Context, r localhttp.HeartbeatRequest) error {
+	return p.transport.Heartbeat(ctx, r)
+}
+func (p *MessageProvider) SetSessionName(ctx context.Context, title string) error {
+	return p.transport.SetSessionName(ctx, title)
+}
+func (p *MessageProvider) SetLastMessage(ctx context.Context, r localhttp.LastMessageRequest) error {
+	return p.transport.SetLastMessage(ctx, r)
+}
+
 func (p *MessageProvider) Generation() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()

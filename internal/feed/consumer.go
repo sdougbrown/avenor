@@ -89,6 +89,10 @@ type ConsumerConfig struct {
 	// CancelInFlight abandons an in-flight request when ctx ends. A caller that
 	// wants the current batch drained before shutdown leaves it false.
 	CancelInFlight bool
+	// StopOnTerminal returns control to the lock owner instead of parking.
+	StopOnTerminal bool
+	// OnError reports the first failure of a retry episode and any terminal refusal.
+	OnError func(err error, terminal bool)
 	// Alive is an optional liveness predicate; nil means always alive.
 	Alive func() bool
 	// BeforePoll is an optional backpressure hook called before each poll. A
@@ -168,6 +172,7 @@ func Consume(ctx context.Context, cfg ConsumerConfig) error {
 		}
 	}
 	limit := cfg.Limit
+	retrying := false
 	for alive() && ctx.Err() == nil {
 		p, err := childmessaging.NewMessageProvider(cfg.Surface, childmessaging.Options{RunID: cfg.RunID, Token: cfg.Token, BrokerURL: cfg.BrokerURL})
 		if err != nil {
@@ -202,6 +207,7 @@ func Consume(ctx context.Context, cfg ConsumerConfig) error {
 				break
 			}
 			limit = cfg.Limit
+			retrying = false
 			delivered := 0
 			for i, row := range result.Messages {
 				var decoded broker.AgentMessage
@@ -243,14 +249,27 @@ func Consume(ctx context.Context, cfg ConsumerConfig) error {
 		if !alive() || ctx.Err() != nil {
 			return nil
 		}
-		if terminal(err) {
+		fatal := terminal(err)
+		if cfg.StopOnTerminal {
+			var status *localhttp.StatusError
+			if errors.As(err, &status) && status.Status == http.StatusConflict {
+				fatal = terminalConflict(status.Code)
+			}
+		}
+		if cfg.OnError != nil && (fatal || !retrying) {
+			cfg.OnError(err, fatal)
+		}
+		retrying = true
+		if fatal {
 			var status *localhttp.StatusError
 			if errors.As(err, &status) {
 				fmt.Fprintf(cfg.Log, "%s: terminal broker refusal (HTTP %d)\n", cfg.LogPrefix, status.Status)
 			} else {
 				fmt.Fprintf(cfg.Log, "%s: terminal broker protocol or identity error\n", cfg.LogPrefix)
 			}
-			wait(0)
+			if !cfg.StopOnTerminal {
+				wait(0)
+			}
 			return nil
 		}
 		fmt.Fprintf(cfg.Log, "%s: temporary broker error; retrying\n", cfg.LogPrefix)
@@ -286,6 +305,20 @@ func logLost(out io.Writer, prefix string, rows []messaging.InboundMessage) {
 		}
 		fmt.Fprintf(out, "%s: undelivered message id %q\n", prefix, id)
 	}
+}
+
+// terminalConflict separates permanent identity/state refusals from transient
+// broker poll contention. Unknown or codeless conflicts retry: the broker's
+// duplicate-consumer conflict on /poll-control clears as soon as the competing
+// poll ends.
+func terminalConflict(code string) bool {
+	code = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(code)), "_", "-")
+	switch code {
+	case "registration-mismatch", "peer-retired", "peer-expired", "run-retired",
+		"generation-mismatch", "invalid-request":
+		return true
+	}
+	return false
 }
 
 // terminal classifies typed HTTP statuses before their wrapped sentinels.

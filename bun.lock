@@ -71,7 +71,6 @@
       "version": "0.36.0",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
-        "@dougbots/avenor-peers": "workspace:*",
         "@opentui/solid": "0.7.0",
         "solid-js": "1.9.12",
       },

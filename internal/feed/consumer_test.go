@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,123 @@ func awaitConsume(t *testing.T, done <-chan error) error {
 	case <-time.After(5 * time.Second):
 		t.Fatal("consumer did not stop")
 		return nil
+	}
+}
+
+func TestConsumeCodelessConflictRetriesBeforeCodedTerminal(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions" {
+			fmt.Fprintf(w, `{"messaging_protocol":%d,"generation":"g"}`, messaging.ProtocolVersion)
+			return
+		}
+		w.WriteHeader(409)
+		if polls.Add(1) == 1 {
+			fmt.Fprint(w, `{"error":"registration_mismatch"}`)
+			return
+		}
+		fmt.Fprint(w, `{"code":"registration_mismatch"}`)
+	}))
+	defer srv.Close()
+	var terminal []bool
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	err := Consume(ctx, ConsumerConfig{RunID: "peer", Token: "secret", Surface: messaging.SurfaceOpenCode, BrokerURL: srv.URL, AsksDir: t.TempDir(), LogPrefix: "test", StopOnTerminal: true, OnError: func(err error, fatal bool) { terminal = append(terminal, fatal) }})
+	if err != nil || ctx.Err() != nil || polls.Load() != 2 || len(terminal) != 2 || terminal[0] || !terminal[1] {
+		t.Fatal(err, ctx.Err(), polls.Load(), terminal)
+	}
+}
+
+func TestConsumeDuplicateConsumerConflictRetries(t *testing.T) {
+	var polls atomic.Int32
+	second := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions" {
+			fmt.Fprintf(w, `{"messaging_protocol":%d,"generation":"g"}`, messaging.ProtocolVersion)
+			return
+		}
+		if polls.Add(1) == 1 {
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"code":"duplicate-consumer"}`)
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		once.Do(func() { close(second) })
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	var mu sync.Mutex
+	var terminal []bool
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- Consume(ctx, ConsumerConfig{
+			Surface:        messaging.SurfaceOpenCode,
+			RunID:          "peer",
+			Token:          "secret",
+			BrokerURL:      srv.URL,
+			AsksDir:        t.TempDir(),
+			LogPrefix:      "test",
+			RequestTimeout: 5 * time.Second,
+			CancelInFlight: true,
+			StopOnTerminal: true,
+			OnError: func(_ error, fatal bool) {
+				mu.Lock()
+				terminal = append(terminal, fatal)
+				mu.Unlock()
+			},
+		})
+	}()
+	select {
+	case <-second:
+	case <-time.After(10 * time.Second):
+		cancel()
+		awaitConsume(t, done)
+		t.Fatalf("duplicate-consumer did not retry; polls=%d", polls.Load())
+	}
+	cancel()
+	if err := awaitConsume(t, done); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if polls.Load() != 2 {
+		t.Fatalf("polls=%d, want 2", polls.Load())
+	}
+	if len(terminal) != 1 || terminal[0] {
+		t.Fatalf("fatal events=%v, want one non-fatal", terminal)
+	}
+}
+
+func TestConsumeTerminalCodedConflictStops(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions" {
+			fmt.Fprintf(w, `{"messaging_protocol":%d,"generation":"g"}`, messaging.ProtocolVersion)
+			return
+		}
+		polls.Add(1)
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprint(w, `{"code":"peer-retired"}`)
+	}))
+	defer srv.Close()
+	var terminal []bool
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := Consume(ctx, ConsumerConfig{
+		Surface:        messaging.SurfaceOpenCode,
+		RunID:          "peer",
+		Token:          "secret",
+		BrokerURL:      srv.URL,
+		AsksDir:        t.TempDir(),
+		LogPrefix:      "test",
+		StopOnTerminal: true,
+		OnError:        func(_ error, fatal bool) { terminal = append(terminal, fatal) },
+	})
+	if err != nil || polls.Load() != 1 || len(terminal) != 1 || !terminal[0] {
+		t.Fatalf("err=%v polls=%d terminal=%v", err, polls.Load(), terminal)
 	}
 }
 

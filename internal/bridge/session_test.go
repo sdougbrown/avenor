@@ -106,7 +106,7 @@ func TestSessionBindRetryAndConcurrentSpawnParent(t *testing.T) {
 			t.Fatalf("bind: %v %+v", err, res.Error)
 		}
 		got := res.Result.(map[string]any)
-		if len(got) != 2 || got["run_id"] != "alice" {
+		if len(got) != 3 || got["run_id"] != "alice" || got["supervisor_socket"] != "sock" {
 			t.Fatal("unexpected binding shape")
 		}
 	}

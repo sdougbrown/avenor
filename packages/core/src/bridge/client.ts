@@ -4,10 +4,13 @@ import {
   BRIDGE_PROTOCOL_VERSION, BridgeError, BridgeProtocolMismatchError,
   type BridgeClientOptions, type BridgeClientState, type BridgeInitParams,
   type BridgeInitResult, type BridgeNotification, type BridgeToolCallResult,
-  type BridgeSessionBindParams, type BridgeSessionBindResult,
+  type BridgePublishResult, type BridgeSessionBindParams, type BridgeSessionBindResult,
+  type BridgeSessionActivityParams, type BridgeSessionHarnessNameParams, type BridgeSessionLastTurnParams,
+  type BridgeInboundDeliveryFailedParams, type BridgeRunWatchParams, type BridgeRunWatchResult,
 } from './protocol.js'
 
 type Pending = {
+  watchedRun?: string
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
   cleanup: () => void
@@ -23,6 +26,7 @@ export class BridgeClient {
   private exited?: Promise<void>
   private nextId = 1
   private pending = new Map<number, Pending>()
+  private watches = new Map<string, string>()
   private listeners = new Set<Listener>()
   private stderr = Buffer.alloc(0)
   private partial = ''
@@ -73,7 +77,7 @@ export class BridgeClient {
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => this.read(chunk))
       const params: BridgeInitParams = {
         protocol_version: BRIDGE_PROTOCOL_VERSION, host: o.host,
-        supervisor_socket: o.supervisorSocket, default_dir: o.defaultDir,
+        supervisor_socket: o.supervisorSocket, default_dir: o.defaultDir, central: o.central,
       }
       const result = await this.request<BridgeInitResult>('bridge.init', params)
       if (result?.protocol_version !== BRIDGE_PROTOCOL_VERSION) throw new BridgeProtocolMismatchError(result)
@@ -107,6 +111,30 @@ export class BridgeClient {
     await this.call('session.inbound', { session_id: sessionId, active }, options)
   }
 
+  sessionActivity(params: BridgeSessionActivityParams, options?: CallOptions): Promise<BridgePublishResult> {
+    return this.call('session.activity', params, options)
+  }
+
+  sessionHarnessName(params: BridgeSessionHarnessNameParams, options?: CallOptions): Promise<BridgePublishResult> {
+    return this.call('session.harness_name', params, options)
+  }
+
+  sessionLastTurn(params: BridgeSessionLastTurnParams, options?: CallOptions): Promise<BridgePublishResult> {
+    return this.call('session.last_turn', params, options)
+  }
+
+  inboundDeliveryFailed(params: BridgeInboundDeliveryFailedParams, options?: CallOptions): Promise<{ ok: true }> {
+    return this.call('inbound.delivery_failed', params, options)
+  }
+
+  runWatch(params: BridgeRunWatchParams, options?: CallOptions): Promise<BridgeRunWatchResult> {
+    return this.call('run.watch', params, options)
+  }
+
+  runUnwatch(watchId: string, options?: CallOptions): Promise<{ ok: true }> {
+    return this.call('run.unwatch', { watch_id: watchId }, options)
+  }
+
   toolCall(tool: string, args: object = {}, options?: CallOptions & { sessionId?: string }): Promise<BridgeToolCallResult> {
     return this.call('tool.call', { tool, args, session_id: options?.sessionId }, options)
   }
@@ -127,6 +155,7 @@ export class BridgeClient {
         }
       }
       this.pending.set(id, {
+        watchedRun: method === 'run.watch' ? (params as BridgeRunWatchParams).run_id : undefined,
         resolve: value => resolve(value as T), reject,
         cleanup: () => signal?.removeEventListener('abort', abort),
       })
@@ -147,6 +176,20 @@ export class BridgeClient {
     return call
   }
 
+  private notify(msg: BridgeNotification) {
+    if (msg.method === 'run.closed') this.watches.delete(msg.params.watch_id)
+    // A watch response and its first update can share a stdout chunk. Let
+    // the awaiting host install its watch id before delivering the update.
+    const listeners = [...this.listeners]
+    const dispatch = () => {
+      for (const listener of listeners) {
+        try { Promise.resolve(listener(msg)).catch(() => {}) } catch { /* isolate host listeners */ }
+      }
+    }
+    if (msg.method === 'run.snapshot' || msg.method === 'run.closed') queueMicrotask(dispatch)
+    else dispatch()
+  }
+
   private read(chunk: string) {
     const lines = (this.partial + chunk).split('\n')
     this.partial = lines.pop()!
@@ -155,10 +198,8 @@ export class BridgeClient {
       let msg
       try { msg = JSON.parse(line) } catch { return this.fail('Invalid bridge JSON') }
       if (msg?.jsonrpc !== '2.0') return this.fail('Invalid bridge frame')
-      if (msg.method === 'inbound.ask' && !('id' in msg)) {
-        for (const listener of this.listeners) {
-          try { Promise.resolve(listener(msg)).catch(() => {}) } catch { /* isolate host listeners */ }
-        }
+      if (typeof msg.method === 'string' && !('id' in msg)) {
+        this.notify(msg)
         continue
       }
       const { id, error } = msg
@@ -167,7 +208,14 @@ export class BridgeClient {
         return this.fail('Invalid bridge response')
       }
       const call = this.take(id)
-      if (!call) continue // A response can race local cancellation.
+      if (!call) {
+        // The bridge may already have committed a locally cancelled watch.
+        if (msg.result?.watch_id && msg.result.snapshot) void this.runUnwatch(msg.result.watch_id).catch(() => {})
+        continue
+      }
+      if (call.watchedRun && !error && msg.result?.watch_id) {
+        this.watches.set(msg.result.watch_id, call.watchedRun)
+      }
       if (!error) call.resolve(msg.result)
       else if (error.code === -32001) call.reject(new BridgeProtocolMismatchError(error.data))
       else call.reject(new BridgeError(error.message, error.code, error.data))
@@ -176,6 +224,9 @@ export class BridgeClient {
 
   private rejectAll(error: BridgeError) {
     for (const id of this.pending.keys()) this.take(id)?.reject(error)
+    for (const [watch_id, run_id] of this.watches) {
+      this.notify({ jsonrpc: '2.0', method: 'run.closed', params: { watch_id, run_id, reason: 'bridge_disconnected', retryable: false } })
+    }
     this.listeners.clear()
   }
 

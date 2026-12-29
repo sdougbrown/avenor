@@ -118,6 +118,25 @@ test('invalid frames and stdio errors fail pending calls and kill the child', as
   }
 })
 
+test('coalesced watch frames reach an installed watch and process loss settles the survivor', async () => {
+  const { client, child, sent, ready } = fixture()
+  await ready()
+  const seen: string[] = []
+  client.onNotification(n => {
+    if (n.method === 'run.closed') seen.push(`${n.params.watch_id}:${n.params.reason}`)
+  })
+  const watch = client.runWatch({ run_id: 'r' }).then(w => seen.push(w.watch_id))
+  child.stdout.write(line({ id: sent[1].id, result: { watch_id: 'one', snapshot: {} } }) +
+    line({ method: 'run.closed', params: { watch_id: 'one', reason: 'terminal' } }))
+  await watch
+  const other = client.runWatch({ run_id: 'r2' })
+  child.stdout.write(line({ id: sent[2].id, result: { watch_id: 'two', snapshot: {} } }))
+  await other
+  child.emit('close', 1)
+  await Promise.resolve()
+  expect(seen).toEqual(['one', 'one:terminal', 'two:bridge_disconnected'])
+})
+
 test('close kills a child that never acknowledges shutdown', async () => {
   const { client, child, ready } = fixture(10)
   await ready()

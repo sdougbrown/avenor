@@ -135,6 +135,8 @@ type PeersRequest struct {
 
 // PeersResult carries peer descriptors.
 type PeersResult struct {
+	// Records is a merged listing that may include both projected and legacy rows.
+	Records       []PeerRecord        `json:"-"`
 	BranchGroups  map[string][]string `json:"-"`
 	Conversations []Conversation
 	Peers         []Peer

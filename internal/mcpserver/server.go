@@ -530,7 +530,7 @@ func (s *Server) handleAvenorSpawnWithBinding(ctx context.Context, req *mcp.Call
 		if boundRun != "" {
 			call.ParentRunID = boundRun
 			call.ParentSupervisorPath = boundPath
-			call.onUnboundParent = func(supervisorPath string) {
+			call.OnUnboundParent = func(supervisorPath string) {
 				s.reportUnboundParent("spawn targets supervisor %s, but the conversation's parent run %s lives on %s, so the child starts without a parent route", supervisorPath, boundRun, boundPath)
 			}
 		}
