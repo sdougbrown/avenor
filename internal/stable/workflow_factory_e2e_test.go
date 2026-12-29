@@ -383,15 +383,13 @@ func newFactoryE2E(t *testing.T, name string, maxInflight int, worktree string, 
 	if err := os.Chmod(adapterDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for id, script := range map[string]string{
+	for id, configJSON := range map[string]string{
 		"circleci-pipeline": ciAdapter(head),
 		"github-pr-review":  reviewAdapter(head),
 	} {
-		exe := filepath.Join(adapterDir, id+".sh")
-		if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
-			t.Fatalf("stage adapter %s: %v", id, err)
-		}
-		writePollManifest(t, adapterDir, id+".json", id, exe)
+		exe := copyWorkflowFixture(t, adapterDir, id)
+		cfg := writeWorkflowFixtureRawConfig(t, adapterDir, id+".cfg", configJSON)
+		writePollManifest(t, adapterDir, id+".json", id, exe, cfg)
 	}
 	// Fail loudly here rather than as a silent timeout later: a trust or
 	// manifest load failure leaves the supervisor's registry empty and every
@@ -867,61 +865,44 @@ func factoryGitOutputIn(t *testing.T, dir string, args ...string) []byte {
 	return out
 }
 
-// factoryAdapterBody is the shared shell preamble of the fixture adapters:
-// the poll request arrives as one JSON object on stdin and the adapter
-// extracts the pinned gate inputs to build the subject it reports on.
-const factoryAdapterBody = `#!/bin/sh
-input=$(cat)
-repository=$(printf '%s' "$input" | sed -n 's/.*"repository":"\([^"]*\)".*/\1/p')
-pull_number=$(printf '%s' "$input" | sed -n 's/.*"pull_number":\([0-9]*\).*/\1/p')
-head_sha=$(printf '%s' "$input" | sed -n 's/.*"head_sha":"\([^"]*\)".*/\1/p')
-`
-
-// factoryAdapterPrintf is the shared result line; result must already be a
-// shell expansion yielding the raw result enum value.
-const factoryAdapterPrintf = `printf '%s' '{"version":1,"result":"'"$result"'","subject":{"type":"pull_request","repository":"'"$repository"'","pull_request":'"$pull_number"',"revision":"'"$revision"'"},"observed_at":"2026-01-01T00:00:00Z","summary":"fixture"}'
-`
+// fixtureConfigJSON serializes one adapter fixture config. The fixture binary
+// reads it to decide the result and subject it reports.
+func fixtureConfigJSON(v any) string {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(data)
+}
 
 // factoryEchoAdapter reports the given result on the exact subject the gate
 // pinned: every subject field is echoed back from the pinned inputs.
 func factoryEchoAdapter(result string) string {
-	return factoryAdapterBody + `result="` + result + `"
-revision="$head_sha"
-` + factoryAdapterPrintf
+	return fixtureConfigJSON(map[string]any{"result": result})
 }
 
 // factoryForeignSubjectAdapter reports the given result on a FIXED subject
 // revision regardless of the pinned inputs — a result observed on a
 // different head than the gate's bound subject.
 func factoryForeignSubjectAdapter(result, revision string) string {
-	return factoryAdapterBody + `result="` + result + `"
-revision="` + revision + `"
-` + factoryAdapterPrintf
+	return fixtureConfigJSON(map[string]any{"result": result, "revision": revision})
 }
 
 // factoryHeadSwitchAdapter reports resultOnHead for exactly the given head
 // and resultOtherwise for any other — the exact-head review that demands a
 // fresh verdict after a republish.
 func factoryHeadSwitchAdapter(head, resultOnHead, resultOtherwise string) string {
-	return factoryAdapterBody + `if [ "$head_sha" = "` + head + `" ]; then
-  result="` + resultOnHead + `"
-else
-  result="` + resultOtherwise + `"
-fi
-revision="$head_sha"
-` + factoryAdapterPrintf
+	return fixtureConfigJSON(map[string]any{
+		"head": head, "result_on_head": resultOnHead, "result_otherwise": resultOtherwise,
+	})
 }
 
 // factoryFlagAdapter reports resultBefore until the flag file exists and
 // resultAfter from then on, so a test decides when a parked gate resolves.
 func factoryFlagAdapter(flag, resultBefore, resultAfter string) string {
-	return factoryAdapterBody + `if [ -e "` + flag + `" ]; then
-  result="` + resultAfter + `"
-else
-  result="` + resultBefore + `"
-fi
-revision="$head_sha"
-` + factoryAdapterPrintf
+	return fixtureConfigJSON(map[string]any{
+		"flag": flag, "result_before": resultBefore, "result_after": resultAfter,
+	})
 }
 
 // findCursor returns the poll cursor for one activation's gate.

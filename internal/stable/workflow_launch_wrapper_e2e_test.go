@@ -25,7 +25,7 @@ const launchWrapperTestValue = `value with spaces $(echo pwned)`
 
 // launchWrapperTestArgv is the argv the "wrap-argv" launch wrapper resolves
 // to: one literal element plus the wrapper_arg instance param.
-var launchWrapperTestArgv = []string{"/usr/bin/extra-wrap", launchWrapperTestValue}
+var launchWrapperTestArgv = []string{platformAbs("/usr/bin/extra-wrap"), launchWrapperTestValue}
 
 // wrapperCapture records the supervisor runtime ID and the LaunchWrapper of
 // every provider start observed through the provider-factory seam. The
@@ -165,7 +165,7 @@ func launchWrapperTemplate(t *testing.T, templateID, actionType, cfgPath, dispat
 		"launch_wrappers": []any{map[string]any{
 			"id": "wrap-argv",
 			"argv": []any{
-				map[string]any{"type": "literal", "value": "/usr/bin/extra-wrap"},
+				map[string]any{"type": "literal", "value": platformAbs("/usr/bin/extra-wrap")},
 				map[string]any{"type": "instance_param", "from_instance_param": "wrapper_arg"},
 			},
 		}},

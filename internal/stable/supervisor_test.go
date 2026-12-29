@@ -6778,7 +6778,9 @@ func childrenList(entry map[string]any) []string {
 
 func TestAnalyzeCommandPathsNoEscape(t *testing.T) {
 	t.Parallel()
-	resolved, escapes := analyzeCommandPaths("ls -la /tmp/agy-stage15-terra/probe-workdir", "/tmp/agy-stage15-terra")
+	base := t.TempDir()
+	probe := filepath.Join(base, "probe-workdir")
+	resolved, escapes := analyzeCommandPaths("ls -la "+probe, base)
 	if escapes {
 		t.Error("expected no escape for path inside cwd")
 	}
@@ -6787,20 +6789,22 @@ func TestAnalyzeCommandPathsNoEscape(t *testing.T) {
 	}
 	found := false
 	for _, p := range resolved {
-		if p == "/tmp/agy-stage15-terra/probe-workdir" {
+		if p == probe {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("resolved paths = %v, expected to contain probe-workdir", resolved)
+		t.Errorf("resolved paths = %v, expected to contain %s", resolved, probe)
 	}
 }
 
 func TestAnalyzeCommandPathsEscapeDetected(t *testing.T) {
 	t.Parallel()
-	resolved, escapes := analyzeCommandPaths("cat /etc/passwd", "/tmp/agy-stage15-terra")
+	base := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "passwd")
+	resolved, escapes := analyzeCommandPaths("cat "+outside, base)
 	if !escapes {
-		t.Error("expected escape for /etc/passwd outside cwd")
+		t.Errorf("expected escape for %s outside cwd %s", outside, base)
 	}
 	if len(resolved) == 0 {
 		t.Fatal("expected at least one resolved path")
@@ -6809,24 +6813,28 @@ func TestAnalyzeCommandPathsEscapeDetected(t *testing.T) {
 
 func TestAnalyzeCommandPathsRelativeEscape(t *testing.T) {
 	t.Parallel()
-	resolved, escapes := analyzeCommandPaths("cat ../../../etc/passwd", "/tmp/agy-stage15-terra/sub")
+	base := t.TempDir()
+	sub := filepath.Join(base, "sub")
+	resolved, escapes := analyzeCommandPaths("cat ../../../etc/passwd", sub)
 	if !escapes {
-		t.Error("expected escape for ../../etc/passwd")
+		t.Error("expected escape for ../../../etc/passwd")
 	}
+	want := filepath.Clean(filepath.Join(sub, "../../../etc/passwd"))
 	found := false
 	for _, p := range resolved {
-		if p == "/etc/passwd" {
+		if p == want {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("resolved paths = %v, expected to contain /etc/passwd", resolved)
+		t.Errorf("resolved paths = %v, expected to contain %s", resolved, want)
 	}
 }
 
 func TestAnalyzeCommandPathsRelativeInsideCwd(t *testing.T) {
 	t.Parallel()
-	_, escapes := analyzeCommandPaths("cat ./subdir/file", "/tmp/agy-stage15-terra")
+	base := t.TempDir()
+	_, escapes := analyzeCommandPaths("cat ./subdir/file", base)
 	if escapes {
 		t.Error("expected no escape for ./subdir inside cwd")
 	}
@@ -6834,31 +6842,34 @@ func TestAnalyzeCommandPathsRelativeInsideCwd(t *testing.T) {
 
 func TestAnalyzeCommandPathsFlagsSkipped(t *testing.T) {
 	t.Parallel()
-	resolved, _ := analyzeCommandPaths("git -C /tmp/repo status", "/tmp/agy-stage15-terra")
+	base := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "repo")
+	resolved, _ := analyzeCommandPaths("git -C "+repo+" status", base)
 	for _, p := range resolved {
-		if p == "/tmp/agy-stage15-terra/-C" {
+		if p == filepath.Join(base, "-C") {
 			t.Error("flag -C should be skipped")
 		}
 	}
 	// Verify the flag argument is still captured as a resolved path.
 	foundRepo := false
 	for _, p := range resolved {
-		if p == "/tmp/repo" {
+		if p == repo {
 			foundRepo = true
 		}
 	}
 	if !foundRepo {
-		t.Errorf("resolved paths = %v, expected to contain /tmp/repo", resolved)
+		t.Errorf("resolved paths = %v, expected to contain %s", resolved, repo)
 	}
-	// Only /tmp/repo should be resolved — git and status are not paths.
+	// Only the repo path should be resolved — git and status are not paths.
 	if len(resolved) != 1 {
-		t.Errorf("len(resolved) = %d, want 1 (only /tmp/repo), got %v", len(resolved), resolved)
+		t.Errorf("len(resolved) = %d, want 1 (only %s), got %v", len(resolved), repo, resolved)
 	}
 }
 
 func TestAnalyzeCommandPathsNoPaths(t *testing.T) {
 	t.Parallel()
-	resolved, escapes := analyzeCommandPaths("echo hello", "/tmp/agy-stage15-terra")
+	base := t.TempDir()
+	resolved, escapes := analyzeCommandPaths("echo hello", base)
 	if escapes {
 		t.Error("expected no escape for echo hello")
 	}
@@ -6875,12 +6886,15 @@ func TestRuntimeFanoutWriterStampsPathAnalysisOnPermissionRequest(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewEventWriter: %v", err)
 	}
+	t.Cleanup(func() { _ = fileWriter.Close() })
+	base := t.TempDir()
+	probe := filepath.Join(base, "probe-workdir")
 
 	child := &childRuntime{
 		id:          "rt_path",
 		runID:       sup.runID,
 		label:       "path-test",
-		dir:         "/tmp/agy-stage15-terra",
+		dir:         base,
 		eventWriter: fileWriter,
 		done:        make(chan struct{}),
 		promptCh:    make(chan struct{}, 1),
@@ -6902,7 +6916,7 @@ func TestRuntimeFanoutWriterStampsPathAnalysisOnPermissionRequest(t *testing.T) 
 		Fields: map[string]any{
 			"request_id": "req_path_1",
 			"kind":       "command",
-			"command":    "ls -la /tmp/agy-stage15-terra/probe-workdir",
+			"command":    "ls -la " + probe,
 			"options":    []any{map[string]any{"optionId": "allow", "kind": "allow"}},
 		},
 	}); err != nil {
@@ -6917,19 +6931,19 @@ func TestRuntimeFanoutWriterStampsPathAnalysisOnPermissionRequest(t *testing.T) 
 		t.Fatal("expected child.permission to be set")
 	}
 	// cwd must be stamped from child.dir.
-	if got, _ := perm["cwd"].(string); got != "/tmp/agy-stage15-terra" {
-		t.Errorf("cwd = %q, want /tmp/agy-stage15-terra", got)
+	if got, _ := perm["cwd"].(string); got != base {
+		t.Errorf("cwd = %q, want %s", got, base)
 	}
 	// resolved_paths must contain the probe-workdir path.
 	resolved, _ := perm["resolved_paths"].([]string)
 	found := false
 	for _, p := range resolved {
-		if p == "/tmp/agy-stage15-terra/probe-workdir" {
+		if p == probe {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("resolved_paths = %v, expected to contain /tmp/agy-stage15-terra/probe-workdir", resolved)
+		t.Errorf("resolved_paths = %v, expected to contain %s", resolved, probe)
 	}
 	// path_escapes_cwd must be explicitly set to false (not absent).
 	escapes, ok := perm["path_escapes_cwd"]
@@ -6949,12 +6963,15 @@ func TestRuntimeFanoutWriterDetectsPathEscape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEventWriter: %v", err)
 	}
+	t.Cleanup(func() { _ = fileWriter.Close() })
+	base := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "passwd")
 
 	child := &childRuntime{
 		id:          "rt_escape",
 		runID:       sup.runID,
 		label:       "escape-test",
-		dir:         "/tmp/agy-stage15-terra",
+		dir:         base,
 		eventWriter: fileWriter,
 		done:        make(chan struct{}),
 		promptCh:    make(chan struct{}, 1),
@@ -6976,7 +6993,7 @@ func TestRuntimeFanoutWriterDetectsPathEscape(t *testing.T) {
 		Fields: map[string]any{
 			"request_id": "req_escape_1",
 			"kind":       "command",
-			"command":    "cat /etc/passwd",
+			"command":    "cat " + outside,
 			"options":    []any{map[string]any{"optionId": "allow", "kind": "allow"}},
 		},
 	}); err != nil {
@@ -6991,7 +7008,7 @@ func TestRuntimeFanoutWriterDetectsPathEscape(t *testing.T) {
 		t.Fatal("expected child.permission to be set")
 	}
 	if got, _ := perm["path_escapes_cwd"].(bool); !got {
-		t.Error("path_escapes_cwd should be true for /etc/passwd outside cwd")
+		t.Errorf("path_escapes_cwd should be true for %s outside cwd %s", outside, base)
 	}
 }
 

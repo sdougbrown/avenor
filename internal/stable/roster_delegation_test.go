@@ -113,8 +113,8 @@ func TestSpawnRosterDelegationRefusedWithoutMessaging(t *testing.T) {
 // choice rather than re-deriving it from the entry.
 func TestColdResumeKeepsRefusedRosterDelegationOff(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "prior.env")
 	prior, err := sup.spawn(SpawnParams{
 		Prompt: "start", Dir: dir, Label: "prior",

@@ -37,10 +37,10 @@ func wellKnownPolicyPath(configHome string) string {
 func TestResolveMCPLaunchWrapperPolicyPriority(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	flagPath := writePolicyAt(t, dir, "flag.json", "/flag/exec")
-	envPath := writePolicyAt(t, dir, "env.json", "/env/exec")
+	flagPath := writePolicyAt(t, dir, "flag.json", platformAbs("/flag/exec"))
+	envPath := writePolicyAt(t, dir, "env.json", platformAbs("/env/exec"))
 	configHome := filepath.Join(dir, "config-home")
-	wellKnownPath := writePolicyAt(t, configHome, "launch-wrapper-policy.json", "/well-known/exec")
+	wellKnownPath := writePolicyAt(t, configHome, "launch-wrapper-policy.json", platformAbs("/well-known/exec"))
 
 	env := fixedGetenv(map[string]string{EnvMCPLaunchWrapperPolicy: envPath})
 	configHomeFn := fixedConfigHome(configHome)
@@ -76,7 +76,7 @@ func TestResolveMCPLaunchWrapperPolicyPriority(t *testing.T) {
 		if path != wellKnownPath {
 			t.Fatalf("path = %q, want %q", path, wellKnownPath)
 		}
-		if policy == nil || policy.AllowedArgv[0][0] != "/well-known/exec" {
+		if policy == nil || policy.AllowedArgv[0][0] != platformAbs("/well-known/exec") {
 			t.Fatalf("policy = %#v, want the well-known file's entry", policy)
 		}
 	})
@@ -146,7 +146,7 @@ func TestResolveMCPLaunchWrapperPolicyMissingNamedFileErrors(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "absent.json")
 	home := t.TempDir()
-	writePolicyAt(t, home, "launch-wrapper-policy.json", "/well-known/exec")
+	writePolicyAt(t, home, "launch-wrapper-policy.json", platformAbs("/well-known/exec"))
 
 	t.Run("flag", func(t *testing.T) {
 		// A missing flag path fails even though the well-known file would load.

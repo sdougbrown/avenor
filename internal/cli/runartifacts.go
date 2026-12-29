@@ -117,7 +117,7 @@ func publishPIDFile(path string, stderr io.Writer) (func(), bool) {
 // rename into path between that check and os.Remove still loses the race,
 // which is the residual window.
 func removePIDFile(path string, pid int) {
-	f, err := os.Open(path)
+	f, err := openPIDFileForRemove(path)
 	if err != nil {
 		return
 	}

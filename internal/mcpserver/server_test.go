@@ -828,7 +828,7 @@ func TestGetClientForSupervisorExemptsConfiguredSupervisorSocket(t *testing.T) {
 	// The configured --supervisor-socket lives outside the sockets root in
 	// tests; it must stay dialable as the server's own default even though a
 	// tool-arg id at the same path class would be rejected.
-	socketPath := filepath.Join(t.TempDir(), "sup.sock")
+	socketPath := filepath.Join(shortSocketDir(t), "sup.sock")
 	acceptedCount, _, _, stopListener := startStubSupervisorListener(t, socketPath)
 	defer stopListener()
 
@@ -4417,7 +4417,7 @@ func withCountedDials(t *testing.T) *atomic.Int32 {
 }
 
 func TestRedialExplicitSupervisorSocketAfterDisconnect(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "sup.sock")
+	socketPath := filepath.Join(shortSocketDir(t), "sup.sock")
 
 	dials := withCountedDials(t)
 
@@ -4485,7 +4485,7 @@ func TestRedialExplicitSupervisorSocketAfterDisconnect(t *testing.T) {
 }
 
 func TestAutostartRedialsAfterDeadClient(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "sup.sock")
+	socketPath := filepath.Join(shortSocketDir(t), "sup.sock")
 	_, _, _, stopListener := startStubSupervisorListener(t, socketPath)
 	defer stopListener()
 
@@ -4534,7 +4534,7 @@ func TestAutostartRedialsAfterDeadClient(t *testing.T) {
 }
 
 func TestConcurrentAcquisitionsShareOneDial(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "sup.sock")
+	socketPath := filepath.Join(shortSocketDir(t), "sup.sock")
 	acceptedCount, _, _, stopListener := startStubSupervisorListener(t, socketPath)
 	defer stopListener()
 
@@ -4626,7 +4626,7 @@ func TestConcurrentAcquisitionsShareOneDial(t *testing.T) {
 }
 
 func TestInjectedControlClientNeverReplaced(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "sup.sock")
+	socketPath := filepath.Join(shortSocketDir(t), "sup.sock")
 
 	dials := withCountedDials(t)
 
@@ -4656,7 +4656,7 @@ func TestInjectedControlClientNeverReplaced(t *testing.T) {
 }
 
 func TestNewServerWithSupervisorSocketDialsZeroTimes(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "sup.sock")
+	socketPath := filepath.Join(shortSocketDir(t), "sup.sock")
 
 	dials := withCountedDials(t)
 

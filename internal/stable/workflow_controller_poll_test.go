@@ -121,8 +121,8 @@ func newPollFixtureWithTemplate(t *testing.T, name string, manifests map[string]
 		t.Fatal(err)
 	}
 	for id, script := range manifests {
-		exe := stagePollFixture(t, adapterDir, script)
-		writePollManifest(t, adapterDir, id+".json", id, exe)
+		exe, cfg := stagePollFixture(t, adapterDir, script)
+		writePollManifest(t, adapterDir, id+".json", id, exe, cfg)
 	}
 	// Fail loudly here rather than as a silent timeout later: a trust or
 	// manifest load failure leaves the supervisor's registry empty and every
@@ -193,29 +193,29 @@ func (f *pollFixture) stop(t *testing.T) {
 	f.sup.stopReaper()
 }
 
-// stagePollFixture copies a testdata adapter script into dir with
-// owner-only permissions and returns its path.
-func stagePollFixture(t *testing.T, dir, name string) string {
+// stagePollFixture stages the cross-platform fixture adapter named by a
+// testdata script name (for example "passed.sh") as a native executable plus a
+// config file, and returns both paths.
+func stagePollFixture(t *testing.T, dir, name string) (string, string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "workflowcontroller", "testdata", "adapters", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, data, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	fixture := strings.TrimSuffix(name, filepath.Ext(name))
+	exe := copyWorkflowFixture(t, dir, "adapter-"+fixture)
+	cfg := writeWorkflowFixtureConfig(t, dir, "adapter-"+fixture+".cfg", map[string]any{"fixture": fixture})
+	return exe, cfg
 }
 
 // writePollManifest writes a valid manifest for id pointing at exe with the
-// shared poll input schema.
-func writePollManifest(t *testing.T, dir, filename, id, exe string) {
+// shared poll input schema and optional arguments.
+func writePollManifest(t *testing.T, dir, filename, id, exe string, args ...string) {
 	t.Helper()
-	content := fmt.Sprintf(`{"version":1,"id":%q,"executable":%q,"args":[],"timeout_ms":5000,"max_stdout_bytes":65536,"max_stderr_bytes":65536,"inherit_env":[],"inputs":{"repository":"string","pull_number":"integer","head_sha":"string"}}`, id, exe)
+	if args == nil {
+		args = []string{}
+	}
+	rawArgs, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf(`{"version":1,"id":%q,"executable":%q,"args":%s,"timeout_ms":5000,"max_stdout_bytes":65536,"max_stderr_bytes":65536,"inherit_env":[],"inputs":{"repository":"string","pull_number":"integer","head_sha":"string"}}`, id, exe, rawArgs)
 	if err := os.WriteFile(filepath.Join(dir, filename), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}

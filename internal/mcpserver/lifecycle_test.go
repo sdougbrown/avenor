@@ -27,8 +27,18 @@ import (
 	"github.com/sdougbrown/avenor/internal/token"
 )
 
-// blockingStartupCommand is a child that stays alive without signalling
-// readiness, so a startup timeout is exercised on every platform.
+// shortSocketDir returns a temporary directory whose path stays inside the
+// AF_UNIX sockaddr pathname limit on Windows.
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "av-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func blockingStartupCommand() *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMCPBlockingStartupChild$")
 	cmd.Env = append(os.Environ(), "AVENOR_MCP_BLOCK_CHILD=1")
@@ -45,7 +55,7 @@ func TestMCPBlockingStartupChild(t *testing.T) {
 }
 
 func TestStartSupervisorLeavesStaleSocketForChild(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "avenor-mcp-test-stale.sock")
 
 	// Create a plain file (not a real socket) to simulate a stale socket.
@@ -73,7 +83,7 @@ func TestStartSupervisorLeavesStaleSocketForChild(t *testing.T) {
 // TestStartSupervisorForwardsLaunchWrapperPolicy proves the policy path is
 // passed to the autostarted supervisor's command line.
 func TestStartSupervisorForwardsLaunchWrapperPolicy(t *testing.T) {
-	home := t.TempDir()
+	home := shortSocketDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	var capturedArgs []string
@@ -83,7 +93,7 @@ func TestStartSupervisorForwardsLaunchWrapperPolicy(t *testing.T) {
 		return exec.Command("/nonexistent/avenor-test-stub")
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "/etc/avenor/policy.json")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "/etc/avenor/policy.json")
 	joined := strings.Join(capturedArgs, " ")
 	if !strings.Contains(joined, "--mcp-launch-wrapper-policy /etc/avenor/policy.json") {
 		t.Fatalf("args = %v, want policy flag forwarded", capturedArgs)
@@ -93,7 +103,7 @@ func TestStartSupervisorForwardsLaunchWrapperPolicy(t *testing.T) {
 // TestStartSupervisorOmitsLaunchWrapperPolicyByDefault proves no policy flag is
 // emitted when the path is empty.
 func TestStartSupervisorOmitsLaunchWrapperPolicyByDefault(t *testing.T) {
-	home := t.TempDir()
+	home := shortSocketDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	var capturedArgs []string
@@ -103,7 +113,7 @@ func TestStartSupervisorOmitsLaunchWrapperPolicyByDefault(t *testing.T) {
 		return exec.Command("/nonexistent/avenor-test-stub")
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 	if strings.Contains(strings.Join(capturedArgs, " "), "mcp-launch-wrapper-policy") {
 		t.Fatalf("args = %v, want no policy flag", capturedArgs)
 	}
@@ -158,7 +168,7 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			home := t.TempDir()
+			home := shortSocketDir(t)
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
 			t.Setenv("AVENOR_TEST_UNRELATED_MARKER", "inherited-value")
@@ -171,7 +181,7 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 			}
 			t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-			_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+			_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 			if child == nil {
 				t.Fatal("startSupervisor never built a child command")
 			}
@@ -201,7 +211,7 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 // TestSupervisorForwardsParentLinkWhenURLInEnv pins the parent credential's
 // conditional forwarding.
 func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
-	home := t.TempDir()
+	home := shortSocketDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	// An inherited parent URL keeps the credential in the child's environment,
@@ -225,7 +235,7 @@ func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
 	}
 	t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 	if child == nil {
 		t.Fatal("startSupervisor never built a child command")
 	}
@@ -250,7 +260,7 @@ func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
 // The observer and operator credentials must work against a supervisor this
 // launcher starts, so the supervisor's broker has to receive them.
 func TestSupervisorForwardsObserverAndOperatorTokens(t *testing.T) {
-	home := t.TempDir()
+	home := shortSocketDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv(token.EnvBrokerObserverToken, "observer-secret")
@@ -263,7 +273,7 @@ func TestSupervisorForwardsObserverAndOperatorTokens(t *testing.T) {
 	}
 	t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 	if child == nil {
 		t.Fatal("startSupervisor never built a child command")
 	}
@@ -285,7 +295,7 @@ func TestSupervisorForwardsParentLinkWhenURLInEnv(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			home := t.TempDir()
+			home := shortSocketDir(t)
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
 			t.Setenv(token.EnvBrokerParentURL, tt.parentURL)
@@ -298,7 +308,7 @@ func TestSupervisorForwardsParentLinkWhenURLInEnv(t *testing.T) {
 			}
 			t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-			_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+			_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 			if child == nil {
 				t.Fatal("startSupervisor never built a child command")
 			}
@@ -326,7 +336,7 @@ func TestSupervisorForwardsParentLinkWhenURLInEnv(t *testing.T) {
 }
 
 func TestStartSupervisorDefaultSocketPath(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	t.Setenv("HOME", tmpDir)
 	t.Setenv("USERPROFILE", tmpDir)
 
@@ -378,7 +388,7 @@ func TestStartSupervisorDefaultSocketPath(t *testing.T) {
 }
 
 func TestStartSupervisorZeroIdleTimeoutOmitsFlag(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "test-zero-idle.sock")
 
 	var capturedArgs []string
@@ -399,7 +409,7 @@ func TestStartSupervisorZeroIdleTimeoutOmitsFlag(t *testing.T) {
 }
 
 func TestStartSupervisorNonZeroIdleTimeoutIncludesFlag(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "test-idle.sock")
 	os.WriteFile(socketPath, []byte("fake"), 0600)
 	defer os.Remove(socketPath)
@@ -478,7 +488,7 @@ func TestNewServerAutostartFailsLazily(t *testing.T) {
 func TestLifecycleShutdownNoProcess(t *testing.T) {
 	// Test Shutdown with a lifecycle that has no running process
 	// (e.g., when an existing socket was reused)
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "avenor-mcp-test-noproc.sock")
 
 	lc := &supervisorLifecycle{
@@ -533,7 +543,7 @@ func TestOwnedLifecycleShutdownDoesNotUnlinkReplacement(t *testing.T) {
 }
 
 func TestStartSupervisorStartupTimeout(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "timeout-test.sock")
 
 	origTimeout := supervisor.StartupTimeout
@@ -1125,7 +1135,7 @@ func TestAuthenticateOwnChildRefusesAnotherOwnerRecord(t *testing.T) {
 }
 
 func TestStartSupervisorExitsDuringStartup(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "exit-test.sock")
 
 	origExec := supervisor.ExecCommand

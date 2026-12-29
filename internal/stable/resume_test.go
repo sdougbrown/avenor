@@ -108,8 +108,8 @@ func TestResumePiDenialStatuses(t *testing.T) {
 // gate reads the backend the prior run launched with.
 func TestResumePiRosterRunDeniesColdResume(t *testing.T) {
 	t.Setenv(pi.SessionsEnv, "")
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	rosterPath := writeStage5Roster(t, dir, `{"planner":{"backend":"pi","agent":"planner","model":"planner-model"}}`)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	prior, err := sup.spawn(SpawnParams{
@@ -136,8 +136,8 @@ func TestResumePiRosterRunDeniesColdResume(t *testing.T) {
 
 func TestResumeRefusesNonResumableSentinel(t *testing.T) {
 	t.Parallel()
-	sup, _ := newStage2Supervisor(t, 4)
 	dir := t.TempDir()
+	sup, _ := newStage2Supervisor(t, 4)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	eventLog := filepath.Join(dir, "events.log")
 	prior, err := sup.spawn(SpawnParams{
@@ -181,8 +181,8 @@ func TestResumeRefusesNonResumableSentinel(t *testing.T) {
 // run the caller was told was resumed.
 func TestResumeRefusesWithoutResolvableSession(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 4)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 4)
 	prior, err := sup.spawn(SpawnParams{
 		Prompt: "start", Dir: dir, Label: "prior",
 		SentinelFile: filepath.Join(dir, "never-written.env"),
@@ -262,8 +262,8 @@ func finishResumeFixture(t *testing.T, sup *Supervisor, prior SpawnResult, senti
 
 func TestResumeCarriesIdentityAndSession(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	eventLog := filepath.Join(dir, "events.log")
 	prior, err := sup.spawn(SpawnParams{
@@ -333,8 +333,8 @@ func TestResumeCarriesIdentityAndSession(t *testing.T) {
 // is disabled in roster mode.
 func TestResumeRosterRunCarriesOnlyTheRosterSelector(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	rosterPath := writeStage5Roster(t, dir, `{"planner":{"backend":"claude","agent":"planner","model":"planner-model"}}`)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	prior, err := sup.spawn(SpawnParams{
@@ -384,8 +384,8 @@ func TestResumeRosterRunCarriesOnlyTheRosterSelector(t *testing.T) {
 // hand the session to a new identity: the registered mapping still decides.
 func TestResumeRosterRunConflictsWhenTheRosterChanged(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	rosterPath := writeStage5Roster(t, dir, `{"planner":{"backend":"claude","agent":"planner","model":"planner-model"}}`)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	prior, err := sup.spawn(SpawnParams{
@@ -416,8 +416,8 @@ func TestResumeRosterRunConflictsWhenTheRosterChanged(t *testing.T) {
 
 func TestResumeColdArmKeepsHarnessLabelsUnambiguous(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	prior, err := sup.spawn(SpawnParams{
 		Prompt: "start", Dir: dir, Label: "prior",
@@ -483,8 +483,8 @@ func TestColdResumePreservesMessaging(t *testing.T) {
 		{"explicit off", &off, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sup, _ := newStage2Supervisor(t, 8)
 			dir := t.TempDir()
+			sup, _ := newStage2Supervisor(t, 8)
 			sentinel := filepath.Join(dir, "prior.env")
 			prior, err := sup.spawn(SpawnParams{Prompt: "start", Dir: dir, Label: "prior", Agent: "claude", SentinelFile: sentinel, Messaging: tc.choice, WorkflowID: tc.workflowID})
 			if err != nil {
@@ -511,8 +511,8 @@ func TestColdResumePreservesMessaging(t *testing.T) {
 // the supervisor socket its own nested tools address.
 func TestColdResumePreservesDelegation(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "prior.env")
 	prior, err := sup.spawn(SpawnParams{
 		Prompt: "start", Dir: dir, Label: "prior", Backend: "poo",
@@ -551,8 +551,8 @@ func TestColdResumePreservesDelegation(t *testing.T) {
 
 func TestResumeKeyedReplayAdoptsFirstRun(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	eventLog := filepath.Join(dir, "events.log")
 	prior, err := sup.spawn(SpawnParams{
@@ -605,8 +605,8 @@ func TestResumeKeyedReplayAdoptsFirstRun(t *testing.T) {
 
 func TestResumeRejectsLiveLabel(t *testing.T) {
 	t.Parallel()
-	sup, _ := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, _ := newStage2Supervisor(t, 8)
 	prior, err := sup.spawn(SpawnParams{Prompt: "start", Dir: dir, Label: "prior"})
 	if err != nil {
 		t.Fatalf("spawn prior: %v", err)
@@ -728,8 +728,8 @@ func TestResumeRefusesUnownedRuntime(t *testing.T) {
 
 func TestResumeConcurrentKeyedSpawnsOneRuntime(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	prior, err := sup.spawn(SpawnParams{Prompt: "start", Dir: dir, Label: "prior"})
 	if err != nil {
 		t.Fatalf("spawn prior: %v", err)
@@ -771,8 +771,8 @@ func TestResumeConcurrentKeyedSpawnsOneRuntime(t *testing.T) {
 // same key reused with different parameters.
 func TestResumeKeySpaceIsolatedFromSpawn(t *testing.T) {
 	t.Parallel()
-	sup, _ := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, _ := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	eventLog := filepath.Join(dir, "events.log")
 	prior, err := sup.spawn(SpawnParams{
@@ -810,8 +810,8 @@ func TestResumeKeySpaceIsolatedFromSpawn(t *testing.T) {
 
 func TestResumeDropsStartOnlyOptionsForClaudeResume(t *testing.T) {
 	t.Parallel()
-	sup, provider := newStage2Supervisor(t, 8)
 	dir := t.TempDir()
+	sup, provider := newStage2Supervisor(t, 8)
 	sentinel := filepath.Join(dir, "sentinel.env")
 	eventLog := filepath.Join(dir, "events.log")
 	prior, err := sup.spawn(SpawnParams{

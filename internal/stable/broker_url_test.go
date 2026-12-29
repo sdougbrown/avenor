@@ -292,8 +292,10 @@ func TestBrokerURLPublishedBesideControlSocket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat broker URL record: %v", err)
 	}
-	if mode := info.Mode().Perm(); mode != 0o600 {
-		t.Fatalf("broker URL record mode = %o, want 600", mode)
+	if goruntime.GOOS != "windows" {
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Fatalf("broker URL record mode = %o, want 600", mode)
+		}
 	}
 
 	if err := sup.Shutdown("graceful"); err != nil {

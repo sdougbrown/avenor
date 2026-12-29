@@ -18,7 +18,7 @@ func writePolicyFile(t *testing.T, content string) string {
 
 func TestLoadMCPLaunchWrapperPolicyAcceptsValidAllowlist(t *testing.T) {
 	t.Parallel()
-	path := writePolicyFile(t, `{"allowed_argv": [["/usr/bin/nice", "-n", "5"]]}`)
+	path := writePolicyFile(t, hostAbsJSON(`{"allowed_argv": [["/usr/bin/nice", "-n", "5"]]}`))
 	policy, err := LoadMCPLaunchWrapperPolicy(path)
 	if err != nil {
 		t.Fatalf("LoadMCPLaunchWrapperPolicy() = %v, want nil", err)
@@ -26,7 +26,7 @@ func TestLoadMCPLaunchWrapperPolicyAcceptsValidAllowlist(t *testing.T) {
 	if len(policy.AllowedArgv) != 1 || len(policy.AllowedArgv[0]) != 3 {
 		t.Fatalf("policy = %#v, want one 3-element entry", policy.AllowedArgv)
 	}
-	if !mcpLaunchWrapperAllowed(policy, []string{"/usr/bin/nice", "-n", "5"}) {
+	if !mcpLaunchWrapperAllowed(policy, []string{platformAbs("/usr/bin/nice"), "-n", "5"}) {
 		t.Fatal("exact-match wrapper was not allowed")
 	}
 }
@@ -61,7 +61,7 @@ func TestLoadMCPLaunchWrapperPolicyRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := writePolicyFile(t, tt.content)
+			path := writePolicyFile(t, hostAbsJSON(tt.content))
 			_, err := LoadMCPLaunchWrapperPolicy(path)
 			if err == nil {
 				t.Fatalf("LoadMCPLaunchWrapperPolicy() = nil, want error containing %q", tt.want)
@@ -82,7 +82,7 @@ func TestLoadMCPLaunchWrapperPolicyMissingFile(t *testing.T) {
 
 func TestLoadMCPLaunchWrapperPolicyAcceptsRelativeNonExecutableArgs(t *testing.T) {
 	t.Parallel()
-	path := writePolicyFile(t, `{"allowed_argv": [["/usr/bin/nice", "relative-arg"], ["/bin/sh"]]}`)
+	path := writePolicyFile(t, hostAbsJSON(`{"allowed_argv": [["/usr/bin/nice", "relative-arg"], ["/bin/sh"]]}`))
 	policy, err := LoadMCPLaunchWrapperPolicy(path)
 	if err != nil {
 		t.Fatalf("LoadMCPLaunchWrapperPolicy() = %v, want nil", err)
@@ -90,29 +90,29 @@ func TestLoadMCPLaunchWrapperPolicyAcceptsRelativeNonExecutableArgs(t *testing.T
 	if len(policy.AllowedArgv) != 2 {
 		t.Fatalf("policy entries = %d, want 2 (multi-entry allowlists preserved)", len(policy.AllowedArgv))
 	}
-	if !mcpLaunchWrapperAllowed(policy, []string{"/bin/sh"}) {
+	if !mcpLaunchWrapperAllowed(policy, []string{platformAbs("/bin/sh")}) {
 		t.Fatal("second allowlist entry not matched")
 	}
-	if mcpLaunchWrapperAllowed(policy, []string{"/usr/bin/nice", "other"}) {
+	if mcpLaunchWrapperAllowed(policy, []string{platformAbs("/usr/bin/nice"), "other"}) {
 		t.Fatal("unmatched wrapper allowed")
 	}
 }
 
 func TestMcpLaunchWrapperAllowedRequiresExactMatch(t *testing.T) {
 	t.Parallel()
-	policy := &MCPLaunchWrapperPolicy{AllowedArgv: [][]string{{"/usr/bin/nice", "-n", "5"}}}
+	policy := &MCPLaunchWrapperPolicy{AllowedArgv: [][]string{{platformAbs("/usr/bin/nice"), "-n", "5"}}}
 	cases := []struct {
 		name    string
 		wrapper []string
 		want    bool
 	}{
-		{"exact", []string{"/usr/bin/nice", "-n", "5"}, true},
+		{"exact", []string{platformAbs("/usr/bin/nice"), "-n", "5"}, true},
 		{"basename vs absolute", []string{"nice", "-n", "5"}, false},
-		{"changed flag value", []string{"/usr/bin/nice", "-n", "10"}, false},
-		{"reordered", []string{"-n", "5", "/usr/bin/nice"}, false},
-		{"extra arg", []string{"/usr/bin/nice", "-n", "5", "x"}, false},
-		{"missing arg", []string{"/usr/bin/nice", "-n"}, false},
-		{"different executable", []string{"/bin/sh", "-n", "5"}, false},
+		{"changed flag value", []string{platformAbs("/usr/bin/nice"), "-n", "10"}, false},
+		{"reordered", []string{"-n", "5", platformAbs("/usr/bin/nice")}, false},
+		{"extra arg", []string{platformAbs("/usr/bin/nice"), "-n", "5", "x"}, false},
+		{"missing arg", []string{platformAbs("/usr/bin/nice"), "-n"}, false},
+		{"different executable", []string{platformAbs("/bin/sh"), "-n", "5"}, false},
 		{"empty wrapper", nil, false},
 	}
 	for _, tt := range cases {
@@ -122,7 +122,7 @@ func TestMcpLaunchWrapperAllowedRequiresExactMatch(t *testing.T) {
 			}
 		})
 	}
-	if mcpLaunchWrapperAllowed(nil, []string{"/usr/bin/nice"}) {
+	if mcpLaunchWrapperAllowed(nil, []string{platformAbs("/usr/bin/nice")}) {
 		t.Fatal("nil policy must not allow anything")
 	}
 }

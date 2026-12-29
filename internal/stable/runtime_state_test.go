@@ -40,7 +40,15 @@ func testAbspath(t *testing.T, path string) string {
 // directory and the package's runtime artifacts out of the shared temporary
 // directory. Production roots still use the user's Avenor runtime-state
 // directory; this only isolates the package's many direct NewSupervisor tests.
+var (
+	testMainRoot string
+	testMainDir  string
+)
+
 func TestMain(m *testing.M) {
+	if wd, err := os.Getwd(); err == nil {
+		testMainDir = wd
+	}
 	if len(os.Args) > 2 && os.Args[1] == "feed" && os.Args[2] == "broker" {
 		reexecTestBinary(filepath.Join(os.Getenv("HOME"), "avenor-test-bin"))
 	}
@@ -48,6 +56,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	testMainRoot = root
 	// A poo binary must resolve on PATH for spawns that name the poo backend:
 	// backendlaunch.Resolve looks the executable up even when a test injects
 	// its own provider. Tests that need a specific poo stub still narrow PATH
@@ -549,13 +558,15 @@ func TestRootTreeBudgetUsesAvenorRuntimeStateAndCleansUp(t *testing.T) {
 		TreeBudgetFile: budgetPath,
 	})
 	defer func() {
-		nested.stopReaper()
-		nested.closeTreeBudget()
 		_ = nested.broker.Stop()
 	}()
 	if got := nested.TreeBudgetPath(); got != budgetPath {
 		t.Fatalf("nested tree budget path = %q, want root path %q", got, budgetPath)
 	}
+	// A joined participant holds the budget file open; release it before the
+	// root's cleanup so Windows can unlink the file while it is closed.
+	nested.stopReaper()
+	nested.closeTreeBudget()
 
 	if code := sup.shutdown("graceful"); code != 0 {
 		t.Fatalf("shutdown() = %d, want 0", code)

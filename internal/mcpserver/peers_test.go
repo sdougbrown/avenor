@@ -374,7 +374,7 @@ func startMessageStubSupervisor(t *testing.T, root, name string) (*messageStubSu
 // stores on another supervisor reaches that supervisor's client, not the
 // default one.
 func TestMessageToolBindsNonDefaultSupervisor(t *testing.T) {
-	root := stubSocketsRoot(t, t.TempDir())
+	root := stubSocketsRoot(t, shortSocketDir(t))
 	stub, socketPath := startMessageStubSupervisor(t, root, "avenor-mcp-fix06-remote.sock")
 
 	cl := &fakeMessageControlClient{fakeClient: &fakeClient{statusResult: runningStatus()}}
@@ -425,7 +425,7 @@ func TestMessageToolBindsNonDefaultSupervisor(t *testing.T) {
 // by the default supervisor's store and report edge-absent for an ask that
 // lives on the other supervisor.
 func TestMessageToolWithdrawBindsSendSupervisor(t *testing.T) {
-	root := stubSocketsRoot(t, t.TempDir())
+	root := stubSocketsRoot(t, shortSocketDir(t))
 	stub, socketPath := startMessageStubSupervisor(t, root, "avenor-mcp-fix06-remote-withdraw.sock")
 
 	cl := &fakeMessageControlClient{fakeClient: &fakeClient{statusResult: runningStatus()}}
@@ -495,7 +495,7 @@ func TestMessageToolWithdrawBindsSendSupervisor(t *testing.T) {
 // TestPeersToolBindsNonDefaultSupervisor is the peers twin: a rename whose
 // session_id names a run on another supervisor is written there.
 func TestPeersToolBindsNonDefaultSupervisor(t *testing.T) {
-	root := stubSocketsRoot(t, t.TempDir())
+	root := stubSocketsRoot(t, shortSocketDir(t))
 	stub, socketPath := startMessageStubSupervisor(t, root, "avenor-mcp-fix06-remote-peers.sock")
 
 	cl := &fakeMessageControlClient{fakeClient: &fakeClient{}}
@@ -540,7 +540,7 @@ func TestPeersToolBindsNonDefaultSupervisor(t *testing.T) {
 // more than one run binds nothing: the call answers on the default supervisor
 // instead of the entry a map iteration reached first.
 func TestPeersToolAmbiguousRunUsesDefaultSupervisor(t *testing.T) {
-	root := stubSocketsRoot(t, t.TempDir())
+	root := stubSocketsRoot(t, shortSocketDir(t))
 	stub, socketPath := startMessageStubSupervisor(t, root, "avenor-mcp-fix06-ambiguous.sock")
 	dials := withCountedDials(t)
 
