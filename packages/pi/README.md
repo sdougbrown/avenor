@@ -366,5 +366,5 @@ is not an `avenor_spawn` parameter and applies only to Pi-backed child runs.
 
 - **Peer:** `@earendil-works/pi-coding-agent` (Pi runtime, provided by pi)
 - **Peer:** `@earendil-works/pi-tui` (TUI components, provided by pi)
-- **Dependency:** `@dougbots/avenor-core` (supervisor, client, tool primitives)
+- **Dependency:** `@dougbots/avenor-core` (bridge client, spawn schema metadata, and shared DTO/formatting helpers)
 - **Binary:** `avenor` must be available on `PATH` or at `AVENOR_BIN`

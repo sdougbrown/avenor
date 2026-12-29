@@ -53,7 +53,7 @@ ACP backends already speak the canonical chunk and tool vocabulary. Other backen
 - Codex app-server item notifications are mapped to canonical chunks and tool lifecycle events when their payload contains usable text or tool metadata. The original `avenor.item.*` lifecycle events remain available.
 - Claude transcript records produce canonical assistant, user, thought, and tool events when those records expose the content. Avenor does not fabricate reasoning or tool output that the transcript does not contain.
 
-TypeScript consumers can use `normalizeRunEvent`, `RunReducer`, and `observeRun` from `@dougbots/avenor-core` rather than maintaining backend-specific parsing.
+The Go bridge normalizes canonical and compatibility events into the bounded run snapshot that TypeScript host surfaces consume.
 
 ### Permission events
 
@@ -432,7 +432,7 @@ Custom events must have an `event` field (string) and may include any other fiel
 
 ## Consumer pattern
 
-Machine consumers should treat the NDJSON event log as the durable source of truth and derive their own run view from it. Control-socket history and subscriber queues retain only a recent bounded window and surface lag explicitly. For Go orchestration code, use `internal/events.SessionTracker` for the coarse lifecycle view. TypeScript integrations should use the shared `@dougbots/avenor-core` normalizer, reducer, and observer for transcript-oriented snapshots.
+Machine consumers should treat the NDJSON event log as the durable source of truth and derive their own run view from it. Control-socket history and subscriber queues retain only a recent bounded window and surface lag explicitly. For Go orchestration code, use `internal/events.SessionTracker` for the coarse lifecycle view. The bridge's run snapshot is the transcript-oriented view for host surfaces.
 
 Minimal pattern:
 

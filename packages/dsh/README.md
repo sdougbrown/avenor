@@ -13,9 +13,9 @@ to answer one question — whether Avenor's run lifecycle maps cleanly onto DSH'
 patch then mounts DSH's own `@deepseek-ai/dsh-tool-subagent` against it under the
 tool name `subagent_avenor`, next to the shipped `subagent` tool.
 
-Each `start()` spawns one Avenor run through `@dougbots/avenor-core`, waits for
-its terminal state with `resultTool`, and projects that state onto
-`SubagentResult`:
+Each `start()` spawns one Avenor run through `@dougbots/avenor-core`'s bridge
+client, waits for its terminal state with the bridge's `result` tool, and
+projects that state onto `SubagentResult`:
 
 | Avenor status | DSH stop reason | Notes |
 |---|---|---|
@@ -32,8 +32,8 @@ Avenor append a second `session.end` (`cancelled`, exit 130) after the real
 
 ### Permissions go to the orchestrator
 
-A blocked run is its own outcome, not a failure: core's `result` returns early
-while the run is `waiting`, so the seam reports a pending request through
+A blocked run is its own outcome, not a failure: the bridge's `result` returns
+early while the run is `waiting`, so the seam reports a pending request through
 `onPending`, polls until the decision clears it, and keeps waiting. The provider
 then hands the request to the agent that spawned the child:
 
@@ -43,10 +43,10 @@ then hands the request to the agent that spawned the child:
   unanswered request would otherwise stall the run until Avenor's timeout.
 
 The notice carries the run id, Avenor's question, and the option ids, and the
-plugin registers `avenor_answer_permission` (core's `answerPermissionTool`) so
-the orchestrator can decide. The tool speaks the same snake_case parameter contract as the
-control tools (`run_id`, `option_id`, `supervisor_id`, plus optional `request_id` and `message`),
-mapped onto core's camelCase answer args. The option ids are Avenor's, not this plugin's
+plugin registers `avenor_answer_permission` so the orchestrator can decide. The
+tool speaks the same snake_case parameter contract as the control tools
+(`run_id`, `option_id`, `supervisor_id`, plus optional `request_id` and
+`message`). The option ids are Avenor's, not this plugin's
 (`once`, `always`, `reject` today, with `kind` values `allow_once` /
 `allow_always` / `reject_once`), which is why they travel in the notice. Nothing here asks the person looking at the
 harness: `registerPendingInteraction` and a composer card would be the wrong
@@ -87,7 +87,7 @@ optional; omitted, Avenor's own defaults decide.
 With `messaging: true`, every delegated child is spawned as a messaging child of
 the `supervisor` run, so it can address this harness back. The plugin registers
 `avenor_message` and `avenor_peers`, bound to the supervisor's control client:
-the six message actions and the peer listing are core's router, not a copy.
+the six message actions and the peer listing are the Go bridge's router, not a copy.
 
 ```yaml
 - id: avenor-delegation
@@ -199,7 +199,7 @@ into a hang.
 ## Layout
 
 - `src/index.ts` — the Host plugin entry (`inject`, `apply`).
-- `src/provider.ts` — the provider, the core-backed seam, prompt flattening.
+- `src/provider.ts` — the provider, the bridge-backed seam, prompt flattening.
 - `src/stop-reason.ts` — the terminal-state projection, tested in isolation.
 - `cordis.patch.yml` — inserts the provider row and the tool row.
 

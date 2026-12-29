@@ -334,8 +334,9 @@ carries none: the broker resolves a reply's edge against its own current
 generation.
 
 Both child clients obey this rule. The Go child reads it in `Prepare`
-(`internal/childmessaging`); the Pi extension's child broker pins it on first use
-(`packages/core/src/broker-http.ts`).
+(`internal/childmessaging`), and the Pi extension delegates child messaging
+through `avenor bridge` (`internal/bridge/session.go`), which calls the same
+`Prepare` path on bind.
 
 An id posted without a generation is refused `409 generation-mismatch`, which the
 tool reports as `<id> was not sent to "<target>"; nothing is pending`. That is

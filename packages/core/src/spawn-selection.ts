@@ -1,6 +1,7 @@
-import { umpire } from '@umpire/core'
-import { fromJson, type UmpireJsonSchema } from '@umpire/json'
-import spawnSelectionSchema from '../../../schemas/spawn_selection.umpire.json'
+// Validate the direct-versus-roster selector contract from
+// schemas/spawn_selection.umpire.json. The conformance fixture
+// (schemas/spawn_selection.conformance.json) pins these rules and messages to
+// the Go validator.
 
 export interface SpawnSelectionInput {
   agent?: string
@@ -12,18 +13,7 @@ export interface SpawnSelectionInput {
 
 const selectorFields = ['agent', 'model', 'backend', 'roster_file', 'roster_entry'] as const
 const selectorFieldSet = new Set<string>(selectorFields)
-
-const parsedSchema = fromJson(spawnSelectionSchema as UmpireJsonSchema)
-const spawnSelectionUmpire = umpire({
-  fields: parsedSchema.fields,
-  rules: parsedSchema.rules,
-})
-
-type Availability = {
-  enabled: boolean
-  fair: boolean
-  reason: string | null
-}
+const directIdentityFields = ['agent', 'model', 'backend'] as const
 
 function assertInput(input: unknown): asserts input is SpawnSelectionInput {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) {
@@ -59,21 +49,20 @@ export function validateSpawnSelection(
     }
   }
 
-  const availability = spawnSelectionUmpire.check(values, { rosterConfigured }) as Record<string, Availability>
-  for (const field of selectorFields) {
-    const value = values[field]
-    const status = availability[field]
-    if (value === undefined || (status?.enabled && status.fair)) continue
-    if (status?.reason && !status.enabled && values.roster_entry !== undefined) {
-      // roster_entry puts the call in roster mode, where the direct identity
-      // fields are refused. The schema's reason describes that rule rather than
-      // the field it blocks, so name the field the caller has to drop.
+  if (values.roster_file !== undefined && values.roster_entry === undefined) {
+    throw new Error('invalid spawn selector: roster_file requires roster_entry')
+  }
+  if (values.roster_entry !== undefined) {
+    for (const field of directIdentityFields) {
+      if (values[field] === undefined) continue
       throw new Error(
         `invalid spawn selector: ${field} is a direct identity field, disabled in roster mode (roster_entry is set); drop ${field} to use the roster entry, or drop roster_file and roster_entry to use direct identity`,
       )
     }
+  }
+  if (values.roster_entry !== undefined && values.roster_file === undefined && !rosterConfigured) {
     throw new Error(
-      `invalid spawn selector: ${status?.reason ?? `${field} is disabled`}`,
+      'invalid spawn selector: roster_entry requires roster_file unless a roster context is configured',
     )
   }
 }

@@ -9,7 +9,7 @@ avenor --backend claude --thinking medium --prompt "Summarize the design"
 avenor --backend poo --thinking high --prompt "Check the edge cases"
 ```
 
-The control is also available in stable spawn JSON, `avenor control spawn`, the MCP tools, and the core, Pi, and OpenCode TypeScript spawn tools.
+The control is also available in stable spawn JSON, `avenor control spawn`, the MCP tools, and the Pi and OpenCode TypeScript spawn tools.
 
 ## Values
 

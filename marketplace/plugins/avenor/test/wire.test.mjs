@@ -1,7 +1,7 @@
 // Unit tests for the peer layer's wire helpers (node --test; see
 // test/addresses.test.mjs for the run command). The shapes mirror
-// packages/core/src/messaging-text.ts, packages/core/src/broker-http.ts
-// and packages/pi/src/subagent-broker.ts,
+// schemas/message.outcome.json, the Go messaging wire contract, and
+// packages/core/src/broker-frame.ts,
 // so these keep a mod, a pi child and a Go child on the same wire.
 
 import { test } from 'node:test'
@@ -223,8 +223,8 @@ test('frameInboundAsk: no role is rendered, because none is stamped', () => {
 })
 
 test('renderAskFailure: the shared sentences, byte-identical to messaging-text', () => {
-  // Copied expectations from packages/core/src/messaging-text.test.ts: the mod
-  // mirrors the templates, so these catch a drift from the schemas.
+  // Copied expectations from schemas/message.outcome.json: the mod mirrors the
+  // templates, so these catch a drift from the schemas.
   assert.equal(
     renderAskFailure('av1.m.1', 'mesh-a', 'possibly-pending'),
     'ask "av1.m.1" to "mesh-a" may still be pending; if no reply arrives, withdraw it with avenor_message action="withdraw" message_id="av1.m.1"',

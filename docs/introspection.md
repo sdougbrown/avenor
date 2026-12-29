@@ -8,7 +8,7 @@ Avenor keeps the layers separate:
 
 1. Runtime adapters translate backend activity into the canonical event vocabulary.
 2. The control protocol stamps runtime events with `ts` and runtime-local `seq`, retains a bounded replay window, and streams live notifications.
-3. `@dougbots/avenor-core` normalizes canonical and compatibility events into a bounded run snapshot.
+3. The Go bridge normalizes canonical and compatibility events into a bounded run snapshot.
 4. Pi and OpenCode choose how to present that snapshot.
 
 The NDJSON file configured by `on_event` remains the durable source of truth. Control-socket history and host snapshots are intentionally bounded attachment and display surfaces.
