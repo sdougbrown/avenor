@@ -69,7 +69,7 @@ func WriteFileAtomicExclusive(path, pattern string, data []byte, perm os.FileMod
 
 // renameCommit replaces path, consuming tmpPath in the process.
 func renameCommit(tmpPath, path string) error {
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameFile(tmpPath, path); err != nil {
 		discardTemp(tmpPath)
 		return err
 	}
