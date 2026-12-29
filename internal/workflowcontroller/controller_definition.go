@@ -58,11 +58,8 @@ func LoadControllerDefinitions(dir string) (ControllerDefinitions, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			// Windows reports a regular file passed to ReadDir as
-			// ERROR_PATH_NOT_FOUND, which IsNotExist treats as a missing
-			// directory; tell the two apart before accepting it.
-			if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
-				return loaded, fmt.Errorf("%s is not a directory", dir)
+			if err := rejectNonDirectory(dir); err != nil {
+				return loaded, err
 			}
 			return loaded, nil
 		}
