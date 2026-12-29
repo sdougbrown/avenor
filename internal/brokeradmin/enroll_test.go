@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -34,13 +35,6 @@ func TestConfigSaveLoadAndPermissions(t *testing.T) {
 	if err := Save(path, cfg); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("config mode = %04o, want 0600", info.Mode().Perm())
-	}
 	got, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -48,11 +42,21 @@ func TestConfigSaveLoadAndPermissions(t *testing.T) {
 	if got != cfg {
 		t.Fatalf("Load = %+v, want %+v", got, cfg)
 	}
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(path); err == nil {
-		t.Fatal("Load accepted a group/world-readable broker config")
+	// NTFS reports 0666 and chmod does not set POSIX group/other bits.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("config mode = %04o, want 0600", info.Mode().Perm())
+		}
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil {
+			t.Fatal("Load accepted a group/world-readable broker config")
+		}
 	}
 }
 
