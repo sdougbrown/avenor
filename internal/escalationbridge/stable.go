@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"sort"
 	"strconv"
@@ -13,9 +14,10 @@ import (
 )
 
 // StableStringify serializes a JSON-compatible value the way Python's
-// json.dumps(value, sort_keys=True) does: code-point-sorted object keys,
-// ", " / ": " separators, ensure_ascii escaping (including UTF-16 surrogate
-// pairs for non-BMP runes), no HTML escaping, and exact json.Number tokens.
+// json.loads followed by json.dumps(value, sort_keys=True) does:
+// code-point-sorted object keys, ", " / ": " separators, ensure_ascii escaping
+// (including UTF-16 surrogate pairs for non-BMP runes), no HTML escaping, and
+// canonical numbers (exact integer literals, Python float repr otherwise).
 func StableStringify(value any) (string, error) {
 	var b strings.Builder
 	if err := writeStableJSON(&b, value); err != nil {
@@ -52,12 +54,7 @@ func writeStableJSON(b *strings.Builder, value any) error {
 		writeJSONString(b, v)
 		return nil
 	case json.Number:
-		token := v.String()
-		if !isJSONNumber(token) {
-			return fmt.Errorf("invalid json.Number %q", token)
-		}
-		b.WriteString(token)
-		return nil
+		return writeJSONNumber(b, v)
 	case int:
 		b.WriteString(strconv.FormatInt(int64(v), 10))
 		return nil
@@ -194,6 +191,30 @@ func writeStringKeyedMap(b *strings.Builder, value map[string]any) error {
 	}
 	b.WriteByte('}')
 	return nil
+}
+
+// writeJSONNumber canonicalizes a json.Number the way Python's json.loads and
+// json.dumps do: integer literals without a fraction or exponent stay exact
+// (arbitrary precision, with -0 normalized to 0), and literals with a fraction
+// or exponent become IEEE-754 doubles rendered with Python's float repr.
+func writeJSONNumber(b *strings.Builder, number json.Number) error {
+	token := number.String()
+	if !isJSONNumber(token) {
+		return fmt.Errorf("invalid json.Number %q", token)
+	}
+	if !strings.ContainsAny(token, ".eE") {
+		value, ok := new(big.Int).SetString(token, 10)
+		if !ok {
+			return fmt.Errorf("invalid json.Number %q", token)
+		}
+		b.WriteString(value.String())
+		return nil
+	}
+	value, err := strconv.ParseFloat(token, 64)
+	if err != nil {
+		return fmt.Errorf("invalid json.Number %q: %w", token, err)
+	}
+	return writeFloat(b, value, 64)
 }
 
 func writeFloat(b *strings.Builder, value float64, bits int) error {

@@ -157,18 +157,24 @@ wait "$BRIDGE_PID"; BRIDGE_RC=$?
 
 ```bash
 # Missing required args and strict duration parsing exit 2 with a diagnostic.
-./avenor escalation-bridge --socket "$SOCK" 2> "$SCRATCH/args.err"; echo $? > "$SCRATCH/args.code"
+rc=0
+./avenor escalation-bridge --socket "$SOCK" 2> "$SCRATCH/args.err" || rc=$?
+echo "$rc" > "$SCRATCH/args.code"
+rc=0
 ./avenor escalation-bridge --socket "$SOCK" --workflow-id "$WF" \
   --webhook-url "$WEBHOOK" --decision-dir "$SCRATCH/decisions" \
   --template templates/escalation-bridge/demo.json --wait 5 \
-  2> "$SCRATCH/duration.err"; echo $? > "$SCRATCH/duration.code"
+  2> "$SCRATCH/duration.err" || rc=$?
+echo "$rc" > "$SCRATCH/duration.code"
 
 # A group-writable pre-existing decision dir is refused before any dial.
 mkdir -m 0775 "$SCRATCH/writable-decisions"
+rc=0
 ./avenor escalation-bridge --socket "$SOCK" --workflow-id "$WF" \
   --webhook-url "$WEBHOOK" --decision-dir "$SCRATCH/writable-decisions" \
   --template templates/escalation-bridge/demo.json \
-  &> "$SCRATCH/writable.log" || echo $? > "$SCRATCH/writable.code"
+  &> "$SCRATCH/writable.log" || rc=$?
+echo "$rc" > "$SCRATCH/writable.code"
 
 # SIGINT while waiting on a nonexistent socket logs interrupted and exits 130.
 ./avenor escalation-bridge --socket "$SCRATCH/missing.sock" --workflow-id wf_x \
@@ -178,7 +184,9 @@ mkdir -m 0775 "$SCRATCH/writable-decisions"
 SIGINT_PID=$!
 sleep 0.5
 kill -INT "$SIGINT_PID"
-wait "$SIGINT_PID" 2>/dev/null || echo $? > "$SCRATCH/sigint.code"
+rc=0
+wait "$SIGINT_PID" 2>/dev/null || rc=$?
+echo "$rc" > "$SCRATCH/sigint.code"
 ```
 
 ## Evidence (capture before cleanup)

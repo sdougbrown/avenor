@@ -59,8 +59,9 @@ const code = await runBridge({
 ```
 
 - `runBridge(options)` spawns `avenor escalation-bridge` for `options` and
-  resolves with its exit code. Missing binaries and spawn failures reject with
-  an actionable error naming `AVENOR_BIN` and installation.
+  resolves with its exit code. It forwards `SIGINT`/`SIGTERM` to the child and
+  removes its signal listeners when the child exits. Missing binaries and spawn
+  failures reject with an actionable error naming `AVENOR_BIN` and installation.
 - `buildBridgeArgs(options)` returns the argv passed to the `avenor` binary
   (`['escalation-bridge', '--socket', ...]`).
 - `runBridgeCli(argv?)` forwards an existing argv to `avenor escalation-bridge`

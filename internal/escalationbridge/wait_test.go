@@ -198,6 +198,43 @@ func TestWaitForDecisionMalformedMovesAsideAfterTwoPolls(t *testing.T) {
 	}
 }
 
+func TestWaitForDecisionClampsPollToGateDeadlineForMalformedRecheck(t *testing.T) {
+	dir := t.TempDir()
+	gate := mergeAuthGate()
+	decisionPath := filepath.Join(dir, "decision-act_1-merge-authorization.json")
+	writeTemplate(t, decisionPath, `{"decision":`)
+	ctl := &fakeControl{inspectFn: func(context.Context, string) (map[string]any, error) {
+		return parkedDetail(), nil
+	}}
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	var sleeps []time.Duration
+	result, err := WaitForDecision(context.Background(), ctl, dir, "wf_1", "act_1", gate, WaitOptions{
+		GateTimeout: time.Second,
+		Poll:        2 * time.Second,
+		Now:         clock.Now,
+		Sleep: func(ctx context.Context, duration time.Duration) error {
+			sleeps = append(sleeps, duration)
+			return clock.Sleep(ctx, duration)
+		},
+	})
+	if err != nil {
+		t.Fatalf("WaitForDecision: %v", err)
+	}
+	if len(sleeps) != 1 || sleeps[0] != time.Second {
+		t.Fatalf("sleeps = %v, want one clamped 1s poll", sleeps)
+	}
+	if result.Decision != nil {
+		t.Fatalf("decision = %#v, want nil", result.Decision)
+	}
+	if !strings.HasPrefix(result.Reason, "invalid decision file") {
+		t.Fatalf("reason = %q, want malformed-file rejection at the deadline", result.Reason)
+	}
+	rejected, err := filepath.Glob(filepath.Join(dir, "rejected", "*.json"))
+	if err != nil || len(rejected) != 1 {
+		t.Fatalf("rejected = %v (err %v), want 1 file", rejected, err)
+	}
+}
+
 func TestWaitForDecisionPartialWriteTolerated(t *testing.T) {
 	dir := t.TempDir()
 	gate := mergeAuthGate()

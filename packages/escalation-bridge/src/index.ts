@@ -123,6 +123,17 @@ export async function runBridge(options: BridgeOptions): Promise<number> {
       return
     }
     let settled = false
+    let forwarded: NodeJS.Signals | null = null
+    const forward = (signal: NodeJS.Signals) => {
+      if (forwarded !== null) {
+        if (child.exitCode === null) child.kill('SIGKILL')
+        return
+      }
+      forwarded = signal
+      if (child.exitCode === null) child.kill(signal)
+    }
+    const onSigint = () => forward('SIGINT')
+    const onSigterm = () => forward('SIGTERM')
     const onProcessExit = () => {
       if (child.exitCode === null) child.kill('SIGTERM')
     }
@@ -131,9 +142,13 @@ export async function runBridge(options: BridgeOptions): Promise<number> {
     }
     const cleanup = () => {
       process.removeListener('exit', onProcessExit)
+      process.removeListener('SIGINT', onSigint)
+      process.removeListener('SIGTERM', onSigterm)
       options.signal?.removeEventListener('abort', onAbort)
     }
     process.once('exit', onProcessExit)
+    process.on('SIGINT', onSigint)
+    process.on('SIGTERM', onSigterm)
     if (options.signal) {
       if (options.signal.aborted) onAbort()
       else options.signal.addEventListener('abort', onAbort, { once: true })

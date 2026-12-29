@@ -401,6 +401,10 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		c.mu.Unlock()
 		return fmt.Errorf("call %s: %w", method, ErrConnectionClosed)
 	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return fmt.Errorf("call %s: %w", method, err)
+	}
 	// Register the response waiter before writing so an already-running
 	// readLoop cannot receive and discard a fast response.
 	respCh := make(chan Response, 1)
@@ -411,14 +415,34 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		go c.readLoop()
 	})
 
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetWriteDeadline(deadline)
+	}
+	var stopCancel func() bool
+	var cancelDone chan struct{}
+	if ctx.Done() != nil {
+		cancelDone = make(chan struct{})
+		stopCancel = context.AfterFunc(ctx, func() {
+			_ = c.conn.SetWriteDeadline(time.Now())
+			close(cancelDone)
+		})
+	}
 	data = append(data, '\n')
-	if _, err := c.conn.Write(data); err != nil {
+	_, writeErr := c.conn.Write(data)
+	if stopCancel != nil && !stopCancel() {
+		<-cancelDone
+	}
+	_ = c.conn.SetWriteDeadline(time.Time{})
+	if writeErr != nil {
 		// A failed write means the connection is dead; mark it so callers can
 		// redial instead of waiting out the response timeout.
 		c.markClosed()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return fmt.Errorf("write request: %w", err)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("call %s: %w", method, err)
+		}
+		return fmt.Errorf("write request: %w", writeErr)
 	}
 	c.mu.Unlock()
 

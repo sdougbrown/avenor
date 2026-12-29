@@ -24,7 +24,9 @@ type WaitOptions struct {
 type WaitResult struct {
 	Decision     map[string]any
 	DecisionFile string
-	Reason       string
+	// Raw is the exact bytes read from DecisionFile for an answered decision.
+	Raw    []byte
+	Reason string
 }
 
 // SubjectUnchangedResult reports the pre-submit re-inspection of a bound
@@ -63,7 +65,7 @@ func WaitForDecision(
 	decisionFile := filepath.Join(decisionsDir, fmt.Sprintf("decision-%s-%s.json", activationID, gate.ID))
 	deadline := now().Add(opts.GateTimeout)
 	var malformedRaw *string
-	for now().Before(deadline) {
+	for {
 		raw, err := os.ReadFile(decisionFile)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -73,7 +75,7 @@ func WaitForDecision(
 		} else {
 			decision, decodeErr := decodeJSONObject(raw)
 			if decodeErr == nil {
-				return WaitResult{Decision: decision, DecisionFile: decisionFile, Reason: "answered"}, nil
+				return WaitResult{Decision: decision, DecisionFile: decisionFile, Raw: raw, Reason: "answered"}, nil
 			}
 			if errors.Is(decodeErr, errJSONNotObject) {
 				rejected, moveErr := MoveAside(decisionsDir, activationID, gate.ID, decisionFile)
@@ -101,7 +103,15 @@ func WaitForDecision(
 			malformedRaw = &rawCopy
 		}
 
-		if err := callSleep(ctx, opts.Sleep, opts.Poll); err != nil {
+		remaining := deadline.Sub(now())
+		if remaining <= 0 {
+			break
+		}
+		sleep := opts.Poll
+		if sleep <= 0 || sleep > remaining {
+			sleep = remaining
+		}
+		if err := callSleep(ctx, opts.Sleep, sleep); err != nil {
 			return WaitResult{}, err
 		}
 		detail, err := ctl.WorkflowInspectContext(ctx, workflowID)

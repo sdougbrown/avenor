@@ -1,4 +1,8 @@
 import { EventEmitter } from 'node:events'
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { describe, expect, test } from 'bun:test'
 
@@ -207,4 +211,129 @@ describe('runBridge', () => {
     child.close(130)
     expect(await promise).toBe(130)
   })
+
+  test('hooks SIGTERM/SIGINT to reap the child and removes listeners when settled', async () => {
+    const beforeTerm = new Set(process.listeners('SIGTERM'))
+    const beforeInt = new Set(process.listeners('SIGINT'))
+    const child = new FakeChild()
+    const { spawn } = recordSpawn(child)
+    const promise = runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn })
+    const addedTerm = process.listeners('SIGTERM').filter((listener) => !beforeTerm.has(listener))
+    const addedInt = process.listeners('SIGINT').filter((listener) => !beforeInt.has(listener))
+    expect(addedTerm).toHaveLength(1)
+    expect(addedInt).toHaveLength(1)
+
+    addedTerm[0]('SIGTERM')
+    expect(child.kills).toEqual(['SIGTERM'])
+    child.close(null, 'SIGTERM')
+    expect(await promise).toBe(143)
+
+    expect(process.listeners('SIGTERM').filter((listener) => !beforeTerm.has(listener))).toHaveLength(0)
+    expect(process.listeners('SIGINT').filter((listener) => !beforeInt.has(listener))).toHaveLength(0)
+  })
+
+  test('forwards SIGINT to the child and resolves 130', async () => {
+    const beforeInt = new Set(process.listeners('SIGINT'))
+    const child = new FakeChild()
+    const { spawn } = recordSpawn(child)
+    const promise = runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn })
+    const addedInt = process.listeners('SIGINT').filter((listener) => !beforeInt.has(listener))
+    expect(addedInt).toHaveLength(1)
+
+    addedInt[0]('SIGINT')
+    expect(child.kills).toEqual(['SIGINT'])
+    child.close(null, 'SIGINT')
+    expect(await promise).toBe(130)
+    expect(process.listeners('SIGINT').filter((listener) => !beforeInt.has(listener))).toHaveLength(0)
+  })
+
+  test('repeated runBridge calls do not leak signal listeners', async () => {
+    const baselineTerm = process.listenerCount('SIGTERM')
+    const baselineInt = process.listenerCount('SIGINT')
+    for (let i = 0; i < 3; i++) {
+      const child = new FakeChild()
+      const { spawn } = recordSpawn(child)
+      const promise = runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn })
+      expect(process.listenerCount('SIGTERM')).toBe(baselineTerm + 1)
+      expect(process.listenerCount('SIGINT')).toBe(baselineInt + 1)
+      child.close(0)
+      expect(await promise).toBe(0)
+      expect(process.listenerCount('SIGTERM')).toBe(baselineTerm)
+      expect(process.listenerCount('SIGINT')).toBe(baselineInt)
+    }
+  })
+
+  test('direct SIGTERM to the host process reaps the child', async () => {
+    if (process.platform === 'win32') return
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'escalation-bridge-signal-'))
+    const pidFile = path.join(dir, 'child.pid')
+    const fakeBinary = path.join(dir, 'fake-avenor')
+    fs.writeFileSync(fakeBinary, '#!/bin/sh\necho $$ > "$PIDFILE"\nwhile true; do sleep 0.05; done\n', {
+      mode: 0o755,
+    })
+    const runner = path.join(dir, 'runner.ts')
+    const indexUrl = pathToFileURL(path.join(import.meta.dir, 'index.ts')).href
+    fs.writeFileSync(
+      runner,
+      'import { runBridge } from ' +
+        JSON.stringify(indexUrl) +
+        '\nawait runBridge(' +
+        JSON.stringify({
+          socketPath: path.join(dir, 'missing.sock'),
+          workflowId: 'wf_1',
+          webhookUrl: 'http://127.0.0.1:1/ask',
+          decisionDir: path.join(dir, 'decisions'),
+          templatePath: path.join(dir, 'template.json'),
+          binaryPath: fakeBinary,
+        }) +
+        ')\n',
+    )
+    const proc = Bun.spawn({
+      cmd: [process.execPath, runner],
+      stdout: 'ignore',
+      stderr: 'ignore',
+      stdin: 'ignore',
+      env: { ...process.env, PIDFILE: pidFile },
+    })
+    let childPid = 0
+    try {
+      for (let i = 0; i < 100; i++) {
+        try {
+          childPid = Number(fs.readFileSync(pidFile, 'utf8').trim())
+          if (Number.isInteger(childPid) && childPid > 0) break
+        } catch {
+          // child has not started yet
+        }
+        await Bun.sleep(20)
+      }
+      expect(childPid).toBeGreaterThan(0)
+      proc.kill('SIGTERM')
+      await proc.exited
+      let gone = false
+      for (let i = 0; i < 50; i++) {
+        try {
+          process.kill(childPid, 0)
+        } catch {
+          gone = true
+          break
+        }
+        await Bun.sleep(20)
+      }
+      expect(gone).toBe(true)
+    } finally {
+      try {
+        proc.kill('SIGKILL')
+      } catch {
+        // already exited
+      }
+      if (childPid > 0) {
+        try {
+          process.kill(childPid, 'SIGKILL')
+        } catch {
+          // already reaped
+        }
+      }
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
 })

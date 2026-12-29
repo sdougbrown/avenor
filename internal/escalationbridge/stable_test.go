@@ -170,6 +170,104 @@ func TestStableStringifyNumericFormatting(t *testing.T) {
 	}
 }
 
+const numericEdgeJSON = `{"a": 1.00, "b": 1e3, "c": -0, "d": -0.0, "e": 9007199254740993, "f": 123456789012345678901234567890, "g": 1.5, "h": 1e-5, "i": 1e20, "j": 1e16, "k": 123.4500, "l": 0.0001}`
+
+// numericEdgeStable is Python's json.dumps(json.loads(numericEdgeJSON), sort_keys=True).
+const numericEdgeStable = `{"a": 1.0, "b": 1000.0, "c": 0, "d": -0.0, "e": 9007199254740993, "f": 123456789012345678901234567890, "g": 1.5, "h": 1e-05, "i": 1e+20, "j": 1e+16, "k": 123.45, "l": 0.0001}`
+
+func TestStableStringifyCanonicalizesJSONNumbers(t *testing.T) {
+	cases := []struct {
+		token string
+		want  string
+	}{
+		{"1.00", "1.0"},
+		{"1e3", "1000.0"},
+		{"1E+3", "1000.0"},
+		{"-0", "0"},
+		{"-0.0", "-0.0"},
+		{"-0e0", "-0.0"},
+		{"0.0001", "0.0001"},
+		{"1e-5", "1e-05"},
+		{"1e16", "1e+16"},
+		{"123.4500", "123.45"},
+		{"1.5", "1.5"},
+		{"9007199254740993", "9007199254740993"},
+		{"-9007199254740993", "-9007199254740993"},
+		{"123456789012345678901234567890", "123456789012345678901234567890"},
+		{"-123456789012345678901234567890", "-123456789012345678901234567890"},
+	}
+	for _, tc := range cases {
+		got, err := StableStringify(json.Number(tc.token))
+		if err != nil {
+			t.Errorf("StableStringify(%s): %v", tc.token, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("StableStringify(%s) = %s, want %s", tc.token, got, tc.want)
+		}
+	}
+
+	decision, err := decodeJSONObject([]byte(numericEdgeJSON))
+	if err != nil {
+		t.Fatalf("decode numeric edge JSON: %v", err)
+	}
+	got, err := StableStringify(decision)
+	if err != nil {
+		t.Fatalf("StableStringify(numeric edge): %v", err)
+	}
+	if got != numericEdgeStable {
+		t.Fatalf("numeric edge StableStringify =\n%s\nwant:\n%s", got, numericEdgeStable)
+	}
+	hash, err := DecisionResponseHash(decision)
+	if err != nil {
+		t.Fatalf("DecisionResponseHash(numeric edge): %v", err)
+	}
+	if hash != "6bdca696baa6169a006af2bb523ae04f" {
+		t.Fatalf("numeric edge hash = %s, want 6bdca696baa6169a006af2bb523ae04f", hash)
+	}
+}
+
+func TestStableStringifyNumericCanonicalizationMatchesPython(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 not available")
+	}
+	script := `import hashlib, json, sys
+obj = json.load(sys.stdin)
+stable = json.dumps(obj, sort_keys=True)
+print(stable)
+print(hashlib.sha256(stable.encode()).hexdigest()[:32])
+`
+	cmd := exec.Command(python, "-c", script)
+	cmd.Stdin = strings.NewReader(numericEdgeJSON)
+	output, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("python3: %v", err)
+	}
+	lines := strings.SplitN(strings.TrimRight(string(output), "\n"), "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("unexpected python output: %q", output)
+	}
+	decision, err := decodeJSONObject([]byte(numericEdgeJSON))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	gotStable, err := StableStringify(decision)
+	if err != nil {
+		t.Fatalf("StableStringify: %v", err)
+	}
+	gotHash, err := DecisionResponseHash(decision)
+	if err != nil {
+		t.Fatalf("DecisionResponseHash: %v", err)
+	}
+	if gotStable != lines[0] {
+		t.Fatalf("StableStringify differs from Python\n got: %s\nwant: %s", gotStable, lines[0])
+	}
+	if gotHash != lines[1] {
+		t.Fatalf("DecisionResponseHash = %s, Python = %s", gotHash, lines[1])
+	}
+}
+
 func TestStableStringifyRejectsUnsupported(t *testing.T) {
 	if _, err := StableStringify(struct{ X int }{X: 1}); err == nil {
 		t.Fatal("StableStringify(struct) succeeded, want error")

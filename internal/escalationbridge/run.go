@@ -1,6 +1,7 @@
 package escalationbridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -346,6 +347,7 @@ func (r *runner) handleGate(ctx context.Context, detail map[string]any, pending 
 	if err := r.opts.Ask(ctx, r.opts.WebhookURL, question); err != nil {
 		return false, fmt.Errorf("webhook: %w", err)
 	}
+	delete(r.decisionErrors, key)
 
 	wait, err := WaitForDecision(ctx, r.ctl, r.opts.DecisionDir, r.opts.WorkflowID, activationID, gate, WaitOptions{
 		GateTimeout: r.opts.GateTimeout,
@@ -398,10 +400,18 @@ func (r *runner) handleGate(ctx context.Context, detail map[string]any, pending 
 	}
 	// Archive only after the kernel accepted the decision; a failed command
 	// leaves the file in place for the next tick to retry.
-	if err := r.archiveDecision(activationID, gateID, command.ResponseHash, wait.DecisionFile); err != nil {
+	changed, err := r.archiveDecision(activationID, gateID, command.ResponseHash, wait.DecisionFile, wait.Raw)
+	if err != nil {
 		r.logf(
 			"bridge: recorded %s by %s on %s (%s) but failed to archive %s: %v",
 			command.Operation, command.Actor, gateID, activationID, wait.DecisionFile, err,
+		)
+		return false, nil
+	}
+	if changed {
+		r.logf(
+			"bridge: recorded %s by %s on %s (%s); decision file %s changed after acceptance, archived submitted bytes and left replacement in place",
+			command.Operation, command.Actor, gateID, activationID, wait.DecisionFile,
 		)
 		return false, nil
 	}
@@ -448,25 +458,36 @@ func (r *runner) questionPayload(
 	}
 	if previous, ok := r.decisionErrors[key]; ok {
 		question["previous_decision_error"] = previous
-		delete(r.decisionErrors, key)
 	}
 	return question
 }
 
-func (r *runner) archiveDecision(activationID, gateID, responseHash, decisionFile string) error {
+// archiveDecision stores the accepted decision under recorded/. It verifies
+// the decision file still holds the submitted bytes before renaming; when the
+// transport replaced or removed the file after acceptance, it writes the
+// submitted bytes under the recorded name and leaves the decision path
+// untouched. changed reports that the on-disk file no longer matched.
+func (r *runner) archiveDecision(activationID, gateID, responseHash, decisionFile string, submittedRaw []byte) (bool, error) {
 	if err := AssertSafeID(activationID, "activation_id"); err != nil {
-		return err
+		return false, err
 	}
 	if err := AssertSafeID(gateID, "gate id"); err != nil {
-		return err
+		return false, err
 	}
 	recordedDir := filepath.Join(r.opts.DecisionDir, "recorded")
 	if err := os.MkdirAll(recordedDir, 0o700); err != nil {
-		return fmt.Errorf("create recorded dir: %w", err)
+		return false, fmt.Errorf("create recorded dir: %w", err)
 	}
 	recorded := filepath.Join(recordedDir, fmt.Sprintf("%s-%s-%s.json", activationID, gateID, responseHash))
-	if err := os.Rename(decisionFile, recorded); err != nil {
-		return fmt.Errorf("rename %s to %s: %w", decisionFile, recorded, err)
+	current, readErr := os.ReadFile(decisionFile)
+	if readErr == nil && bytes.Equal(current, submittedRaw) {
+		if err := os.Rename(decisionFile, recorded); err != nil {
+			return false, fmt.Errorf("rename %s to %s: %w", decisionFile, recorded, err)
+		}
+		return false, nil
 	}
-	return nil
+	if err := os.WriteFile(recorded, submittedRaw, 0o600); err != nil {
+		return false, fmt.Errorf("write submitted decision to %s: %w", recorded, err)
+	}
+	return true, nil
 }

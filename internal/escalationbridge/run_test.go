@@ -303,6 +303,65 @@ func TestRunParksMalformedDecisionAndCarriesPreviousError(t *testing.T) {
 	}
 }
 
+func TestRunKeepsPreviousDecisionErrorWhenAskFails(t *testing.T) {
+	dir := t.TempDir()
+	templatePath := writeTemplateFixture(t, dir, mergeAuthTemplate)
+	opts := baseRunOptions(dir, templatePath)
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	opts.GateTimeout = time.Second
+	opts.Poll = time.Second
+	opts.Now = clock.Now
+	opts.Sleep = clock.Sleep
+	writeDecisionFile(t, opts.DecisionDir, "decision-act_1-merge-authorization.json", `{"decision":"approve","actor":"austin","reason":"ok"}`)
+
+	ctl := &fakeControl{}
+	waitTicks := 0
+	ctl.waitFn = func(context.Context, string, time.Duration) (map[string]any, error) {
+		waitTicks++
+		if waitTicks == 5 {
+			return map[string]any{"terminal": true, "instance": map[string]any{"status": "completed"}}, nil
+		}
+		return map[string]any{"terminal": false}, nil
+	}
+	ctl.inspectFn = func(context.Context, string) (map[string]any, error) {
+		return parkedDetail(), nil
+	}
+	var asks []map[string]any
+	askAttempts := 0
+	opts.Connect = func(string, time.Duration) (Control, error) { return ctl, nil }
+	opts.Ask = func(_ context.Context, _ string, payload any) error {
+		askAttempts++
+		asks = append(asks, payload.(map[string]any))
+		if askAttempts == 2 {
+			return errors.New("webhook unavailable")
+		}
+		return nil
+	}
+	opts.Log = func(string) {}
+
+	if err := Run(context.Background(), opts); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(asks) != 4 {
+		t.Fatalf("asks = %d, want 4", len(asks))
+	}
+	if _, ok := asks[0]["previous_decision_error"]; ok {
+		t.Fatalf("first ask unexpectedly has previous_decision_error: %#v", asks[0])
+	}
+	for i := 1; i <= 2; i++ {
+		previous, ok := asks[i]["previous_decision_error"].(string)
+		if !ok || !strings.Contains(previous, "satisfy") {
+			t.Fatalf("ask %d previous_decision_error = %#v, want stored validation error", i, asks[i]["previous_decision_error"])
+		}
+	}
+	if _, ok := asks[3]["previous_decision_error"]; ok {
+		t.Fatalf("ask after successful webhook still carries previous_decision_error: %#v", asks[3])
+	}
+	if len(ctl.recordedCommands()) != 0 {
+		t.Fatalf("commands = %d, want 0", len(ctl.recordedCommands()))
+	}
+}
+
 func TestRunLeavesDecisionFileInPlaceWhenCommandFails(t *testing.T) {
 	dir := t.TempDir()
 	templatePath := writeTemplateFixture(t, dir, mergeAuthTemplate)
@@ -425,7 +484,7 @@ func TestRunFloorsDecisionPollAtOneSecond(t *testing.T) {
 	opts := baseRunOptions(dir, templatePath)
 	clock := &fakeClock{now: time.Unix(0, 0)}
 	opts.Poll = 100 * time.Millisecond
-	opts.GateTimeout = 2500 * time.Millisecond
+	opts.GateTimeout = 3 * time.Second
 	var sleeps []time.Duration
 	opts.Sleep = func(ctx context.Context, duration time.Duration) error {
 		sleeps = append(sleeps, duration)
@@ -839,6 +898,85 @@ func TestRunArchiveFailureAfterAcceptanceDoesNotResubmit(t *testing.T) {
 	}
 	if _, err := os.Stat(decisionFile); err != nil {
 		t.Fatalf("decision file should remain when archive fails: %v", err)
+	}
+}
+
+func TestRunArchiveDoesNotRenameReplacementDecision(t *testing.T) {
+	dir := t.TempDir()
+	templatePath := writeTemplateFixture(t, dir, mergeAuthTemplate)
+	opts := baseRunOptions(dir, templatePath)
+	decisionFile := writeDecisionFile(t, opts.DecisionDir, "decision-act_1-merge-authorization.json", validDecisionJSON)
+	const replacementJSON = `{"decision":"satisfy","actor":"other","reason":"Replacement answer","evidence":"https://example/2","subject":{"type":"pull_request","repository":"org/repo","pull_request":123,"revision":"abc123"}}`
+	ctl := &fakeControl{}
+	waitTicks := 0
+	ctl.waitFn = func(context.Context, string, time.Duration) (map[string]any, error) {
+		waitTicks++
+		if waitTicks == 1 {
+			return map[string]any{"terminal": false}, nil
+		}
+		return map[string]any{"terminal": true, "instance": map[string]any{"status": "completed"}}, nil
+	}
+	ctl.inspectFn = func(context.Context, string) (map[string]any, error) {
+		return parkedDetail(), nil
+	}
+	ctl.commandFn = func(context.Context, string, json.RawMessage) (map[string]any, error) {
+		// The transport replaces the decision file while the command is in
+		// flight, after the bridge read the original bytes.
+		if err := os.WriteFile(decisionFile, []byte(replacementJSON), 0o600); err != nil {
+			t.Fatalf("replace decision file: %v", err)
+		}
+		return map[string]any{}, nil
+	}
+	var logs []string
+	opts.Connect = func(string, time.Duration) (Control, error) { return ctl, nil }
+	opts.Ask = func(context.Context, string, any) error { return nil }
+	opts.Log = func(message string) { logs = append(logs, message) }
+
+	if err := Run(context.Background(), opts); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	commands := ctl.recordedCommands()
+	if len(commands) != 1 {
+		t.Fatalf("commands = %d, want 1", len(commands))
+	}
+	command, err := decodeJSONObject(commands[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalDecision, err := decodeJSONObject([]byte(validDecisionJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHash, err := DecisionResponseHash(originalDecision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command["response_hash"] != wantHash {
+		t.Fatalf("response_hash = %v, want %s", command["response_hash"], wantHash)
+	}
+	recorded, err := os.ReadDir(filepath.Join(opts.DecisionDir, "recorded"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recorded) != 1 || recorded[0].Name() != "act_1-merge-authorization-"+wantHash+".json" {
+		t.Fatalf("recorded = %v, want submitted decision under its hash", recorded)
+	}
+	recordedBytes, err := os.ReadFile(filepath.Join(opts.DecisionDir, "recorded", recorded[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(recordedBytes) != validDecisionJSON {
+		t.Fatalf("recorded bytes = %s, want exact submitted decision %s", recordedBytes, validDecisionJSON)
+	}
+	remaining, err := os.ReadFile(decisionFile)
+	if err != nil {
+		t.Fatalf("replacement decision file was removed: %v", err)
+	}
+	if string(remaining) != replacementJSON {
+		t.Fatalf("remaining decision file = %s, want replacement %s", remaining, replacementJSON)
+	}
+	if !strings.Contains(strings.Join(logs, "\n"), "changed after acceptance") {
+		t.Fatalf("logs missing replacement notice: %s", strings.Join(logs, "\n"))
 	}
 }
 
