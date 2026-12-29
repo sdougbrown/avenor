@@ -90,7 +90,13 @@ func (h *altStableHandler) WaitForCapacityMS(int) error { return nil }
 
 func startAltSupervisor(t *testing.T) (string, *altStableHandler) {
 	t.Helper()
-	sockets := filepath.Join(os.Getenv("AVENOR_HOME"), "sockets")
+	home, err := os.MkdirTemp("", "avbr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv("AVENOR_HOME", home)
+	sockets := filepath.Join(home, "sockets")
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		t.Fatal(err)
 	}
