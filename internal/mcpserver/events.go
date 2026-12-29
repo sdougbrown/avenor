@@ -38,10 +38,8 @@ func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, 
 	}
 	if len(result.Events) > 0 {
 		status, err := cl.Status(ri.RuntimeID)
-		if err != nil {
-			return client.HistoryResult{}, false, err
-		}
-		if s.otherTurnOwnsSentinel(ri, stringField(status, "sentinel_file")) {
+		// Unverified history must not replace an already-read terminal result.
+		if err != nil || s.otherTurnOwnsSentinel(ri, stringField(status, "sentinel_file")) {
 			return client.HistoryResult{}, false, nil
 		}
 	}

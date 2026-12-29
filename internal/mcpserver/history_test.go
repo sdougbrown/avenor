@@ -112,11 +112,15 @@ func TestResultHistoryTurnGuard(t *testing.T) {
 	}{
 		{"same turn", "first.done", false, "history"},
 		{"resumed", "next.done", false, nil},
+		{"recheck failed", "", false, nil},
 		{"registered without sentinel", "next.done", true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := "first.done"
 			f := &historyFake{fakeClient: &fakeClient{statusFunc: func(runtimeID string) (map[string]any, error) {
+				if path == "" {
+					return nil, errors.New("status unavailable")
+				}
 				status := map[string]any{"runtime_id": runtimeID, "status": "done", "sentinel_file": path}
 				path = tc.after
 				return status, nil
