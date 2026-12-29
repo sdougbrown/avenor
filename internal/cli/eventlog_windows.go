@@ -3,34 +3,57 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
-// openEventLogFile refuses a final symlink or reparse point, then opens the
-// event log. Windows has no O_NOFOLLOW or POSIX mode bits, so the symlink
-// refusal happens on the path with os.Lstat before opening. extra carries the
-// caller's truncation discipline: O_TRUNC for a fresh run's log, O_EXCL when
-// the path must not already exist.
+// openEventLogFile opens the event log without following a final symlink or
+// reparse point by opening with FILE_FLAG_OPEN_REPARSE_POINT and verifying the
+// opened handle's attributes before any truncation. extra carries the caller's
+// creation discipline: O_TRUNC for a fresh run's log, O_EXCL when the path must
+// not already exist.
 func openEventLogFile(path string, extra int) (*os.File, error) {
-	if info, err := os.Lstat(path); err == nil {
-		if isReparsePoint(info) {
-			return nil, fmt.Errorf("event log path %s is a symlink; symlinks are refused", path)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	pathPtr, err := windows.UTF16PtrFromString(path)
+	if err != nil {
 		return nil, err
 	}
-	return os.OpenFile(path, os.O_RDWR|os.O_CREATE|extra, 0o600)
-}
-
-func isReparsePoint(info os.FileInfo) bool {
-	if info.Mode()&os.ModeSymlink != 0 {
-		return true
+	disposition := uint32(windows.OPEN_ALWAYS)
+	if extra&os.O_EXCL != 0 {
+		disposition = windows.CREATE_NEW
 	}
-	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
-	return ok && attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+	handle, err := windows.CreateFile(
+		pathPtr,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		disposition,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		_ = windows.CloseHandle(handle)
+		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		_ = windows.CloseHandle(handle)
+		return nil, fmt.Errorf("event log path %s is a symlink; symlinks are refused", path)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		_ = windows.CloseHandle(handle)
+		return nil, fmt.Errorf("event log path %s is a directory", path)
+	}
+	f := os.NewFile(uintptr(handle), path)
+	if extra&os.O_TRUNC != 0 {
+		if err := f.Truncate(0); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
 }

@@ -4,7 +4,7 @@ package supervisor
 
 import (
 	"bufio"
-	"errors"
+	"crypto/subtle"
 	"fmt"
 	"net"
 	"os/exec"
@@ -15,11 +15,11 @@ import (
 )
 
 // readinessVerifyTimeout bounds a connection that never sends the readiness
-// line, so a stuck child cannot hold the watcher forever.
+// line, so a stuck connection cannot hold the watcher forever.
 const readinessVerifyTimeout = 5 * time.Second
 
-// supervisorReadiness accepts the child's ready connection on a loopback
-// listener and verifies the identity token it writes.
+// supervisorReadiness accepts readiness connections on a loopback listener and
+// verifies the attempt's identity token.
 type supervisorReadiness struct {
 	listener      net.Listener
 	identityToken string
@@ -34,31 +34,38 @@ func prepareSupervisorReadiness(_ *exec.Cmd, identityToken string) (*supervisorR
 		[]string{token.EnvControlReadyAddr + "=" + ln.Addr().String()}, nil
 }
 
-// start accepts one readiness connection and reports nil only when it wrote
-// the expected identity token.
+// start accepts loopback connections until one writes the expected identity
+// token or the listener is closed. Unrelated local probes with mismatched
+// tokens are closed without aborting startup.
 func (r *supervisorReadiness) start() <-chan error {
 	ready := make(chan error, 1)
 	go func() {
 		defer r.close()
-		conn, err := r.listener.Accept()
-		if err != nil {
-			ready <- err
-			return
+		for {
+			conn, err := r.listener.Accept()
+			if err != nil {
+				ready <- err
+				return
+			}
+			ok := r.verifyConn(conn)
+			_ = conn.Close()
+			if ok {
+				ready <- nil
+				return
+			}
 		}
-		defer conn.Close()
-		_ = conn.SetReadDeadline(time.Now().Add(readinessVerifyTimeout))
-		line, err := bufio.NewReader(conn).ReadString('\n')
-		if err != nil {
-			ready <- err
-			return
-		}
-		if strings.TrimSuffix(line, "\n") != r.identityToken {
-			ready <- errors.New("supervisor readiness token mismatch")
-			return
-		}
-		ready <- nil
 	}()
 	return ready
+}
+
+func (r *supervisorReadiness) verifyConn(conn net.Conn) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(readinessVerifyTimeout))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		return false
+	}
+	got := strings.TrimSuffix(line, "\n")
+	return subtle.ConstantTimeCompare([]byte(got), []byte(r.identityToken)) == 1
 }
 
 func (r *supervisorReadiness) close() {
