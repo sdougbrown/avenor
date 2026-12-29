@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ func newBudgetFile(t *testing.T) string {
 func TestCreateRootInRuntimeState(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 
 	b, err := CreateRootInRuntimeState(4)
 	if err != nil {
@@ -36,7 +38,7 @@ func TestCreateRootInRuntimeState(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err != nil {
 		t.Fatalf("stat budget file: %v", err)
-	} else if info.Mode().Perm() != 0o600 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("budget mode = %o, want 0600", info.Mode().Perm())
 	}
 }
@@ -494,7 +496,7 @@ func TestBudgetFilePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("perms = %o, want 0600", info.Mode().Perm())
 	}
 }
