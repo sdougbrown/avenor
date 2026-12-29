@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +71,30 @@ func TestCommandRunnerHelper(t *testing.T) {
 				os.Exit(0)
 			}
 		}
+	case "grandchild":
+		if err := os.WriteFile("child.pid", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(3)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			os.Exit(4)
+		}
+		child := exec.Command(exe, "-test.run=^TestCommandRunnerHelper$", "--", "grandchild-hang")
+		child.Env = helperEnv("grandchild-hang")
+		if err := child.Start(); err != nil {
+			os.Exit(5)
+		}
+		if err := os.WriteFile("ready", nil, 0o600); err != nil {
+			os.Exit(6)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	case "grandchild-hang":
+		if err := os.WriteFile("grandchild.pid", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(3)
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
 	}
 	os.Exit(2)
 }
@@ -139,13 +166,21 @@ func TestRunNeverInheritsTheParentEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !strings.Contains(string(res.Stdout), "ONLY_VAR=kept") {
-		t.Fatalf("child environment %q lacks the supplied variable", res.Stdout)
-	}
-	for _, banned := range []string{"supervisor-credential", "RUNNER_PARENT_SECRET=", "PATH=", "HOME="} {
-		if strings.Contains(string(res.Stdout), banned) {
-			t.Fatalf("child environment %q contains %s", res.Stdout, banned)
+	seenOnlyVar := false
+	for _, line := range strings.Split(strings.TrimSpace(string(res.Stdout)), "\n") {
+		switch {
+		case line == "ONLY_VAR=kept":
+			seenOnlyVar = true
+		case line == helperModeEnv+"=env":
+		// os/exec adds SYSTEMROOT on Windows even for an explicit Env; the
+		// child may also carry WINDIR from the runtime. Nothing else may leak.
+		case runtime.GOOS == "windows" && (strings.HasPrefix(line, "SYSTEMROOT=") || strings.HasPrefix(line, "WINDIR=")):
+		default:
+			t.Fatalf("child environment %q contains unexpected entry %q", res.Stdout, line)
 		}
+	}
+	if !seenOnlyVar {
+		t.Fatalf("child environment %q lacks the supplied variable ONLY_VAR=kept", res.Stdout)
 	}
 }
 
@@ -336,6 +371,70 @@ func TestRunReportsStartFailure(t *testing.T) {
 	}
 }
 
+// TestRunKillsDescendants proves timeout and cancellation reap the child's
+// descendants too: the helper child starts a grandchild, both record their
+// pids, and the deadline fires only after the grandchild is running.
+func TestRunKillsDescendants(t *testing.T) {
+	cases := []struct {
+		name   string
+		cancel bool
+	}{
+		{name: "timeout"},
+		{name: "cancellation", cancel: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			exe, args := helperSpec(t)
+			timeoutC := make(chan time.Time, 1)
+			ctx := context.Background()
+			spec := Spec{
+				Path:     exe,
+				Args:     args,
+				Dir:      dir,
+				Env:      helperEnv("grandchild"),
+				Limits:   Limits{Stdout: 65536, Stderr: 65536},
+				Timeout:  30 * time.Second,
+				TimeoutC: timeoutC,
+			}
+			var cancel context.CancelFunc
+			if tc.cancel {
+				ctx, cancel = context.WithCancel(context.Background())
+				defer cancel()
+				spec.TimeoutC = nil
+			}
+			done := make(chan runOutcome, 1)
+			go func() {
+				res, err := Run(ctx, spec)
+				done <- runOutcome{res, err}
+			}()
+			waitForFile(t, filepath.Join(dir, "ready"))
+			childPID := readPidFile(t, filepath.Join(dir, "child.pid"))
+			grandchildPID := readPidFile(t, filepath.Join(dir, "grandchild.pid"))
+			t.Cleanup(func() {
+				killProcess(grandchildPID)
+				killProcess(childPID)
+			})
+			if tc.cancel {
+				cancel()
+			} else {
+				timeoutC <- time.Now()
+			}
+
+			out := waitForRun(t, done)
+			if tc.cancel {
+				if !errors.Is(out.err, ErrCanceled) || !errors.Is(out.err, context.Canceled) {
+					t.Fatalf("error = %v, want ErrCanceled and context.Canceled", out.err)
+				}
+			} else if !errors.Is(out.err, ErrTimeout) {
+				t.Fatalf("error = %v, want ErrTimeout", out.err)
+			}
+			assertProcessGone(t, childPID)
+			assertProcessGone(t, grandchildPID)
+		})
+	}
+}
+
 // runOutcome is one Run call's result, carried off the run goroutine.
 type runOutcome struct {
 	res Result
@@ -369,5 +468,40 @@ func waitForFile(t *testing.T, path string) {
 			t.Fatalf("%s never appeared; the child never got past startup", path)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// waitForPidFile waits until path holds a non-empty pid.
+func waitForPidFile(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never appeared; the child never got past startup", path)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// readPidFile reads a pid file a fixture wrote, retrying while the file is
+// still empty (the process creates the file before writing the pid).
+func readPidFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatalf("bad pid %q in %s: %v", data, path, err)
+			}
+			return pid
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s never received a pid", path)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

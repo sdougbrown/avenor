@@ -361,37 +361,26 @@ func TestRunCancellationKillsTheProcessGroup(t *testing.T) {
 	assertGroupGone(t, dir, "shell.pid")
 }
 
-func waitForPidFile(t *testing.T, path string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s never appeared; the child never got past startup", path)
-		}
-		time.Sleep(5 * time.Millisecond)
+// killProcess kills pid if it is still alive, so a failed test cannot leave a
+// descendant it started behind.
+func killProcess(pid int) {
+	if pid > 0 {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 }
 
-// readPidFile reads a pid file a fixture wrote, retrying while the file is still
-// empty (the shell creates it before writing the pid).
-func readPidFile(t *testing.T, path string) int {
+// assertProcessGone waits until pid no longer exists.
+func assertProcessGone(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if data, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(data)) != "" {
-			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-			if err != nil {
-				t.Fatalf("bad pid %q in %s: %v", data, path, err)
-			}
-			return pid
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s never received a pid", path)
+			t.Fatalf("process %d is still alive", pid)
 		}
-		time.Sleep(5 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
