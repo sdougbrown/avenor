@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -16,43 +15,51 @@ import (
 const stillActive = 259
 
 // openBudgetFileCreate creates the budget file exclusively, refusing a
-// pre-placed symlink or reparse point at the path. Windows has no O_NOFOLLOW,
-// so the reparse check precedes the exclusive create.
+// pre-placed symlink or reparse point at the path.
 func openBudgetFileCreate(path string) (*os.File, error) {
-	if err := refuseReparsePoint(path); err != nil {
-		return nil, err
-	}
-	return os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	return openBudgetFile(path, windows.CREATE_NEW)
 }
 
 // openBudgetFileExisting opens an existing budget file, refusing a symlink or
-// reparse point at the path. Windows has no O_NOFOLLOW, so the reparse check
-// precedes the open.
+// reparse point at the path.
 func openBudgetFileExisting(path string) (*os.File, error) {
-	if err := refuseReparsePoint(path); err != nil {
-		return nil, err
-	}
-	return os.OpenFile(path, os.O_RDWR, 0)
+	return openBudgetFile(path, windows.OPEN_EXISTING)
 }
 
-// refuseReparsePoint refuses path when it is a symbolic link or any other
-// reparse point. A missing path is left for the open call to report.
-func refuseReparsePoint(path string) error {
-	fi, err := os.Lstat(path)
+// openBudgetFile opens path without following a symlink or reparse point and
+// inspects the opened handle's attributes, so the refusal belongs to the
+// object actually opened and has no path recheck window.
+func openBudgetFile(path string, disposition uint32) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+		return nil, err
 	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symbolic link", path)
+	handle, err := windows.CreateFile(
+		name,
+		windows.GENERIC_READ|windows.GENERIC_WRITE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil,
+		disposition,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
+	if err != nil {
+		return nil, err
 	}
-	if attr, ok := fi.Sys().(*syscall.Win32FileAttributeData); ok &&
-		attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return fmt.Errorf("%s is a reparse point", path)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		_ = windows.CloseHandle(handle)
+		return nil, err
 	}
-	return nil
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		_ = windows.CloseHandle(handle)
+		return nil, fmt.Errorf("%s is a symbolic link or reparse point", path)
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		_ = windows.CloseHandle(handle)
+		return nil, fmt.Errorf("%s is a directory", path)
+	}
+	return os.NewFile(uintptr(handle), path), nil
 }
 
 func lock(f *os.File) error {
