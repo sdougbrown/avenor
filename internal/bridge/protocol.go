@@ -130,10 +130,16 @@ func (s *session) tool(ctx context.Context, r request) response {
 		return r.reject(-32602, "expected tool name and optional args object")
 	}
 	call := s.call
-	b := s.bound(p.SessionID)
-	// Only a bound session owns a broker identity. Unbound calls must not
-	// fall back to the MCP process messaging provider.
-	call.DisableMessaging = b == nil
+	var b *bindingState
+	if p.SessionID != "" {
+		b = s.bound(p.SessionID)
+		if b == nil {
+			return r.reject(-32602, "session "+p.SessionID+" is not bound")
+		}
+	}
+	// Only DSH supports host messaging without a session ID. Pi and
+	// OpenCode need a bound identity rather than the process provider.
+	call.DisableMessaging = b == nil && s.host != "dsh"
 	if b != nil {
 		call.Surface = b.provider.Surface()
 		call.MessageProviderFactory = b.messageProvider

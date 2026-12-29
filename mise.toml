@@ -33,7 +33,7 @@ run = "bun run build"
 description = "Build @dougbots/avenor-dsh"
 dir = "packages/dsh"
 depends = ["js-core-build"]
-sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
+sources = ["src/**/*.ts", "src/schemas/*.json", "tsdown.config.ts", "package.json"]
 outputs = ["dist/index.js"]
 run = "bun run build"
 

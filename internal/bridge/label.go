@@ -12,7 +12,7 @@ import (
 
 // Naming is optional. An unreadable listing means we cannot assume a label
 // is free, and a failed rename leaves the bound identity usable.
-func (b *bindingState) publishName(ctx context.Context, host string, p sessionParams) {
+func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p sessionParams) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	id := b.identity.RunID
@@ -28,7 +28,7 @@ func (b *bindingState) publishName(ctx context.Context, host string, p sessionPa
 			work = messaging.SanitizeSessionLabel(filepath.Base(p.Dir))
 		}
 		if work == "" {
-			return
+			return "", false
 		}
 		name = messaging.SanitizeSessionLabel(host + "-" + work)
 		var listing messaging.PeersResult
@@ -41,8 +41,7 @@ func (b *bindingState) publishName(ctx context.Context, host string, p sessionPa
 		for _, peer := range peers {
 			if peer.Self {
 				if peer.Label != "" && peer.Label != id {
-					b.label, b.named = peer.Label, true
-					return
+					return peer.Label, true
 				}
 				node = peer.Node
 			}
@@ -58,13 +57,15 @@ func (b *bindingState) publishName(ctx context.Context, host string, p sessionPa
 		}
 	}
 	if !messaging.ValidSessionName(name) {
-		return
+		return "", false
 	}
 	result, err := b.provider.RenameDefault(ctx, name)
 	if err == nil {
-		b.label, b.named = result.Label, true
-		if b.label == "" {
-			b.label = name
+		label := result.Label
+		if label == "" {
+			label = name
 		}
+		return label, true
 	}
+	return "", false
 }

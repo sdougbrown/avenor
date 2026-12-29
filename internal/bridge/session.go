@@ -67,7 +67,9 @@ func (p *sessionProvider) Reply(ctx context.Context, req messaging.ReplyRequest)
 		return messaging.SendResult{Outcome: messaging.OutcomeEdgeAbsent, MessageID: req.MessageID}, nil
 	}
 	result, err := p.Provider.Reply(ctx, req)
-	p.notSent = result.Outcome == messaging.OutcomeNotSent
+	p.notSent = result.Outcome == messaging.OutcomeNotSent ||
+		result.Outcome == messaging.OutcomeAuthRejected ||
+		(result.Outcome == "" && err != nil)
 	return result, err
 }
 
@@ -118,27 +120,47 @@ func (s *session) handle(ctx context.Context, r request) response {
 			return r.reject(-32603, err.Error())
 		}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if r.Method == "session.inbound" {
-		if err := c.inbound(s, p.ID, *p.Active); err != nil {
+		c.mu.Lock()
+		err := c.inbound(s, p.ID, *p.Active)
+		c.mu.Unlock()
+		if err != nil {
 			return r.reject(-32603, err.Error())
 		}
 		return r.reply(map[string]bool{"ok": true})
 	}
+	c.mu.Lock()
 	if c.generation != generation || c.state != bound {
+		c.mu.Unlock()
 		return r.reject(-32603, "session unbound")
 	}
 	b := c.current
-	if !b.named && (p.Dir != "" || p.Label != "") {
-		b.publishName(ctx, s.host, p)
+	needName := !b.named && (p.Dir != "" || p.Label != "")
+	c.mu.Unlock()
+	if needName {
+		if label, named := b.resolveDefaultName(ctx, s.host, p); named {
+			c.mu.Lock()
+			if c.generation == generation && c.state == bound && c.current == b && !b.named {
+				b.label, b.named = label, true
+			}
+			c.mu.Unlock()
+		}
+	}
+	c.mu.Lock()
+	if c.generation != generation || c.state != bound || c.current != b {
+		c.mu.Unlock()
+		return r.reject(-32603, "session unbound")
 	}
 	if p.StartInbound {
 		if err := c.inbound(s, p.ID, true); err != nil {
+			c.mu.Unlock()
+			c.unbind()
 			return r.reject(-32603, err.Error())
 		}
 	}
-	return r.reply(map[string]string{"run_id": b.identity.RunID, "label": b.label})
+	runID, label := b.identity.RunID, b.label
+	c.mu.Unlock()
+	return r.reply(map[string]string{"run_id": runID, "label": label})
 }
 
 // The in-flight RPC belongs to this generation, not to the first waiter.

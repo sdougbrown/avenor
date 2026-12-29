@@ -316,7 +316,9 @@ func TestSessionReplyRestoresOnlyNotSent(t *testing.T) {
 
 func TestUnboundHostDoesNotReplayUncertainReply(t *testing.T) {
 	h, c := startDSH(t, nil)
-	got := h.call("tool.call", `{"session_id":"unbound","tool":"message","args":{"action":"reply","reply_to":"q","message":"yes"}}`)
+	h.rpc(99, "tool.call", `{"session_id":"unbound","tool":"message","args":{"action":"reply","reply_to":"q","message":"yes"}}`)
+	h.expect("99", -32602)
+	got := h.call("tool.call", `{"tool":"message","args":{"action":"reply","reply_to":"q","message":"yes"}}`)
 	if c.replies.Load() != 1 || got["structured"].(map[string]any)["outcome"] != "possibly-pending" {
 		t.Fatal(c.replies.Load(), got)
 	}
