@@ -188,7 +188,7 @@ func loadOwnerRecord(socketPath string) (OwnerRecord, os.FileInfo, error) {
 	if record.Version != ownerRecordVersion {
 		return OwnerRecord{}, nil, fmt.Errorf("%w: %s has version %d", ErrStaleOwnerRecord, path, record.Version)
 	}
-	if record.Socket != socketPath {
+	if !ownerSocketPathMatches(record.Socket, socketPath) {
 		return OwnerRecord{}, nil, fmt.Errorf("%w: %s names socket %s", ErrStaleOwnerRecord, path, record.Socket)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {

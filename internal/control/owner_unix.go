@@ -42,3 +42,7 @@ func inspectRecordOwnership(path string, info os.FileInfo) error {
 	}
 	return nil
 }
+
+func ownerSocketPathMatches(recorded, requested string) bool {
+	return recorded == requested
+}

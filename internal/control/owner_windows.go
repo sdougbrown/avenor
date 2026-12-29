@@ -5,7 +5,9 @@ package control
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/sdougbrown/avenor/internal/durablefile"
 	"golang.org/x/sys/windows"
@@ -52,4 +54,26 @@ func inspectRecordOwnership(path string, info os.FileInfo) error {
 		return fmt.Errorf("%w: %s is a symlink or reparse point", ErrStaleOwnerRecord, path)
 	}
 	return nil
+}
+
+// ownerSocketPathMatches accepts equivalent Windows spellings of the same
+// socket path, such as 8.3 short names (RUNNER~1) vs expanded names
+// (runneradmin) or differing case, when both point to the same directory
+// object and carry the same socket filename.
+func ownerSocketPathMatches(recorded, requested string) bool {
+	if recorded == requested {
+		return true
+	}
+	if !strings.EqualFold(filepath.Base(recorded), filepath.Base(requested)) {
+		return false
+	}
+	recDir, err := os.Stat(filepath.Dir(recorded))
+	if err != nil {
+		return false
+	}
+	reqDir, err := os.Stat(filepath.Dir(requested))
+	if err != nil {
+		return false
+	}
+	return os.SameFile(recDir, reqDir)
 }
