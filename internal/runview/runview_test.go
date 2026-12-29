@@ -33,8 +33,7 @@ func checkGolden(t *testing.T, name string, view any) {
 	}
 }
 
-// Replay goldens are public snapshots from packages/core's RunReducer,
-// except display tails retain whole Unicode characters rather than UTF-16 units.
+// packages/core/src/run-reducer.test.ts checks the same public snapshots.
 func TestReplayGolden(t *testing.T) {
 	data, err := os.ReadFile("testdata/replay.json")
 	if err != nil {
@@ -56,6 +55,15 @@ func TestReplayGolden(t *testing.T) {
 			}
 			checkGolden(t, tc.Name, r.Snapshot())
 		})
+	}
+}
+
+// Go counts runes rather than UTF-16 units, so this boundary is Go-specific.
+func TestReplayRuneTail(t *testing.T) {
+	r := runview.NewReducer(&runview.Limits{TextChars: 4})
+	r.Apply(map[string]any{"event": "agent.message_chunk", "delta": "discard🔍abc"})
+	if got := r.Snapshot().AssistantText; got != "🔍abc" {
+		t.Fatalf("assistant tail: %q", got)
 	}
 }
 

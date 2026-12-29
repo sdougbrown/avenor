@@ -5,7 +5,7 @@
     "events":[
       null, {}, {"event":7},
       {"type":"session.start","runtimeID":"rt1","sessionID":"s","seq":"1","backend":"pi","children":["child",null],"usage":{"in":1}},
-      {"event":"agent.message_chunk","seq":2,"runtime_id":"rt1","content":[{"text":"discard"},"🔍"]},
+      {"event":"agent.message_chunk","seq":2,"runtime_id":"rt1","content":[{"text":"discard"},"界"]},
       {"event":"agent.message_chunk","seq":2,"runtime_id":"rt1","text":"replay"},
       {"event":"agent.message_chunk","seq":2,"runtime_id":"rt2","delta":"abc"},
       {"event":"avenor.message.delta","seq":3,"runtime_id":"rt2","text":"abc"},

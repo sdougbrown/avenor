@@ -16,7 +16,7 @@
     "legacy_keys": 2
   },
   "ended": false,
-  "assistant_text": "🔍abc",
+  "assistant_text": "界abc",
   "thought_text": "ab",
   "user_text": "xy",
   "transcript": [
@@ -31,7 +31,7 @@
       "kind": "assistant",
       "event": "agent.message_chunk",
       "source_event": "agent.message_chunk",
-      "text": "🔍abc",
+      "text": "界abc",
       "seq": 2
     },
     {
