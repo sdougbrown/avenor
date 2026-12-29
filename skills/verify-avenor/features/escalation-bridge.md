@@ -206,7 +206,7 @@ gates = [g for g in inspect.get("gates") or [] if g.get("gate_id") == "merge-aut
 assert len(gates) == 1 and gates[0]["status"] == "passed", gates
 gate = gates[0]
 assert gate["actor"] == "verify@local" and gate["source"] == "escalation-bridge", gate
-assert gate["operation"] == "satisfy" and len(gate["response_hash"]) == 32, gate
+assert gate["outcome"] == "authorized" and len(gate["response_hash"]) == 32, gate
 assert gate["evidence_ids"] == ["ev_bridge_" + gate["response_hash"]], gate
 assert gate["subject"] == {"type": "pull_request", "repository": "org/repo",
                           "pull_request": 123, "revision": "abc123"}, gate
@@ -242,7 +242,7 @@ rm -rf "$SCRATCH"   # never delete "$EV"
 - `workflow-status.json`: `"status": "completed"`, `"terminal_outcome":
   "merged"`.
 - `workflow-inspect.json`: one passed `merge-authorization` gate instance with
-  `operation: "satisfy"`, `actor: "verify@local"`,
+  `outcome: "authorized"`, `actor: "verify@local"`,
   `source: "escalation-bridge"`, a 32-char lowercase hex `response_hash`,
   `evidence_ids: ["ev_bridge_<response_hash>"]`, and the exact pinned subject
   (`org/repo`, PR 123, revision `abc123`) — never a transport-supplied subject.
