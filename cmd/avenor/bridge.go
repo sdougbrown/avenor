@@ -26,7 +26,8 @@ func handleBridge(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	if err != nil {
 		return nil, fmt.Errorf("avenor bridge: launch wrapper policy: %w", err)
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
+	ignoreSIGPIPE()
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	bridge.Serve(ctx, os.Stdin, os.Stdout, host, mcpserver.CoreOptions{
 		SupervisorSocket:           inv.Flags["supervisor-socket"],

@@ -122,35 +122,50 @@ serve:
 		}
 	}
 	stop()
-	deadline, cancel := context.WithTimeout(context.Background(), budget)
-	defer cancel()
+	drainBudget := budget / 2
+	if drainBudget <= 0 {
+		drainBudget = budget
+	}
+	drainDeadline, drainCancel := context.WithTimeout(context.Background(), drainBudget)
+	defer drainCancel()
+	closeDeadline, closeCancel := context.WithTimeout(context.Background(), budget)
+	defer closeCancel()
 	// A blocking inherited descriptor can block Close itself. Process exit
 	// remains bounded even if a peer holds the other end open indefinitely.
 	go in.Close()
 	close(replies)
-	closed := make(chan struct{})
+	drained := make(chan struct{})
 	go func() {
-		defer close(closed)
+		defer close(drained)
 		for range active {
 			select {
 			case <-completed:
-			case <-deadline.Done():
+			case <-drainDeadline.Done():
+				return
 			}
-		}
-		if s.core != nil {
-			_ = s.core.Close()
 		}
 	}()
 	select {
 	case <-flushed:
 	case <-broken.Done():
 		go out.Close()
-	case <-deadline.Done():
+	case <-drainDeadline.Done():
 		go out.Close()
 	}
 	select {
-	case <-closed:
-	case <-deadline.Done():
+	case <-drained:
+	case <-drainDeadline.Done():
+	}
+	if s.core != nil {
+		coreClosed := make(chan struct{})
+		go func() {
+			defer close(coreClosed)
+			_ = s.core.Close()
+		}()
+		select {
+		case <-coreClosed:
+		case <-closeDeadline.Done():
+		}
 	}
 }
 

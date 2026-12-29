@@ -61,7 +61,11 @@ export class BridgeClient {
       })
       const onError = (error: Error) => this.fail(error.message)
       child.on('error', onError)
-      for (const stream of [child.stdin, child.stdout, child.stderr]) stream.on('error', onError)
+      child.stdin.on('error', (error: Error) => {
+        if (this.phase === 'closing' || this.phase === 'closed') return
+        this.fail(error.message)
+      })
+      for (const stream of [child.stdout, child.stderr]) stream.on('error', onError)
       child.stderr.on('data', (chunk: Buffer) => {
         this.stderr = Buffer.from(Buffer.concat([this.stderr, chunk]).subarray(-8192))
       })
@@ -105,7 +109,9 @@ export class BridgeClient {
       const line = JSON.stringify({ jsonrpc: '2.0', id, method, params })
       const abort = () => {
         this.take(id)?.reject(signal?.reason)
-        this.write(JSON.stringify({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } }))
+        if (this.phase === 'ready' || this.phase === 'starting') {
+          this.write(JSON.stringify({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } }))
+        }
       }
       this.pending.set(id, {
         resolve: value => resolve(value as T), reject,
@@ -189,7 +195,11 @@ export class BridgeClient {
         }
         this.child?.stdin.end()
       } catch (err) {
-        this.fail(String(err))
+        if (this.phase === 'closing' && !this.child) {
+          // A clean exit-0 close raced the shutdown response; treat as clean close.
+        } else {
+          this.fail(String(err))
+        }
       }
       await Promise.race([this.exited, timeout])
       clearTimeout(timer!)
