@@ -20,7 +20,7 @@ func lockControlSocket(socketPath string) (func() error, error) {
 	beforeControlSocketLock()
 	lockPath := socketPath + ".control.lock"
 	if info, err := os.Lstat(lockPath); err == nil {
-		if !info.Mode().IsRegular() || isReparsePoint(info) {
+		if !info.Mode().IsRegular() || durablefile.IsReparsePoint(info) {
 			return nil, fmt.Errorf("control socket lock is not a regular file")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {

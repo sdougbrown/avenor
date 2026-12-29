@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/sdougbrown/avenor/internal/durablefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -40,7 +41,7 @@ func openEventLogFile(path string, extra int) (*os.File, error) {
 		_ = windows.CloseHandle(handle)
 		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	if durablefile.IsReparseAttributes(info.FileAttributes) {
 		_ = windows.CloseHandle(handle)
 		return nil, fmt.Errorf("event log path %s is a symlink; symlinks are refused", path)
 	}

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"syscall"
 
+	"github.com/sdougbrown/avenor/internal/durablefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -48,18 +48,8 @@ func SocketIdentityForPath(path string) (SocketIdentity, error) {
 // Windows os.Chmod reports 0666 and has no POSIX uid, so the Unix 0600 and uid
 // checks do not apply.
 func inspectRecordOwnership(path string, info os.FileInfo) error {
-	if isReparsePoint(info) {
+	if durablefile.IsReparsePoint(info) {
 		return fmt.Errorf("%w: %s is a symlink or reparse point", ErrStaleOwnerRecord, path)
 	}
 	return nil
-}
-
-// isReparsePoint reports whether info names a symbolic link or any other
-// Windows reparse point.
-func isReparsePoint(info os.FileInfo) bool {
-	if info.Mode()&os.ModeSymlink != 0 {
-		return true
-	}
-	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
-	return ok && attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }

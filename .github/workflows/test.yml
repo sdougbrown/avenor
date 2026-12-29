@@ -93,6 +93,25 @@ jobs:
           GOOS=windows GOARCH=amd64 go build ./...
           GOOS=windows GOARCH=amd64 go vet ./...
 
+  windows-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build and test Windows packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -o "$PWD\avenor.exe" ./cmd/avenor
+          $env:AVENOR_BINARY = "$PWD\avenor.exe"
+          go test -count=1 ./client ./internal/durablefile ./internal/commandrunner ./internal/admission ./internal/workflowcontroller ./internal/brokeradmin ./internal/cli ./internal/control ./internal/supervisor ./internal/mcpserver ./internal/stable ./internal/peeridentity ./internal/askclaim ./internal/appdir ./internal/providerconfig ./internal/digest ./internal/looprunner ./internal/teamrunner ./internal/board ./internal/feed
+
   go-race:
     strategy:
       # internal/stable dominates the race step and is split across its own
