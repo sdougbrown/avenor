@@ -49,10 +49,11 @@ func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, 
 }
 
 type eventPage struct {
-	types    []string
-	afterSeq *int64
-	matched  []map[string]any
-	maxSeq   int64
+	oldestSeq *int64
+	types     []string
+	afterSeq  *int64
+	matched   []map[string]any
+	maxSeq    int64
 }
 
 func (p *eventPage) add(event map[string]any) {
@@ -60,6 +61,9 @@ func (p *eventPage) add(event map[string]any) {
 	p.maxSeq = max(p.maxSeq, seq)
 	if p.afterSeq != nil && (!ok || seq <= *p.afterSeq) {
 		return
+	}
+	if p.afterSeq != nil && p.oldestSeq == nil {
+		p.oldestSeq = new(seq)
 	}
 	if len(p.types) > 0 && !slices.Contains(p.types, stringField(event, "type")) && !slices.Contains(p.types, stringField(event, "event")) {
 		return

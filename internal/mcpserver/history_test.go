@@ -66,6 +66,28 @@ func TestEventsHistoryFallback(t *testing.T) {
 	check(nil, 0, 55)
 }
 
+func TestEventsHistoryCursorGap(t *testing.T) {
+	f := &historyFake{fakeClient: &fakeClient{}, rows: []map[string]any{
+		{"event": "other", "seq": 45}, {"event": "agent.status", "seq": 46},
+	}}
+	s, err := NewServer(Options{Transport: "stdio", NoAutostart: true, ControlClient: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.registry.Store(&RunInfo{RunID: "public", RuntimeID: "rt_1", EventLogPath: filepath.Join(t.TempDir(), "absent")}); err != nil {
+		t.Fatal(err)
+	}
+	cursor := int64(10)
+	_, out, err := s.handleAvenorEvents(t.Context(), nil, eventsArgs{RunID: "public", Types: []string{"agent.status"}, Limit: 1, AfterSeq: &cursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := out.(map[string]any)
+	if page["oldest_seq"] != int64(45) || page["latest_seq"] != int64(46) {
+		t.Fatalf("expected retained start before filtering and cursor at match: %+v", page)
+	}
+}
+
 func TestEventsHistoryDialError(t *testing.T) {
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "missing.sock")

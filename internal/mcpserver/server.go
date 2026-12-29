@@ -266,7 +266,7 @@ type eventsArgs struct {
 	RunID        string   `json:"run_id" jsonschema:"required run ID or label"`
 	Types        []string `json:"types,omitempty" jsonschema:"optional event types to filter by"`
 	Limit        int      `json:"limit,omitempty" jsonschema:"optional max events to return (default 50)"`
-	AfterSeq     *int64   `json:"after_seq,omitempty" jsonschema:"optional sequence cursor: return only events with seq > after_seq, oldest-first"`
+	AfterSeq     *int64   `json:"after_seq,omitempty" jsonschema:"optional sequence cursor: return only events with seq > after_seq, oldest-first. On bounded history oldest_seq gives the first available sequence after the cursor before type filtering"`
 	SupervisorID string   `json:"supervisor_id,omitempty" jsonschema:"optional supervisor socket path"`
 }
 
@@ -1801,6 +1801,7 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		limit = 50
 	}
 
+	result := map[string]any{}
 	events, latestSeq, err := readEvents(ri.EventLogPath, args.Types, limit, args.AfterSeq)
 	if events == nil && ri.RuntimeID != "" {
 		if cl == nil {
@@ -1828,6 +1829,9 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 				page.add(event)
 			}
 			events, latestSeq = page.page(limit)
+			if page.oldestSeq != nil {
+				result["oldest_seq"] = *page.oldestSeq
+			}
 			err = nil
 		}
 	}
@@ -1838,7 +1842,8 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		events = []map[string]any{}
 	}
 
-	return nil, map[string]any{"events": events, "latest_seq": latestSeq}, nil
+	result["events"], result["latest_seq"] = events, latestSeq
+	return nil, result, nil
 }
 
 // registerResumed records the run a resume produced in the same registry the
