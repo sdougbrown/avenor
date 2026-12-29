@@ -22,10 +22,10 @@ const (
 func Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser, host string, opts mcpserver.CoreOptions) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	s := session{host: host, opts: opts}
+	s := session{host: host, opts: opts, ctx: ctx, notifications: make(chan notification)}
 	frames := make(chan []byte)
 	go readFrames(ctx, in, frames)
-	replies := make(chan response, 256)
+	replies := make(chan any, 256)
 	flushed := make(chan struct{})
 	broken, fail := context.WithCancel(context.Background())
 	defer fail()
@@ -51,12 +51,14 @@ func Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser, host strin
 	completed := make(chan response, maxRequests)
 serve:
 	for ctx.Err() == nil && broken.Err() == nil {
-		var reply response
+		var reply any
 		select {
 		case <-ctx.Done():
 			break serve
 		case <-broken.Done():
 			break serve
+		case n := <-s.notifications:
+			reply = n
 		case result := <-completed:
 			id := key(result.ID)
 			call := active[id]
@@ -104,14 +106,14 @@ serve:
 			case r.Method == "bridge.shutdown":
 				reply = r.reply(map[string]bool{"ok": true})
 				stop()
-			case r.Method != "tool.call":
+			case r.Method != "tool.call" && r.Method != "session.bind" && r.Method != "session.inbound" && r.Method != "session.unbind":
 				reply = r.reject(-32601, "method not found")
 			case len(active) >= maxRequests:
 				reply = r.reject(-32000, "too many requests")
 			default:
 				child, cancel := context.WithCancel(ctx)
 				active[id] = activeCall{child, cancel}
-				go func() { completed <- s.tool(child, r) }()
+				go func() { completed <- s.handle(child, r) }()
 				continue
 			}
 		}
@@ -137,6 +139,10 @@ serve:
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
+		s.conversations.Range(func(_, value any) bool {
+			value.(*conversation).unbind()
+			return true
+		})
 		for range active {
 			select {
 			case <-completed:

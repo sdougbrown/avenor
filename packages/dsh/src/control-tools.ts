@@ -1,7 +1,6 @@
 import type { ToolDefinitionLike } from './answer-tool.js'
 import { optionalString, renderTextOrDump, requiredString, toolOutputSchema } from './answer-tool.js'
 import { PROMPT_MODES, parsePromptMode, type PromptMode, type StatusView } from '@dougbots/avenor-core'
-import { defaultControlTools } from './tool-defaults.js'
 
 export const STATUS_TOOL_NAME = 'avenor_status'
 export const RESULT_TOOL_NAME = 'avenor_result'
@@ -50,7 +49,6 @@ export interface ControlTools {
   prompt(request: PromptRequest): Promise<unknown>
 }
 
-const controlDefaults = defaultControlTools
 
 /**
  * The registry validates a tool's canonical output as lossless JSON, and a
@@ -66,7 +64,7 @@ function jsonSafe(value: unknown): unknown {
  * bound conversation: they read and stop any run it knows, including one this
  * session never spawned.
  */
-export function controlToolDefinitions(control: ControlTools = controlDefaults): ToolDefinitionLike[] {
+export function controlToolDefinitions(control: ControlTools): ToolDefinitionLike[] {
   return [
     {
       name: STATUS_TOOL_NAME,

@@ -15,10 +15,7 @@ import {
   type SubagentStartRequest,
   type UserMessageLike,
 } from './types.js'
-import { defaultCoreTools } from './tool-defaults.js'
 
-/** Wiring the spike needs from a real broker. Kept behind a seam so the
- * provider's contract can be tested without a running `avenor`. */
 export interface AvenorSeam {
   /**
    * Start one run. `onPending` fires for each permission request the run blocks
@@ -34,6 +31,7 @@ export interface AvenorSeam {
       readonly messaging?: boolean
       /** The bound run id a messaging child addresses. */
       readonly parentRunId?: string
+      readonly sessionId?: string
     },
     onPending: (runId: string, permission: PendingPermission) => void,
   ): Promise<AvenorHandle>
@@ -84,6 +82,7 @@ export interface CoreTools {
     readonly label?: string
     readonly messaging?: boolean
     readonly parent_run_id?: string
+    readonly sessionId?: string
   } & AvenorSelection): Promise<{
     readonly run_id: string
     readonly runtime_id?: string
@@ -104,11 +103,10 @@ export interface CoreTools {
   kill(request: { readonly runId: string }): Promise<unknown>
 }
 
-const coreTools: CoreTools = defaultCoreTools
 
 export interface CoreSeamOptions {
   readonly selection?: AvenorSelection
-  readonly tools?: CoreTools
+  readonly tools: CoreTools
   readonly pollIntervalMs?: number
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   /** Make the child addressable as `parentRunId` in the broker. */
@@ -162,9 +160,8 @@ export function promptText(prompt: readonly ContentBlock[]): string {
     .join('\n')
 }
 
-/** The real seam: core's tools against the singleton supervisor. */
-export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
-  const tools = options.tools ?? coreTools
+export function createCoreSeam(options: CoreSeamOptions): AvenorSeam {
+  const tools = options.tools
   const pollIntervalMs = options.pollIntervalMs ?? 1000
   const sleep = options.sleep ?? defaultSleep
   // Drop explicit `undefined` fields once so the spawn spread below forwards
@@ -187,14 +184,15 @@ export function createCoreSeam(options: CoreSeamOptions = {}): AvenorSeam {
         ...(messaging === true
           ? {
               messaging: true,
-              ...(parentRunId === undefined ? {} : { parent_run_id: parentRunId }),
+              ...(request.sessionId !== undefined ? { sessionId: request.sessionId }
+                : parentRunId === undefined ? {} : { parent_run_id: parentRunId }),
             }
           : {}),
       })
 
       const runId = spawned.run_id
 
-      // `resultTool` returns early while a run is `waiting`, so a permission
+      // `result` returns early while a run is `waiting`, so a permission
       // request is a distinct outcome rather than a terminal error. Blocking
       // `result` never settles while the run waits, so the loop polls the
       // non-blocking form until the decision clears the request.
@@ -357,7 +355,7 @@ export function createAvenorProvider(
           prompt: promptText(request.prompt),
           ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
           ...(request.label === undefined ? {} : { label: request.label }),
-          ...(binding === undefined ? {} : { messaging: true, parentRunId: binding.runId }),
+          ...(binding === undefined ? {} : { messaging: true, sessionId, parentRunId: binding.runId }),
         },
         (runId, permission) => notifyParent(request.parent, runId, permission),
       )
@@ -368,15 +366,15 @@ export function createAvenorProvider(
         tracker.remember(handle.runId, request.parent)
         if (handle.runtimeId !== undefined) tracker.remember(handle.runtimeId, request.parent)
         if (sessionId !== undefined) {
-          tracker.ensureInbound(sessionId)
+          if (!liveDelegations.has(sessionId)) tracker.ensureInbound(sessionId)
           liveDelegations.set(sessionId, (liveDelegations.get(sessionId) ?? 0) + 1)
         }
       }
       // Both the result and dispose paths call this; once per handle.
-      const forgottenHandles = new Set<string>()
+      let forgotten = false
       const forget = (): void => {
-        if (forgottenHandles.has(handle.runId)) return
-        forgottenHandles.add(handle.runId)
+        if (forgotten) return
+        forgotten = true
         tracker?.forget(handle.runId)
         if (handle.runtimeId !== undefined) tracker?.forget(handle.runtimeId)
         if (sessionId === undefined) return

@@ -69,9 +69,9 @@ func loadSessionLabelSanitizeFixture(t *testing.T) sessionLabelSanitizeFixture {
 func TestSessionLabelSanitizeConformance(t *testing.T) {
 	for _, c := range loadSessionLabelSanitizeFixture(t).SanitizeCases {
 		t.Run(c.Name, func(t *testing.T) {
-			got := sanitizeSessionLabel(c.Input)
+			got := messaging.SanitizeSessionLabel(c.Input)
 			if got != c.Label {
-				t.Fatalf("sanitizeSessionLabel(%q) = %q, want %q", c.Input, got, c.Label)
+				t.Fatalf("messaging.SanitizeSessionLabel(%q) = %q, want %q", c.Input, got, c.Label)
 			}
 			if !messaging.ValidSessionName(got) {
 				t.Fatalf("sanitized label %q does not pass the name rule", got)
@@ -90,7 +90,7 @@ func TestSessionLabelDeriveConformance(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
-			if got := sanitizeSessionLabel(joinWorkLabel(c.Toplevel, c.Branch)); got != c.Label {
+			if got := messaging.SanitizeSessionLabel(joinWorkLabel(c.Toplevel, c.Branch)); got != c.Label {
 				t.Fatalf("label for %q on %q = %q, want %q", c.Toplevel, c.Branch, got, c.Label)
 			}
 		})

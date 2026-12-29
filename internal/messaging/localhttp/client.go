@@ -612,6 +612,15 @@ func (e *BrokerError) Error() string { return e.Message }
 // protocol refuses the rename instead of accepting it and refusing the next
 // send.
 func (t *Transport) RenameSelf(ctx context.Context, sessionID, name string) (messaging.RenameResult, error) {
+	return t.rename(ctx, sessionID, name, false)
+}
+
+// RenameDefault lets the broker resolve races between derived labels.
+func (t *Transport) RenameDefault(ctx context.Context, name string) (messaging.RenameResult, error) {
+	return t.rename(ctx, "", name, true)
+}
+
+func (t *Transport) rename(ctx context.Context, sessionID, name string, asDefault bool) (messaging.RenameResult, error) {
 	if t.IsClosed() {
 		return messaging.RenameResult{}, messaging.ErrTransportClosed
 	}
@@ -619,6 +628,9 @@ func (t *Transport) RenameSelf(ctx context.Context, sessionID, name string) (mes
 		return messaging.RenameResult{}, err
 	}
 	payload := map[string]any{"name": name}
+	if asDefault {
+		payload["default"] = true
+	}
 	if sessionID != "" {
 		payload["session_id"] = sessionID
 	}

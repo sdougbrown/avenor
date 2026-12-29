@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/runtime"
@@ -45,10 +44,10 @@ const (
 // empty reference, self, parent, the supervisor run id — is ever returned,
 // so a derived label is always reachable by name.
 func DefaultSessionLabel(dir string) string {
-	if label := sanitizeSessionLabel(derivedWorkLabel(dir)); labelUsable(label) {
+	if label := messaging.SanitizeSessionLabel(derivedWorkLabel(dir)); labelUsable(label) {
 		return label
 	}
-	if label := sanitizeSessionLabel(filepath.Base(dir)); labelUsable(label) {
+	if label := messaging.SanitizeSessionLabel(filepath.Base(dir)); labelUsable(label) {
 		return label
 	}
 	return ""
@@ -185,26 +184,6 @@ func gitOutput(dir string, args ...string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
-}
-
-// sanitizeSessionLabel turns a derived label into one that can pass
-// messaging.ValidSessionName: runes no identifier may hold are dropped under
-// messaging.StripDisallowedIdentifierRunes, path separators and whitespace
-// runs become a single separator, leading and trailing separators are trimmed,
-// and the result is truncated to the 64-rune name limit without splitting a
-// rune.
-func sanitizeSessionLabel(label string) string {
-	label = messaging.StripDisallowedIdentifierRunes(label)
-	label = strings.Map(func(r rune) rune {
-		if r == '/' || r == '\\' || unicode.IsSpace(r) {
-			return '-'
-		}
-		return r
-	}, label)
-	for strings.Contains(label, "--") {
-		label = strings.ReplaceAll(label, "--", "-")
-	}
-	return strings.Trim(truncateSessionLabel(label, messaging.MaxSessionNameRunes), "-")
 }
 
 // shortHost is a machine name without its domain: "grace.home.example.com" is

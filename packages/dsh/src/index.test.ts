@@ -55,15 +55,6 @@ function fakeRuntime() {
     async peers() {
       return { outcome: 'listed' }
     },
-    host: async () => ({
-      hostRunId: 'supervisor',
-      async message() {
-        return { outcome: 'sent' }
-      },
-      async peers() {
-        return { outcome: 'listed' }
-      },
-    }),
     async bind(sessionId) {
       calls.push(`bind:${sessionId}`)
       return { sessionId, runId: 'bound-1', brokerUrl: 'http://127.0.0.1:1', token: 'tok' }
@@ -80,16 +71,13 @@ function fakeRuntime() {
       parents.delete(runId)
     },
     parentFor: (runId) => parents.get(runId),
-    registerAsk(messageId) {
-      calls.push(`ask:${messageId}`)
-    },
     ensureInbound(sessionId) {
       calls.push(`inbound:${sessionId}`)
     },
     stopInbound(sessionId) {
       calls.push(`stop-inbound:${sessionId}`)
     },
-    stop() {
+    async stop() {
       calls.push('stop')
     },
   }

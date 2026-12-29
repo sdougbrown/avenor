@@ -37,6 +37,8 @@ type Message struct {
 	ID string
 	// From is the stamped sender run ID, or "unknown" when the broker sent none.
 	From string
+	// Sender is the broker's alternate sender identity, when available.
+	Sender string
 	// Text is the message body without any surface-specific footer.
 	Text string
 	// ExpectsReply reports an ask rather than a tell.
@@ -215,7 +217,7 @@ func Consume(ctx context.Context, cfg ConsumerConfig) error {
 				if id == "" {
 					id = row.MessageID
 				}
-				msg := Message{ID: id, From: sender, Text: decoded.Message, ExpectsReply: decoded.ExpectsReply, Answerable: true}
+				msg := Message{ID: id, From: sender, Sender: row.Sender, Text: decoded.Message, ExpectsReply: decoded.ExpectsReply, Answerable: true}
 				if decoded.ExpectsReply {
 					if row.FromRunID == "" {
 						msg.Answerable = false

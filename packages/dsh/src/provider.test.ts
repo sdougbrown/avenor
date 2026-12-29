@@ -491,14 +491,17 @@ describe('avenor subagent provider', () => {
   })
 
   it('stops the inbound loop only when the last live delegation is forgotten', async () => {
+    const started: string[] = []
+    const remembered: string[] = []
+    const forgotten: string[] = []
     const stopped: string[] = []
     const tracker = {
       async bind(sessionId: string) {
         return { runId: `bound-${sessionId}` }
       },
-      remember() {},
-      forget() {},
-      ensureInbound() {},
+      remember(id: string) { remembered.push(id) },
+      forget(id: string) { forgotten.push(id) },
+      ensureInbound(id: string) { started.push(id) },
       stopInbound(sessionId: string) {
         stopped.push(sessionId)
       },
@@ -516,6 +519,7 @@ describe('avenor subagent provider', () => {
         })
         return {
           runId,
+          runtimeId: `rt_${spawns}`,
           done,
           cancel: async () => {},
         }
@@ -528,12 +532,17 @@ describe('avenor subagent provider', () => {
     }
     const first = await startRun(provider, request)
     const second = await startRun(provider, request)
+    expect(started).toEqual(['sess-1'])
+    expect(remembered).toEqual(['run-1', 'rt_1', 'run-2', 'rt_2'])
     gates[0]({ ...terminal(), runId: 'run-1' })
     await first.result
+    await first.dispose()
+    expect(forgotten).toEqual(['run-1', 'rt_1'])
     // One delegation is still live, so the loop keeps polling.
     expect(stopped).toEqual([])
     gates[1]({ ...terminal(), runId: 'run-2' })
     await second.result
+    expect(forgotten).toEqual(remembered)
     expect(stopped).toEqual(['sess-1'])
   })
 

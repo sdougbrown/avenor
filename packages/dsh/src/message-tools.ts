@@ -3,9 +3,8 @@
 import messageSchema from './schemas/message.input.flat.json'
 import peersSchema from './schemas/peers.input.flat.json'
 import type { ToolDefinitionLike, ToolExecContext } from './answer-tool.js'
-import { renderTextOrDump, toolOutputSchema } from './answer-tool.js'
 import type { MessagingSurface } from './messaging.js'
-import { renderPeerList, renderPeerMatches } from '@dougbots/avenor-core'
+import { renderTextOrDump, toolOutputSchema } from './answer-tool.js'
 
 export const MESSAGE_TOOL_NAME = 'avenor_message'
 export const PEERS_TOOL_NAME = 'avenor_peers'
@@ -21,50 +20,6 @@ function renderValue(value: unknown) {
     return [{ type: 'text' as const, text: `message ${record.outcome}` }]
   }
   return renderTextOrDump(value)
-}
-
-/**
- * The peers tool's renderer, mirroring the MCP surface's `peersText`: a
- * successful `list` result carries an empty `text` and no `outcome`
- * (message.ts), so it composes the shared renderPeerList block; a lost listing
- * keeps its outcome text ahead of the (empty) list block, and rename/last
- * results keep their routed text. The generic text/outcome/dump fallback above
- * is never reachable for a listing.
- */
-function renderPeersValue(value: unknown) {
-  const record = (value ?? {}) as {
-    text?: unknown
-    outcome?: unknown
-    action?: unknown
-    peers?: unknown
-    matched_on?: unknown
-    search?: unknown
-  }
-  if (record.action === 'list' && Array.isArray(record.peers)) {
-    const listText = [record.text, renderPeerList(record.peers)]
-      .filter(part => typeof part === 'string' && part !== '')
-      .join('\n\n')
-    return [{ type: 'text' as const, text: listText }]
-  }
-  if (record.action === 'search' && Array.isArray(record.peers)) {
-    const search = (record.search ?? {}) as { query?: unknown; repo?: unknown; harness?: unknown; node?: unknown }
-    const matchedOn = (record.matched_on ?? {}) as Record<string, string>
-    const searchText = [
-      record.text,
-      renderPeerMatches(
-        record.peers,
-        matchedOn,
-        typeof search.query === 'string' ? search.query : '',
-        typeof search.repo === 'string' ? search.repo : '',
-        typeof search.harness === 'string' ? search.harness : '',
-        typeof search.node === 'string' ? search.node : '',
-      ),
-    ]
-      .filter(part => typeof part === 'string' && part !== '')
-      .join('\n\n')
-    return [{ type: 'text' as const, text: searchText }]
-  }
-  return renderValue(value)
 }
 
 /**
@@ -91,7 +46,7 @@ export function peersToolDefinition(surface: MessagingSurface): ToolDefinitionLi
     description:
       'List connected Avenor runs, rename a run label, read a peer\'s last agent message, publish this session\'s working-on blurb, or search peers by keyword.',
     parameters: peersSchema as unknown as ToolDefinitionLike['parameters'],
-    output: { schema: toolOutputSchema, render: (_args, value) => renderPeersValue(value) },
+    output: { schema: toolOutputSchema, render: (_args, value) => renderValue(value) },
     execute: async (args, exec) => surface.peers(args, sessionIdOf(exec)),
   }
 }

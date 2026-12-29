@@ -33,6 +33,8 @@ const (
 	SurfaceSidecar      Surface = "sidecar"
 	SurfacePiHost       Surface = "pi-host"
 	SurfacePiChild      Surface = "pi-child"
+	SurfaceDSHHost      Surface = "dsh-host"
+	SurfaceDSHChild     Surface = "dsh-child"
 	SurfaceOpenCode     Surface = "opencode"
 	// SurfaceMCPTS stays in the wire contract so asks recorded by the
 	// retired JavaScript MCP server can still resolve.
