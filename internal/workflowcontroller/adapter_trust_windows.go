@@ -5,6 +5,7 @@ package workflowcontroller
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,14 +14,23 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// securePath verifies that path and every ancestor up to the volume root exist
-// and are not symbolic links or other reparse points. A reparse point can
-// redirect the path to a file the operator did not register, so the trust
-// check refuses it rather than following it.
+// securePath verifies that path and every ancestor up to the volume root exist,
+// are not symbolic links or other reparse points, and are owned by the current
+// process user, BUILTIN\Administrators, or NT AUTHORITY\SYSTEM. A reparse point
+// can redirect the path to a file the operator did not register, and another
+// unprivileged local user's file could be replaced behind the adapter's back.
 func securePath(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return err
+	}
+	tokenUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return fmt.Errorf("%w: cannot read current user SID: %v", ErrAdapterUntrusted, err)
+	}
+	var user *windows.SID
+	if tokenUser != nil {
+		user = tokenUser.User.Sid
 	}
 	cur := abs
 	for {
@@ -31,12 +41,40 @@ func securePath(path string) error {
 		if isReparsePoint(fi) {
 			return fmt.Errorf("%w: %s is a symbolic link or reparse point", ErrAdapterUntrusted, cur)
 		}
+		if err := checkOwner(cur, user); err != nil {
+			return err
+		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
 			return nil
 		}
 		cur = parent
 	}
+}
+
+// checkOwner refuses path unless its owner is the current process user, an
+// administrator, or SYSTEM.
+func checkOwner(path string, user *windows.SID) error {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return fmt.Errorf("%w: cannot read owner of %s: %v", ErrAdapterUntrusted, path, err)
+	}
+	if sd == nil {
+		return fmt.Errorf("%w: cannot read owner of %s", ErrAdapterUntrusted, path)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return fmt.Errorf("%w: cannot read owner of %s: %v", ErrAdapterUntrusted, path, err)
+	}
+	if owner == nil {
+		return fmt.Errorf("%w: cannot read owner of %s", ErrAdapterUntrusted, path)
+	}
+	if (user != nil && owner.Equals(user)) ||
+		owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
+		owner.IsWellKnown(windows.WinLocalSystemSid) {
+		return nil
+	}
+	return fmt.Errorf("%w: %s is owned by %s, not the current user or an administrator", ErrAdapterUntrusted, path, owner.String())
 }
 
 // isReparsePoint reports whether fi names a symbolic link or any other
@@ -52,13 +90,16 @@ func isReparsePoint(fi os.FileInfo) bool {
 // execIdentity is the full file identity of a resolved executable, recorded
 // at load time and rechecked before every execution. The volume serial number
 // and file index identify the file, while size, last-write time, and creation
-// time expose a replacement even when NTFS reuses a file index.
+// time expose a replacement even when NTFS reuses a file index. The SHA-256
+// digest of the file bytes catches an in-place rewrite whose timestamps were
+// forged back.
 type execIdentity struct {
 	dev     uint64
 	ino     uint64
 	size    int64
 	mtimeNS int64
 	ctimeNS int64
+	digest  [sha256.Size]byte
 }
 
 // resolveSecureExecutable validates a manifest executable and records its
@@ -109,8 +150,9 @@ func hasExecutableExtension(path string) bool {
 	}
 }
 
-// fileIdentity reads the file's volume, file index, size, and timestamps from
-// an open handle, so the identity belongs to the exact file opened.
+// fileIdentity reads the file's volume, file index, size, timestamps, and
+// SHA-256 digest from one open handle, so the identity and digest belong to
+// the exact file opened.
 func fileIdentity(path string) (execIdentity, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -121,12 +163,19 @@ func fileIdentity(path string) (execIdentity, error) {
 	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
 		return execIdentity{}, fmt.Errorf("%w: cannot read file identity of %s: %v", ErrAdapterUntrusted, path, err)
 	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return execIdentity{}, fmt.Errorf("%w: cannot hash %s: %v", ErrAdapterUntrusted, path, err)
+	}
+	var digest [sha256.Size]byte
+	copy(digest[:], h.Sum(nil))
 	return execIdentity{
 		dev:     uint64(info.VolumeSerialNumber),
 		ino:     uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow),
 		size:    int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow),
 		mtimeNS: info.LastWriteTime.Nanoseconds(),
 		ctimeNS: info.CreationTime.Nanoseconds(),
+		digest:  digest,
 	}, nil
 }
 
@@ -152,15 +201,17 @@ func (m *AdapterManifest) recheckTrust() error {
 }
 
 // verifyExecIdentity re-resolves the manifest executable and compares its
-// identity with the state recorded at load. The manifest executable path must
-// still resolve to the same file with the same metadata.
+// identity and content digest with the state recorded at load. The manifest
+// executable path must still resolve to the same file with the same metadata
+// and bytes.
 func (m *AdapterManifest) verifyExecIdentity() error {
 	resolved, id, err := resolveSecureExecutable(m.Executable)
 	if err != nil {
 		return fmt.Errorf("%w: executable: %v", ErrAdapterChanged, err)
 	}
 	if resolved != m.ResolvedPath || id.dev != m.Dev || id.ino != m.Ino ||
-		id.size != m.Size || id.mtimeNS != m.MtimeNS || id.ctimeNS != m.CtimeNS {
+		id.size != m.Size || id.mtimeNS != m.MtimeNS || id.ctimeNS != m.CtimeNS ||
+		id.digest != m.execDigest {
 		return fmt.Errorf("%w: executable %s changed since load", ErrAdapterChanged, m.Executable)
 	}
 	return nil
