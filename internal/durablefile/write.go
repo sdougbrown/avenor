@@ -1,3 +1,5 @@
+// Package durablefile provides durability primitives shared by the workflow
+// and workflow-controller stores.
 package durablefile
 
 import (

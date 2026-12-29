@@ -192,6 +192,18 @@ func TestWriteFileAtomicExclusiveReportsPublishedTemp(t *testing.T) {
 	}
 }
 
+func TestFsyncDirFlushesDirectory(t *testing.T) {
+	if err := FsyncDir(t.TempDir()); err != nil {
+		t.Fatalf("FsyncDir: %v", err)
+	}
+}
+
+func TestFsyncDirMissingFails(t *testing.T) {
+	if err := FsyncDir(filepath.Join(t.TempDir(), "absent")); err == nil {
+		t.Fatal("FsyncDir on a missing directory = nil, want an error")
+	}
+}
+
 func TestWriteFileAtomicCommitFailureRemovesTemp(t *testing.T) {
 	dir := t.TempDir()
 	// A directory at the target path makes the rename fail.

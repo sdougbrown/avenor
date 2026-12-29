@@ -406,6 +406,28 @@ func TestIndependentRootsDoNotShare(t *testing.T) {
 	}
 }
 
+func TestBudgetPathRefusesSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.json")
+	if err := os.WriteFile(target, []byte("sentinel"), 0o600); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	link := filepath.Join(dir, "budget.json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink not available: %v", err)
+	}
+
+	if _, err := CreateRoot(link, 2); err == nil {
+		t.Fatal("CreateRoot followed a pre-placed symlink")
+	}
+	if _, err := Open(link); err == nil {
+		t.Fatal("Open followed a pre-placed symlink")
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "sentinel" {
+		t.Fatalf("symlink target = %q (err %v), want the untouched sentinel", data, err)
+	}
+}
+
 func TestOpenMissingFileFails(t *testing.T) {
 	_, err := Open(filepath.Join(t.TempDir(), "nope.json"))
 	if err == nil {
