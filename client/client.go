@@ -194,12 +194,12 @@ func (c *Client) AuthenticateOwner(cap OwnerCapability) error {
 	if !ok {
 		return errors.New("owner authentication requires a unix control socket")
 	}
-	uid, err := peerUIDFunc(unixConn)
-	if err != nil {
+	if err := verifyPeerOwnership(unixConn, c.conn.RemoteAddr().String()); err != nil {
+		var foreign *ForeignPeerError
+		if errors.As(err, &foreign) {
+			return err
+		}
 		return fmt.Errorf("read peer credentials for control socket: %w", err)
-	}
-	if euid := uint32(os.Geteuid()); uid != euid {
-		return &ForeignPeerError{SocketPath: c.conn.RemoteAddr().String(), PeerUID: uid, EUID: euid}
 	}
 	return c.authenticateOwnerUntil(cap, time.Now().Add(OwnerAttachTimeout))
 }
@@ -238,14 +238,13 @@ func AttachOwner(socketPath string) (*Client, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("dial control socket %s: not a unix socket", socketPath)
 	}
-	uid, err := peerUIDFunc(unixConn)
-	if err != nil {
+	if err := verifyPeerOwnership(unixConn, socketPath); err != nil {
 		_ = conn.Close()
+		var foreign *ForeignPeerError
+		if errors.As(err, &foreign) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("read peer credentials for control socket %s: %w", socketPath, err)
-	}
-	if euid := uint32(os.Geteuid()); uid != euid {
-		_ = conn.Close()
-		return nil, &ForeignPeerError{SocketPath: socketPath, PeerUID: uid, EUID: euid}
 	}
 	// The path can be rebound between the pre-dial check and the dial, so the
 	// connected socket must still be the record's before any credential is

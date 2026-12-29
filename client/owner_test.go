@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,12 @@ import (
 func testOwnerSocket(t *testing.T) (string, *control.ControlServer) {
 	t.Helper()
 	srv, _ := controltest.NewServer(control.NewState("run_1", "", 0))
-	path := filepath.Join(t.TempDir(), "control.sock")
+	dir, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "control.sock")
 	if err := srv.Start(path); err != nil {
 		t.Fatalf("start control server: %v", err)
 	}
@@ -30,6 +36,9 @@ func testOwnerSocket(t *testing.T) (string, *control.ControlServer) {
 // peer of another uid, even when the socket is replaced after the record was
 // validated.
 func TestOwnerAttachSocketSwapLeaksNoSecret(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX peer credentials are unsupported on Windows")
+	}
 	path, _ := testOwnerSocket(t)
 
 	origHook, origPeerUID := beforeOwnerAttachDial, peerUIDFunc
@@ -175,6 +184,9 @@ func TestOwnerAttachRevalidatesAfterDial(t *testing.T) {
 // TestAuthenticateOwnerBindsThePeer proves the bare handshake refuses a foreign
 // peer too, so no exported path can write credentials to one.
 func TestAuthenticateOwnerBindsThePeer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX peer credentials are unsupported on Windows")
+	}
 	path, _ := testOwnerSocket(t)
 	origPeerUID := peerUIDFunc
 	t.Cleanup(func() { peerUIDFunc = origPeerUID })

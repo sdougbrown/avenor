@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -88,7 +89,12 @@ func bindErrorCode(t *testing.T, err error) string {
 
 func bindServer(t *testing.T, h *bindHandler) *client.Client {
 	t.Helper()
-	socketPath := filepath.Join(t.TempDir(), "ctrl.sock")
+	dir, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socketPath := filepath.Join(dir, "ctrl.sock")
 	srv, owner := controltest.NewServer(control.NewState("run_test", "", 0))
 	srv.SetStableHandler(h)
 	if err := srv.Start(socketPath); err != nil {
