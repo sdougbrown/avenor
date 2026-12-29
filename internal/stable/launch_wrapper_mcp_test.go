@@ -38,7 +38,9 @@ func runtimeCount(sup *Supervisor) int {
 func TestSpawnMCPDeniesWrapperWithoutPolicy(t *testing.T) {
 	t.Parallel()
 	sup, got := mcpTestSupervisor(t, nil)
-	_, err := sup.SpawnMCP([]byte(`{"dir":"` + t.TempDir() + `","launch_wrapper":["nice","-n","5"]}`))
+	_, err := sup.SpawnMCP(mustJSON(t, map[string]any{
+		"dir": t.TempDir(), "launch_wrapper": []string{"nice", "-n", "5"},
+	}))
 	if err == nil {
 		t.Fatal("SpawnMCP() = nil, want disabled error")
 	}
@@ -57,10 +59,10 @@ func TestSpawnMCPDeniesWrapperWithoutPolicy(t *testing.T) {
 // denial of every non-exact variant.
 func TestSpawnMCPAllowlistEnforcement(t *testing.T) {
 	t.Parallel()
-	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, `{
+	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, hostAbsJSON(`{
 		"allowed_argv":[["/usr/bin/nice","-n","5"]],
 		"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]
-	}`))
+	}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,27 +71,22 @@ func TestSpawnMCPAllowlistEnforcement(t *testing.T) {
 		wrapper []string
 		wantErr string
 	}{
-		{"exact match", []string{"/usr/bin/nice", "-n", "5"}, ""},
+		{"exact match", []string{platformAbs("/usr/bin/nice"), "-n", "5"}, ""},
 		{"basename vs absolute", []string{"nice", "-n", "5"}, "launch_wrapper: argv is not allowed by this supervisor"},
-		{"changed flag value", []string{"/usr/bin/nice", "-n", "10"}, "launch_wrapper: argv is not allowed by this supervisor"},
-		{"reordered args", []string{"-n", "5", "/usr/bin/nice"}, "launch_wrapper: argv is not allowed by this supervisor"},
-		{"extra arg", []string{"/usr/bin/nice", "-n", "5", "x"}, "launch_wrapper: argv is not allowed by this supervisor"},
-		{"missing arg", []string{"/usr/bin/nice", "-n"}, "launch_wrapper: argv is not allowed by this supervisor"},
-		{"different executable", []string{"/bin/sh", "-n", "5"}, "launch_wrapper: argv is not allowed by this supervisor"},
-		{"named wrapper's argv", []string{"/bin/wrap", "--ro"}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"changed flag value", []string{platformAbs("/usr/bin/nice"), "-n", "10"}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"reordered args", []string{"-n", "5", platformAbs("/usr/bin/nice")}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"extra arg", []string{platformAbs("/usr/bin/nice"), "-n", "5", "x"}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"missing arg", []string{platformAbs("/usr/bin/nice"), "-n"}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"different executable", []string{platformAbs("/bin/sh"), "-n", "5"}, "launch_wrapper: argv is not allowed by this supervisor"},
+		{"named wrapper's argv", []string{platformAbs("/bin/wrap"), "--ro"}, "launch_wrapper: argv is not allowed by this supervisor"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			sup, got := mcpTestSupervisor(t, policy)
-			raw := `{"dir":"` + t.TempDir() + `","prompt":"hi","launch_wrapper":[`
-			for i, el := range tt.wrapper {
-				if i > 0 {
-					raw += ","
-				}
-				raw += `"` + el + `"`
-			}
-			raw += `]}`
-			_, err := sup.SpawnMCP([]byte(raw))
+			raw := mustJSON(t, map[string]any{
+				"dir": t.TempDir(), "prompt": "hi", "launch_wrapper": tt.wrapper,
+			})
+			_, err := sup.SpawnMCP(raw)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("SpawnMCP() = %v, want nil", err)
@@ -138,7 +135,9 @@ func TestSpawnMCPDeniesInheritedWrapperOnResume(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	_, err := sup.SpawnMCP([]byte(`{"dir":"` + dir + `","prompt":"hi","session_id":"ses_mcp_wrapper"}`))
+	_, err := sup.SpawnMCP(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "session_id": "ses_mcp_wrapper",
+	}))
 	if err == nil || err.Error() != "launch_wrapper: disabled for MCP on this supervisor" {
 		t.Fatalf("SpawnMCP() error = %v, want exact disabled error for inherited wrapper", err)
 	}
@@ -149,7 +148,7 @@ func TestSpawnMCPDeniesInheritedWrapperOnResume(t *testing.T) {
 func TestSpawnMCPUnwrappedAlwaysAllowed(t *testing.T) {
 	t.Parallel()
 	sup, got := mcpTestSupervisor(t, nil)
-	if _, err := sup.SpawnMCP([]byte(`{"dir":"` + t.TempDir() + `","prompt":"hi"}`)); err != nil {
+	if _, err := sup.SpawnMCP(mustJSON(t, map[string]any{"dir": t.TempDir(), "prompt": "hi"})); err != nil {
 		t.Fatalf("SpawnMCP() = %v, want nil", err)
 	}
 	if len(*got) != 0 {
@@ -159,12 +158,12 @@ func TestSpawnMCPUnwrappedAlwaysAllowed(t *testing.T) {
 
 func TestSpawnMCPPlacement(t *testing.T) {
 	const policyJSON = `{"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]}`
-	rosterPath := writeStage5Roster(t, t.TempDir(), `{"tool":{"backend":"poo","agent":"search","command":"/bin/other"}}`)
+	rosterPath := writeStage5Roster(t, t.TempDir(), fmt.Sprintf(`{"tool":{"backend":"poo","agent":"search","command":%q}}`, platformAbs("/bin/other")))
 	for _, tc := range []struct {
 		name, fields, wantError string
 		wantWrapper             []string
 	}{
-		{"selected", `,"placement":"review-ro"`, "", []string{"/bin/wrap", "--ro"}},
+		{"selected", `,"placement":"review-ro"`, "", []string{platformAbs("/bin/wrap"), "--ro"}},
 		{"omitted", "", "", nil},
 		{"unknown", `,"placement":"stale"`, `placement: unknown ID "stale"`, nil},
 		{"direct is not reserved", `,"placement":"direct"`, `placement: unknown ID "direct"`, nil},
@@ -179,15 +178,15 @@ func TestSpawnMCPPlacement(t *testing.T) {
 		{"conflicting resume wrapper", `,"session_id":"ses_other_wrapper","placement":"review-ro"`, `cannot resume session "ses_other_wrapper" with launch_wrapper`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, policyJSON))
+			policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, hostAbsJSON(policyJSON)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			sup, got := mcpTestSupervisor(t, policy)
 			sup.rememberSessionIdentity("ses_other_wrapper", effectiveIdentity{
-				Backend: "pi", LaunchWrapper: []string{"/bin/other"},
+				Backend: "pi", LaunchWrapper: []string{platformAbs("/bin/other")},
 			}, nil)
-			raw := fmt.Appendf(nil, `{"dir":%q,"prompt":"hi"%s}`, t.TempDir(), tc.fields)
+			raw := fmt.Appendf(nil, `{"dir":%q,"prompt":"hi"%s}`, t.TempDir(), hostAbsJSON(tc.fields))
 			_, err = sup.SpawnMCP(raw)
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) {

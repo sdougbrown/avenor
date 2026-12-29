@@ -150,13 +150,16 @@ func TestResolveKeyUnsetEnvFails(t *testing.T) {
 }
 
 func TestDefaultDirXDG(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "/xdg/abs")
-	if got := DefaultDir(); got != filepath.Join("/xdg/abs", "avenor") {
+	xdg := filepath.Join(t.TempDir(), "abs")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	if got := DefaultDir(); got != filepath.Join(xdg, "avenor") {
 		t.Fatalf("DefaultDir = %q", got)
 	}
 	t.Setenv("XDG_CONFIG_HOME", "relative")
-	t.Setenv("HOME", "/home/tester")
-	if got := DefaultDir(); got != filepath.Join("/home/tester", ".config", "avenor") {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if got := DefaultDir(); got != filepath.Join(home, ".config", "avenor") {
 		t.Fatalf("relative XDG should fall back to HOME: %q", got)
 	}
 }

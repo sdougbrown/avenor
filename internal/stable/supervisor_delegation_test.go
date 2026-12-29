@@ -49,10 +49,10 @@ func TestSpawnDelegationRequiresMessagingAndSocket(t *testing.T) {
 func TestSpawnDelegationReachesProvider(t *testing.T) {
 	t.Parallel()
 	socket := newStableSocketPath(t, "delegation-launch")
-	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, `{
+	policy, err := LoadMCPLaunchWrapperPolicy(writePolicyFile(t, hostAbsJSON(`{
 		"allowed_argv":[["/usr/bin/nice"]],
 		"launch_wrappers":[{"id":"review-ro","description":"Review read-only","argv":["/bin/wrap","--ro"]}]
-	}`))
+	}`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestRequireBoundParentRefusesAnUnknownRuntime(t *testing.T) {
 func TestSpawnMCPNestedDelegationTracksParent(t *testing.T) {
 	t.Parallel()
 	n := newNestedSupervisor(t)
-	wrapper := []string{"/bin/wrap", "--ro"}
+	wrapper := []string{platformAbs("/bin/wrap"), "--ro"}
 	parent, err := n.sup.spawn(SpawnParams{
 		Prompt: "work", Dir: t.TempDir(), Backend: "poo",
 		Messaging: new(true), Delegation: new(true), LaunchWrapper: wrapper,

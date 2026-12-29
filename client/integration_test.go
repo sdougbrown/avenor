@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,7 +18,14 @@ import (
 // the connection lands in the server's subscriber set and receives published
 // events without the caller having to call subscribe first.
 func TestSubscribeRuntimeWithoutExplicitSubscribeDeliversEvents(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "ctrl.sock")
+	// A short directory keeps the AF_UNIX socket path under Windows' 108-byte
+	// sockaddr_un.sun_path limit.
+	dir, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socketPath := filepath.Join(dir, "ctrl.sock")
 
 	srv, _ := controltest.NewServer(control.NewState("run_test", "", 0))
 	if err := srv.Start(socketPath); err != nil {

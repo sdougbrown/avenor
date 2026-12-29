@@ -29,10 +29,30 @@ afterEach(() => {
   for (const dir of temporaries.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
+const catCmd = process.platform === 'win32'
+  ? [process.execPath, '-e', 'process.stdin.pipe(process.stdout)']
+  : ['/bin/cat']
+
+function exitCmd(code: number): string[] {
+  return process.platform === 'win32'
+    ? [process.execPath, '-e', `process.exit(${code})`]
+    : ['/bin/sh', '-c', `exit ${code}`]
+}
+
+function writeMarkerCmd(marker: string): string[] {
+  return process.platform === 'win32'
+    ? [process.execPath, '-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran\\n')`]
+    : ['/bin/sh', '-c', `echo ran > ${marker}`]
+}
+
+const sleepCmd = process.platform === 'win32'
+  ? [process.execPath, '-e', 'setTimeout(() => {}, 5000)']
+  : ['/bin/sh', '-c', 'exec sleep 5']
+
 describe('runAvenorCommand stdin', () => {
   it('delivers the given text byte for byte, adding no newline', async () => {
     const text = 'naïve ☃ — line one\nline two\n\n'
-    const result = await runAvenorCommand(['/bin/cat'], {}, undefined, text)
+    const result = await runAvenorCommand(catCmd, {}, undefined, text)
 
     expect(result).toEqual({ code: 0, stdout: text, stderr: '' })
     // The trailing newlines are the caller's, not an artifact of the write.
@@ -42,20 +62,20 @@ describe('runAvenorCommand stdin', () => {
 
   it('closes stdin for empty text instead of skipping the write', async () => {
     // An empty message is still a message: the child sees EOF and no bytes.
-    expect(await runAvenorCommand(['/bin/cat'], {}, undefined, '')).toEqual({ code: 0, stdout: '', stderr: '' })
+    expect(await runAvenorCommand(catCmd, {}, undefined, '')).toEqual({ code: 0, stdout: '', stderr: '' })
   })
 
   it('leaves stdin untouched when no text is given', async () => {
     // The long-lived feed children take no stdin; nothing is written into
     // theirs.
-    expect(await runAvenorCommand(['/bin/cat'], {})).toEqual({ code: 0, stdout: '', stderr: '' })
+    expect(await runAvenorCommand(catCmd, {})).toEqual({ code: 0, stdout: '', stderr: '' })
   })
 
   it('reports the exit instead of crashing when the child dies unread', async () => {
     // A child that exits before draining its pipe breaks the write with EPIPE;
     // the exit it already reported is the call's one answer, never an unhandled
     // stream error and never a second result.
-    const result = await runAvenorCommand(['/bin/sh', '-c', 'exit 3'], {}, undefined, 'x'.repeat(1 << 20))
+    const result = await runAvenorCommand(exitCmd(3), {}, undefined, 'x'.repeat(1 << 20))
 
     expect(result).toEqual({ code: 3, stdout: '', stderr: '' })
   })
@@ -75,7 +95,7 @@ describe('runAvenorCommand stdin', () => {
     const controller = new AbortController()
     controller.abort()
 
-    const result = await runAvenorCommand(['/bin/sh', '-c', `echo ran > ${marker}`], {}, controller.signal, 'text')
+    const result = await runAvenorCommand(writeMarkerCmd(marker), {}, controller.signal, 'text')
     await new Promise(resolve => setTimeout(resolve, 50))
 
     expect(result).toEqual({ code: null, stdout: '', stderr: '' })
@@ -84,7 +104,7 @@ describe('runAvenorCommand stdin', () => {
 
   it('kills a child that outlives its abort and reports the uncertainty', async () => {
     const controller = new AbortController()
-    const pending = runAvenorCommand(['/bin/sh', '-c', 'exec sleep 5'], {}, controller.signal, 'text')
+    const pending = runAvenorCommand(sleepCmd, {}, controller.signal, 'text')
     setTimeout(() => controller.abort(), 50)
 
     expect((await pending).code).toBeNull()

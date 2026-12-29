@@ -4,6 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { Supervisor, messageTool as realMessageTool, parseLifecycleNotice, type StatusResult, type WorkflowResult } from '@dougbots/avenor-core'
+import { resolveFakeAvenorBinary } from '../../core/test/fixtures/fake-avenor-bin.js'
 import extensionFactory, {
   type ExtensionDeps,
   buildCompletionText,
@@ -4673,7 +4674,7 @@ describe('avenor_spawn parent run id', () => {
     let h: Awaited<ReturnType<typeof createMultiSupervisorHarness>> | undefined
     try {
       process.env.AVENOR_HOME = home
-      process.env.AVENOR_BIN = path.resolve(import.meta.dir, '../../core/test/fixtures/fake-avenor.ts')
+      process.env.AVENOR_BIN = resolveFakeAvenorBinary()
       sup = await Supervisor.get()
       const canonical = sup.supervisorId
       const equivalent = `${path.dirname(canonical)}/../sockets/${path.basename(canonical)}`

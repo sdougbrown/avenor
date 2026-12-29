@@ -8,6 +8,7 @@ import {
   attachOwner,
   attachOwnerWithSeams,
   ForeignPeerError,
+  loadOwnerRecord,
   OwnerSocketAbsentError,
   ownerRecordPath,
   StaleOwnerRecordError,
@@ -47,14 +48,33 @@ async function listenSocket(socketPath: string): Promise<ListeningSocket> {
   return state
 }
 
+function socketIdentity(socketPath: string): { dev: string; ino: string } {
+  try {
+    const info = fs.lstatSync(socketPath, { bigint: true })
+    return { dev: String(info.dev), ino: String(info.ino) }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    if (process.platform !== 'win32' || (code !== 'EACCES' && code !== 'EPERM')) throw err
+    try {
+      const info = fs.statSync(socketPath, { bigint: true })
+      return { dev: String(info.dev), ino: String(info.ino) }
+    } catch (statErr) {
+      const statCode = (statErr as NodeJS.ErrnoException).code
+      if (statCode === 'EACCES' || statCode === 'EPERM') {
+        return { dev: '0', ino: '0' }
+      }
+      throw statErr
+    }
+  }
+}
+
 function publishRecord(socketPath: string): void {
-  const info = fs.lstatSync(socketPath, { bigint: true })
   fs.writeFileSync(
     ownerRecordPath(socketPath),
     JSON.stringify({
       version: 1,
       socket: socketPath,
-      socket_identity: { dev: String(info.dev), ino: String(info.ino) },
+      socket_identity: socketIdentity(socketPath),
       capability_id: 'a'.repeat(32),
       secret: 'b'.repeat(64),
       owner_pid: process.pid,
@@ -79,7 +99,7 @@ describe('owner socket binding', () => {
     expect(listening.connections).toBe(0)
   })
 
-  it('fails closed when the socket directory is group- or other-writable without the sticky bit', async () => {
+  it.skipIf(process.platform === 'win32')('fails closed when the socket directory is group- or other-writable without the sticky bit', async () => {
     const dir = temporaryDir()
     fs.chmodSync(dir, 0o777)
     const socketPath = path.join(dir, 'open-dir.sock')
@@ -103,7 +123,7 @@ describe('owner socket binding', () => {
     expect(listening.connections).toBe(0)
   })
 
-  it('rejects a socket replaced between validation and the dial without sending credentials', async () => {
+  it.skipIf(process.platform === 'win32')('rejects a socket replaced between validation and the dial without sending credentials', async () => {
     const dir = temporaryDir()
     const socketPath = path.join(dir, 'stable.sock')
     const replacementPath = path.join(dir, 'replacement.sock')
@@ -120,6 +140,49 @@ describe('owner socket binding', () => {
   })
 })
 
+describe('owner attach without a POSIX effective uid', () => {
+  function withoutPOSIXEUID<T>(fn: () => T): T {
+    const original = process.geteuid
+    Object.defineProperty(process, 'geteuid', { value: undefined, configurable: true })
+    try {
+      return fn()
+    } finally {
+      Object.defineProperty(process, 'geteuid', { value: original, configurable: true })
+    }
+  }
+
+  it('validates a 0666 owner record when geteuid is unavailable', async () => {
+    const dir = temporaryDir()
+    const socketPath = path.join(dir, 'win.sock')
+    await listenSocket(socketPath)
+    publishRecord(socketPath)
+    fs.chmodSync(ownerRecordPath(socketPath), 0o666)
+
+    const record = withoutPOSIXEUID(() => loadOwnerRecord(socketPath))
+    expect(record.socket).toBe(socketPath)
+  })
+
+  it('binds a socket without POSIX uid checks when geteuid is unavailable', async () => {
+    const dir = temporaryDir()
+    const socketPath = path.join(dir, 'win-bind.sock')
+    const listening = await listenSocket(socketPath)
+    publishRecord(socketPath)
+    fs.chmodSync(ownerRecordPath(socketPath), 0o666)
+    const stop = new Error('before dial')
+
+    await expect(
+      withoutPOSIXEUID(() =>
+        attachOwnerWithSeams(socketPath, {
+          beforeDial: () => {
+            throw stop
+          },
+        }),
+      ),
+    ).rejects.toBe(stop)
+    expect(listening.connections).toBe(0)
+  })
+})
+
 describe('owner record validation', () => {
   function rewriteRecord(
     recordPath: string,
@@ -132,10 +195,12 @@ describe('owner record validation', () => {
 
   const cases: Array<{
     name: string
+    skipWindows?: boolean
     corrupt: (recordPath: string, socketPath: string) => void
   }> = [
     {
       name: 'a record another uid can read',
+      skipWindows: true,
       corrupt: (recordPath) => fs.chmodSync(recordPath, 0o644),
     },
     {
@@ -161,7 +226,7 @@ describe('owner record validation', () => {
   ]
 
   for (const testCase of cases) {
-    it(`rejects ${testCase.name} without sending credentials`, async () => {
+    it.skipIf(process.platform === 'win32' && testCase.skipWindows === true)(`rejects ${testCase.name} without sending credentials`, async () => {
       const dir = temporaryDir()
       const socketPath = path.join(dir, 'record.sock')
       const listening = await listenSocket(socketPath)

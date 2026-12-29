@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 	"time"
 )
@@ -30,13 +31,15 @@ func TestRecord(t *testing.T) {
 	if err = json.Unmarshal(raw, &record); err != nil || record.MessageID != "av1.ask" || record.AskerRunID != "rt_sender" {
 		t.Fatalf("record=%+v err=%v", record, err)
 	}
-	info, err := os.Stat(filepath.Join(dir, "av1.ask.json"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("file mode=%v err=%v", info, err)
-	}
-	info, err = os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0700 {
-		t.Fatalf("dir mode=%v err=%v", info, err)
+	if goruntime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(dir, "av1.ask.json"))
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("file mode=%v err=%v", info, err)
+		}
+		info, err = os.Stat(dir)
+		if err != nil || info.Mode().Perm() != 0700 {
+			t.Fatalf("dir mode=%v err=%v", info, err)
+		}
 	}
 }
 

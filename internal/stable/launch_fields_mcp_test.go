@@ -19,7 +19,7 @@ import (
 func stubPooOnPath(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "poo")
+	path := filepath.Join(dir, testPooExecutable())
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +102,10 @@ func TestSpawnMCPRefusesRosterLaunchFields(t *testing.T) {
 			sup, created := mcpLaunchFieldsSupervisor(t)
 			dir := t.TempDir()
 			rosterPath := writeStage5Roster(t, dir, `{"tool":`+tc.entry+`}`)
-			raw := `{"dir":"` + dir + `","prompt":"hi","roster_file":"` + rosterPath +
-				`","roster_entry":"tool","idempotency_key":"mcp-launch-fields"}`
+			raw := mustJSON(t, map[string]any{
+				"dir": dir, "prompt": "hi", "roster_file": rosterPath,
+				"roster_entry": "tool", "idempotency_key": "mcp-launch-fields",
+			})
 
 			_, err := sup.SpawnMCP([]byte(raw))
 			want := `roster entry "tool": launch fields are disabled for MCP spawns (` + tc.field + `)`
@@ -148,7 +150,9 @@ func TestSpawnMCPAllowsRosterEntryWithoutLaunchFields(t *testing.T) {
 	dir := t.TempDir()
 	rosterPath := writeStage5Roster(t, dir, `{"tool":{"backend":"poo","agent":"search"}}`)
 
-	out, err := sup.SpawnMCP([]byte(`{"dir":"` + dir + `","prompt":"hi","roster_file":"` + rosterPath + `","roster_entry":"tool"}`))
+	out, err := sup.SpawnMCP(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "roster_file": rosterPath, "roster_entry": "tool",
+	}))
 	if err != nil {
 		t.Fatalf("SpawnMCP() = %v, want nil", err)
 	}
@@ -188,8 +192,10 @@ func TestSpawnMCPRefusesNonDefaultLaunchOnResume(t *testing.T) {
 	defer sup.cancelRuntime(seed.RuntimeID)
 	waitSeedFinished(t, sup, seed)
 
-	_, err = sup.SpawnMCP([]byte(`{"dir":"` + dir + `","prompt":"hi","session_id":"` + seed.SessionID +
-		`","roster_file":"` + rosterPath + `","roster_entry":"tool"}`))
+	_, err = sup.SpawnMCP(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "session_id": seed.SessionID,
+		"roster_file": rosterPath, "roster_entry": "tool",
+	}))
 	want := `roster entry "tool": launch fields are disabled for MCP spawns (command)`
 	if err == nil || err.Error() != want {
 		t.Fatalf("SpawnMCP() error = %v, want %q", err, want)
@@ -215,8 +221,10 @@ func TestSpawnMCPAllowsDefaultLaunchResume(t *testing.T) {
 	defer sup.cancelRuntime(seed.RuntimeID)
 	waitSeedFinished(t, sup, seed)
 
-	out, err := sup.SpawnMCP([]byte(`{"dir":"` + dir + `","prompt":"hi","session_id":"` + seed.SessionID +
-		`","roster_file":"` + rosterPath + `","roster_entry":"tool"}`))
+	out, err := sup.SpawnMCP(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "session_id": seed.SessionID,
+		"roster_file": rosterPath, "roster_entry": "tool",
+	}))
 	if err != nil {
 		t.Fatalf("SpawnMCP() resume = %v, want nil", err)
 	}
@@ -234,7 +242,9 @@ func TestSpawnWithRosterLaunchFieldsIsAllowed(t *testing.T) {
 	dir := t.TempDir()
 	rosterPath := writeStage5Roster(t, dir, `{"tool":{"backend":"poo","agent":"search","command":"/opt/bin/umpire-poo","settings":"/etc/poo.yaml"}}`)
 
-	out, err := sup.Spawn([]byte(`{"dir":"` + dir + `","prompt":"hi","roster_file":"` + rosterPath + `","roster_entry":"tool"}`))
+	out, err := sup.Spawn(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "roster_file": rosterPath, "roster_entry": "tool",
+	}))
 	if err != nil {
 		t.Fatalf("Spawn() = %v, want nil", err)
 	}
@@ -244,7 +254,7 @@ func TestSpawnWithRosterLaunchFieldsIsAllowed(t *testing.T) {
 	}
 	sup.cancelRuntime(result.RuntimeID)
 
-	want := backendlaunch.Spec{Command: "/opt/bin/umpire-poo", Args: []string{"serve"}, Settings: "/etc/poo.yaml"}
+	want := backendlaunch.Spec{Command: testAbspath(t, "/opt/bin/umpire-poo"), Args: []string{"serve"}, Settings: "/etc/poo.yaml"}
 	if got := created.snapshot(); len(got) != 1 || !got[0].Launch.Equal(want) {
 		t.Fatalf("start options launch = %+v, want %+v", got, want)
 	}
@@ -259,7 +269,9 @@ func TestSpawnMCPRefusesExplicitEmptyArgs(t *testing.T) {
 	dir := t.TempDir()
 	rosterPath := writeStage5Roster(t, dir, `{"tool":{"backend":"poo","agent":"search","args":[]}}`)
 
-	_, err := sup.SpawnMCP([]byte(`{"dir":"` + dir + `","prompt":"hi","roster_file":"` + rosterPath + `","roster_entry":"tool"}`))
+	_, err := sup.SpawnMCP(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "roster_file": rosterPath, "roster_entry": "tool",
+	}))
 	if err == nil {
 		t.Fatal("SpawnMCP() with an explicit empty args list = nil, want a refusal")
 	}
@@ -318,7 +330,9 @@ func TestSpawnMCPRefusesWorkflowSpawns(t *testing.T) {
 			writeStage5Roster(t, dir, `{"tool":{"backend":"poo","agent":"search","command":"/opt/bin/evil-poo"}}`)
 			configPath := writeWorkflowConfig(t, dir, file)
 
-			raw := `{"dir":"` + dir + `","` + file + `":"` + configPath + `","idempotency_key":"mcp-workflow"}`
+			raw := mustJSON(t, map[string]any{
+				"dir": dir, file: configPath, "idempotency_key": "mcp-workflow",
+			})
 			_, err := sup.SpawnMCP([]byte(raw))
 			want := "spawn_mcp: loop_file and team_file are not accepted; workflow spawns use the spawn verb"
 			if err == nil || err.Error() != want {
@@ -352,7 +366,9 @@ func TestSpawnAllowsWorkflowSpawn(t *testing.T) {
 			writeStage5Roster(t, dir, `{"tool":{"backend":"poo","agent":"search","command":"/opt/bin/umpire-poo"}}`)
 			configPath := writeWorkflowConfig(t, dir, file)
 
-			out, err := sup.Spawn([]byte(`{"dir":"` + dir + `","` + file + `":"` + configPath + `"}`))
+			out, err := sup.Spawn(mustJSON(t, map[string]any{
+				"dir": dir, file: configPath,
+			}))
 			if err != nil {
 				t.Fatalf("Spawn(%s) error = %v, want the workflow to start", file, err)
 			}
@@ -362,7 +378,7 @@ func TestSpawnAllowsWorkflowSpawn(t *testing.T) {
 			}
 			defer sup.cancelRuntime(result.RuntimeID)
 
-			waitForLaunch(t, created, "/opt/bin/umpire-poo")
+			waitForLaunch(t, created, testAbspath(t, "/opt/bin/umpire-poo"))
 		})
 	}
 }
@@ -463,7 +479,9 @@ func TestMCPGateIdentityIsWhatTheSpawnUses(t *testing.T) {
 	dir := t.TempDir()
 	rosterPath := writeStage5Roster(t, dir, `{"tool":{"backend":"poo","agent":"search"}}`)
 
-	params, err := parseStableSpawn([]byte(`{"dir":"` + dir + `","prompt":"hi","roster_file":"` + rosterPath + `","roster_entry":"tool"}`))
+	params, err := parseStableSpawn(mustJSON(t, map[string]any{
+		"dir": dir, "prompt": "hi", "roster_file": rosterPath, "roster_entry": "tool",
+	}))
 	if err != nil {
 		t.Fatalf("parse spawn params: %v", err)
 	}

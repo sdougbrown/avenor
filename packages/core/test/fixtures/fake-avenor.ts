@@ -199,12 +199,13 @@ const server = net.createServer((socket) => {
         }
 
         case 'shutdown':
-          socket.write(respond(req.id, { ok: true }))
-          setTimeout(() => {
-            gate.remove()
-            server.close()
-            process.exit(0)
-          }, 0)
+          socket.write(respond(req.id, { ok: true }), () => {
+            setTimeout(() => {
+              gate.remove()
+              server.close()
+              process.exit(0)
+            }, 25)
+          })
           break
 
         default:

@@ -1558,6 +1558,7 @@ func TestReservationDegradedLocalOnlyMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", unwritable)
+	t.Setenv("USERPROFILE", unwritable)
 	var sup *Supervisor
 	stderr := captureStderr(t, func(stderr io.Writer) {
 		sup = newTestSupervisor(t, Config{

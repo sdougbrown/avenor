@@ -9,8 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
+	"github.com/sdougbrown/avenor/internal/durablefile"
 	"golang.org/x/sys/windows"
 )
 
@@ -38,7 +38,7 @@ func securePath(path string) error {
 		if err != nil {
 			return err
 		}
-		if isReparsePoint(fi) {
+		if durablefile.IsReparsePoint(fi) {
 			return fmt.Errorf("%w: %s is a symbolic link or reparse point", ErrAdapterUntrusted, cur)
 		}
 		if err := checkOwner(cur, user); err != nil {
@@ -80,16 +80,6 @@ func checkOwner(path string, user *windows.SID) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %s is owned by %s, not the current user or an administrator", ErrAdapterUntrusted, path, owner.String())
-}
-
-// isReparsePoint reports whether fi names a symbolic link or any other
-// Windows reparse point.
-func isReparsePoint(fi os.FileInfo) bool {
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return true
-	}
-	attr, ok := fi.Sys().(*syscall.Win32FileAttributeData)
-	return ok && attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 // execIdentity is the full file identity of a resolved executable, recorded

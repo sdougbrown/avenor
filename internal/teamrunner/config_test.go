@@ -1,6 +1,7 @@
 package teamrunner
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -494,7 +495,11 @@ func TestPromptFile(t *testing.T) {
 		if err := os.WriteFile(absPath, []byte("absolute prompt"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := loadFromDir(t, dir, `{"pre":[{"name":"p","prompt_file":"`+absPath+`"}]}`)
+		quotedPath, err := json.Marshal(absPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := loadFromDir(t, dir, `{"pre":[{"name":"p","prompt_file":`+string(quotedPath)+`}]}`)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

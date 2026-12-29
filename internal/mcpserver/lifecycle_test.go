@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +27,35 @@ import (
 	"github.com/sdougbrown/avenor/internal/token"
 )
 
+// shortSocketDir returns a temporary directory whose path stays inside the
+// AF_UNIX sockaddr pathname limit on Windows.
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "av-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func blockingStartupCommand() *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMCPBlockingStartupChild$")
+	cmd.Env = append(os.Environ(), "AVENOR_MCP_BLOCK_CHILD=1")
+	return cmd
+}
+
+// TestMCPBlockingStartupChild is the helper child blockingStartupCommand
+// runs; without the marker it is a no-op in ordinary test runs.
+func TestMCPBlockingStartupChild(t *testing.T) {
+	if os.Getenv("AVENOR_MCP_BLOCK_CHILD") != "1" {
+		return
+	}
+	time.Sleep(10 * time.Second)
+}
+
 func TestStartSupervisorLeavesStaleSocketForChild(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "avenor-mcp-test-stale.sock")
 
 	// Create a plain file (not a real socket) to simulate a stale socket.
@@ -55,7 +83,9 @@ func TestStartSupervisorLeavesStaleSocketForChild(t *testing.T) {
 // TestStartSupervisorForwardsLaunchWrapperPolicy proves the policy path is
 // passed to the autostarted supervisor's command line.
 func TestStartSupervisorForwardsLaunchWrapperPolicy(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := shortSocketDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	var capturedArgs []string
 	origExec := supervisor.ExecCommand
 	supervisor.ExecCommand = func(name string, args ...string) *exec.Cmd {
@@ -63,7 +93,7 @@ func TestStartSupervisorForwardsLaunchWrapperPolicy(t *testing.T) {
 		return exec.Command("/nonexistent/avenor-test-stub")
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "/etc/avenor/policy.json")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "/etc/avenor/policy.json")
 	joined := strings.Join(capturedArgs, " ")
 	if !strings.Contains(joined, "--mcp-launch-wrapper-policy /etc/avenor/policy.json") {
 		t.Fatalf("args = %v, want policy flag forwarded", capturedArgs)
@@ -73,7 +103,9 @@ func TestStartSupervisorForwardsLaunchWrapperPolicy(t *testing.T) {
 // TestStartSupervisorOmitsLaunchWrapperPolicyByDefault proves no policy flag is
 // emitted when the path is empty.
 func TestStartSupervisorOmitsLaunchWrapperPolicyByDefault(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := shortSocketDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	var capturedArgs []string
 	origExec := supervisor.ExecCommand
 	supervisor.ExecCommand = func(name string, args ...string) *exec.Cmd {
@@ -81,7 +113,7 @@ func TestStartSupervisorOmitsLaunchWrapperPolicyByDefault(t *testing.T) {
 		return exec.Command("/nonexistent/avenor-test-stub")
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 	if strings.Contains(strings.Join(capturedArgs, " "), "mcp-launch-wrapper-policy") {
 		t.Fatalf("args = %v, want no policy flag", capturedArgs)
 	}
@@ -136,7 +168,9 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			home := shortSocketDir(t)
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv("AVENOR_TEST_UNRELATED_MARKER", "inherited-value")
 			tt.setup(t)
 			var child *exec.Cmd
@@ -147,7 +181,7 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 			}
 			t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-			_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+			_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 			if child == nil {
 				t.Fatal("startSupervisor never built a child command")
 			}
@@ -177,7 +211,9 @@ func TestSupervisorScrubChildEnv(t *testing.T) {
 // TestSupervisorForwardsParentLinkWhenURLInEnv pins the parent credential's
 // conditional forwarding.
 func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := shortSocketDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	// An inherited parent URL keeps the credential in the child's environment,
 	// so clear it to test the no-parent-link path whatever the invoking shell set.
 	t.Setenv(token.EnvBrokerParentURL, "")
@@ -199,7 +235,7 @@ func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
 	}
 	t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 	if child == nil {
 		t.Fatal("startSupervisor never built a child command")
 	}
@@ -224,7 +260,9 @@ func TestSupervisorChildStripsEveryBrokerEnvName(t *testing.T) {
 // The observer and operator credentials must work against a supervisor this
 // launcher starts, so the supervisor's broker has to receive them.
 func TestSupervisorForwardsObserverAndOperatorTokens(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := shortSocketDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv(token.EnvBrokerObserverToken, "observer-secret")
 	t.Setenv(token.EnvBrokerOperatorToken, "operator-secret")
 	var child *exec.Cmd
@@ -235,7 +273,7 @@ func TestSupervisorForwardsObserverAndOperatorTokens(t *testing.T) {
 	}
 	t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-	_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+	_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 	if child == nil {
 		t.Fatal("startSupervisor never built a child command")
 	}
@@ -257,7 +295,9 @@ func TestSupervisorForwardsParentLinkWhenURLInEnv(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			home := shortSocketDir(t)
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			t.Setenv(token.EnvBrokerParentURL, tt.parentURL)
 			t.Setenv(token.EnvBrokerParentToken, "shared-link-credential")
 			var child *exec.Cmd
@@ -268,7 +308,7 @@ func TestSupervisorForwardsParentLinkWhenURLInEnv(t *testing.T) {
 			}
 			t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
-			_, _ = startSupervisorFunc(filepath.Join(t.TempDir(), "s.sock"), 0, "")
+			_, _ = startSupervisorFunc(filepath.Join(shortSocketDir(t), "s.sock"), 0, "")
 			if child == nil {
 				t.Fatal("startSupervisor never built a child command")
 			}
@@ -296,8 +336,9 @@ func TestSupervisorForwardsParentLinkWhenURLInEnv(t *testing.T) {
 }
 
 func TestStartSupervisorDefaultSocketPath(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	t.Setenv("HOME", tmpDir)
+	t.Setenv("USERPROFILE", tmpDir)
 
 	expectedDir := filepath.Join(tmpDir, ".avenor", "sockets")
 	expectedPrefix := filepath.Join(expectedDir, "avenor-mcp-")
@@ -347,7 +388,7 @@ func TestStartSupervisorDefaultSocketPath(t *testing.T) {
 }
 
 func TestStartSupervisorZeroIdleTimeoutOmitsFlag(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "test-zero-idle.sock")
 
 	var capturedArgs []string
@@ -368,7 +409,7 @@ func TestStartSupervisorZeroIdleTimeoutOmitsFlag(t *testing.T) {
 }
 
 func TestStartSupervisorNonZeroIdleTimeoutIncludesFlag(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "test-idle.sock")
 	os.WriteFile(socketPath, []byte("fake"), 0600)
 	defer os.Remove(socketPath)
@@ -447,7 +488,7 @@ func TestNewServerAutostartFailsLazily(t *testing.T) {
 func TestLifecycleShutdownNoProcess(t *testing.T) {
 	// Test Shutdown with a lifecycle that has no running process
 	// (e.g., when an existing socket was reused)
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "avenor-mcp-test-noproc.sock")
 
 	lc := &supervisorLifecycle{
@@ -463,7 +504,7 @@ func TestLifecycleShutdownNoProcess(t *testing.T) {
 
 func TestOwnedLifecycleShutdownDoesNotUnlinkReplacement(t *testing.T) {
 	// Keep the Unix-socket path below macOS's pathname limit.
-	tmpDir, err := os.MkdirTemp("/tmp", "mcp-replace-")
+	tmpDir, err := os.MkdirTemp("", "mcp-replace-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +526,7 @@ func TestOwnedLifecycleShutdownDoesNotUnlinkReplacement(t *testing.T) {
 	// Model an owned child that has already exited. The lifecycle parent must
 	// not inspect or unlink the path: on Linux the winner can reuse the child's
 	// inode before that inspection.
-	cmd := exec.Command("true")
+	cmd := quickExitCommand()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +543,7 @@ func TestOwnedLifecycleShutdownDoesNotUnlinkReplacement(t *testing.T) {
 }
 
 func TestStartSupervisorStartupTimeout(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "timeout-test.sock")
 
 	origTimeout := supervisor.StartupTimeout
@@ -513,7 +554,7 @@ func TestStartSupervisorStartupTimeout(t *testing.T) {
 	supervisor.ExecCommand = func(name string, args ...string) *exec.Cmd {
 		// Sleep long enough to trigger the timeout, but short enough
 		// that the test doesn't hang when Kill() is called.
-		return exec.Command("sleep", "10")
+		return blockingStartupCommand()
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
 
@@ -527,7 +568,7 @@ func TestStartSupervisorStartupTimeout(t *testing.T) {
 }
 
 func TestStartSupervisorReuseExistingSocket(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("/tmp", "s")
+	tmpDir, err := os.MkdirTemp("", "s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,20 +647,6 @@ func TestStartSupervisorReuseExistingSocket(t *testing.T) {
 	}
 }
 
-func signalMCPStartupReady() {
-	fdValue := os.Getenv("AVENOR_CONTROL_READY_FD")
-	_ = os.Unsetenv("AVENOR_CONTROL_READY_FD")
-	fd, err := strconv.Atoi(fdValue)
-	if err != nil || fd < 3 {
-		return
-	}
-	ready := os.NewFile(uintptr(fd), "avenor-control-ready")
-	if ready != nil {
-		_, _ = ready.Write([]byte{1})
-		_ = ready.Close()
-	}
-}
-
 func TestMCPSupervisorChild(t *testing.T) {
 	if os.Getenv("AVENOR_MCP_SUPERVISOR_CHILD") != "1" {
 		return
@@ -643,7 +670,7 @@ func TestMCPSupervisorChild(t *testing.T) {
 	}
 	defer ln.Close()
 	cap := publishOwnerRecordForStub(t, path)
-	signalMCPStartupReady()
+	signalTestStartupReady(identityToken)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -677,7 +704,7 @@ func TestMCPSupervisorChild(t *testing.T) {
 
 func TestPreReadyWinnerIsSharedAndSurvivesLoserClose(t *testing.T) {
 	// Keep the path under macOS's short Unix-socket pathname limit.
-	tmpDir, err := os.MkdirTemp("/tmp", "mcp-winner-")
+	tmpDir, err := os.MkdirTemp("", "mcp-winner-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -695,7 +722,7 @@ func TestPreReadyWinnerIsSharedAndSurvivesLoserClose(t *testing.T) {
 		go serveHealthySupervisor(winner, publishOwnerRecordForStub(t, socketPath))
 		// The child has not bound the socket and therefore cannot send the
 		// readiness acknowledgement. It exits after the winner is healthy.
-		return exec.Command("sleep", "0.1")
+		return quickExitCommand()
 	}
 	defer func() {
 		supervisor.ExecCommand = origExec
@@ -727,11 +754,13 @@ func TestMCPPostReadyReplacementChild(t *testing.T) {
 	}
 
 	path := os.Getenv("AVENOR_MCP_SUPERVISOR_SOCKET")
+	identityToken := os.Getenv(token.EnvControlIdentityToken)
+	_ = os.Unsetenv(token.EnvControlIdentityToken)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("child listen: %v", err)
 	}
-	signalMCPStartupReady()
+	signalTestStartupReady(identityToken)
 	if err := ln.Close(); err != nil {
 		t.Fatalf("child close: %v", err)
 	}
@@ -761,7 +790,10 @@ func TestMCPPostReadyReplacementChild(t *testing.T) {
 }
 
 func TestPostReadyReplacementIsShared(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("/tmp", "mcp-replace-")
+	if goruntime.GOOS == "windows" {
+		t.Skip("inherited ExtraFiles descriptors are unsupported on Windows")
+	}
+	tmpDir, err := os.MkdirTemp("", "mcp-replace-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,7 +938,7 @@ func serveHealthySupervisor(ln net.Listener, cap control.OwnerCapability) {
 }
 
 func TestCompetingLifecycleStartersConvergeOnWinner(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("/tmp", "mcp-start-")
+	tmpDir, err := os.MkdirTemp("", "mcp-start-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -979,7 +1011,7 @@ func TestCompetingLifecycleStartersConvergeOnWinner(t *testing.T) {
 }
 
 func TestCompetingLifecycleAttachmentsDoNotRemoveWinner(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("/tmp", "mcp-race-")
+	tmpDir, err := os.MkdirTemp("", "mcp-race-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1048,7 +1080,7 @@ func TestCompetingLifecycleAttachmentsDoNotRemoveWinner(t *testing.T) {
 }
 
 func TestLifecycleShutdownIsIdempotentAfterChildExit(t *testing.T) {
-	cmd := exec.Command("true")
+	cmd := quickExitCommand()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1075,7 +1107,12 @@ func TestLifecycleShutdownIsIdempotentAfterChildExit(t *testing.T) {
 // retryable replacement window, so the peer that would accept that capability
 // receives nothing.
 func TestAuthenticateOwnChildRefusesAnotherOwnerRecord(t *testing.T) {
-	socket := filepath.Join(t.TempDir(), "own.sock")
+	dir, err := os.MkdirTemp("", "mcp-own-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "own.sock")
 	_, authCount, _, stop := startStubSupervisorListener(t, socket)
 	defer stop()
 	record, err := control.LoadOwnerRecord(socket)
@@ -1098,13 +1135,13 @@ func TestAuthenticateOwnChildRefusesAnotherOwnerRecord(t *testing.T) {
 }
 
 func TestStartSupervisorExitsDuringStartup(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "exit-test.sock")
 
 	origExec := supervisor.ExecCommand
 	supervisor.ExecCommand = func(name string, args ...string) *exec.Cmd {
 		// Command that exits immediately without creating a socket
-		return exec.Command("true")
+		return quickExitCommand()
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
 
@@ -1121,7 +1158,7 @@ func TestStartSupervisorExitsDuringStartup(t *testing.T) {
 // decision is driven by the probe outcome, not by a boolean health check: only
 // ECONNREFUSED or an absent path authorizes a replacement.
 func TestMCPAttachAfterSIGKILLUsesTypedOutcomes(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "mcp-typed-")
+	dir, err := os.MkdirTemp("", "mcp-typed-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1204,7 +1241,7 @@ func TestMCPAttachAfterSIGKILLUsesTypedOutcomes(t *testing.T) {
 		execCalled := false
 		supervisor.ExecCommand = func(string, ...string) *exec.Cmd {
 			execCalled = true
-			return exec.Command("true")
+			return quickExitCommand()
 		}
 		t.Cleanup(func() { supervisor.ExecCommand = origExec })
 
@@ -1231,7 +1268,7 @@ func TestReplacementNotBlockedByMissingTombstone(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, err := os.MkdirTemp("/tmp", "mcp-tomb-")
+			dir, err := os.MkdirTemp("", "mcp-tomb-")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1353,7 +1390,7 @@ func TestNoLauncherUnlinksOwnerArtifacts(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir, err := os.MkdirTemp("/tmp", "mcp-keep-")
+			dir, err := os.MkdirTemp("", "mcp-keep-")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1374,10 +1411,10 @@ func TestNoLauncherUnlinksOwnerArtifacts(t *testing.T) {
 					return exec.Command("/nonexistent/avenor-test-stub")
 				}
 			case "child exits during startup":
-				supervisor.ExecCommand = func(string, ...string) *exec.Cmd { return exec.Command("true") }
+				supervisor.ExecCommand = func(string, ...string) *exec.Cmd { return quickExitCommand() }
 			case "startup timeout":
 				supervisor.StartupTimeout = 100 * time.Millisecond
-				supervisor.ExecCommand = func(string, ...string) *exec.Cmd { return exec.Command("sleep", "10") }
+				supervisor.ExecCommand = func(string, ...string) *exec.Cmd { return blockingStartupCommand() }
 			}
 
 			if _, err := startSupervisorFunc(socket, 0, ""); err == nil {

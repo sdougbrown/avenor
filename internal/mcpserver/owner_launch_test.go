@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	goruntime "runtime"
 	"testing"
 	"time"
 
@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/supervisor"
+	"github.com/sdougbrown/avenor/internal/testproc"
 )
 
 // requireAvenorBinary returns the real avenor binary. Launcher evidence is a
@@ -21,6 +22,9 @@ import (
 func requireAvenorBinary(t *testing.T) string {
 	t.Helper()
 	candidates := []string{os.Getenv("AVENOR_BINARY"), filepath.Join("..", "..", "avenor")}
+	if goruntime.GOOS == "windows" {
+		candidates = append(candidates, filepath.Join("..", "..", "avenor.exe"))
+	}
 	for _, candidate := range candidates {
 		if candidate == "" {
 			continue
@@ -30,7 +34,10 @@ func requireAvenorBinary(t *testing.T) string {
 			continue
 		}
 		info, err := os.Stat(path)
-		if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if goruntime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
 			continue
 		}
 		return path
@@ -67,7 +74,7 @@ func startRealSupervisorServer(t *testing.T, socketPath string) *Server {
 // retention never reads or prunes a real $TMPDIR/avenor-stable-<euid> root.
 func shortHome(t *testing.T) string {
 	t.Helper()
-	home, err := os.MkdirTemp("/tmp", "mcp-home-")
+	home, err := os.MkdirTemp("", "mcp-home-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +84,9 @@ func shortHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
 	return home
 }
 
@@ -286,7 +295,7 @@ func TestMCPAttachReloadsRotatedOwnerRecord(t *testing.T) {
 		t.Fatalf("load first record: %v", err)
 	}
 	pid := first.lifecycle.Cmd.Process.Pid
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+	if err := testproc.Kill(pid); err != nil {
 		t.Fatalf("kill supervisor: %v", err)
 	}
 	<-first.lifecycle.Exited
@@ -325,7 +334,7 @@ func TestFreshLauncherRespawnsAfterSIGKILL(t *testing.T) {
 		t.Fatalf("first autostart attach: %v", err)
 	}
 	pid := first.lifecycle.Cmd.Process.Pid
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+	if err := testproc.Kill(pid); err != nil {
 		t.Fatalf("kill supervisor: %v", err)
 	}
 	<-first.lifecycle.Exited

@@ -88,8 +88,8 @@ func ReadFile(file, host string) (Record, string, error) {
 	if !info.Mode().IsRegular() {
 		return Record{}, "", fmt.Errorf("peer record is not a regular file")
 	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return Record{}, "", fmt.Errorf("peer record is readable by other users")
+	if err := checkPeerRecordMode(info); err != nil {
+		return Record{}, "", err
 	}
 	raw, err := os.ReadFile(clean)
 	if err != nil {

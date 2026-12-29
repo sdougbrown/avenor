@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -113,6 +114,9 @@ func (m wakeMode) responseSource() string {
 }
 
 func testPooInboxWake(t *testing.T, mode wakeMode) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires a Windows-capable github.com/sdougbrown/poo release in go.mod")
+	}
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	if err := os.Mkdir(home, 0700); err != nil {

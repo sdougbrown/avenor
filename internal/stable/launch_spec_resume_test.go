@@ -92,7 +92,7 @@ func TestStableDirectRosterPooLaunchIsRecorded(t *testing.T) {
 	}
 	defer sup.cancelRuntime(result.RuntimeID)
 
-	want := backendlaunch.Spec{Command: "/opt/bin/umpire-poo", Args: []string{"serve"}, Settings: "/etc/poo.yaml"}
+	want := backendlaunch.Spec{Command: testAbspath(t, "/opt/bin/umpire-poo"), Args: []string{"serve"}, Settings: "/etc/poo.yaml"}
 	if !got.Launch.Equal(want) {
 		t.Fatalf("StartOptions.Launch = %+v, want %+v", got.Launch, want)
 	}

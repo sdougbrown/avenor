@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -66,19 +65,7 @@ func verifyArtifactRoot(root string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("artifact root %s is not a directory: %s", root, artifactRootHint)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("artifact root %s has no owner record: %s", root, artifactRootHint)
-	}
-	if st.Uid != uint32(os.Geteuid()) {
-		return fmt.Errorf("artifact root %s is owned by uid %d, not %d: %s", root, st.Uid, os.Geteuid(), artifactRootHint)
-	}
-	// Any group or other bit would let another user read artifact contents or
-	// add run directories this policy then prunes.
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("artifact root %s has mode %04o, not 0700: %s", root, perm, artifactRootHint)
-	}
-	return nil
+	return verifyArtifactRootOwnership(info, root)
 }
 
 // createArtifactRunDir creates one runtime's directory under the verified

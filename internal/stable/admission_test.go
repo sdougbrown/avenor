@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -541,6 +540,7 @@ func TestDegradedModeNoBudgetStillEnforcesLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", unwritable)
+	t.Setenv("USERPROFILE", unwritable)
 	var sup *Supervisor
 	stderr := captureStderr(t, func(stderr io.Writer) {
 		sup = newTestSupervisor(t, Config{
@@ -840,6 +840,3 @@ func injectDeadPID(t *testing.T, b *admission.Budget, pid int) {
 	_ = raw.Truncate(int64(len(out)))
 	_ = raw.Sync()
 }
-
-func flock(f *os.File) error   { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
-func funlock(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }

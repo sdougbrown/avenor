@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -483,7 +484,7 @@ func waitForSessionForTest(
 
 func shortControlSocketPath(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "avenor-control-")
+	dir, err := os.MkdirTemp("", "avenor-control-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,8 +564,10 @@ func TestNewEventWriterTightensEventLog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat event log: %v", err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("event log mode = %o, want 0600", got)
+	if goruntime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("event log mode = %o, want 0600", got)
+		}
 	}
 }
 

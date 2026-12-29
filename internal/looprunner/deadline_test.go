@@ -202,19 +202,20 @@ func TestLoopNudgeStopsAtRunDeadline(t *testing.T) {
 
 	var attempts atomic.Int32
 	var events eventRecorder
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(50*time.Millisecond))
-	defer cancel()
+	ctx := newManualDeadlineContext(context.Background())
 
 	result, err := Run(ctx, RunOptions{
 		WorkDir:   dir,
 		RunID:     "test-run",
 		EventSink: &events,
 		Config:    cfg,
-		PhaseAttempt: func(ctx context.Context, phase phaseconfig.Phase, attemptNum int, iteration int, prevSessionID string) (PhaseAttemptResult, error) {
+		PhaseAttempt: func(attemptCtx context.Context, phase phaseconfig.Phase, attemptNum int, iteration int, prevSessionID string) (PhaseAttemptResult, error) {
 			attempts.Add(1)
-			// The run deadline expires during the attempt, so the requirement
-			// check runs against an already-expired context.
-			<-ctx.Done()
+			// Expire the run deadline deterministically during the first
+			// attempt so the requirement check always runs against an expired
+			// context without racing a short wall-clock timer before start.
+			ctx.expire()
+			<-attemptCtx.Done()
 			return PhaseAttemptResult{ExitCode: 0, StopReason: "end_turn", SessionID: fmt.Sprintf("s%d", attempts.Load())}, nil
 		},
 	})
@@ -230,6 +231,49 @@ func TestLoopNudgeStopsAtRunDeadline(t *testing.T) {
 	if !events.has("avenor.loop.end", "timeout") {
 		t.Fatalf("loop end event = %+v, want exit_reason timeout", events.snapshot())
 	}
+}
+
+type manualDeadlineContext struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+	mu   sync.Mutex
+	err  error
+	dl   time.Time
+}
+
+func newManualDeadlineContext(parent context.Context) *manualDeadlineContext {
+	return &manualDeadlineContext{
+		Context: parent,
+		done:    make(chan struct{}),
+		dl:      time.Now().Add(time.Hour),
+	}
+}
+
+func (c *manualDeadlineContext) expire() {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.dl = time.Now().Add(-time.Second)
+		c.err = context.DeadlineExceeded
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
+func (c *manualDeadlineContext) Deadline() (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.dl, true
+}
+
+func (c *manualDeadlineContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c *manualDeadlineContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
 }
 
 type eventRecorder struct {

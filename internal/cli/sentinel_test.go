@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 )
@@ -572,6 +573,9 @@ func TestCleanupSentinelFiles(t *testing.T) {
 	})
 
 	t.Run("non-ENOENT remove error is logged to stderr", func(t *testing.T) {
+		if goruntime.GOOS == "windows" {
+			t.Skip("Windows directory modes do not prevent file removal")
+		}
 		if os.Getuid() == 0 {
 			t.Skip("cannot test permission errors as root")
 		}

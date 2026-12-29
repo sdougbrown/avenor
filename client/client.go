@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/control"
@@ -196,12 +194,12 @@ func (c *Client) AuthenticateOwner(cap OwnerCapability) error {
 	if !ok {
 		return errors.New("owner authentication requires a unix control socket")
 	}
-	uid, err := peerUIDFunc(unixConn)
-	if err != nil {
+	if err := verifyPeerOwnership(unixConn, c.conn.RemoteAddr().String()); err != nil {
+		var foreign *ForeignPeerError
+		if errors.As(err, &foreign) {
+			return err
+		}
 		return fmt.Errorf("read peer credentials for control socket: %w", err)
-	}
-	if euid := uint32(os.Geteuid()); uid != euid {
-		return &ForeignPeerError{SocketPath: c.conn.RemoteAddr().String(), PeerUID: uid, EUID: euid}
 	}
 	return c.authenticateOwnerUntil(cap, time.Now().Add(OwnerAttachTimeout))
 }
@@ -240,14 +238,13 @@ func AttachOwner(socketPath string) (*Client, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("dial control socket %s: not a unix socket", socketPath)
 	}
-	uid, err := peerUIDFunc(unixConn)
-	if err != nil {
+	if err := verifyPeerOwnership(unixConn, socketPath); err != nil {
 		_ = conn.Close()
+		var foreign *ForeignPeerError
+		if errors.As(err, &foreign) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("read peer credentials for control socket %s: %w", socketPath, err)
-	}
-	if euid := uint32(os.Geteuid()); uid != euid {
-		_ = conn.Close()
-		return nil, &ForeignPeerError{SocketPath: socketPath, PeerUID: uid, EUID: euid}
 	}
 	// The path can be rebound between the pre-dial check and the dial, so the
 	// connected socket must still be the record's before any credential is
@@ -273,13 +270,9 @@ func requireRecordSocket(socketPath string, record OwnerRecord) error {
 	if info.Mode()&os.ModeSocket == 0 {
 		return fmt.Errorf("%w: %s is not a socket", control.ErrStaleOwnerRecord, socketPath)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fmt.Errorf("%w: stat %s: unsupported stat type", control.ErrStaleOwnerRecord, socketPath)
-	}
-	live := control.SocketIdentity{
-		Dev: strconv.FormatUint(uint64(st.Dev), 10),
-		Ino: strconv.FormatUint(st.Ino, 10),
+	live, err := control.SocketIdentityForPath(socketPath)
+	if err != nil {
+		return fmt.Errorf("%w: stat %s: %v", control.ErrStaleOwnerRecord, socketPath, err)
 	}
 	if live != record.SocketIdentity {
 		return fmt.Errorf("%w: %s does not match the published record", control.ErrStaleOwnerRecord, socketPath)

@@ -2683,7 +2683,7 @@ describe('AvenorPlugin', () => {
       // Noncredential wiring survives so the claim store lands in the same
       // default root the reply path reads.
       expect(feedEnv.XDG_STATE_HOME).toBe('/state')
-      expect(feedEnv.PATH).toBe(previous.path)
+      expect(feedEnv.PATH ?? feedEnv.Path).toBe(previous.path)
 
       // The reply path's CLI child gets the same scrub.
       runCommandMock.mockImplementation(async () => ({

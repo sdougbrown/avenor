@@ -172,7 +172,7 @@ func TestOwnerTellToAnIdleLocalRunIsNotForwardedUpward(t *testing.T) {
 // supervisor installs it: the child branch registers its runs at the root, and
 // each broker's messaging runs through a recorder over its own local seam.
 type hubBranch struct {
-	parent, child *Broker
+	parent, child            *Broker
 	rootMessenger, childLink *parentlink.Messenger
 	rootLocal, childLocal    *messagetest.Recorder
 }

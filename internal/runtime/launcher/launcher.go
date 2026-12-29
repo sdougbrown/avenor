@@ -11,8 +11,9 @@ package launcher
 import (
 	"context"
 	"os/exec"
-	"syscall"
 	"time"
+
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 const WrapperCleanupGrace = 5 * time.Second
@@ -35,7 +36,7 @@ func Command(ctx context.Context, wrapper []string, bin string, args ...string) 
 	argv := Argv(bin, args, wrapper)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	if len(wrapper) != 0 {
-		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.Cancel = func() error { return runtime.SignalTerminate(cmd.Process) }
 		cmd.WaitDelay = WrapperCleanupGrace
 	}
 	return cmd

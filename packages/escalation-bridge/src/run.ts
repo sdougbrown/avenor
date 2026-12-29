@@ -85,7 +85,7 @@ export async function runBridge(options: BridgeOptions): Promise<number> {
   // decision-*.json and forge an attributed decision (the actor is
   // self-asserted). Refuse to start on one; group/other read or execute
   // bits are fine — they cannot forge a decision.
-  if ((fs.statSync(options.decisionDir).mode & 0o022) !== 0) {
+  if (process.platform !== 'win32' && (fs.statSync(options.decisionDir).mode & 0o022) !== 0) {
     throw new Error(`decision dir ${options.decisionDir} must not be group- or other-writable`)
   }
   const templateGates = loadHumanGates(options.templatePath)

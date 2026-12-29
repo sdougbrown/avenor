@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const SEMVER_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$/
 
@@ -19,7 +20,7 @@ export function getVersion(packageJsonPath?: string): string {
     }
     return pkgVer
   }
-  const pkgPath = packageJsonPath ?? new URL('../package.json', import.meta.url)
+  const pkgPath = packageJsonPath ?? fileURLToPath(new URL('../package.json', import.meta.url))
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'))
   const v = pkg.version as string
   if (!SEMVER_RE.test(v)) {

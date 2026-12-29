@@ -7099,13 +7099,13 @@ func analyzeCommandPaths(command, cwd string) (resolved []string, escapes bool) 
 		// executable).
 		if len(resolved) == 0 && len(tokens) > 0 && tok == tokens[0] {
 			// Only skip if it looks like a bare command name, not a path.
-			if !strings.Contains(tok, "/") {
+			if !strings.ContainsAny(tok, `/\`) {
 				continue
 			}
 		}
-		// Check if the token looks like a path (contains / or starts with .
-		// or ~).
-		if !strings.Contains(tok, "/") && !strings.HasPrefix(tok, "~") && !strings.HasPrefix(tok, ".") {
+		// Check if the token looks like a path (contains a separator or starts
+		// with . or ~).
+		if !strings.ContainsAny(tok, `/\`) && !strings.HasPrefix(tok, "~") && !strings.HasPrefix(tok, ".") {
 			continue
 		}
 
@@ -7117,12 +7117,22 @@ func analyzeCommandPaths(command, cwd string) (resolved []string, escapes bool) 
 		}
 		resolved = append(resolved, resolvedPath)
 
-		// Check if the resolved path escapes cwd.
-		if !strings.HasPrefix(resolvedPath+"/", cwdAbs+"/") && resolvedPath != cwdAbs {
+		// Check if the resolved path escapes cwd. filepath.Rel compares path
+		// elements with the host's case rules (case-insensitive on Windows).
+		if !pathInsideDir(cwdAbs, resolvedPath) {
 			escapes = true
 		}
 	}
 	return resolved, escapes
+}
+
+// pathInsideDir reports whether path is cwd or lies beneath it.
+func pathInsideDir(cwd, path string) bool {
+	rel, err := filepath.Rel(cwd, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // resolveWorkflowRoot returns the configured workflow root, or the default

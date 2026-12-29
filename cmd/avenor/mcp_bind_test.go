@@ -1,3 +1,5 @@
+//go:build unix
+
 package main
 
 import (
@@ -315,7 +317,7 @@ func TestMCPSubprocessHandsOverTheConversationIdentity(t *testing.T) {
 	bin := buildAvenorBinary(t)
 	// A short scratch directory keeps the supervisor's unix socket path under
 	// the socket length limit.
-	scratch, err := os.MkdirTemp("/tmp", "avmcp-")
+	scratch, err := os.MkdirTemp("", "avmcp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +458,7 @@ func TestMCPSubprocessHandsOverTheConversationIdentity(t *testing.T) {
 // command exits cleanly when stdin closes.
 func TestMCPSubprocessBindsWithoutAHandoffPipe(t *testing.T) {
 	bin := buildAvenorBinary(t)
-	scratch, err := os.MkdirTemp("/tmp", "avmcp-")
+	scratch, err := os.MkdirTemp("", "avmcp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +529,7 @@ func TestMCPSubprocessBindsWithoutAHandoffPipe(t *testing.T) {
 // pipe and leaks no credential, instead of serving a conversation nobody holds.
 func TestMCPSubprocessRefusesAClosedHandoff(t *testing.T) {
 	bin := buildAvenorBinary(t)
-	scratch, err := os.MkdirTemp("/tmp", "avmcp-")
+	scratch, err := os.MkdirTemp("", "avmcp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +593,7 @@ func TestMCPSubprocessRefusesAClosedHandoff(t *testing.T) {
 // credential can never be written to a file.
 func TestMCPSubprocessRefusesANonPipeHandoff(t *testing.T) {
 	bin := buildAvenorBinary(t)
-	scratch, err := os.MkdirTemp("/tmp", "avmcp-")
+	scratch, err := os.MkdirTemp("", "avmcp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +661,7 @@ func fullPipe(t *testing.T) (*os.File, *os.File) {
 // It must instead exit on its own with the handoff refusal.
 func TestMCPSubprocessWithAFullBlockingHandoffPipeExitsBounded(t *testing.T) {
 	bin := buildAvenorBinary(t)
-	scratch, err := os.MkdirTemp("/tmp", "avmcp-")
+	scratch, err := os.MkdirTemp("", "avmcp-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +729,7 @@ func TestMCPSubprocessWithAFullBlockingHandoffPipeExitsBounded(t *testing.T) {
 // and the protocol still round-trips on stdout.
 func TestMCPSubprocessAutostartsAndHandsOff(t *testing.T) {
 	bin := buildAvenorBinary(t)
-	scratch, err := os.MkdirTemp("/tmp", "avmcp-")
+	scratch, err := os.MkdirTemp("", "avmcp-")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,13 +24,13 @@ func (p *fallbackOutcomeProvider) Start(ctx context.Context, opts runtime.StartO
 
 func TestFallbackMessagingOutcomeSurvivesColdResume(t *testing.T) {
 	stubPooOnPath(t)
+	dir := t.TempDir()
 	sup, base := newStage2Supervisor(t, 8)
 	var launches []runtime.StartOptions
 	sup.newProviderFunc = func(opts runtime.StartOptions, _ string) (runtime.Provider, error) {
 		launches = append(launches, opts)
 		return &fallbackOutcomeProvider{base}, nil
 	}
-	dir := t.TempDir()
 	sentinel := filepath.Join(dir, "prior.env")
 	prior, err := sup.spawn(SpawnParams{Prompt: "start", Dir: dir, Label: "prior", Backend: "poo", SentinelFile: sentinel})
 	if err != nil {

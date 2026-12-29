@@ -12,7 +12,6 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -36,29 +35,7 @@ func (s *managedHTTPServer) shutdown() error {
 	}
 	s.mu.Unlock()
 
-	var firstErr error
-
-	// SIGTERM first
-	if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		if firstErr == nil {
-			firstErr = err
-		}
-	}
-
-	select {
-	case <-s.exited:
-	case <-time.After(3 * time.Second):
-		if pgid, err := syscall.Getpgid(s.cmd.Process.Pid); err == nil {
-			if killErr := syscall.Kill(-pgid, syscall.SIGKILL); killErr != nil {
-				fmt.Fprintf(s.stderr, "avenor stable: SIGKILL process group %d: %v\n", pgid, killErr)
-			}
-		} else {
-			if killErr := s.cmd.Process.Kill(); killErr != nil {
-				fmt.Fprintf(s.stderr, "avenor stable: SIGKILL process %d: %v\n", s.cmd.Process.Pid, killErr)
-			}
-		}
-		<-s.exited
-	}
+	firstErr := terminateHTTPServer(s.cmd, s.exited, s.stderr)
 
 	s.mu.Lock()
 	s.cmd = nil
@@ -221,7 +198,7 @@ func (s *Supervisor) startHTTPServer(absDir string) (*managedHTTPServer, error) 
 	// the workspace, the same leak class the runtime launchers close.
 	cmd.Env = runtime.ScrubIdentityEnv(os.Environ())
 	cmd.Stderr = s.stderrWriter()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setHTTPServerProcAttr(cmd)
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start opencode serve: %w", err)

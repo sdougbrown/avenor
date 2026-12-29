@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,8 +63,17 @@ func TestMCPResultUsesRealSupervisorTurnOwnership(t *testing.T) {
 	eventPath := filepath.Join(dir, "events.ndjson")
 	provider := newItestProvider(itestAttempt("ses_mcp", itestSessionEnd("ses_mcp", "end_turn", output)))
 	h := newItestHarness(t, Config{}, itestSingleProvider(provider))
-	rt := h.spawn(map[string]any{"sentinel_file": sentinel, "on_event": eventPath, "label": "mcp-result"})
+	rt := h.spawn(map[string]any{"sentinel_file": sentinel, "on_event": eventPath, "label": "mcp-result", "park": false})
 	h.awaitSettledStatus(rt)
+	// park:false ends the runtime, so its teardown closes the event writer
+	// before the log is removed; on Windows an open file cannot be unlinked.
+	if child := h.sup.runtimeByID(rt); child != nil && child.runDone != nil {
+		select {
+		case <-child.runDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("runtime teardown did not finish")
+		}
+	}
 	if err := os.Remove(eventPath); err != nil {
 		t.Fatal(err)
 	}
@@ -335,12 +345,11 @@ func connectMCPWith(t *testing.T, ctx context.Context, opts mcpserver.Options, h
 	t.Helper()
 	opts.Transport, opts.NoAutostart = "stdio", true
 	opts.BindHost, opts.BindSession = host, session
-	var handoff *os.File
+	var handoff io.ReadCloser
 	if !extra.noHandoff {
-		read, write, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
+		// net.Pipe carries the handoff and supports SetWriteDeadline on every
+		// platform; os.Pipe deadlines are unsupported on Windows.
+		read, write := net.Pipe()
 		t.Cleanup(func() { _ = read.Close() })
 		handoff = read
 		opts.BindHandoff = write
@@ -583,7 +592,7 @@ func awaitNote(t *testing.T, ctx context.Context, child *conversationChild) stri
 func TestMCPDeclaredConversationSkipsAnAlternateSupervisor(t *testing.T) {
 	// A short avenor home keeps the alternate supervisor's tool-addressable
 	// socket path under the unix socket length limit.
-	home, err := os.MkdirTemp("/tmp", "avh-")
+	home, err := os.MkdirTemp("", "avh-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +652,7 @@ func TestMCPDeclaredConversationSkipsAnAlternateSupervisor(t *testing.T) {
 func TestMCPDeclaredConversationRefusesAStaleBinding(t *testing.T) {
 	// A short avenor home keeps the tool-addressable socket path under the unix
 	// socket length limit, and the replacement needs the same path.
-	home, err := os.MkdirTemp("/tmp", "avb-")
+	home, err := os.MkdirTemp("", "avb-")
 	if err != nil {
 		t.Fatal(err)
 	}

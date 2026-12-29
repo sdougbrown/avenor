@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,11 +58,13 @@ func TestReadCodexPeerRecordRejectsUnsafeShapes(t *testing.T) {
 		t.Fatalf("valid record: peer=%+v err=%v", peer, err)
 	}
 
-	if err := os.Chmod(good, 0o644); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	if _, err := readCodexPeerRecord(good); err == nil {
-		t.Fatal("a world-readable record was accepted")
+	if goruntime.GOOS != "windows" {
+		if err := os.Chmod(good, 0o644); err != nil {
+			t.Fatalf("chmod: %v", err)
+		}
+		if _, err := readCodexPeerRecord(good); err == nil {
+			t.Fatal("a world-readable record was accepted")
+		}
 	}
 
 	sessionMismatch := filepath.Join(t.TempDir(), "peers", "codex", "other-session")
@@ -148,12 +151,28 @@ func TestGroupHookBoundPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	runner := ""
+	for _, name := range []string{"node", "bun"} {
+		if path, err := exec.LookPath(name); err == nil {
+			runner = path
+			break
+		}
+	}
+	if runner == "" {
+		t.Skip("neither node nor bun is on PATH; the agy hook fixtures need one")
+	}
 	home := t.TempDir()
 	node := func(input any, args ...string) []byte {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "node", args...)
+		cmd := exec.CommandContext(t.Context(), runner, args...)
 		cmd.Dir = "../../marketplace/plugins/avenor/hooks/agy"
 		cmd.Env = []string{"AVENOR_HOME=" + home}
+		for _, entry := range os.Environ() {
+			if strings.HasPrefix(entry, "AVENOR_") {
+				continue
+			}
+			cmd.Env = append(cmd.Env, entry)
+		}
 		raw, err := json.Marshal(input)
 		if err != nil {
 			t.Fatal(err)

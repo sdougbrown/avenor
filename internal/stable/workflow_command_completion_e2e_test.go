@@ -21,22 +21,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 
 	"github.com/sdougbrown/avenor/client"
+	"github.com/sdougbrown/avenor/internal/testproc"
 	"github.com/sdougbrown/avenor/internal/workflow"
 )
 
-// commandCheckScript writes an executable check into dir and returns its
-// absolute path.
-func commandCheckScript(t *testing.T, dir, name, body string) string {
+// commandCheckScript stages a native completion-check helper named by mode
+// into dir and returns its absolute path.
+func commandCheckScript(t *testing.T, dir, mode string) string {
 	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
-		t.Fatalf("write check script: %v", err)
-	}
-	return path
+	return copyWorkflowFixture(t, dir, "check-"+mode)
 }
 
 // commandContractTemplate is a two-node auto chain whose produce node completes
@@ -156,9 +152,7 @@ func TestAutoHandoffCommandContractCompletes(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	// The check observes external state: the marker file the work produced.
-	executable := commandCheckScript(t, workDir, "check.sh",
-		`[ -f marker.txt ] || { printf 'marker.txt is missing\n' >&2; exit 4; }
-printf '{"state":"ready"}\n'`)
+	executable := commandCheckScript(t, workDir, "marker")
 
 	provider := &stableScriptedProvider{attempt: -1}
 	produceWorkerDeclaredResult(t, provider, "ses_produce", "marker.txt", "ready")
@@ -237,8 +231,7 @@ printf '{"state":"ready"}\n'`)
 func TestAutoHandoffCommandContractUnmetRetriesThenExhausts(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
-	executable := commandCheckScript(t, workDir, "check.sh",
-		`printf 'the external state is not ready\n' >&2; exit 9`)
+	executable := commandCheckScript(t, workDir, "unmet")
 
 	provider := &stableScriptedProvider{attempt: -1}
 	appendSessionScript(t, provider, "ses_try1", nil, "end_turn")
@@ -311,8 +304,7 @@ func TestAutoHandoffCommandContractUnmetRetriesThenExhausts(t *testing.T) {
 func TestAutoHandoffCommandOutputStaysOutOfTheLog(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
-	executable := commandCheckScript(t, workDir, "check.sh",
-		`printf 'checked with token=s3cr3t-check-token\n' >&2; exit 4`)
+	executable := commandCheckScript(t, workDir, "secret")
 
 	provider := &stableScriptedProvider{attempt: -1}
 	appendSessionScript(t, provider, "ses_try1", nil, "end_turn")
@@ -355,8 +347,7 @@ func TestAutoHandoffCommandCheckCanceledMidRun(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	pidFile := filepath.Join(workDir, "check.pid")
-	executable := commandCheckScript(t, workDir, "check.sh",
-		`echo $$ > check.pid; printf 'checking\n'; sleep 60`)
+	executable := commandCheckScript(t, workDir, "cancel")
 
 	provider := &stableScriptedProvider{attempt: -1}
 	produceWorkerDeclaredResult(t, provider, "ses_produce", "marker.txt", "ready")
@@ -398,7 +389,7 @@ func TestAutoHandoffCommandCheckCanceledMidRun(t *testing.T) {
 	// The cancellation killed the check's process group: nothing of the check
 	// outlives the attempt.
 	waitFor(t, "the check's process group to be killed by the cancel", func() bool {
-		return syscall.Kill(checkPID, 0) == syscall.ESRCH
+		return testproc.Gone(checkPID)
 	})
 	if checkPID <= 1 {
 		t.Fatalf("check recorded an implausible pid %d", checkPID)
@@ -439,7 +430,7 @@ func TestAutoHandoffCommandCheckCanceledMidRun(t *testing.T) {
 func TestAutoHandoffCommandDurableCompletionIsNotRedispatched(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
-	executable := commandCheckScript(t, workDir, "check.sh", `printf '{"state":"ready"}\n'`)
+	executable := commandCheckScript(t, workDir, "ready")
 
 	provider := &stableScriptedProvider{attempt: -1}
 	produceWorkerDeclaredResult(t, provider, "ses_produce", "marker.txt", "ready")

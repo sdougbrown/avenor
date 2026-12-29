@@ -3,6 +3,7 @@ package client_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -30,7 +31,12 @@ func (t partialPeersTransport) Peers(context.Context, messaging.PeersRequest) (m
 // the peers that were read kept beside it, so a caller can answer for a peer
 // it can see and refuse for one it cannot.
 func TestMessagePeersMapsTheIncompleteListing(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "ctrl.sock")
+	dir, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socketPath := filepath.Join(dir, "ctrl.sock")
 	srv, _ := controltest.NewServer(control.NewState("run_test", "", 0))
 	controltest.SetMessageTransport(srv, partialPeersTransport{})
 	if err := srv.Start(socketPath); err != nil {

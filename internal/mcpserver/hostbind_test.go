@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -153,7 +154,7 @@ func bindDeclared(t *testing.T, s *Server) {
 func serveDeclared(t *testing.T, ctx context.Context, s *Server) (*mcpsdk.ClientSession, error) {
 	t.Helper()
 	serverTransport, clientTransport := mcpsdk.NewInMemoryTransports()
-	serveCtx, cancel := context.WithCancel(ctx)
+	serveCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	t.Cleanup(cancel)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- s.ServeTransport(serveCtx, serverTransport) }()
@@ -300,6 +301,9 @@ func TestHostBindWithoutHandoffServesAndNamesParent(t *testing.T) {
 // pipe, closes the pipe, and keeps the credentials out of its diagnostics while
 // remembering only the run the children must name.
 func TestHostBindHandsOverOneLineAndClosesThePipe(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("--bind-output-fd and pipe write deadlines are Unix-only")
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -380,6 +384,9 @@ func TestHandoffFailureFailsTheLaunch(t *testing.T) {
 // TestHandoffDoesNotWaitOnAFullPipe pins the startup bound: a pipe whose reader
 // is not draining must fail the launch rather than hang it.
 func TestHandoffDoesNotWaitOnAFullPipe(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("--bind-output-fd and pipe write deadlines are Unix-only")
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -488,6 +495,9 @@ func TestLaunchFailsWithoutABindableConnection(t *testing.T) {
 // its own supervisor carries the conversation's run as parent_run_id without a
 // runtime parent or a second bind.
 func TestServedSpawnNamesTheBoundConversationAsParent(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("--bind-output-fd and pipe write deadlines are Unix-only")
+	}
 	read, write, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

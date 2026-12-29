@@ -5,6 +5,7 @@ import * as net from 'node:net'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { createOwnerGate } from '../test/fixtures/owner-gate.js'
+import { resolveFakeAvenorBinary } from '../test/fixtures/fake-avenor-bin.js'
 import {
   findAvenorBinary,
   installerBinaryPath,
@@ -22,7 +23,7 @@ import { socketsRoot } from './paths.js'
 function useFakeAvenorUnlessRealIntegration(): void {
   if (process.env.AVENOR_REAL_INTEGRATION === '1') return
   process.env.AVENOR_HOME = path.join(os.tmpdir(), `avenor-core-test-${process.pid}`)
-  process.env.AVENOR_BIN = path.resolve(import.meta.dir, '..', 'test', 'fixtures', 'fake-avenor.ts')
+  process.env.AVENOR_BIN = resolveFakeAvenorBinary()
 }
 
 useFakeAvenorUnlessRealIntegration()
@@ -187,7 +188,7 @@ describe.skipIf(skipIfNoBinary)('Supervisor lifecycle', () => {
     const realHome = path.join(tempDir, 'real')
     const linkedHome = path.join(tempDir, 'linked')
     fs.mkdirSync(realHome)
-    fs.symlinkSync(realHome, linkedHome)
+    fs.symlinkSync(realHome, linkedHome, process.platform === 'win32' ? 'junction' : 'dir')
     let sup: Supervisor | undefined
     let resolved: Awaited<ReturnType<typeof getSupervisorClient>> | undefined
     try {
@@ -205,11 +206,14 @@ describe.skipIf(skipIfNoBinary)('Supervisor lifecycle', () => {
         expect(Supervisor.isCurrentInstance(alias)).toBe(true)
       }
     } finally {
-      if (resolved && !resolved.isSingleton) resolved.client.close()
-      await sup?.close()
-      if (previousHome === undefined) delete process.env.AVENOR_HOME
-      else process.env.AVENOR_HOME = previousHome
-      fs.rmSync(tempDir, { recursive: true, force: true })
+      try {
+        if (resolved && !resolved.isSingleton) resolved.client.close()
+        await sup?.close()
+      } finally {
+        if (previousHome === undefined) delete process.env.AVENOR_HOME
+        else process.env.AVENOR_HOME = previousHome
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      }
     }
   }, 20_000)
 
@@ -367,7 +371,7 @@ describe.skipIf(skipIfNoBinary)('Supervisor singleton', () => {
     expect((sup as any).client).toBeNull()
   })
 
-  it('failed cold startup does not poison future calls', async () => {
+  it.skipIf(process.platform === 'win32')('failed cold startup does not poison future calls', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-fail-test-'))
     const failingScript = path.join(tmpDir, 'failing-avenor.sh')
     fs.writeFileSync(failingScript, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
@@ -393,6 +397,10 @@ describe.skipIf(skipIfNoBinary)('Supervisor singleton', () => {
   })
 
   it('reconnects after an external clean shutdown', async () => {
+    if ((sup as any)?.crashed) {
+      await sup.close()
+      sup = await Supervisor.get()
+    }
     const previous = sup
     const exited = new Promise<void>(resolve => {
       ;(previous as any).childProcess.on('exit', () => resolve())
@@ -428,11 +436,15 @@ describe.skipIf(skipIfNoBinary)('Supervisor.close with skipShutdown', () => {
     await sup.close({ skipShutdown: true })
 
     expect(shutdownCalled).toBe(false)
-    try {
-      fs.accessSync(sup.supervisorId, fs.constants.F_OK)
-      throw new Error('socket still exists after close')
-    } catch (err: any) {
-      expect(err.code).toBe('ENOENT')
+    // On Windows, SIGTERM terminates the child immediately without running
+    // shutdown handlers to unlink the AF_UNIX socket file.
+    if (process.platform !== 'win32') {
+      try {
+        fs.accessSync(sup.supervisorId, fs.constants.F_OK)
+        throw new Error('socket still exists after close')
+      } catch (err: any) {
+        expect(err.code).toBe('ENOENT')
+      }
     }
     // Run indexes should be cleared
     expect((sup as any).runs.size).toBe(0)
@@ -686,7 +698,7 @@ describe.skipIf(process.env.AVENOR_REAL_INTEGRATION === '1')('Owned start agains
     }
   })
 
-  it('attaches the winner when the child exits during startup', async () => {
+  it.skipIf(process.platform === 'win32')('attaches the winner when the child exits during startup', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-exit-startup-'))
     const launcher = path.join(tmpDir, 'exit-during-startup.sh')
     const socketPath = path.join(socketsRoot(), `avenor-mcp-${process.pid}.sock`)

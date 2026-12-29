@@ -14,10 +14,13 @@ import (
 func TestGitOutputHidesBrokerCredentialsFromRepoConfig(t *testing.T) {
 	repo, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
 	hook := filepath.Join(t.TempDir(), "hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho \"[$"+token.EnvBrokerOperatorToken+"]\" > '"+out+"'\n"), 0o755); err != nil {
+	// Git for Windows hands the hook and its paths through MSYS shells, which
+	// understand drive-rooted forward-slash paths; backslashes are escapes.
+	outForShell := filepath.ToSlash(out)
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho \"[$"+token.EnvBrokerOperatorToken+"]\" > '"+outForShell+"'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"init", "-q"}, {"config", "core.fsmonitor", hook}} {
+	for _, args := range [][]string{{"init", "-q"}, {"config", "core.fsmonitor", filepath.ToSlash(hook)}} {
 		if msg, err := exec.Command("git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v %s", args, err, msg)
 		}

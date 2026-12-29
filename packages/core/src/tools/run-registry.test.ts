@@ -72,7 +72,9 @@ describe('external run registry', () => {
     forgetExternalRuns(supervisorId)
     expect(findExternalRun(supervisorId, 'demo')?.runtimeId).toBe('rt-1')
     expect(findExternalRun('/tmp/other-supervisor.sock', 'public-run')).toBeUndefined()
-    expect(fs.statSync(path.join(home, 'runs', 'public-run', 'run.json')).mode & 0o077).toBe(0)
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(path.join(home, 'runs', 'public-run', 'run.json')).mode & 0o077).toBe(0)
+    }
   })
 
   it('never lets a label alias replace an exact public run ID', () => {

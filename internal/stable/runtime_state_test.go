@@ -7,29 +7,56 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
+// testPooExecutable names the poo binary the way exec.LookPath finds it on the
+// host: with an .exe suffix on Windows.
+func testPooExecutable() string {
+	if goruntime.GOOS == "windows" {
+		return "poo.exe"
+	}
+	return "poo"
+}
+
+// testAbspath resolves a launch path the way backendlaunch does, so a test
+// expectation is platform-appropriate on Windows too.
+func testAbspath(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatalf("abs %q: %v", path, err)
+	}
+	return abs
+}
+
 // TestMain keeps root-budget runtime state out of a developer's real home
 // directory and the package's runtime artifacts out of the shared temporary
 // directory. Production roots still use the user's Avenor runtime-state
 // directory; this only isolates the package's many direct NewSupervisor tests.
+var (
+	testMainRoot string
+	testMainDir  string
+)
+
 func TestMain(m *testing.M) {
+	if wd, err := os.Getwd(); err == nil {
+		testMainDir = wd
+	}
 	if len(os.Args) > 2 && os.Args[1] == "feed" && os.Args[2] == "broker" {
-		if err := syscall.Exec(filepath.Join(os.Getenv("HOME"), "avenor-test-bin"), os.Args, os.Environ()); err != nil {
-			panic(err)
-		}
+		reexecTestBinary(filepath.Join(os.Getenv("HOME"), "avenor-test-bin"))
 	}
 	root, err := os.MkdirTemp("", "avenor-stable-test-")
 	if err != nil {
 		panic(err)
 	}
+	testMainRoot = root
 	// A poo binary must resolve on PATH for spawns that name the poo backend:
 	// backendlaunch.Resolve looks the executable up even when a test injects
 	// its own provider. Tests that need a specific poo stub still narrow PATH
@@ -38,7 +65,7 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(pooStub, 0o700); err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(filepath.Join(pooStub, "poo"), []byte("#!/bin/sh\nexit 0\n"), 0o750); err != nil {
+	if err := os.WriteFile(filepath.Join(pooStub, testPooExecutable()), []byte("#!/bin/sh\nexit 0\n"), 0o750); err != nil {
 		panic(err)
 	}
 	path := os.Getenv("PATH")
@@ -50,9 +77,10 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	oldUserProfile, hadUserProfile := os.LookupEnv("USERPROFILE")
 	oldHome, hadHome := os.LookupEnv("HOME")
 	oldTmp, hadTmp := os.LookupEnv("TMPDIR")
-	for _, env := range []struct{ key, value string }{{"HOME", home}, {"TMPDIR", tmp}} {
+	for _, env := range []struct{ key, value string }{{"HOME", home}, {"USERPROFILE", home}, {"TMPDIR", tmp}} {
 		if err := os.Setenv(env.key, env.value); err != nil {
 			panic(err)
 		}
@@ -62,6 +90,11 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("HOME", oldHome)
 	} else {
 		_ = os.Unsetenv("HOME")
+	}
+	if hadUserProfile {
+		_ = os.Setenv("USERPROFILE", oldUserProfile)
+	} else {
+		_ = os.Unsetenv("USERPROFILE")
 	}
 	if hadTmp {
 		_ = os.Setenv("TMPDIR", oldTmp)
@@ -85,8 +118,10 @@ func TestPruneArtifactDirs(t *testing.T) {
 	}
 	if info, err := os.Stat(root); err != nil {
 		t.Fatal(err)
-	} else if got := info.Mode().Perm(); got != 0o700 {
-		t.Fatalf("artifact root mode = %04o, want 0700", got)
+	} else if goruntime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Fatalf("artifact root mode = %04o, want 0700", got)
+		}
 	}
 
 	stale := time.Now().Add(-artifactRetention - time.Hour)
@@ -312,8 +347,9 @@ func TestArtifactRootIsPerUser(t *testing.T) {
 // its own artifact paths is unaffected.
 func TestArtifactRootRefusal(t *testing.T) {
 	cases := []struct {
-		name    string
-		prepare func(t *testing.T, root string) string
+		name        string
+		skipWindows bool
+		prepare     func(t *testing.T, root string) string
 	}{
 		{
 			name: "symlinked root",
@@ -326,7 +362,8 @@ func TestArtifactRootRefusal(t *testing.T) {
 			},
 		},
 		{
-			name: "group writable root",
+			name:        "group writable root",
+			skipWindows: true,
 			prepare: func(t *testing.T, root string) string {
 				if err := os.Mkdir(root, 0o700); err != nil {
 					t.Fatal(err)
@@ -338,7 +375,8 @@ func TestArtifactRootRefusal(t *testing.T) {
 			},
 		},
 		{
-			name: "root with group and other bits",
+			name:        "root with group and other bits",
+			skipWindows: true,
 			prepare: func(t *testing.T, root string) string {
 				if err := os.Mkdir(root, 0o700); err != nil {
 					t.Fatal(err)
@@ -367,6 +405,9 @@ func TestArtifactRootRefusal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if goruntime.GOOS == "windows" && tc.skipWindows {
+				t.Skip("Windows directory modes do not enforce POSIX permission bits")
+			}
 			root := artifactRoot()
 			if err := os.RemoveAll(root); err != nil {
 				t.Fatal(err)
@@ -519,13 +560,15 @@ func TestRootTreeBudgetUsesAvenorRuntimeStateAndCleansUp(t *testing.T) {
 		TreeBudgetFile: budgetPath,
 	})
 	defer func() {
-		nested.stopReaper()
-		nested.closeTreeBudget()
 		_ = nested.broker.Stop()
 	}()
 	if got := nested.TreeBudgetPath(); got != budgetPath {
 		t.Fatalf("nested tree budget path = %q, want root path %q", got, budgetPath)
 	}
+	// A joined participant holds the budget file open; release it before the
+	// root's cleanup so Windows can unlink the file while it is closed.
+	nested.stopReaper()
+	nested.closeTreeBudget()
 
 	if code := sup.shutdown("graceful"); code != 0 {
 		t.Fatalf("shutdown() = %d, want 0", code)

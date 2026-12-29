@@ -7,10 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	goruntime "runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -47,15 +46,11 @@ func publishTestServer(t *testing.T, socketPath string) (*ControlServer, OwnerCa
 
 func socketIdentityOf(t *testing.T, path string) SocketIdentity {
 	t.Helper()
-	info, err := os.Stat(path)
+	identity, err := SocketIdentityForPath(path)
 	if err != nil {
 		t.Fatalf("stat socket: %v", err)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		t.Fatalf("stat socket: unexpected stat type %T", info.Sys())
-	}
-	return SocketIdentity{Dev: strconv.FormatUint(uint64(st.Dev), 10), Ino: strconv.FormatUint(st.Ino, 10)}
+	return identity
 }
 
 // TestOwnerBootstrapRecordPublication proves the record is published before
@@ -258,7 +253,7 @@ func TestOwnerLockSurvivesRestartAndConcurrentCreators(t *testing.T) {
 	if !os.SameFile(leftover, afterStop) {
 		t.Fatal("the lock inode was replaced instead of reopened")
 	}
-	if afterStop.Mode().Perm() != 0o600 {
+	if goruntime.GOOS != "windows" && afterStop.Mode().Perm() != 0o600 {
 		t.Fatalf("lock mode = %04o, want 0600", afterStop.Mode().Perm())
 	}
 
@@ -420,7 +415,11 @@ func TestOwnerRecordSymlinkRejected(t *testing.T) {
 // record's parent is resolved rather than refused, so a socket directory
 // reached through one still publishes and loads.
 func TestOwnerRecordPublishesThroughSymlinkedAncestor(t *testing.T) {
-	base := t.TempDir()
+	base, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("create short temp dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	real := filepath.Join(base, "real")
 	if err := os.Mkdir(real, 0o700); err != nil {
 		t.Fatalf("mkdir real: %v", err)
@@ -477,14 +476,16 @@ func TestOwnerRecordModeRejected(t *testing.T) {
 	published, _ := publishTestServer(t, path)
 	recordPath := ownerRecordPath(path)
 
-	if err := os.Chmod(recordPath, 0o644); err != nil {
-		t.Fatalf("chmod record: %v", err)
-	}
-	if _, err := LoadOwnerRecord(path); !errors.Is(err, ErrStaleOwnerRecord) {
-		t.Fatalf("load 0644 record = %v, want stale-owner-record", err)
-	}
-	if err := os.Chmod(recordPath, 0o600); err != nil {
-		t.Fatalf("restore record mode: %v", err)
+	if goruntime.GOOS != "windows" {
+		if err := os.Chmod(recordPath, 0o644); err != nil {
+			t.Fatalf("chmod record: %v", err)
+		}
+		if _, err := LoadOwnerRecord(path); !errors.Is(err, ErrStaleOwnerRecord) {
+			t.Fatalf("load 0644 record = %v, want stale-owner-record", err)
+		}
+		if err := os.Chmod(recordPath, 0o600); err != nil {
+			t.Fatalf("restore record mode: %v", err)
+		}
 	}
 
 	if err := os.Remove(recordPath); err != nil {

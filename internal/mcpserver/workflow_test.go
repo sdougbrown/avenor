@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -398,7 +399,12 @@ func (f *fakeControlWorkflowHandler) WorkflowCommand(string, json.RawMessage) (a
 // contract carries decides the credential mode: a read action dials the
 // credential-free seam, a mutating action attaches as the socket owner.
 func TestWorkflowActionAccessChoosesTheDialSeam(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "wf-access.sock")
+	dir, err := os.MkdirTemp("", "avm-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "wf-access.sock")
 	owner, err := control.GenerateOwnerCapability()
 	if err != nil {
 		t.Fatal(err)
