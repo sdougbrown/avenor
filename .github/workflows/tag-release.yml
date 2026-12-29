@@ -1,0 +1,100 @@
+name: Tag Release
+
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  tag-release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check release GitHub App credentials
+        id: app_check
+        env:
+          RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "${RELEASE_APP_ID}" ] && [ -n "${RELEASE_APP_PRIVATE_KEY}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint release GitHub App token
+        id: app_token
+        if: steps.app_check.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          token: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+
+      - name: Detect lockstep release version
+        id: detect
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          CURRENT="$(jq -r '.version' packages/core/package.json)"
+          PLUGIN="$(jq -r '.version' marketplace/plugins/avenor/.claude-plugin/plugin.json)"
+          PREV="$(git show "${HEAD_SHA}^1:packages/core/package.json" 2>/dev/null | jq -r '.version // empty' || true)"
+
+          if [ -z "${CURRENT}" ] || [ "${CURRENT}" = "null" ] || [ "${CURRENT}" = "${PREV}" ]; then
+            echo "should_tag=false" >> "$GITHUB_OUTPUT"
+            echo "No package version change on ${HEAD_SHA} (${CURRENT}); skipping tag."
+            exit 0
+          fi
+
+          if [ "${CURRENT}" != "${PLUGIN}" ]; then
+            echo "should_tag=false" >> "$GITHUB_OUTPUT"
+            echo "Package version (${CURRENT}) does not match plugin version (${PLUGIN}); skipping lockstep tag."
+            exit 0
+          fi
+
+          TAG="v${CURRENT}"
+          if git rev-parse "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "should_tag=false" >> "$GITHUB_OUTPUT"
+            echo "Tag ${TAG} already exists; skipping."
+            exit 0
+          fi
+
+          echo "should_tag=true" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create and push release tag
+        if: steps.detect.outputs.should_tag == 'true'
+        env:
+          TAG: ${{ steps.detect.outputs.tag }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HAS_APP_TOKEN: ${{ steps.app_check.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          git tag "${TAG}" "${HEAD_SHA}"
+          git push origin "refs/tags/${TAG}"
+          if [ "${HAS_APP_TOKEN}" != "true" ]; then
+            printf '%s\n' \
+              "Pushed \`${TAG}\` using \`GITHUB_TOKEN\`. GitHub does not trigger downstream \`Release\` workflows from \`GITHUB_TOKEN\` tag pushes; configure \`RELEASE_APP_ID\` and \`RELEASE_APP_PRIVATE_KEY\` to make releases automatic, or run:" \
+              "" \
+              '```bash' \
+              "gh workflow run release.yml -f tag=${TAG}" \
+              '```' >> "$GITHUB_STEP_SUMMARY"
+          fi

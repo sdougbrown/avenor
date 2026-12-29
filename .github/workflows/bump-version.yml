@@ -4,22 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       bump_option:
-        description: 'Select version bump type'
+        description: 'Version bump type (auto inspects commits since last tag)'
         required: true
         type: choice
         options:
-          - Bump minor version
-          - Bump patch version
-        default: Bump minor version
-      bump_target:
-        description: 'Select what to bump'
-        required: true
-        type: choice
-        options:
-          - packages
-          - plugin
-          - both
-        default: packages
+          - auto
+          - minor
+          - patch
+        default: auto
+      version:
+        description: 'Optional explicit X.Y.Z version override (overrides bump_option)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -27,171 +24,109 @@ permissions:
 
 jobs:
   bump-version:
-    name: Bump versions and open PR
+    name: Open lockstep release PR
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check release GitHub App credentials
+        id: app_check
+        env:
+          RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "${RELEASE_APP_ID}" ] && [ -n "${RELEASE_APP_PRIVATE_KEY}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint release GitHub App token
+        id: app_token
+        if: steps.app_check.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       - name: Checkout main
         uses: actions/checkout@v4
         with:
           ref: main
-
-      - name: Determine bump type
-        id: bump
-        run: |
-          if [ "${{ github.event.inputs.bump_option }}" = "Bump minor version" ]; then
-            echo "bump_type=minor" >> "$GITHUB_OUTPUT"
-          else
-            echo "bump_type=patch" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Determine bump target
-        id: target
-        run: |
-          case "${{ github.event.inputs.bump_target }}" in
-            packages)
-              echo "bump_packages=true" >> "$GITHUB_OUTPUT"
-              echo "bump_plugin=false" >> "$GITHUB_OUTPUT"
-              ;;
-            plugin)
-              echo "bump_packages=false" >> "$GITHUB_OUTPUT"
-              echo "bump_plugin=true" >> "$GITHUB_OUTPUT"
-              ;;
-            both)
-              echo "bump_packages=true" >> "$GITHUB_OUTPUT"
-              echo "bump_plugin=true" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "Error: unknown bump target '${{ github.event.inputs.bump_target }}'"
-              exit 1
-              ;;
-          esac
+          fetch-depth: 0
+          token: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
 
       - name: Setup Bun
-        if: steps.target.outputs.bump_packages == 'true'
         uses: oven-sh/setup-bun@v2
 
-      - name: Calculate new versions
-        id: versioning
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Plan and apply lockstep version
+        id: plan
         env:
-          BUMP_TYPE: ${{ steps.bump.outputs.bump_type }}
-          BUMP_PACKAGES: ${{ steps.target.outputs.bump_packages }}
-          BUMP_PLUGIN: ${{ steps.target.outputs.bump_plugin }}
+          BUMP_OPTION: ${{ github.event.inputs.bump_option }}
+          EXPLICIT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          bump_version() {
-            local current="$1"
-            local major minor patch
-            if ! [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Error: unexpected version format: $current"
-              exit 1
-            fi
-            IFS='.' read -r major minor patch <<< "$current"
-            if [ "$BUMP_TYPE" = "minor" ]; then
-              minor=$((minor + 1))
-              patch=0
+          set -euo pipefail
+          args=(scripts/release-plan.mjs --apply --json)
+          if [ -n "${EXPLICIT_VERSION}" ]; then
+            args+=(--version "${EXPLICIT_VERSION}")
+          else
+            args+=(--bump "${BUMP_OPTION}")
+          fi
+          node "${args[@]}" > /tmp/release-plan.json
+
+          NEXT_VERSION="$(jq -r '.nextVersion' /tmp/release-plan.json)"
+          NEXT_TAG="$(jq -r '.nextTag' /tmp/release-plan.json)"
+          BASE_VERSION="$(jq -r '.baseVersion' /tmp/release-plan.json)"
+          RECOMMENDED="$(jq -r '.recommendedBump' /tmp/release-plan.json)"
+          SELECTED="$(jq -r '.selectedBump' /tmp/release-plan.json)"
+          SINCE_REF="$(jq -r '.sinceRef // "start"' /tmp/release-plan.json)"
+          GO_CHANGED="$(jq -r '.surfaces.go' /tmp/release-plan.json)"
+          JS_CHANGED="$(jq -r '.surfaces.js' /tmp/release-plan.json)"
+          JS_PKGS="$(jq -r '.surfaces.jsPackages | join(", ")' /tmp/release-plan.json)"
+          PLUGIN_CHANGED="$(jq -r '.surfaces.plugin' /tmp/release-plan.json)"
+
+          echo "next_version=${NEXT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "next_tag=${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "branch_name=release/${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+          echo "pr_title=🚀 release: ${NEXT_TAG}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "Lockstep release bump from \`v${BASE_VERSION}\` to \`${NEXT_TAG}\` (Go CLI, JS packages, and marketplace plugin)."
+            echo ""
+            echo "### Release Summary"
+            echo ""
+            echo "- Since: \`${SINCE_REF}\`"
+            echo "- Bump: \`${SELECTED}\` (recommended: \`${RECOMMENDED}\`)"
+            echo "- Go CLI/libs changed: \`${GO_CHANGED}\`"
+            if [ "${JS_CHANGED}" = "true" ]; then
+              echo "- JS packages changed: \`true\` (${JS_PKGS})"
             else
-              patch=$((patch + 1))
+              echo "- JS packages changed: \`false\`"
             fi
-            echo "$major.$minor.$patch"
-          }
-
-          PKG_VERSION=""
-          PLUGIN_VERSION=""
-
-          if [ "$BUMP_PACKAGES" = "true" ]; then
-            CURRENT_VERSION=$(jq -r '.version' packages/core/package.json)
-            if [ -z "$CURRENT_VERSION" ] || [ "$CURRENT_VERSION" = "null" ]; then
-              echo "Error: Could not read version from packages/core/package.json"
-              exit 1
-            fi
-            echo "Current package version: $CURRENT_VERSION"
-            PKG_VERSION=$(bump_version "$CURRENT_VERSION")
-          fi
-
-          if [ "$BUMP_PLUGIN" = "true" ]; then
-            CURRENT_VERSION=$(jq -r '.version' marketplace/plugins/avenor/.claude-plugin/plugin.json)
-            if [ -z "$CURRENT_VERSION" ] || [ "$CURRENT_VERSION" = "null" ]; then
-              echo "Error: Could not read version from the plugin manifest"
-              exit 1
-            fi
-            echo "Current plugin version: $CURRENT_VERSION"
-            PLUGIN_VERSION=$(bump_version "$CURRENT_VERSION")
-          fi
-
-          if [ "$BUMP_PACKAGES" = "true" ] && [ "$BUMP_PLUGIN" = "true" ]; then
-            BRANCH_NAME="version/v${PKG_VERSION}-plugin-v${PLUGIN_VERSION}"
-            PR_TITLE="🐪 bump: packages v${PKG_VERSION}, plugin v${PLUGIN_VERSION}"
-            COMMIT_MESSAGE="🐪 bump: packages v${PKG_VERSION}, plugin v${PLUGIN_VERSION}"
-          elif [ "$BUMP_PACKAGES" = "true" ]; then
-            BRANCH_NAME="version/v${PKG_VERSION}"
-            PR_TITLE="🐪 packages bump: v${PKG_VERSION}"
-            COMMIT_MESSAGE="🐪 bump: v${PKG_VERSION}"
-          else
-            BRANCH_NAME="plugin/v${PLUGIN_VERSION}"
-            PR_TITLE="🔖 plugin bump: v${PLUGIN_VERSION}"
-            COMMIT_MESSAGE="🔖 bump: v${PLUGIN_VERSION}"
-          fi
-
-          if [ -n "$PKG_VERSION" ]; then
-            PKG_LINE="Packages: v${PKG_VERSION}"
-          else
-            PKG_LINE="Packages: not bumped"
-          fi
-          if [ -n "$PLUGIN_VERSION" ]; then
-            PLUGIN_LINE="Plugin: v${PLUGIN_VERSION}"
-          else
-            PLUGIN_LINE="Plugin: not bumped"
-          fi
-
-          echo "pkg_version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "plugin_version=${PLUGIN_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "branch_name=${BRANCH_NAME}" >> "$GITHUB_OUTPUT"
-          echo "pr_title=${PR_TITLE}" >> "$GITHUB_OUTPUT"
-          echo "commit_message=${COMMIT_MESSAGE}" >> "$GITHUB_OUTPUT"
-          echo "pkg_line=${PKG_LINE}" >> "$GITHUB_OUTPUT"
-          echo "plugin_line=${PLUGIN_LINE}" >> "$GITHUB_OUTPUT"
-
-      - name: Bump all package versions
-        if: steps.target.outputs.bump_packages == 'true'
-        run: |
-          for pkg in packages/*/; do
-            [ -f "$pkg/package.json" ] || continue
-            jq --arg v "${{ steps.versioning.outputs.pkg_version }}" '.version = $v' "$pkg/package.json" > "$pkg/.tmp.json" && mv "$pkg/.tmp.json" "$pkg/package.json"
-          done
+            echo "- Marketplace plugin changed: \`${PLUGIN_CHANGED}\`"
+            echo ""
+            jq -r '.changelog' /tmp/release-plan.json
+          } > /tmp/release-pr-body.md
 
       - name: Regenerate lockfile
-        if: steps.target.outputs.bump_packages == 'true'
         # A plain install treats the lockfile's workspace versions as current
         # and leaves them stale, which then fails the publish job's
         # --frozen-lockfile. --force re-reads each workspace package.json.
         run: bun install --force
 
-      - name: Bump plugin manifests
-        if: steps.target.outputs.bump_plugin == 'true'
-        run: |
-          for f in \
-            marketplace/plugins/avenor/.claude-plugin/plugin.json \
-            marketplace/plugins/avenor/.codex-plugin/plugin.json \
-            marketplace/plugins/avenor/.antigravity-plugin/plugin.json; do
-            jq --arg v "${{ steps.versioning.outputs.plugin_version }}" '.version = $v' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-          done
-          jq --arg v "${{ steps.versioning.outputs.plugin_version }}" '.plugins[0].version = $v' .claude-plugin/marketplace.json > .claude-plugin/marketplace.json.tmp && mv .claude-plugin/marketplace.json.tmp .claude-plugin/marketplace.json
-
-      - name: Create pull request
+      - name: Create release pull request
         uses: peter-evans/create-pull-request@v7
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "${{ steps.versioning.outputs.commit_message }}"
+          token: ${{ steps.app_token.outputs.token || secrets.GITHUB_TOKEN }}
+          commit-message: "🚀 release: ${{ steps.plan.outputs.next_tag }}"
           committer: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
           author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          title: "${{ steps.versioning.outputs.pr_title }}"
-          body: |
-            This PR was created automatically by the **Bump versions** workflow.
-
-            - Bump target: ${{ github.event.inputs.bump_target }}
-            - Bump type: ${{ steps.bump.outputs.bump_type }}
-            - ${{ steps.versioning.outputs.pkg_line }}
-            - ${{ steps.versioning.outputs.plugin_line }}
-          branch: ${{ steps.versioning.outputs.branch_name }}
+          title: "${{ steps.plan.outputs.pr_title }}"
+          body-path: /tmp/release-pr-body.md
+          branch: ${{ steps.plan.outputs.branch_name }}
           base: main
-          draft: true
+          draft: false
