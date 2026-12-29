@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,26 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/runtime"
 )
+
+// testPooExecutable names the poo binary the way exec.LookPath finds it on the
+// host: with an .exe suffix on Windows.
+func testPooExecutable() string {
+	if goruntime.GOOS == "windows" {
+		return "poo.exe"
+	}
+	return "poo"
+}
+
+// testAbspath resolves a launch path the way backendlaunch does, so a test
+// expectation is platform-appropriate on Windows too.
+func testAbspath(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatalf("abs %q: %v", path, err)
+	}
+	return abs
+}
 
 // TestMain keeps root-budget runtime state out of a developer's real home
 // directory and the package's runtime artifacts out of the shared temporary
@@ -35,7 +56,7 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(pooStub, 0o700); err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(filepath.Join(pooStub, "poo"), []byte("#!/bin/sh\nexit 0\n"), 0o750); err != nil {
+	if err := os.WriteFile(filepath.Join(pooStub, testPooExecutable()), []byte("#!/bin/sh\nexit 0\n"), 0o750); err != nil {
 		panic(err)
 	}
 	path := os.Getenv("PATH")
@@ -47,9 +68,10 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	oldUserProfile, hadUserProfile := os.LookupEnv("USERPROFILE")
 	oldHome, hadHome := os.LookupEnv("HOME")
 	oldTmp, hadTmp := os.LookupEnv("TMPDIR")
-	for _, env := range []struct{ key, value string }{{"HOME", home}, {"TMPDIR", tmp}} {
+	for _, env := range []struct{ key, value string }{{"HOME", home}, {"USERPROFILE", home}, {"TMPDIR", tmp}} {
 		if err := os.Setenv(env.key, env.value); err != nil {
 			panic(err)
 		}
@@ -59,6 +81,11 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("HOME", oldHome)
 	} else {
 		_ = os.Unsetenv("HOME")
+	}
+	if hadUserProfile {
+		_ = os.Setenv("USERPROFILE", oldUserProfile)
+	} else {
+		_ = os.Unsetenv("USERPROFILE")
 	}
 	if hadTmp {
 		_ = os.Setenv("TMPDIR", oldTmp)
@@ -309,8 +336,9 @@ func TestArtifactRootIsPerUser(t *testing.T) {
 // its own artifact paths is unaffected.
 func TestArtifactRootRefusal(t *testing.T) {
 	cases := []struct {
-		name    string
-		prepare func(t *testing.T, root string) string
+		name        string
+		skipWindows bool
+		prepare     func(t *testing.T, root string) string
 	}{
 		{
 			name: "symlinked root",
@@ -323,7 +351,8 @@ func TestArtifactRootRefusal(t *testing.T) {
 			},
 		},
 		{
-			name: "group writable root",
+			name:        "group writable root",
+			skipWindows: true,
 			prepare: func(t *testing.T, root string) string {
 				if err := os.Mkdir(root, 0o700); err != nil {
 					t.Fatal(err)
@@ -335,7 +364,8 @@ func TestArtifactRootRefusal(t *testing.T) {
 			},
 		},
 		{
-			name: "root with group and other bits",
+			name:        "root with group and other bits",
+			skipWindows: true,
 			prepare: func(t *testing.T, root string) string {
 				if err := os.Mkdir(root, 0o700); err != nil {
 					t.Fatal(err)
@@ -364,6 +394,9 @@ func TestArtifactRootRefusal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if goruntime.GOOS == "windows" && tc.skipWindows {
+				t.Skip("Windows directory modes do not enforce POSIX permission bits")
+			}
 			root := artifactRoot()
 			if err := os.RemoveAll(root); err != nil {
 				t.Fatal(err)

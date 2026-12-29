@@ -6256,9 +6256,9 @@ func newStableSocketPath(t *testing.T, name string) string {
 	return filepath.Join(newStableSocketTestDir(t, name), name+".sock")
 }
 
-func newStableSocketTestDir(t *testing.T, name string) string {
+func newStableSocketTestDir(t *testing.T, _ string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "ast-"+name+"-")
+	dir, err := os.MkdirTemp("", "ast-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -7537,6 +7537,10 @@ func TestWorkflowManagerStartupResumesAwaitingChildren(t *testing.T) {
 }
 
 func TestResolveWorkflowRoot(t *testing.T) {
+	base := t.TempDir()
+	cfgRoot := filepath.Join(base, "cfg", "root")
+	xdgRoot := filepath.Join(base, "xdg")
+	homeRoot := filepath.Join(base, "home")
 	tests := []struct {
 		name       string
 		configured string
@@ -7544,16 +7548,17 @@ func TestResolveWorkflowRoot(t *testing.T) {
 		home       string
 		want       string
 	}{
-		{"configured wins", "/cfg/root", "/xdg", "/home/u", "/cfg/root"},
-		{"xdg default", "", "/state", "", filepath.Join("/state", "avenor", "workflows")},
-		{"home fallback", "", "", "/home/u", filepath.Join("/home/u", ".avenor", "workflows")},
+		{"configured wins", cfgRoot, xdgRoot, homeRoot, cfgRoot},
+		{"xdg default", "", xdgRoot, "", filepath.Join(xdgRoot, "avenor", "workflows")},
+		{"home fallback", "", "", homeRoot, filepath.Join(homeRoot, ".avenor", "workflows")},
 		{"degenerate", "", "", "", "avenor/workflows"},
-		{"relative xdg ignored", "", "rel/state", "/home/u", filepath.Join("/home/u", ".avenor", "workflows")},
+		{"relative xdg ignored", "", "rel/state", homeRoot, filepath.Join(homeRoot, ".avenor", "workflows")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", tt.xdg)
 			t.Setenv("HOME", tt.home)
+			t.Setenv("USERPROFILE", tt.home)
 			if tt.xdg == "" && tt.home == "" {
 				if u, err := os.UserHomeDir(); err == nil && u != "" {
 					t.Skipf("os.UserHomeDir resolves %q without HOME; the fallback is unreachable here", u)

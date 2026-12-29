@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,11 +58,13 @@ func TestReadCodexPeerRecordRejectsUnsafeShapes(t *testing.T) {
 		t.Fatalf("valid record: peer=%+v err=%v", peer, err)
 	}
 
-	if err := os.Chmod(good, 0o644); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	if _, err := readCodexPeerRecord(good); err == nil {
-		t.Fatal("a world-readable record was accepted")
+	if goruntime.GOOS != "windows" {
+		if err := os.Chmod(good, 0o644); err != nil {
+			t.Fatalf("chmod: %v", err)
+		}
+		if _, err := readCodexPeerRecord(good); err == nil {
+			t.Fatal("a world-readable record was accepted")
+		}
 	}
 
 	sessionMismatch := filepath.Join(t.TempDir(), "peers", "codex", "other-session")

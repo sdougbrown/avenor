@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -79,8 +80,9 @@ func TestWarmResumeRotatesArtifactsAndRejectsConcurrentAdmission(t *testing.T) {
 // nothing under them.
 func TestWarmResumeRefusesUnverifiedArtifactRoot(t *testing.T) {
 	cases := []struct {
-		name    string
-		prepare func(t *testing.T, root string) string
+		name        string
+		skipWindows bool
+		prepare     func(t *testing.T, root string) string
 	}{
 		{
 			name: "symlinked root",
@@ -93,7 +95,8 @@ func TestWarmResumeRefusesUnverifiedArtifactRoot(t *testing.T) {
 			},
 		},
 		{
-			name: "group writable root",
+			name:        "group writable root",
+			skipWindows: true,
 			prepare: func(t *testing.T, root string) string {
 				if err := os.Mkdir(root, 0o700); err != nil {
 					t.Fatal(err)
@@ -107,6 +110,9 @@ func TestWarmResumeRefusesUnverifiedArtifactRoot(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if goruntime.GOOS == "windows" && tc.skipWindows {
+				t.Skip("Windows directory modes do not enforce POSIX permission bits")
+			}
 			root := artifactRoot()
 			if err := os.RemoveAll(root); err != nil {
 				t.Fatal(err)

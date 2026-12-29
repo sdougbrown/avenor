@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -398,11 +399,14 @@ func TestCompetingSupervisorLeavesLiveBrokerURLRecord(t *testing.T) {
 // control socket acquisition fails leaves an existing record at that path alone:
 // it was never this process's to remove.
 func TestStartupFailureLeavesRecordItNeverPublished(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Windows directory modes do not deny control lock creation")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root keeps an unwritable directory writable, so the control lock cannot be denied")
 	}
 	t.Setenv("HOME", t.TempDir())
-	dir, err := os.MkdirTemp("/tmp", "ast-brokerurl-foreign-")
+	dir, err := os.MkdirTemp("", "ast-brokerurl-foreign-")
 	if err != nil {
 		t.Fatalf("create socket dir: %v", err)
 	}

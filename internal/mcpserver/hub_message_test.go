@@ -34,7 +34,12 @@ type liveSupervisor struct {
 // way an operator's branch does.
 func startLiveSupervisor(t *testing.T, name string, cfg stable.Config) *liveSupervisor {
 	t.Helper()
-	cfg.ControlSocket = filepath.Join(t.TempDir(), name+".sock")
+	dir, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("create socket dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	cfg.ControlSocket = filepath.Join(dir, name+".sock")
 	cfg.MaxRuntimes = 4
 	cfg.Stderr = io.Discard
 	sup := stable.NewSupervisor(cfg)
@@ -203,6 +208,7 @@ func callTool(t *testing.T, s *Server, args map[string]any) (map[string]any, boo
 func TestHubHostMessageAddressesABranchRun(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("TMPDIR", home)
 
 	hub := startLiveSupervisor(t, "hub", stable.Config{BrokerParentToken: hubLinkToken})

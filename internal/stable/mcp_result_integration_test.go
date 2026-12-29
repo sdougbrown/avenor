@@ -583,7 +583,7 @@ func awaitNote(t *testing.T, ctx context.Context, child *conversationChild) stri
 func TestMCPDeclaredConversationSkipsAnAlternateSupervisor(t *testing.T) {
 	// A short avenor home keeps the alternate supervisor's tool-addressable
 	// socket path under the unix socket length limit.
-	home, err := os.MkdirTemp("/tmp", "avh-")
+	home, err := os.MkdirTemp("", "avh-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +643,7 @@ func TestMCPDeclaredConversationSkipsAnAlternateSupervisor(t *testing.T) {
 func TestMCPDeclaredConversationRefusesAStaleBinding(t *testing.T) {
 	// A short avenor home keeps the tool-addressable socket path under the unix
 	// socket length limit, and the replacement needs the same path.
-	home, err := os.MkdirTemp("/tmp", "avb-")
+	home, err := os.MkdirTemp("", "avb-")
 	if err != nil {
 		t.Fatal(err)
 	}

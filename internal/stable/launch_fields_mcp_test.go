@@ -19,7 +19,7 @@ import (
 func stubPooOnPath(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "poo")
+	path := filepath.Join(dir, testPooExecutable())
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestSpawnWithRosterLaunchFieldsIsAllowed(t *testing.T) {
 	}
 	sup.cancelRuntime(result.RuntimeID)
 
-	want := backendlaunch.Spec{Command: "/opt/bin/umpire-poo", Args: []string{"serve"}, Settings: "/etc/poo.yaml"}
+	want := backendlaunch.Spec{Command: testAbspath(t, "/opt/bin/umpire-poo"), Args: []string{"serve"}, Settings: "/etc/poo.yaml"}
 	if got := created.snapshot(); len(got) != 1 || !got[0].Launch.Equal(want) {
 		t.Fatalf("start options launch = %+v, want %+v", got, want)
 	}
@@ -362,7 +362,7 @@ func TestSpawnAllowsWorkflowSpawn(t *testing.T) {
 			}
 			defer sup.cancelRuntime(result.RuntimeID)
 
-			waitForLaunch(t, created, "/opt/bin/umpire-poo")
+			waitForLaunch(t, created, testAbspath(t, "/opt/bin/umpire-poo"))
 		})
 	}
 }
