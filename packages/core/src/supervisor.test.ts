@@ -188,7 +188,7 @@ describe.skipIf(skipIfNoBinary)('Supervisor lifecycle', () => {
     const realHome = path.join(tempDir, 'real')
     const linkedHome = path.join(tempDir, 'linked')
     fs.mkdirSync(realHome)
-    fs.symlinkSync(realHome, linkedHome)
+    fs.symlinkSync(realHome, linkedHome, process.platform === 'win32' ? 'junction' : 'dir')
     let sup: Supervisor | undefined
     let resolved: Awaited<ReturnType<typeof getSupervisorClient>> | undefined
     try {
@@ -206,11 +206,14 @@ describe.skipIf(skipIfNoBinary)('Supervisor lifecycle', () => {
         expect(Supervisor.isCurrentInstance(alias)).toBe(true)
       }
     } finally {
-      if (resolved && !resolved.isSingleton) resolved.client.close()
-      await sup?.close()
-      if (previousHome === undefined) delete process.env.AVENOR_HOME
-      else process.env.AVENOR_HOME = previousHome
-      fs.rmSync(tempDir, { recursive: true, force: true })
+      try {
+        if (resolved && !resolved.isSingleton) resolved.client.close()
+        await sup?.close()
+      } finally {
+        if (previousHome === undefined) delete process.env.AVENOR_HOME
+        else process.env.AVENOR_HOME = previousHome
+        fs.rmSync(tempDir, { recursive: true, force: true })
+      }
     }
   }, 20_000)
 
