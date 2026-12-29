@@ -108,7 +108,6 @@
       "version": "0.36.0",
       "dependencies": {
         "@dougbots/avenor-core": "workspace:*",
-        "@dougbots/avenor-peers": "workspace:*",
       },
       "devDependencies": {
         "@earendil-works/pi-coding-agent": "^1.4.0",

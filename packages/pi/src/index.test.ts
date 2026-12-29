@@ -1,12 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test'
 import { createHash } from 'node:crypto'
-import * as fs from 'node:fs'
-import * as os from 'node:os'
-import * as path from 'node:path'
-import { Supervisor, messageTool as realMessageTool, parseLifecycleNotice, type StatusResult, type WorkflowResult } from '@dougbots/avenor-core'
-import { resolveFakeAvenorBinary } from '../../core/test/fixtures/fake-avenor-bin.js'
+import { parseLifecycleNotice, type StatusResult } from '@dougbots/avenor-core'
 import extensionFactory, {
-  type ExtensionDeps,
   buildCompletionText,
   buildInspectPayload,
   CHANNEL_DELIVERY_ERROR,
@@ -15,14 +10,13 @@ import extensionFactory, {
   CHANNEL_POLL_ERROR,
   CHANNEL_RUN_TERMINAL,
   compactWhitespace,
-  createExtension,
   isTerminalStatus,
   renderStatusLines,
   spawnIdentityMetadata,
   statusSupervisorId,
 } from './index.js'
 import { findLiveStatusForTrackedRun } from './types.js'
-import { makeInspectResult, makeMessageProvider, scaleMs, settleWithin, startExtensionHarness, waitFor } from './test-fixtures.js'
+import { makeInspectResult, scaleMs, settleWithin, startExtensionHarness, waitFor } from './test-fixtures.js'
 
 async function withoutAmbientAgentProfile<T>(run: () => Promise<T>): Promise<T> {
   const previous = process.env.PI_AGENT_PROFILE
@@ -56,12 +50,8 @@ async function createMultiSupervisorHarness(options: {
   observeRun?: any
   resultTool?: any
   inspectTool?: any
-  brokerReceiveTool?: any
-  dial?: any
   backgroundAfterMs?: number
   subAgentEnv?: { brokerUrl: string; runId: string; token: string }
-  /** Supervisor mock; provides isCurrentInstance for singleton-scope tests. */
-  supervisor?: { isCurrentInstance?: (supervisorId: string) => boolean }
 }) {
   const confirm = mock(async () => true)
   let pollCount = 0
@@ -85,9 +75,6 @@ async function createMultiSupervisorHarness(options: {
       ...(options.observeRun !== undefined && { observeRun: options.observeRun }),
       ...(options.resultTool !== undefined && { resultTool: options.resultTool }),
       ...(options.inspectTool !== undefined && { inspectTool: options.inspectTool }),
-      ...(options.brokerReceiveTool !== undefined && { brokerReceiveTool: options.brokerReceiveTool }),
-      ...(options.dial !== undefined && { dial: options.dial }),
-      ...(options.supervisor !== undefined && { Supervisor: options.supervisor as any }),
     },
     extOptions: {
       pollIntervalMs: options.pollIntervalMs ?? 5,
@@ -197,7 +184,7 @@ describe('Avenor Pi extension', () => {
   })
 
   it('forwards the merged workflow call to the shared runner unchanged', async () => {
-    const runTool = mock(async () => ({ action: 'status', value: { status: 'active' } }) as WorkflowResult)
+    const runTool = mock(async () => ({ action: 'status', value: { status: 'active' } }))
     const harness = await startExtensionHarness({ deps: { runWorkflowTool: runTool } })
     const tool = harness.registeredTools.avenor_workflow
     const outcome = await tool.execute('tool-1', { action: 'status', workflow_id: 'wf-1', supervisor_id: 'sup-a' })
@@ -521,542 +508,101 @@ describe('Avenor Pi extension', () => {
     await harness.eventHandlers.session_shutdown()
   })
 
-  it('routes a watch resume through the bound provider and tracks the resumed run', async () => {
-    const resumeSpy = mock(async () => ({
-      outcome: 'resumed' as const,
-      runId: 'run-2',
-      runtimeId: 'rt-2',
-      label: 'follow-up',
-      sentinelFile: '/runs/run-2/sentinel.done',
-      onEvent: '/runs/run-2/events.log',
-    }))
-    const provider = makeMessageProvider({
-      resume: resumeSpy,
-      registerResumed: () => {},
-    })
-    const hostProviderFor = mock(async (_supervisorId?: string) => provider)
+  it('routes a watch resume through the bridge and tracks the resumed run', async () => {
     const statusTool = mock(async (args: { runId?: string } = {}) => args.runId === 'run-2'
       ? { run_id: 'run-2', label: 'follow-up', status: 'done', runtime_id: 'rt-2' }
       : { run_id: 'run-1', label: 'demo', status: 'done', runtime_id: 'rt-1' })
     const harness = await startExtensionHarness({
-      deps: { hostProviderFor, statusTool, messageTool: realMessageTool },
+      deps: { statusTool },
       extOptions: { subAgentEnv: null },
+    })
+    const resumeCalls: Array<{ args: Record<string, unknown>; sessionId?: string }> = []
+    harness.fake.setTool('message', (args, options) => {
+      resumeCalls.push({ args, sessionId: options?.sessionId })
+      return {
+        text: 'resumed "follow-up" as run "run-2"',
+        is_error: false,
+        structured: {
+          action: 'resume',
+          outcome: 'resumed',
+          run_id: 'run-2',
+          label: 'follow-up',
+          text: 'resumed "follow-up" as run "run-2"',
+        },
+      }
     })
     const overlay = await watchResume(harness, 'run-1', 'continue')
     await waitFor(() => statusTool.mock.calls.some(call => (call[0] as { runId?: string })?.runId === 'run-2'))
-    expect(hostProviderFor).toHaveBeenCalledWith(undefined)
-    expect(resumeSpy).toHaveBeenCalledWith(expect.objectContaining({ target: 'run-1', message: 'continue' }))
+    expect(resumeCalls.at(-1)?.args).toMatchObject({ action: 'resume', target: 'run-1', message: 'continue' })
+    expect(resumeCalls.at(-1)?.sessionId).toBe('pi')
     overlay.dispose()
     await harness.eventHandlers.session_shutdown({}, {})
   })
 
-  it('closes the client a non-singleton binding dialled when avenor_shutdown stops it', async () => {
-    const OTHER = '/tmp/other.sock'
-    const close = mock(() => {})
-    const otherClient = {
-      messagePreflight: mock(async () => ({ protocol: 1, generation: 'gen-other' })),
-      close,
-    }
-    const getSupervisorClient = mock(async () => ({
-      client: otherClient,
-      isSingleton: false,
-      sup: null,
-      supervisorId: OTHER,
-    }))
-    const harness = await startExtensionHarness({
-      deps: {
-        hostProviderFor: undefined,
-        getSupervisorClient: getSupervisorClient as any,
-        spawnTool: mock(async () => ({
-          run_id: 'run_1',
-          label: 'demo',
-          supervisor_id: OTHER,
-          runtime_id: 'rt_1',
-        })),
-      },
-      extOptions: { subAgentEnv: null },
-    })
-    // Only a tracked run's supervisorId reaches a non-default binding, so seed
-    // one and let the watch resume dial it.
-    await harness.registeredTools.avenor_spawn.execute(
-      'tool-1',
-      { agent: 'explore', label: 'demo', supervisor_id: OTHER, wait: false },
-      undefined,
-      undefined,
-      harness.ctx,
-    )
-    const overlay = await watchResume(harness, 'run_1', 'continue')
-    await waitFor(() => getSupervisorClient.mock.calls.length === 1)
-    expect(getSupervisorClient).toHaveBeenCalledWith(OTHER, { owner: true })
-    expect(close).not.toHaveBeenCalled()
-
-    await harness.registeredTools.avenor_shutdown.execute('s', { supervisor_id: OTHER })
-    expect(close).toHaveBeenCalledTimes(1)
-    // The default binding was never dialled, so the shutdown left it alone.
-    expect(getSupervisorClient).toHaveBeenCalledTimes(1)
-    overlay.dispose()
-    await harness.eventHandlers.session_shutdown({}, {})
-  })
-
-  it('resumes a tracked run through the host binding in a child session', async () => {
-    const resumeSpy = mock(async () => ({
-      outcome: 'resumed' as const,
-      runId: 'run-2',
-      runtimeId: 'rt-2',
-      label: 'follow-up',
-      sentinelFile: '/runs/run-2/sentinel.done',
-      onEvent: '/runs/run-2/events.log',
-    }))
-    const provider = makeMessageProvider({ resume: resumeSpy, registerResumed: () => {} })
-    const hostProviderFor = mock(async (_supervisorId?: string) => provider)
+  it('routes a watch resume through the bridge in a child session', async () => {
     const statusTool = mock(async (args: { runId?: string } = {}) => args.runId === 'run-2'
       ? { run_id: 'run-2', label: 'follow-up', status: 'done', runtime_id: 'rt-2' }
       : { run_id: 'run-1', label: 'demo', status: 'done', runtime_id: 'rt-1' })
-    const previousFetch = globalThis.fetch
-    // The child poll has no broker here; an empty queue keeps it off the network.
-    globalThis.fetch = mock(async () => Response.json([])) as unknown as typeof fetch
     const harness = await startExtensionHarness({
-      deps: { hostProviderFor, statusTool, messageTool: realMessageTool },
+      deps: { statusTool },
       extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
     })
     let overlay: any
     try {
+      harness.fake.setTool('message', {
+        text: 'resumed',
+        is_error: false,
+        structured: { action: 'resume', outcome: 'resumed', run_id: 'run-2', label: 'follow-up', text: 'resumed' },
+      })
       overlay = await watchResume(harness, 'run-1', 'continue')
-      // The child provider's resume always throws not_permitted, so a resume
-      // that completes and reaches the tracker proves the host binding ran it.
       await waitFor(() => statusTool.mock.calls.some(call => (call[0] as { runId?: string })?.runId === 'run-2'))
-      expect(hostProviderFor).toHaveBeenCalledTimes(1)
-      expect(resumeSpy).toHaveBeenCalledWith(expect.objectContaining({ target: 'run-1', message: 'continue' }))
+      const call = harness.state.toolCalls.find(entry => entry.tool === 'message')
+      expect(call?.args).toMatchObject({ action: 'resume', target: 'run-1', message: 'continue' })
+      expect(call?.options?.sessionId).toBe('pi')
     } finally {
       overlay?.dispose()
-      globalThis.fetch = previousFetch
       await harness.eventHandlers.session_shutdown({}, {})
     }
   })
 
-  it('publishes the harness session name and republishes it only when it changes', async () => {
+  it('skips the session-name publish when the session manager has no name reader', async () => {
+    const harness = await startExtensionHarness({ sessionManager: {} })
+    try {
+      await harness.eventHandlers.before_agent_start({}, harness.ctx)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(harness.state.harnessNameCalls).toHaveLength(0)
+    } finally {
+      await harness.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
+  it('republishes the harness session name only when it changes', async () => {
     let sessionName: string | undefined = 'my-session'
-    const published: Array<Record<string, unknown>> = []
-    let polls = 0
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-      if (path === '/session_name') {
-        published.push(body)
-        return Response.json({ run_id: body.run_id, label: body.name })
-      }
-      if (path === '/poll-control') {
-        polls++
-        return Response.json([])
-      }
-      return Response.json({})
-    }) as unknown as typeof fetch
     const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
       sessionName: () => sessionName,
+      sessionManager: { getSessionName: () => sessionName },
     })
     try {
-      await waitFor(() => published.length === 1)
-      expect(published[0]).toEqual({ name: 'my-session', run_id: 'rt_child', token: 'tok' })
-
+      await waitFor(() => harness.state.harnessNameCalls.length === 1)
+      expect(harness.state.harnessNameCalls[0]).toEqual({ session_id: 'pi', title: 'my-session' })
       sessionName = 'renamed'
       await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => published.length === 2)
-      expect(published[1]).toMatchObject({ name: 'renamed' })
-
-      // An unchanged name is not republished. Wait for two more child poll ticks
-      // so a republish would have had time to land before asserting it did not.
-      const pollsBefore = polls
+      await waitFor(() => harness.state.harnessNameCalls.length === 2)
+      expect(harness.state.harnessNameCalls[1]).toEqual({ session_id: 'pi', title: 'renamed' })
       await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => polls >= pollsBefore + 2)
-      expect(published).toHaveLength(2)
-
+      await harness.eventHandlers.session_info_changed({ type: 'session_info_changed', name: 'renamed' }, harness.ctx)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(harness.state.harnessNameCalls).toHaveLength(2)
       sessionName = 'renamed-idle'
-      await harness.eventHandlers.session_info_changed(
-        { type: 'session_info_changed', name: 'renamed-idle' }, harness.ctx)
-      await waitFor(() => published.length === 3)
-      expect(published[2]).toMatchObject({ name: 'renamed-idle' })
-
-      sessionName = undefined
-      await harness.eventHandlers.session_info_changed(
-        { type: 'session_info_changed', name: undefined }, harness.ctx)
-      await waitFor(() => published.length === 4)
-      expect(published[3]).toMatchObject({ name: '' })
-
-      sessionName = 'renamed-again'
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => published.length === 5)
-      sessionName = undefined
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => published.length === 6)
-      expect(published[5]).toMatchObject({ name: '' })
+      await harness.eventHandlers.session_info_changed({ type: 'session_info_changed', name: 'renamed-idle' }, harness.ctx)
+      await waitFor(() => harness.state.harnessNameCalls.length === 3)
+      expect(harness.state.harnessNameCalls[2]).toEqual({ session_id: 'pi', title: 'renamed-idle' })
     } finally {
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('skips the session-name publish when the context has no session manager', async () => {
-    const published: Array<Record<string, unknown>> = []
-    let polls = 0
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      if (path === '/session_name') {
-        published.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
-        return Response.json({ run_id: 'rt_child', label: '' })
-      }
-      if (path === '/poll-control') {
-        polls++
-        return Response.json([])
-      }
-      return Response.json({})
-    }) as unknown as typeof fetch
-    // The session manager is present but has no getSessionName method (the
-    // typeof guard, not the absent-manager branch): neither session_start nor a
-    // turn may crash, and neither may publish a name (an empty one would
-    // clobber whatever label the broker still holds).
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionManager: {},
-    })
-    try {
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => polls >= 2)
-      expect(published).toHaveLength(0)
-    } finally {
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('retries a failed session-name publish on the next turn', async () => {
-    const published: Array<Record<string, unknown>> = []
-    let failNext = true
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-      if (path === '/session_name') {
-        published.push(body)
-        if (failNext) {
-          failNext = false
-          return Response.json({ error: 'busy' }, { status: 503 })
-        }
-        return Response.json({ run_id: body.run_id, label: body.name })
-      }
-      if (path === '/poll-control') return Response.json([])
-      return Response.json({})
-    }) as unknown as typeof fetch
-    const originalError = console.error
-    const errorLog = mock(() => {})
-    console.error = errorLog as any
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionName: () => 'my-session',
-    })
-    try {
-      await waitFor(() => published.length === 1)
-      // Wait for the failure to be recorded before the next turn reads the name.
-      await waitFor(() => harness.emitted.some(([channel]) => channel === CHANNEL_PEER_ERROR))
-      // The failed publish is forgotten, so the next turn sends the same name.
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => published.length === 2)
-      expect(published[1]).toMatchObject({ name: 'my-session' })
-    } finally {
-      console.error = originalError
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('serializes publishes so the latest name lands last', async () => {
-    let sessionName: string | undefined = 'first'
-    const received: string[] = []
-    const gates: Array<() => void> = []
-    let polls = 0
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-      if (path === '/session_name') {
-        received.push(String(body.name))
-        // Hold the first publish open so the second is read while it is in flight.
-        if (received.length === 1) await new Promise<void>(resolve => gates.push(resolve))
-        return Response.json({ run_id: body.run_id, label: body.name })
-      }
-      if (path === '/poll-control') {
-        polls++
-        return Response.json([])
-      }
-      return Response.json({})
-    }) as unknown as typeof fetch
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionName: () => sessionName,
-    })
-    try {
-      await waitFor(() => received.length === 1)
-      sessionName = 'second'
-      const pollsBefore = polls
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      // The second publish waits behind the first instead of overtaking it.
-      await waitFor(() => polls >= pollsBefore + 2)
-      expect(received).toEqual(['first'])
-      gates[0]?.()
-      await waitFor(() => received.length === 2)
-      expect(received).toEqual(['first', 'second'])
-    } finally {
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('keeps the newer publish record when an older in-flight publish fails', async () => {
-    let sessionName: string | undefined = 'first'
-    const received: string[] = []
-    const gates: Array<() => void> = []
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      if (path === '/session_name') {
-        received.push(String((JSON.parse(String(init?.body ?? '{}')) as { name?: string }).name))
-        // Hold the older publish open so the newer name is recorded while it is
-        // still in flight, then fail it; every later publish succeeds.
-        if (received.length === 1) {
-          await new Promise<void>(resolve => gates.push(resolve))
-          return Response.json({ error: 'boom' }, { status: 503 })
-        }
-        return Response.json({ run_id: 'rt_child', label: 'x' })
-      }
-      if (path === '/poll-control') return Response.json([])
-      return Response.json({})
-    }) as unknown as typeof fetch
-    const originalError = console.error
-    const errorLog = mock(() => {})
-    console.error = errorLog as any
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionName: () => sessionName,
-    })
-    try {
-      await waitFor(() => received.length === 1)
-      sessionName = 'second'
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      gates[0]?.()
-      // The newer publish lands after the older one failed.
-      await waitFor(() => received.length === 2)
-      expect(received).toEqual(['first', 'second'])
-      // The failure of the older attempt did not clear the newer record, so a
-      // turn on the unchanged name does not republish 'second'.
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => harness.emitted.some(([channel]) => channel === CHANNEL_PEER_ERROR))
-      expect(received).toEqual(['first', 'second'])
-    } finally {
-      console.error = originalError
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('republishes the name after a failed publish is followed by a session start', async () => {
-    let sessionName: string | undefined = 'first'
-    const received: string[] = []
-    const gates: Array<() => void> = []
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      if (path === '/session_name') {
-        received.push(String((JSON.parse(String(init?.body ?? '{}')) as { name?: string }).name))
-        // The older publish fails once the gate releases; every later publish
-        // succeeds.
-        if (received.length === 1) {
-          await new Promise<void>(resolve => gates.push(resolve))
-          return Response.json({ error: 'boom' }, { status: 503 })
-        }
-        return Response.json({ run_id: 'rt_child', label: 'x' })
-      }
-      if (path === '/poll-control') return Response.json([])
-      return Response.json({})
-    }) as unknown as typeof fetch
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionName: () => sessionName,
-    })
-    try {
-      // The newer name is recorded while the older publish is in flight, so a
-      // failed older publish leaves a record a session start must reset.
-      await waitFor(() => received.length === 1)
-      sessionName = 'second'
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      gates[0]?.()
-      await waitFor(() => received.length === 2)
-      expect(received).toEqual(['first', 'second'])
-      // The session start resets the published record, so the same name is
-      // published again instead of being assumed live.
-      await harness.eventHandlers.session_start({}, harness.ctx)
-      await waitFor(() => received.length === 3)
-      expect(received[2]).toBe('second')
-    } finally {
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('republishes the name when a session start follows a failed publish', async () => {
-    const received: string[] = []
-    let failNext = true
-    let polls = 0
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-      if (path === '/session_name') {
-        received.push(String(body.name))
-        if (failNext) {
-          failNext = false
-          return Response.json({ error: 'busy' }, { status: 503 })
-        }
-        return Response.json({ run_id: body.run_id, label: body.name })
-      }
-      if (path === '/poll-control') {
-        polls++
-        return Response.json([])
-      }
-      return Response.json({})
-    }) as unknown as typeof fetch
-    const originalError = console.error
-    const errorLog = mock(() => {})
-    console.error = errorLog as any
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionName: () => 'my-session',
-    })
-    try {
-      // The start's publish fails, so no record is live when the session
-      // start event fires.
-      await waitFor(() => received.length === 1)
-      // Wait for the failure to be recorded before the session start reads the name.
-      await waitFor(() => harness.emitted.some(([channel]) => channel === CHANNEL_PEER_ERROR))
-      // The session start republishes the name even though the failed
-      // publish left no record.
-      await harness.eventHandlers.session_start({}, harness.ctx)
-      await waitFor(() => received.length === 2)
-      expect(received).toEqual(['my-session', 'my-session'])
-      // The republished record is live, so a turn on the unchanged name does
-      // not publish a third time.
-      const pollsBefore = polls
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => polls >= pollsBefore + 2)
-      expect(received).toEqual(['my-session', 'my-session'])
-    } finally {
-      console.error = originalError
-      globalThis.fetch = previousFetch
-      await harness.eventHandlers.session_shutdown({}, {})
-    }
-  })
-
-  it('stops republishing a name the broker refuses, until the name changes', async () => {
-    let sessionName: string | undefined = 'two\nlines'
-    const published: Array<Record<string, unknown>> = []
-    let polls = 0
-    const previousFetch = globalThis.fetch
-    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
-      const path = new URL(String(input)).pathname
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-      if (path === '/session_name') {
-        published.push(body)
-        if (String(body.name).includes('\n')) {
-          return Response.json({ code: 'invalid-name', error: 'name must be 1-64 runes' }, { status: 400 })
-        }
-        return Response.json({ run_id: body.run_id, label: body.name })
-      }
-      if (path === '/poll-control') {
-        polls++
-        return Response.json([])
-      }
-      return Response.json({})
-    }) as unknown as typeof fetch
-    const originalError = console.error
-    const errorLog = mock(() => {})
-    console.error = errorLog as any
-    const harness = await startExtensionHarness({
-      extOptions: { subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' } },
-      sessionName: () => sessionName,
-    })
-    try {
-      await waitFor(() => published.length === 1)
-      // Wait for the refusal to be recorded before the next turn reads the name.
-      await waitFor(() => harness.emitted.some(([channel]) => channel === CHANNEL_PEER_ERROR))
-      // The refused name is deterministic: no turn republishes it.
-      const pollsBefore = polls
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => polls >= pollsBefore + 2)
-      expect(published).toHaveLength(1)
-      // A different name is still published.
-      sessionName = 'a-valid-name'
-      await harness.eventHandlers.before_agent_start({}, harness.ctx)
-      await waitFor(() => published.length === 2)
-      expect(published[1]).toMatchObject({ name: 'a-valid-name' })
-    } finally {
-      console.error = originalError
-      globalThis.fetch = previousFetch
       await harness.eventHandlers.session_shutdown({}, {})
     }
   })
 
   it('registers all expected tools, commands, renderers, and event handlers', async () => {
-    const registeredTools: Record<string, any> = {}
-    const registeredCommands: Record<string, any> = {}
-    const registeredRenderers: string[] = []
-    const eventHandlers: Map<string, any[]> = new Map()
-
-    const mockBus = {
-      emit: mock((_channel: string, _payload: unknown) => {}),
-      on: mock(() => () => {}),
-    }
-    const mockPi = {
-      on: (event: string, handler: any) => {
-        eventHandlers.set(event, [...(eventHandlers.get(event) ?? []), handler])
-      },
-      registerTool: (def: { name: string }) => {
-        registeredTools[def.name] = def
-      },
-      registerCommand: (name: string, definition: any) => {
-        registeredCommands[name] = definition
-      },
-      registerMessageRenderer: (type: string) => {
-        registeredRenderers.push(type)
-      },
-      sendUserMessage: mock(() => {}),
-      sendMessage: mock((message: Record<string, unknown>) => {
-        // Simulate the runtime's confirm path: a delivered frame lands in the
-        // transcript and comes back through message_end.
-        for (const handler of eventHandlers.get('message_end') ?? []) {
-          handler({ message: { role: 'custom', customType: message.customType, content: message.content, display: message.display, details: message.details } })
-        }
-      }),
-      events: mockBus,
-    }
-
-    const statusToolMock = mock(async (args: { runId?: string } = {}) => {
-      if (args.runId === 'run-wait') {
-        return { run_id: 'run-wait', label: 'waited', status: 'done', runtime_id: 'rt-wait', backend: 'pi', agent: 'explore' }
-      }
-      return { run_id: 'run-1', label: 'demo', status: 'running', runtime_id: 'rt-1' }
-    })
-    const resultToolMock = mock(async (_args: { runId?: string }) => ({ run_id: 'run-1', label: 'demo', status: 'done', ready: true, output: 'hello world' }))
-    const singletonPrompt = mock(async () => {})
-    const singletonCancel = mock(async () => {})
-    const ownerPrompt = mock(async () => {})
-    const ownerClose = mock(() => {})
-    const dialPrompt = mock(async () => {})
-    const singletonClient = { close() {}, cancel: singletonCancel, prompt: singletonPrompt, events() { throw new Error('unused') } }
-    const ownerClient = { close: ownerClose, cancel: async () => {}, prompt: ownerPrompt, events() { throw new Error('unused') } }
-    const dialClient = { close() {}, cancel: async () => {}, prompt: dialPrompt, events() { throw new Error('unused') } }
-    const attachOwnerMock = mock(async () => ownerClient)
-
     const spawnToolMock = mock(async (args: { supervisorId?: string; label?: string }) => ({
       run_id: args.label === 'roster-run'
         ? 'run-roster'
@@ -1067,180 +613,94 @@ describe('Avenor Pi extension', () => {
       supervisor_id: args.supervisorId ?? '/tmp/sock',
       runtime_id: args.label === 'waited' ? 'rt-wait' : 'rt-1',
     }))
-
-    await createExtension({
-      spawnTool: spawnToolMock,
-      statusTool: statusToolMock,
-      eventsTool: mock(async () => ({ events: [] })),
-      answerPermissionTool: mock(async () => ({ ok: true })),
-      promptTool: mock(async (args: { runId: string; prompt: string; mode?: 'steer' | 'follow-up' | 'interrupt' }) => ({
-        accepted: true,
-        run_id: args.runId,
-        runtime_id: 'rt-1',
-        mode: args.mode ?? 'follow-up' as const,
-      })),
-      messageTool: mock(async () => ({ outcome: 'sent', messageId: 'm-1', text: 'sent' })),
-      inspectTool: mock(async (args: { runId?: string } = {}) => {
-        const result = makeInspectResult({ status: 'running' })
-        result.snapshot = { ...result.snapshot, ended: false, stop_reason: undefined }
-        result.status = { ...result.status, status: 'running', stop_reason: undefined, run_id: args?.runId ?? 'run-1' }
-        return result
-      }),
-      resultTool: resultToolMock,
-      brokerReceiveTool: mock(async () => ({ asks: [] })),
-      killTool: mock(async () => ({ killed: true, run_id: 'run-1' })),
-      runWorkflowTool: mock(async (args: unknown) => ({ action: 'status', value: {} } as WorkflowResult)),
-      shutdownTool: mock(async () => ({ ok: true, cleaned_up: [] })),
-      observeRun: mock(() => null),
-      dial: mock(async () => dialClient) as unknown as ExtensionDeps['dial'],
-      attachOwner: attachOwnerMock as unknown as ExtensionDeps['attachOwner'],
-      Supervisor: class {
-        static isCurrentInstance(supervisorId: string) {
-          return supervisorId === '/tmp/sock'
-        }
-
-        static async get() {
-          return { supervisorId: '/tmp/sock', getClient: () => singletonClient }
-        }
-      } as any,
-    }, { subAgentEnv: null })(mockPi as any)
-
-    expect(Object.keys(registeredTools)).toContain('avenor_spawn')
-    expect(Object.keys(registeredTools)).toContain('avenor_status')
-    expect(Object.keys(registeredTools)).toContain('avenor_result')
-    expect(Object.keys(registeredTools)).toContain('avenor_inspect')
-    expect(Object.keys(registeredTools)).toContain('avenor_answer_permission')
-    expect(Object.keys(registeredTools)).toContain('avenor_prompt')
-    expect(Object.keys(registeredTools)).toContain('avenor_message')
-    expect(Object.keys(registeredTools)).toContain('avenor_peers')
-    expect(Object.keys(registeredTools)).toContain('avenor_workflow')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_follow_up')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_ask')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_reply')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_cancel')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_cancel')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_status')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_controller_status')
-    expect(Object.keys(registeredTools)).toContain('avenor_events')
-    expect(Object.keys(registeredTools)).toContain('avenor_shutdown')
-    expect(Object.keys(registeredTools)).toContain('avenor_kill')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_controller_list')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_controller_create')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_controller_enable')
-    expect(Object.keys(registeredTools)).not.toContain('avenor_workflow_controller_disable')
-    for (const name of [
-      'avenor_status',
-      'avenor_result',
-      'avenor_inspect',
-      'avenor_answer_permission',
-      'avenor_message',
-      'avenor_events',
-      'avenor_shutdown',
-      'avenor_workflow',
-    ]) {
-      expect(typeof registeredTools[name]?.renderCall).toBe('function')
-      expect(typeof registeredTools[name]?.renderResult).toBe('function')
-    }
-    expect(typeof registeredTools.avenor_spawn.renderResult).toBe('function')
-
-    expect(Object.keys(registeredCommands)).toContain('avenor-status')
-    expect(Object.keys(registeredCommands)).toContain('avenor-errors')
-    expect(Object.keys(registeredCommands)).toContain('avenor-watch')
-    expect(Object.keys(registeredCommands)).toContain('avenor-cancel')
-
-    await withoutAmbientAgentProfile(async () => {
-      await registeredTools.avenor_spawn.execute(
-        'tool-1',
-        { agent: 'explore', label: '\u001b[31mtest-pi-explore\u001b[0m', thinking: 'high', supervisor_id: '/tmp/sock', wait: false },
-        undefined,
-        undefined,
-        {
-          cwd: '/tmp',
-          sessionManager: {
-            getEntries: () => [
-              { type: 'custom', customType: 'pi-agents:profile', data: { name: 'cloud' } },
-            ],
-          },
-        },
-      )
-      expect(spawnToolMock.mock.calls[0]?.[0]).toMatchObject({
-        backend: 'pi',
-        thinking: 'high',
-        agentProfile: 'cloud',
-      })
+    const statusToolMock = mock(async (args: { runId?: string } = {}) => {
+      if (args.runId === 'run-wait') {
+        return { run_id: 'run-wait', label: 'waited', status: 'done', runtime_id: 'rt-wait', backend: 'pi', agent: 'explore' }
+      }
+      return { run_id: 'run-1', label: 'demo', status: 'running', runtime_id: 'rt-1' }
     })
-
-    await withoutAmbientAgentProfile(async () => {
-      await registeredTools.avenor_spawn.execute(
-        'tool-roster',
-        {
-          roster_file: '/repo/roster.json',
-          roster_entry: 'planner',
-          label: 'roster-run',
-          supervisor_id: '/tmp/sock',
-          wait: false,
-        },
-        undefined,
-        undefined,
-        {
-          cwd: '/tmp',
-          sessionManager: {
-            getEntries: () => [
-              { type: 'custom', customType: 'pi-agents:profile', data: { name: 'cloud' } },
-            ],
-          },
-        },
-      )
-      expect(spawnToolMock.mock.calls[1]?.[0]).toMatchObject({
-        rosterFile: '/repo/roster.json',
-        rosterEntry: 'planner',
-        agentProfile: 'cloud',
-      })
-      expect(spawnToolMock.mock.calls[1]?.[0]).not.toHaveProperty('backend', 'pi')
-      await expect(registeredTools.avenor_spawn.execute(
-        'tool-invalid-roster',
-        {
-          roster_file: '/repo/roster.json',
-          roster_entry: 'planner',
-          backend: 'pi',
-          wait: false,
-        },
-        undefined,
-        undefined,
-        { cwd: '/tmp' },
-      )).rejects.toThrow('backend is a direct identity field, disabled in roster mode')
-      expect(spawnToolMock).toHaveBeenCalledTimes(2)
+    const resultToolMock = mock(async () => ({ run_id: 'run-1', label: 'demo', status: 'done', ready: true, output: 'hello world' }))
+    const inspectToolMock = mock(async (args: { runId?: string } = {}) => {
+      const result = makeInspectResult({ status: 'running' })
+      result.snapshot = { ...result.snapshot, ended: false, stop_reason: undefined }
+      result.status = { ...result.status, status: 'running', stop_reason: undefined, run_id: args?.runId ?? 'run-1' }
+      return result
     })
-    spawnToolMock.mockClear()
+    const h = await startExtensionHarness({
+      deps: { spawnTool: spawnToolMock, statusTool: statusToolMock, resultTool: resultToolMock, inspectTool: inspectToolMock },
+      extOptions: { subAgentEnv: null },
+    })
+    try {
+      const registeredTools = h.registeredTools
+      const registeredCommands = h.registeredCommands
+      for (const name of ['avenor_spawn', 'avenor_status', 'avenor_result', 'avenor_inspect', 'avenor_answer_permission', 'avenor_prompt', 'avenor_message', 'avenor_peers', 'avenor_workflow', 'avenor_events', 'avenor_shutdown', 'avenor_kill']) {
+        expect(registeredTools[name]).toBeDefined()
+      }
+      for (const name of ['avenor_follow_up', 'avenor_ask', 'avenor_reply', 'avenor_cancel', 'avenor_workflow_cancel']) {
+        expect(registeredTools[name]).toBeUndefined()
+      }
+      for (const name of ['avenor-status', 'avenor-errors', 'avenor-watch', 'avenor-cancel']) {
+        expect(registeredCommands[name]).toBeDefined()
+      }
 
-    const expectedCompletion = [{
-      value: 'run-1',
-      label: 'test-pi-explore (explore, run-1)',
-    }]
-    expect(registeredCommands['avenor-watch'].getArgumentCompletions('expl')).toEqual(expectedCompletion)
-    expect(registeredCommands['avenor-cancel'].getArgumentCompletions('expl')).toEqual(expectedCompletion)
+      await withoutAmbientAgentProfile(async () => {
+        await registeredTools.avenor_spawn.execute(
+          'tool-1',
+          { agent: 'explore', label: '\u001b[31mtest-pi-explore\u001b[0m', thinking: 'high', supervisor_id: '/tmp/sock', wait: false },
+          undefined, undefined,
+          { cwd: '/tmp', sessionManager: { getEntries: () => [{ type: 'custom', customType: 'pi-agents:profile', data: { name: 'cloud' } }] } },
+        )
+        expect(spawnToolMock.mock.calls[0]?.[0]).toMatchObject({ backend: 'pi', thinking: 'high', agentProfile: 'cloud' })
+      })
+      await withoutAmbientAgentProfile(async () => {
+        await registeredTools.avenor_spawn.execute(
+          'tool-roster',
+          { roster_file: '/repo/roster.json', roster_entry: 'planner', label: 'roster-run', supervisor_id: '/tmp/sock', wait: false },
+          undefined, undefined,
+          { cwd: '/tmp', sessionManager: { getEntries: () => [{ type: 'custom', customType: 'pi-agents:profile', data: { name: 'cloud' } }] } },
+        )
+        expect(spawnToolMock.mock.calls[1]?.[0]).toMatchObject({ rosterFile: '/repo/roster.json', rosterEntry: 'planner', agentProfile: 'cloud' })
+        expect(spawnToolMock.mock.calls[1]?.[0]).not.toHaveProperty('backend', 'pi')
+        await expect(registeredTools.avenor_spawn.execute(
+          'tool-invalid-roster',
+          { roster_file: '/repo/roster.json', roster_entry: 'planner', backend: 'pi', wait: false },
+          undefined, undefined, { cwd: '/tmp' },
+        )).rejects.toThrow('backend is a direct identity field, disabled in roster mode')
+        expect(spawnToolMock).toHaveBeenCalledTimes(2)
+      })
+      spawnToolMock.mockClear()
 
-    await registeredTools.avenor_status.execute('tool-status', { run_id: 'run-1', view: 'lifecycle' })
-    expect(statusToolMock).toHaveBeenCalledWith({ runId: 'run-1', supervisorId: undefined, view: 'lifecycle' })
+      const expectedCompletion = [{ value: 'run-1', label: 'test-pi-explore (explore, run-1)' }]
+      expect(registeredCommands['avenor-watch'].getArgumentCompletions('expl')).toEqual(expectedCompletion)
+      expect(registeredCommands['avenor-cancel'].getArgumentCompletions('expl')).toEqual(expectedCompletion)
 
-    async function runWatchAction(runId: string, actionSpy: any, action: (overlay: any) => void): Promise<void> {
+      await registeredTools.avenor_status.execute('tool-status', { run_id: 'run-1', view: 'lifecycle' })
+      expect(statusToolMock).toHaveBeenCalledWith({ runId: 'run-1', supervisorId: undefined, view: 'lifecycle' })
+
+      const promptCalls: Array<Record<string, unknown>> = []
+      const killCalls: Array<Record<string, unknown>> = []
+      h.fake.setTool('prompt', args => {
+        promptCalls.push(args)
+        return { text: '', is_error: false, structured: { accepted: true, run_id: args.run_id, mode: args.mode } }
+      })
+      h.fake.setTool('kill', args => {
+        killCalls.push(args)
+        return { text: '', is_error: false, structured: { killed: true, run_id: args.run_id } }
+      })
+
+      const watchRun = await registeredTools.avenor_spawn.execute(
+        'tool-watchable', { agent: 'explore', label: 'demo', supervisor_id: '/tmp/sock', wait: false },
+        undefined, undefined, h.ctx,
+      )
+      expect(watchRun.details).toMatchObject({ run_id: 'run-1' })
       let overlay: any
-      let resolveLoaded!: () => void
-      const loaded = new Promise<void>(resolve => { resolveLoaded = resolve })
-      let renderCount = 0
-      let resolveAction!: () => void
-      const actionCompleted = new Promise<void>(resolve => { resolveAction = resolve })
-      actionSpy.mockImplementation(async () => { resolveAction() })
-
-      await registeredCommands['avenor-watch'].handler(runId, {
+      await registeredCommands['avenor-watch'].handler('run-1', {
         hasUI: true,
         ui: {
           custom: async (factory: any) => {
             overlay = factory({
               terminal: { rows: 24 },
-              requestRender() {
-                if (++renderCount === 2) resolveLoaded()
-              },
+              requestRender() {},
             }, {
               fg: (_color: string, text: string) => text,
               bg: (_color: string, text: string) => text,
@@ -1250,106 +710,76 @@ describe('Avenor Pi extension', () => {
           },
         },
       })
-      await loaded
-      action(overlay)
-      await actionCompleted
+      await waitFor(() => Boolean(overlay?.state?.status))
+      overlay.submit('continue')
+      await waitFor(() => promptCalls.length > 0)
+      expect(promptCalls.at(-1)).toMatchObject({ run_id: 'run-1', prompt: 'continue', mode: 'interrupt' })
+      overlay.handleInput('\u0003')
+      await waitFor(() => killCalls.length > 0)
       overlay.dispose()
-    }
 
-    await runWatchAction('run-1', singletonPrompt, overlay => overlay.submit('continue'))
-    expect(singletonPrompt).toHaveBeenCalledWith('rt-1', 'continue', 'interrupt')
-    await runWatchAction('run-1', singletonCancel, overlay => overlay.handleInput('\u0003'))
-    expect(singletonCancel).toHaveBeenCalledWith('rt-1')
+      await registeredTools.avenor_spawn.execute(
+        'tool-external',
+        { agent: 'explore', label: 'external', backend: 'opencode-acp', supervisor_id: '/tmp/external.sock', wait: false },
+        undefined, undefined, { cwd: '/tmp' },
+      )
+      expect((spawnToolMock.mock.calls.at(-1) as any[])?.[0]).toMatchObject({ backend: 'opencode-acp' })
 
-    await registeredTools.avenor_spawn.execute(
-      'tool-external',
-      { agent: 'explore', label: 'external', backend: 'opencode-acp', supervisor_id: '/tmp/external.sock', wait: false },
-      undefined,
-      undefined,
-      { cwd: '/tmp' },
-    )
-    expect(spawnToolMock.mock.calls[0]?.[0]).toMatchObject({ backend: 'opencode-acp' })
+      await registeredTools.avenor_spawn.execute(
+        'tool-wait',
+        { agent: 'explore', label: 'waited', supervisor_id: '/tmp/sock', wait: true },
+        undefined, undefined, { cwd: '/tmp' },
+      )
+      expect(h.emitted).toContainEqual([
+        CHANNEL_RUN_TERMINAL,
+        expect.objectContaining({
+          runId: 'run-wait',
+          runtimeId: 'rt-wait',
+          supervisorKey: expect.stringMatching(/^supervisor:[0-9a-f]{16}$/),
+          status: 'done',
+          backend: 'pi',
+        }),
+      ])
+      const waitedTerminalPayload = h.emitted
+        .filter(([channel]) => channel === CHANNEL_RUN_TERMINAL)
+        .map(([, payload]) => payload as Record<string, unknown>)
+        .find(payload => payload.runId === 'run-wait')
+      expect(waitedTerminalPayload).not.toHaveProperty('supervisorId')
 
-    let resolveOwnerClose!: () => void
-    const ownerClosed = new Promise<void>(resolve => { resolveOwnerClose = resolve })
-    ownerClose.mockImplementation(() => { resolveOwnerClose() })
-    await runWatchAction('run-external', ownerPrompt, overlay => overlay.submit('continue'))
-    await ownerClosed
-    // A watch mutation on another process's supervisor goes through the owner
-    // attach, never the credential-free dial.
-    expect(attachOwnerMock).toHaveBeenCalledWith('/tmp/external.sock')
-    expect(ownerPrompt).toHaveBeenCalledWith('rt-1', 'continue', 'interrupt')
-    expect(ownerClose).toHaveBeenCalledTimes(1)
-    expect(dialPrompt).not.toHaveBeenCalled()
-
-    await registeredTools.avenor_spawn.execute(
-      'tool-wait',
-      { agent: 'explore', label: 'waited', supervisor_id: '/tmp/sock', wait: true },
-      undefined,
-      undefined,
-      { cwd: '/tmp' },
-    )
-    expect(mockBus.emit).toHaveBeenCalledWith(
-      CHANNEL_RUN_TERMINAL,
-      expect.objectContaining({
-        runId: 'run-wait',
-        runtimeId: 'rt-wait',
-        supervisorKey: expect.stringMatching(/^supervisor:[0-9a-f]{16}$/),
-        status: 'done',
-        backend: 'pi',
-      }),
-    )
-    const waitedTerminalPayload = mockBus.emit.mock.calls
-      .filter(([channel]) => channel === CHANNEL_RUN_TERMINAL)
-      .map(([, payload]) => payload as Record<string, unknown>)
-      .find(payload => payload.runId === 'run-wait')
-    expect(waitedTerminalPayload).not.toHaveProperty('supervisorId')
-
-    const result = await registeredTools.avenor_result.execute('tool-result', { run_id: 'run-1', timeout: '5m' })
-    expect(result.content[0].text).toContain('"output": "hello world"')
-    expect(result.details).toEqual({ run_id: 'run-1', label: 'demo', status: 'done', ready: true, output: 'hello world' })
-    const renderedResult = registeredTools.avenor_result.renderResult(
-      result,
-      { expanded: false, isPartial: false },
-      { fg: (_color: string, value: string) => value, bold: (value: string) => value },
-      { args: { run_id: 'run-1' } },
-    ).render(2_000).join('\n').trimEnd()
-    expect(renderedResult).toContain('Result: demo — done')
-    expect(renderedResult).not.toContain('"output"')
-    expect(resultToolMock.mock.calls[0]?.[0]).toMatchObject({
-      runId: 'run-1',
-      supervisorId: undefined,
-      wait: undefined,
-      timeout: '5m',
-    })
-    expect(mockBus.emit).toHaveBeenCalledWith(
-      CHANNEL_RUN_TERMINAL,
-      expect.objectContaining({
+      const result = await registeredTools.avenor_result.execute('tool-result', { run_id: 'run-1', timeout: '5m' })
+      expect(result.content[0].text).toContain('"output": "hello world"')
+      expect(result.details).toEqual({ run_id: 'run-1', label: 'demo', status: 'done', ready: true, output: 'hello world' })
+      const renderedResult = registeredTools.avenor_result.renderResult(
+        result,
+        { expanded: false, isPartial: false },
+        { fg: (_color: string, value: string) => value, bold: (value: string) => value },
+        { args: { run_id: 'run-1' } },
+      ).render(2_000).join('\n').trimEnd()
+      expect(renderedResult).toContain('Result: demo — done')
+      expect(renderedResult).not.toContain('"output"')
+      expect((resultToolMock.mock.calls[0] as any[])?.[0]).toMatchObject({
         runId: 'run-1',
-        runtimeId: 'rt-1',
-        supervisorKey: expect.stringMatching(/^supervisor:[0-9a-f]{16}$/),
-        status: 'done',
-      }),
-    )
-    const resultTerminalPayload = mockBus.emit.mock.calls
-      .filter(([channel]) => channel === CHANNEL_RUN_TERMINAL)
-      .map(([, payload]) => payload as Record<string, unknown>)
-      .find(payload => payload.runId === 'run-1')
-    expect(resultTerminalPayload).not.toHaveProperty('supervisorId')
+        timeout: '5m',
+      })
+      expect(h.emitted).toContainEqual([
+        CHANNEL_RUN_TERMINAL,
+        expect.objectContaining({
+          runId: 'run-1',
+          runtimeId: 'rt-1',
+          supervisorKey: expect.stringMatching(/^supervisor:[0-9a-f]{16}$/),
+          status: 'done',
+        }),
+      ])
 
-    for (const handler of eventHandlers.get('session_shutdown') ?? []) await handler()
-
-    expect(registeredRenderers).toContain('avenor-active-runs')
-    // Inbound peer frames are custom messages: the renderer is what keeps the
-    // provenance notice out of the session log, so the wiring is pinned here.
-    expect(registeredRenderers).toContain('avenor-peer-message')
-    expect(eventHandlers.has('session_start')).toBe(true)
-    expect(eventHandlers.has('session_shutdown')).toBe(true)
-    expect(eventHandlers.has('before_agent_start')).toBe(true)
+      await h.eventHandlers.session_shutdown({}, {})
+      expect(h.notify).toBeDefined()
+      expect(h.fake.state.toolCalls.some(call => call.tool === 'kill' || call.tool === 'prompt')).toBe(true)
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
+    }
   })
 
   it('keeps exact raw JSON payloads and details for every non-spawn tool callback', async () => {
-    const registeredTools: Record<string, any> = {}
     const statusPayload = {
       run_id: 'status-run', label: 'status worker', status: 'done', runtime_id: 'rt-status', latest_seq: 1,
     }
@@ -1357,7 +787,6 @@ describe('Avenor Pi extension', () => {
       run_id: 'result-run', label: 'result worker', status: 'done', ready: true, output: 'result output',
     }
     const inspectResult = makeInspectResult({ run_id: 'inspect-run', label: 'inspect worker' })
-    const permissionPayload = { ok: true }
     const messagePayload = {
       action: 'resume',
       outcome: 'resumed',
@@ -1369,91 +798,77 @@ describe('Avenor Pi extension', () => {
     const shutdownPayload = { ok: true, cleaned_up: ['/tmp/one'] }
     const killPayload = { killed: true, run_id: 'run-1' }
     const killCalls: Array<Record<string, unknown>> = []
-
-    const mockPi = {
-      on: () => {},
-      registerTool: (def: { name: string }) => {
-        registeredTools[def.name] = def
+    const h = await startExtensionHarness({
+      deps: {
+        spawnTool: mock(async () => ({ run_id: 'spawn-run', label: 'spawn worker', supervisor_id: '/tmp/sock', runtime_id: 'rt-spawn' })),
+        statusTool: mock(async () => statusPayload),
+        resultTool: mock(async () => resultPayload),
+        inspectTool: mock(async () => inspectResult),
+        answerPermissionTool: mock(async () => ({ ok: true })),
+        promptTool: mock(async (args: { runId: string; mode?: string }) => ({
+          accepted: true, run_id: args.runId, runtime_id: 'rt-status', mode: args.mode ?? 'follow-up',
+        })),
+        messageTool: mock(async () => messagePayload),
+        eventsTool: mock(async () => eventsPayload),
+        shutdownTool: mock(async () => shutdownPayload),
+        killTool: mock(async (args: { runId: string; supervisorId?: string }) => {
+          killCalls.push(args)
+          return killPayload
+        }),
+        runWorkflowTool: mock(async () => ({ action: 'status', value: {} })),
       },
-      registerCommand: () => {},
-      registerMessageRenderer: () => {},
-      sendUserMessage: () => {},
-      events: { emit: mock((_channel: string, _payload: unknown) => {}), on: mock(() => () => {}) },
+      extOptions: { subAgentEnv: null },
+    })
+    try {
+      const registeredTools = h.registeredTools
+      const status = await registeredTools.avenor_status.execute('tool-status', { run_id: 'status-run' })
+      expect(status.content[0]?.text).toBe(JSON.stringify(statusPayload, null, 2))
+      expect(status.details).toEqual(statusPayload)
+
+      const runResult = await registeredTools.avenor_result.execute('tool-result', { run_id: 'result-run' })
+      expect(runResult.content[0]?.text).toBe(JSON.stringify(resultPayload, null, 2))
+      expect(runResult.details).toEqual(resultPayload)
+
+      const inspectPayload = buildInspectPayload(inspectResult)
+      const inspect = await registeredTools.avenor_inspect.execute('tool-inspect', { run_id: 'inspect-run' })
+      expect(inspect.content[0]?.text).toBe(JSON.stringify(inspectPayload, null, 2))
+      expect(inspect.details).toEqual(inspectPayload)
+
+      const permission = await registeredTools.avenor_answer_permission.execute('tool-permission', {
+        run_id: 'status-run', option_id: 'allow_once', request_id: 'request-1', message: 'approved',
+      })
+      expect(permission.content[0]?.text).toBe(JSON.stringify({ ok: true }, null, 2))
+      expect(permission.details).toEqual({ ok: true })
+
+      const resumed = await registeredTools.avenor_message.execute('tool-message', {
+        action: 'resume', target: 'status-run', message: 'continue', label: 'follow-up worker',
+      })
+      expect(resumed.content[0]?.text).toBe(messagePayload.text)
+      expect(resumed.details).toEqual({
+        action: 'resume',
+        outcome: 'resumed',
+        run_id: 'follow-up-run',
+        label: 'follow-up worker',
+        text: 'resumed "follow-up worker" as run "follow-up-run"',
+      })
+
+      const events = await registeredTools.avenor_events.execute('tool-events', {
+        run_id: 'status-run', types: ['agent.message'], limit: 10,
+      })
+      expect(events.content[0]?.text).toBe(JSON.stringify(eventsPayload, null, 2))
+      expect(events.details).toEqual(eventsPayload)
+
+      const shutdown = await registeredTools.avenor_shutdown.execute('tool-shutdown', { supervisor_id: '/tmp/sock', force: true })
+      expect(shutdown.content[0]?.text).toBe(JSON.stringify(shutdownPayload, null, 2))
+      expect(shutdown.details).toEqual(shutdownPayload)
+
+      const kill = await registeredTools.avenor_kill.execute('tool-kill', { run_id: 'run-1' })
+      expect(kill.content[0]?.text).toBe(JSON.stringify(killPayload, null, 2))
+      expect(kill.details).toEqual(killPayload)
+      expect(killCalls.at(-1)).toEqual({ runId: 'run-1', supervisorId: undefined })
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
     }
-
-    await createExtension({
-      spawnTool: mock(async () => ({ run_id: 'spawn-run', label: 'spawn worker', supervisor_id: '/tmp/sock', runtime_id: 'rt-spawn' })),
-      statusTool: mock(async () => statusPayload),
-      resultTool: mock(async () => resultPayload),
-      inspectTool: mock(async () => inspectResult),
-      answerPermissionTool: mock(async () => permissionPayload),
-      promptTool: mock(async (args: { runId: string; prompt: string; mode?: 'steer' | 'follow-up' | 'interrupt' }) => ({
-        accepted: true,
-        run_id: args.runId,
-        runtime_id: 'rt-status',
-        mode: args.mode ?? 'follow-up' as const,
-      })),
-      messageTool: mock(async () => messagePayload),
-      hostProviderFor: mock(async () => makeMessageProvider()),
-      eventsTool: mock(async () => eventsPayload),
-      shutdownTool: mock(async () => shutdownPayload),
-      killTool: mock(async (args: { runId: string; supervisorId?: string }) => {
-        killCalls.push(args)
-        return killPayload
-      }),
-      brokerReceiveTool: mock(async () => ({ asks: [] })),
-      runWorkflowTool: mock(async (args: unknown) => ({ action: 'status', value: {} } as WorkflowResult)),
-      observeRun: mock(() => null),
-      dial: mock(async () => ({ close() {}, cancel: async () => {}, prompt: async () => {}, events() { throw new Error('unused') } })) as unknown as ExtensionDeps['dial'],
-      attachOwner: mock(async () => ({ close() {}, cancel: async () => {}, prompt: async () => {}, events() { throw new Error('unused') } })) as unknown as ExtensionDeps['attachOwner'],
-      Supervisor: class {} as any,
-    }, { subAgentEnv: null })(mockPi as any)
-
-    const status = await registeredTools.avenor_status.execute('tool-status', { run_id: 'status-run' })
-    expect(status.content[0]?.text).toBe(JSON.stringify(statusPayload, null, 2))
-    expect(status.details).toEqual(statusPayload)
-
-    const runResult = await registeredTools.avenor_result.execute('tool-result', { run_id: 'result-run' })
-    expect(runResult.content[0]?.text).toBe(JSON.stringify(resultPayload, null, 2))
-    expect(runResult.details).toEqual(resultPayload)
-
-    const inspectPayload = buildInspectPayload(inspectResult)
-    const inspect = await registeredTools.avenor_inspect.execute('tool-inspect', { run_id: 'inspect-run' })
-    expect(inspect.content[0]?.text).toBe(JSON.stringify(inspectPayload, null, 2))
-    expect(inspect.details).toEqual(inspectPayload)
-
-    const permission = await registeredTools.avenor_answer_permission.execute('tool-permission', {
-      run_id: 'status-run', option_id: 'allow_once', request_id: 'request-1', message: 'approved',
-    })
-    expect(permission.content[0]?.text).toBe(JSON.stringify(permissionPayload, null, 2))
-    expect(permission.details).toEqual(permissionPayload)
-
-    const resumed = await registeredTools.avenor_message.execute('tool-message', {
-      action: 'resume', target: 'status-run', message: 'continue', label: 'follow-up worker',
-    })
-    expect(resumed.content[0]?.text).toBe(messagePayload.text)
-    expect(resumed.details).toEqual({
-      action: 'resume',
-      outcome: 'resumed',
-      run_id: 'follow-up-run',
-      label: 'follow-up worker',
-      text: 'resumed "follow-up worker" as run "follow-up-run"',
-    })
-
-    const events = await registeredTools.avenor_events.execute('tool-events', {
-      run_id: 'status-run', types: ['agent.message'], limit: 10,
-    })
-    expect(events.content[0]?.text).toBe(JSON.stringify(eventsPayload, null, 2))
-    expect(events.details).toEqual(eventsPayload)
-
-    const shutdown = await registeredTools.avenor_shutdown.execute('tool-shutdown', { supervisor_id: '/tmp/sock', force: true })
-    expect(shutdown.content[0]?.text).toBe(JSON.stringify(shutdownPayload, null, 2))
-    expect(shutdown.details).toEqual(shutdownPayload)
-
-    const kill = await registeredTools.avenor_kill.execute('tool-kill', { run_id: 'run-1' })
-    expect(kill.content[0]?.text).toBe(JSON.stringify(killPayload, null, 2))
-    expect(kill.details).toEqual(killPayload)
-    expect(killCalls.at(-1)).toEqual({ runId: 'run-1', supervisorId: undefined })
   })
 
   it('registers avenor_inspect with bounded JSON output', async () => {
@@ -2805,13 +2220,12 @@ describe('Avenor Pi extension', () => {
       return { run_id: args.runId, label: args.runId, status: 'done' }
     })
     const resultTool = mock(async () => ({ run_id: 'rc', label: 'solo', status: 'done', ready: true, output: 'solo answer' }))
-    const dial = mock(async () => ({ list: async () => [{ status: 'running' }], close: () => {} }))
     const h = await createMultiSupervisorHarness({
       statusTool,
       resultTool,
-      dial,
       spawnTool: mock(async () => ({ run_id: 'rc', label: 'solo', supervisor_id: SOCK, runtime_id: 'rt-c' })),
     })
+    h.fake.setNestedCounts(async () => ({ rc: 1, 'rt-c': 1 }))
 
     await h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'solo', supervisor_id: SOCK, wait: false }, undefined, undefined, h.ctx)
     await h.waitPollMatching(payload => payload.entries.some((e: { nestedCount?: number }) => e.nestedCount === 1))
@@ -2838,9 +2252,6 @@ describe('Avenor Pi extension', () => {
       }
       return { run_id: args.runId, label: args.runId, status: 'done' }
     })
-    const previousFetch = globalThis.fetch
-    // The child broker poll has no server here; an empty queue keeps it off the network.
-    globalThis.fetch = mock(async () => Response.json([])) as unknown as typeof fetch
     const h = await createMultiSupervisorHarness({
       statusTool,
       subAgentEnv: { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_child', token: 'tok' },
@@ -2864,7 +2275,6 @@ describe('Avenor Pi extension', () => {
       const completions = h.sendUserMessage.mock.calls.map(([t]) => String(t)).filter(t => t.includes('Sub-agent "worker" finished'))
       expect(completions).toHaveLength(0)
     } finally {
-      globalThis.fetch = previousFetch
       await h.eventHandlers.session_shutdown()
     }
   })
@@ -3592,28 +3002,6 @@ describe('Avenor Pi extension', () => {
     }))
   }
 
-  /** brokerReceiveTool mock that withholds its single ask until `deliver`
-   * flips, so a test can open a blocking wait before the ask arrives. */
-  function makeAskBrokerReceiveTool() {
-    let deliverAsk = false
-    const tool = mock(async () => ({
-      asks: deliverAsk
-        ? [{ message_id: 'ask-1', from_run_id: 'rt_1', message: 'may I proceed?', role: 'agent', expects_reply: true }]
-        : [],
-    }))
-    return { tool, deliver: () => { deliverAsk = true } }
-  }
-
-  function makeTellBrokerReceiveTool() {
-    let deliverTell = false
-    const tool = mock(async () => ({
-      asks: deliverTell
-        ? [{ message_id: 'tell-1', from_run_id: 'rt_1', message: 'fyi, no action needed', role: 'agent' }]
-        : [],
-    }))
-    return { tool, deliver: () => { deliverTell = true } }
-  }
-
   function makeTwoRunSpawnTool(sock: string) {
     return mock(async (args: { label?: string }) => ({
       run_id: args.label === 'alpha' ? 'ra' : 'rb',
@@ -3703,12 +3091,11 @@ describe('Avenor Pi extension', () => {
       }
       return { run_id: args.runId, label: args.runId, status: 'done' }
     })
-    const dial = mock(async () => ({ list: async () => [{ status: 'running' }], close: () => {} }))
     const h = await createMultiSupervisorHarness({
       statusTool,
-      dial,
       spawnTool: mock(async () => ({ run_id: 'rc', label: 'solo', supervisor_id: SOCK, runtime_id: 'rt-c' })),
     })
+    h.fake.setNestedCounts(async () => ({ rc: 1, 'rt-c': 1 }))
 
     await h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'solo', supervisor_id: SOCK, wait: false }, undefined, undefined, h.ctx)
     // The running poll stores the nested count on the tracked run; the terminal
@@ -3892,11 +3279,9 @@ describe('Avenor Pi extension', () => {
       return { run_id: 'rt_1', label: 'worker', status: 'running', runtime_id: 'rt-1' }
     })
     const resultTool = makeBlockingResultTool()
-    const { tool: brokerReceiveTool, deliver } = makeAskBrokerReceiveTool()
     const h = await createMultiSupervisorHarness({
       statusTool,
       resultTool,
-      brokerReceiveTool,
       spawnTool: mock(async () => ({ run_id: 'rt_1', label: 'worker', supervisor_id: SOCK, runtime_id: 'rt-1' })),
     })
 
@@ -3904,7 +3289,7 @@ describe('Avenor Pi extension', () => {
     const resultPromise: Promise<{ content: Array<{ text: string }>; details?: unknown }> = h.registeredTools.avenor_result.execute('t2', { run_id: 'rt_1', supervisor_id: SOCK }, undefined, undefined, h.ctx)
     await waitFor(() => resultTool.mock.calls.length === 1)
 
-    deliver()
+    h.fake.inboundAsk({ session_id: 'pi', from_run_id: 'rt_1', message_id: 'ask-1', message: 'may I proceed?', expects_reply: true, answerable: true })
     await waitFor(() => h.sendMessage.mock.calls.length > 0)
     const interrupted = await settleWithin(
       resultPromise,
@@ -3929,11 +3314,9 @@ describe('Avenor Pi extension', () => {
       return { run_id: 'rt_1', label: 'worker', status: 'running', runtime_id: 'rt-1' }
     })
     const resultTool = makeBlockingResultTool()
-    const { tool: brokerReceiveTool, deliver } = makeTellBrokerReceiveTool()
     const h = await createMultiSupervisorHarness({
       statusTool,
       resultTool,
-      brokerReceiveTool,
       spawnTool: mock(async () => ({ run_id: 'rt_1', label: 'worker', supervisor_id: SOCK, runtime_id: 'rt-1' })),
     })
 
@@ -3941,7 +3324,7 @@ describe('Avenor Pi extension', () => {
     const resultPromise: Promise<{ content: Array<{ text: string }>; details?: unknown }> = h.registeredTools.avenor_result.execute('t2', { run_id: 'rt_1', supervisor_id: SOCK }, undefined, undefined, h.ctx)
     await waitFor(() => resultTool.mock.calls.length === 1)
 
-    deliver()
+    h.fake.inboundAsk({ session_id: 'pi', from_run_id: 'rt_1', message_id: 'tell-1', message: 'fyi, no action needed', expects_reply: false, answerable: true })
     await waitFor(() => h.sendMessage.mock.calls.length > 0)
     const [tellFrame] = h.sendMessage.mock.calls[0] as unknown as [Record<string, unknown>]
     expect(String(tellFrame.content)).toContain('fyi, no action needed')
@@ -3962,11 +3345,9 @@ describe('Avenor Pi extension', () => {
       return { run_id: 'rt_1', label: 'worker', status: 'running', runtime_id: 'rt-1' }
     })
     const resultTool = makeBlockingResultTool()
-    const { tool: brokerReceiveTool, deliver } = makeAskBrokerReceiveTool()
     const h = await createMultiSupervisorHarness({
       statusTool,
       resultTool,
-      brokerReceiveTool,
       spawnTool: mock(async () => ({ run_id: 'rt_1', label: 'worker', supervisor_id: SOCK, runtime_id: 'rt-1' })),
     })
 
@@ -3980,9 +3361,9 @@ describe('Avenor Pi extension', () => {
     // The ask body never reaches the session, so the agent has nothing to
     // answer and the wait must keep holding instead of reporting the ask.
     h.sendMessage.mockImplementation(() => { throw new Error('session is not accepting messages') })
-    const receivesBefore = brokerReceiveTool.mock.calls.length
-    deliver()
-    await waitFor(() => brokerReceiveTool.mock.calls.length >= receivesBefore + 2)
+    h.fake.inboundAsk({ session_id: 'pi', from_run_id: 'rt_1', message_id: 'ask-2', message: 'question', expects_reply: true, answerable: true })
+    await waitFor(() => h.sendMessage.mock.calls.length >= 1)
+    await new Promise(resolve => setTimeout(resolve, 20))
     expect(outcome).toBeUndefined()
 
     await h.eventHandlers.session_shutdown()
@@ -4417,10 +3798,8 @@ describe('Avenor Pi extension', () => {
         ? { run_id: 'rt_1', label: 'worker', status: 'done', runtime_id: 'rt-1', final_output: 'worker answer' }
         : { run_id: 'rt_1', label: 'worker', status: 'running', runtime_id: 'rt-1' }
     })
-    const { tool: brokerReceiveTool, deliver } = makeAskBrokerReceiveTool()
     const h = await createMultiSupervisorHarness({
       statusTool,
-      brokerReceiveTool,
       // Keeps the blocking spawn wait alive until the inbound ask aborts it
       // through the await registry.
       observeRun: makeDormantObserver(),
@@ -4428,8 +3807,9 @@ describe('Avenor Pi extension', () => {
     })
 
     const spawnPromise: Promise<{ content: Array<{ text: string }>; details?: unknown }> = h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'worker', supervisor_id: SOCK, wait: true }, undefined, undefined, h.ctx)
+    await new Promise(resolve => setTimeout(resolve, 10))
 
-    deliver()
+    h.fake.inboundAsk({ session_id: 'pi', from_run_id: 'rt_1', message_id: 'ask-spawn', message: 'question', expects_reply: true, answerable: true })
     await waitFor(() => h.sendMessage.mock.calls.length > 0)
     const spawnResult = await settleWithin(
       spawnPromise,
@@ -4506,9 +3886,8 @@ describe('Avenor Pi extension', () => {
 
     await h.eventHandlers.session_shutdown()
   })
-  it('avenor_shutdown of the singleton keeps custom-supervisor runs', async () => {
+  it('avenor_shutdown without supervisor_id keeps custom-supervisor runs', async () => {
     const A = '/tmp/supervisor-a.sock'
-    const SINGLETON = '/tmp/avenor-mcp-singleton.sock'
     const runA: StatusResult = { run_id: 'rt_1', label: 'a-run', status: 'running', runtime_id: 'rt_1' }
     const runS: StatusResult = { run_id: 'rt_2', label: 'singleton-run', status: 'running', runtime_id: 'rt_2' }
     const statusCalls: Array<{ runId?: string; supervisorId?: string }> = []
@@ -4516,36 +3895,26 @@ describe('Avenor Pi extension', () => {
       statusCalls.push(args)
       if (!args.runId) return { runs: [], count: 0 }
       if (args.supervisorId === A) return runA
-      // The singleton answers for both its implicit (undefined) and explicit socket.
-      if (args.supervisorId === undefined || args.supervisorId === SINGLETON) return runS
-      return { run_id: args.runId, label: args.runId, status: 'done' }
+      return runS
     })
     const shutdownTool = mock(async () => ({ ok: true }))
 
     const h = await createMultiSupervisorHarness({
       statusTool,
       shutdownTool,
-      supervisor: {
-        isCurrentInstance: (supervisorId: string) => supervisorId === SINGLETON,
-      },
       spawnTool: mock(async (args: { supervisorId?: string; label?: string }) => ({
         run_id: args.label === 'singleton-run' ? 'rt_2' : 'rt_1',
         label: args.label ?? 'spawned',
-        supervisor_id: args.supervisorId ?? SINGLETON,
+        supervisor_id: args.supervisorId ?? '/tmp/sock',
         runtime_id: args.label === 'singleton-run' ? 'rt_2' : 'rt_1',
       })),
     })
 
     await h.registeredTools.avenor_spawn.execute('t1', { agent: 'explore', label: 'a-run', supervisor_id: A, wait: false }, undefined, undefined, h.ctx)
-    // One singleton run without an explicit socket (undefined namespace) and one
-    // carrying the singleton's explicit socket; both belong to the singleton.
     await h.registeredTools.avenor_spawn.execute('t2', { agent: 'explore', label: 'singleton-run', wait: false }, undefined, undefined, h.ctx)
-    await h.registeredTools.avenor_spawn.execute('t3', { agent: 'explore', label: 'singleton-run', supervisor_id: SINGLETON, wait: false }, undefined, undefined, h.ctx)
     await h.registeredCommands['avenor-status'].handler('', h.ctx)
-    expect(h.setWidget.mock.calls.filter(([n]) => n === 'avenor-status-detail').at(-1)?.[1]).toHaveLength(3)
+    expect(h.setWidget.mock.calls.filter(([n]) => n === 'avenor-status-detail').at(-1)?.[1]).toHaveLength(2)
 
-    // Shut down the singleton: only the singleton-scoped runs disappear; the
-    // custom-supervisor run stays tracked and keeps being polled.
     const aBefore = statusCalls.filter(c => c.supervisorId === A).length
     await h.registeredTools.avenor_shutdown.execute('t-shutdown', {})
     expect(shutdownTool).toHaveBeenCalledWith({ supervisorId: undefined, force: undefined })
@@ -4555,167 +3924,63 @@ describe('Avenor Pi extension', () => {
     expect(detail).toHaveLength(1)
     expect(detail[0]).toContain('a-run')
     expect(detail[0]).not.toContain('singleton-run')
-    expect(statusCalls.filter(c => c.supervisorId === SINGLETON).length).toBeGreaterThan(0)
     expect(statusCalls.filter(c => c.supervisorId === A).length).toBeGreaterThan(aBefore)
 
     await h.eventHandlers.session_shutdown()
   })
 })
 
-describe('avenor_spawn parent run id', () => {
-  it('names the supervisor as the child parent so the child can ask it back', async () => {
-    const spawnToolMock = mock(async (_args: { agent?: string; prompt?: string; wait?: boolean; supervisor_id?: string }) => ({
+describe('avenor_spawn bridge forwarding', () => {
+  it('forwards supervisor_id to the bridge without synthesizing parent_run_id', async () => {
+    const spawnToolMock = mock(async () => ({
       run_id: 'run-1',
       label: 'child',
-      supervisor_id: '/tmp/sock',
+      supervisor_id: '/tmp/other.sock',
       runtime_id: 'rt-1',
+      parent_route: false,
+      parent_warning: 'Lifecycle pushes are disabled for this run.',
     }))
     const h = await startExtensionHarness({
       deps: { spawnTool: spawnToolMock },
       extOptions: { subAgentEnv: null },
     })
-
-    await h.registeredTools.avenor_spawn.execute(
-      't-parent',
-      { agent: 'mule', prompt: 'do the thing', wait: false },
-      undefined,
-      undefined,
-      { cwd: '/tmp' },
-    )
-
-    expect(spawnToolMock.mock.calls[0]?.[0]).toMatchObject({ parent_run_id: 'supervisor' })
-  })
-
-  it('omits parent_run_id for an explicit non-local supervisor but still forwards it', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-pi-parent-note-remote-'))
-    const previousHome = process.env.AVENOR_HOME
-    const socketsDir = path.join(home, 'sockets')
-    fs.mkdirSync(socketsDir, { recursive: true, mode: 0o700 })
-    const root = fs.realpathSync(socketsDir)
-    const OTHER = path.join(root, 'avenor-mcp-other.sock')
-    const singleton = path.join(root, 'avenor-mcp-singleton.sock')
-    const spawnToolMock = mock(async (_args: { agent?: string; prompt?: string; wait?: boolean; supervisor_id?: string }) => ({
-      run_id: 'run-1',
-      label: 'child',
-      supervisor_id: OTHER,
-      runtime_id: 'rt-1',
-    }))
-    const h = await startExtensionHarness({
-      deps: {
-        spawnTool: spawnToolMock,
-        Supervisor: { isCurrentInstance: (id: string) => id === singleton } as any,
-      },
-      extOptions: { subAgentEnv: null },
-    })
     try {
-      process.env.AVENOR_HOME = home
-      await h.registeredTools.avenor_spawn.execute(
-        't-parent-remote',
-        { agent: 'mule', prompt: 'do the thing', supervisor_id: OTHER, wait: false },
+      const result = await h.registeredTools.avenor_spawn.execute(
+        't-parent',
+        { agent: 'mule', prompt: 'do the thing', supervisor_id: '/tmp/other.sock', wait: false },
         undefined,
         undefined,
         { cwd: '/tmp' },
       )
-
-      const args = spawnToolMock.mock.calls[0]?.[0] as Record<string, unknown>
+      const args = (spawnToolMock.mock.calls[0] as any[])?.[0] as Record<string, unknown>
+      expect(args).toMatchObject({ supervisorId: '/tmp/other.sock' })
       expect(args).not.toHaveProperty('parent_run_id')
-      expect(args).toMatchObject({ supervisorId: OTHER })
+      const text = String((result.content as Array<{ text: string }>)[0].text)
+      expect(text).toContain('Lifecycle pushes are disabled for this run.')
+      expect((result.details as unknown as Record<string, unknown>).parent_warning).toBe('Lifecycle pushes are disabled for this run.')
     } finally {
-      await h.eventHandlers.session_shutdown()
-      if (previousHome === undefined) delete process.env.AVENOR_HOME
-      else process.env.AVENOR_HOME = previousHome
-      fs.rmSync(home, { recursive: true, force: true })
+      await h.eventHandlers.session_shutdown({}, {})
     }
   })
 
-  it('names the supervisor as the child parent for an explicit current singleton', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-pi-parent-note-singleton-'))
-    const previousHome = process.env.AVENOR_HOME
-    const socketsDir = path.join(home, 'sockets')
-    fs.mkdirSync(socketsDir, { recursive: true, mode: 0o700 })
-    const SINGLETON = path.join(fs.realpathSync(socketsDir), 'avenor-mcp-singleton.sock')
-    const spawnToolMock = mock(async (_args: { agent?: string; prompt?: string; wait?: boolean; supervisor_id?: string }) => ({
-      run_id: 'run-1',
-      label: 'child',
-      supervisor_id: SINGLETON,
-      runtime_id: 'rt-1',
-    }))
+  it('omits parent_warning when the Go spawn result reports a parent_route', async () => {
     const h = await startExtensionHarness({
       deps: {
-        spawnTool: spawnToolMock,
-        Supervisor: { isCurrentInstance: (id: string) => id === SINGLETON } as any,
+        spawnTool: mock(async () => ({
+          run_id: 'run-2', label: 'child', supervisor_id: '/tmp/sock', runtime_id: 'rt-2', parent_route: true,
+        })),
       },
       extOptions: { subAgentEnv: null },
     })
     try {
-      process.env.AVENOR_HOME = home
-      await h.registeredTools.avenor_spawn.execute(
-        't-parent-singleton',
-        { agent: 'mule', prompt: 'do the thing', supervisor_id: SINGLETON, wait: false },
-        undefined,
-        undefined,
-        { cwd: '/tmp' },
+      const result = await h.registeredTools.avenor_spawn.execute(
+        't-parent-ok',
+        { agent: 'mule', prompt: 'do the thing', wait: false },
+        undefined, undefined, { cwd: '/tmp' },
       )
-
-      expect(spawnToolMock.mock.calls[0]?.[0]).toMatchObject({ parent_run_id: 'supervisor', supervisorId: SINGLETON })
+      expect(result.details).not.toHaveProperty('parent_warning')
     } finally {
-      if (previousHome === undefined) delete process.env.AVENOR_HOME
-      else process.env.AVENOR_HOME = previousHome
-      fs.rmSync(home, { recursive: true, force: true })
-      await h.eventHandlers.session_shutdown()
+      await h.eventHandlers.session_shutdown({}, {})
     }
   })
-
-  it('preserves parent notes and prunes singleton runs through an equivalent socket spelling', async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'avenor-pi-parent-note-'))
-    const previousHome = process.env.AVENOR_HOME
-    const previousBin = process.env.AVENOR_BIN
-    let sup: Supervisor | undefined
-    let h: Awaited<ReturnType<typeof createMultiSupervisorHarness>> | undefined
-    try {
-      process.env.AVENOR_HOME = home
-      process.env.AVENOR_BIN = resolveFakeAvenorBinary()
-      sup = await Supervisor.get()
-      const canonical = sup.supervisorId
-      const equivalent = `${path.dirname(canonical)}/../sockets/${path.basename(canonical)}`
-      const spawnTool = mock(async (args: { supervisorId?: string; label?: string }) => ({
-        run_id: args.label!, label: args.label!,
-        supervisor_id: args.supervisorId ?? canonical, runtime_id: args.label!,
-      }))
-      const shutdownTool = mock(async () => ({ ok: true }))
-      h = await createMultiSupervisorHarness({
-        supervisor: Supervisor,
-        spawnTool,
-        shutdownTool,
-        statusTool: mock(async (args: { runId?: string } = {}) => args.runId
-          ? { run_id: args.runId, label: args.runId, status: 'running', runtime_id: args.runId }
-          : { runs: [], count: 0 }),
-      })
-      for (const [label, supervisor_id] of [
-        ['alias-child', equivalent], ['implicit-child', undefined],
-        ['canonical-child', canonical], ['remote-child', '/tmp/non-local-supervisor.sock'],
-      ] as const) {
-        await h.registeredTools.avenor_spawn.execute(label,
-          { agent: 'mule', prompt: 'do the thing', label, supervisor_id, wait: false },
-          undefined, undefined, h.ctx)
-      }
-      expect(spawnTool.mock.calls[0]?.[0]).toMatchObject({ parent_run_id: 'supervisor', supervisorId: equivalent })
-      await h.registeredCommands['avenor-status'].handler('', h.ctx)
-      expect(h.setWidget.mock.calls.filter(([n]) => n === 'avenor-status-detail').at(-1)?.[1]).toHaveLength(4)
-      await h.registeredTools.avenor_shutdown.execute('shutdown-alias', { supervisor_id: equivalent })
-      expect(shutdownTool).toHaveBeenCalledWith({ supervisorId: equivalent, force: undefined })
-      await h.registeredCommands['avenor-status'].handler('', h.ctx)
-      const detail = h.setWidget.mock.calls.filter(([n]) => n === 'avenor-status-detail').at(-1)?.[1] as string[]
-      expect(detail).toHaveLength(1)
-      expect(detail[0]).toContain('remote-child')
-    } finally {
-      await h?.eventHandlers.session_shutdown()
-      await sup?.close()
-      if (previousHome === undefined) delete process.env.AVENOR_HOME
-      else process.env.AVENOR_HOME = previousHome
-      if (previousBin === undefined) delete process.env.AVENOR_BIN
-      else process.env.AVENOR_BIN = previousBin
-      fs.rmSync(home, { recursive: true, force: true })
-    }
-  }, scaleMs(20_000))
 })

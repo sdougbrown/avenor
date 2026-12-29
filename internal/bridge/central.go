@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,14 +22,18 @@ import (
 
 type generation struct {
 	s                 *session
-	id                string
+	id, native        string
 	ctx               context.Context
 	cancel            context.CancelFunc
-	local, central    *bindingState
+	owner             atomic.Pointer[bindingState]
+	central           *bindingState
 	outgoing, resumed origins
 	publication       sync.Mutex
 	closed            bool
 	failures          map[string]bool
+	pending           *publication
+	sending           chan struct{}
+	sent              uint64
 }
 
 func (s *session) configureCentral(raw json.RawMessage) error {
@@ -68,21 +73,36 @@ func (s *session) notice(ctx context.Context, id, scope string, err error, code,
 	s.emit(ctx, notification{"2.0", "bridge.notice", map[string]any{"session_id": id, "scope": scope, "code": code, "message": message, "terminal": terminal}})
 }
 func (g *generation) primary() *bindingState {
-	if g.local != nil {
-		return g.local
+	if g.s.host == "pi" && g.central != nil {
+		return g.central
+	}
+	if b := g.owner.Load(); b != nil {
+		return b
 	}
 	return g.central
 }
-func (s *session) startGeneration(ctx context.Context, id string) (*generation, error) {
+func (s *session) startGeneration(ctx context.Context, id, native string) (*generation, error) {
 	g := &generation{s: s, id: id, failures: make(map[string]bool)}
 	g.ctx, g.cancel = context.WithCancel(s.ctx)
-	local, err := s.bindOwner(ctx, id)
-	g.local = local
+	if native == "" || s.host != "pi" {
+		native = id
+	}
+	g.native = native
+	var err error
+	var local *bindingState
+	if s.child != nil {
+		local, err = s.newBinding(*s.child, "")
+	} else if s.host != "pi" || s.central == nil {
+		local, err = s.bindOwner(ctx, id)
+	}
+	g.owner.Store(local)
 	if s.central != nil && ctx.Err() == nil {
-		central, centralErr := s.register(ctx, id)
+		central, centralErr := s.register(ctx, native)
 		g.central = central
 		if centralErr != nil {
-			s.notice(ctx, id, "central", centralErr, "registration_failed", "central registration failed; messaging unavailable", true)
+			if ctx.Err() == nil {
+				s.notice(ctx, id, "central", centralErr, "registration_failed", "central registration failed; messaging unavailable", true)
+			}
 			err = errors.Join(err, centralErr)
 		}
 	}
@@ -90,7 +110,7 @@ func (s *session) startGeneration(ctx context.Context, id string) (*generation, 
 		g.close()
 		return nil, errors.Join(err, ctx.Err())
 	}
-	if g.local == nil {
+	if local == nil && err != nil {
 		s.notice(ctx, id, "local", err, "bind_failed", "local binding failed; only central messaging is available", false)
 	}
 	return g, nil
@@ -143,7 +163,7 @@ func (g *generation) close() {
 		return
 	}
 	g.closed = true
-	local, central := g.local, g.central
+	local, central := g.owner.Load(), g.central
 	g.publication.Unlock()
 	if local != nil {
 		_ = local.provider.Close()
@@ -152,7 +172,7 @@ func (g *generation) close() {
 		_ = central.provider.Close()
 		i := central.identity
 		g.s.retire(g.id, i.BrokerURL, i.RunID, i.RunToken)
-		if err := peeridentity.RemoveIfRun(g.s.host, g.id, i.RunID); err != nil {
+		if err := peeridentity.RemoveIfRun(g.s.host, g.native, i.RunID); err != nil {
 			g.s.notice(g.s.output, g.id, "central", err, "cleanup_failed", "could not remove stored peer identity", false)
 		}
 	}
@@ -176,8 +196,12 @@ func (p *localDirectory) Resolve(ctx context.Context, ref, node string) (messagi
 }
 
 func (g *generation) messageProvider(ctx context.Context, raw json.RawMessage) (router.Provider, string, func(), error) {
-	if g.s.central == nil && g.s.host == "dsh" {
-		return g.local.messageProvider(ctx, raw)
+	binding := g.owner.Load()
+	if g.s.child != nil && binding.invalid.Load() {
+		return nil, "", nil, denied("child identity unavailable")
+	}
+	if g.s.child != nil || g.s.central == nil && g.s.host == "dsh" {
+		return binding.messageProvider(ctx, raw)
 	}
 	var input struct {
 		Action    string `json:"action"`
@@ -189,9 +213,9 @@ func (g *generation) messageProvider(ctx context.Context, raw json.RawMessage) (
 	}
 	var path string
 	var local router.Provider
-	if g.local != nil {
-		path = g.local.path
-		local = g.local.provider
+	if binding != nil {
+		path = binding.path
+		local = binding.provider
 	}
 	// Only the supervisor can resume a child or rename a different run.
 	ownerOnly := input.Action == "resume" || input.Action == "rename" && input.SessionID != "" && input.SessionID != g.primary().identity.RunID
@@ -211,13 +235,13 @@ func (g *generation) messageProvider(ctx context.Context, raw json.RawMessage) (
 			return local, path, nil, nil
 		}
 		if !ownerOnly {
-			local = &localDirectory{Provider: g.local.provider, owner: local}
+			local = &localDirectory{Provider: binding.provider, owner: local}
 		}
 	} else if g.s.central == nil {
-		return g.local.messageProvider(ctx, raw)
+		return binding.messageProvider(ctx, raw)
 	}
-	if g.local != nil && !ownerOnly {
-		if err := g.local.provider.Prepare(ctx); err != nil {
+	if binding != nil && !ownerOnly {
+		if err := binding.provider.Prepare(ctx); err != nil {
 			return nil, "", nil, err
 		}
 	}

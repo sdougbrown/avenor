@@ -16,6 +16,26 @@ func nestedSocket(pid int) string {
 	return filepath.Join("/sockets", fmt.Sprintf("avenor-mcp-%d.sock", pid))
 }
 
+func TestCountNestedPerRootCycleAndTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	runs := []map[string]any{{"backend": "pi", "pid": 100, "run_id": "a"}, {"backend": "pi", "pid": 200, "runtime_id": "b"}, {"backend": "pi", "pid": 300, "run_id": "slow"}, {"run_id": "done", "status": "done"}}
+	counts := CountNestedPerRoot(ctx, runs, func() (string, error) { return "/sockets", nil }, func(ctx context.Context, socket string) ([]map[string]any, error) {
+		switch socket {
+		case nestedSocket(100):
+			return []map[string]any{runs[0], {"status": "idle"}}, nil
+		case nestedSocket(200):
+			return []map[string]any{{"status": "running"}, runs[3]}, nil
+		default:
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	})
+	if len(counts) != 3 || counts["a"] != 2 || counts["b"] != 1 || counts["slow"] != 0 {
+		t.Fatal(counts)
+	}
+}
+
 // TestCountNestedWalksActivePiChildren counts every active run on each nested
 // supervisor, recursing through pi children and stopping at a seen PID.
 func TestCountNestedWalksActivePiChildren(t *testing.T) {

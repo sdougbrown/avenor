@@ -77,11 +77,13 @@ export class BridgeClient {
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => this.read(chunk))
       const params: BridgeInitParams = {
         protocol_version: BRIDGE_PROTOCOL_VERSION, host: o.host,
+        mode: o.mode, subagent_env: o.subagentEnv, disable_top_level: o.disableTopLevel,
+        top_level_broker_url: o.topLevelBrokerUrl, top_level_node_token: o.topLevelNodeToken,
         supervisor_socket: o.supervisorSocket, default_dir: o.defaultDir, central: o.central,
       }
       const result = await this.request<BridgeInitResult>('bridge.init', params)
       if (result?.protocol_version !== BRIDGE_PROTOCOL_VERSION) throw new BridgeProtocolMismatchError(result)
-      if (result.mode !== 'host' || result.host !== o.host) throw new BridgeError('Invalid bridge.init response')
+      if ((result.mode !== 'host' && !(o.host === 'pi' && o.mode !== 'host' && result.mode === 'child')) || result.host !== o.host) throw new BridgeError('Invalid bridge.init response')
       if (this.phase !== 'starting') throw new BridgeError(`Bridge is ${this.phase}`)
       this.phase = 'ready'
       return result
@@ -125,6 +127,11 @@ export class BridgeClient {
 
   inboundDeliveryFailed(params: BridgeInboundDeliveryFailedParams, options?: CallOptions): Promise<{ ok: true }> {
     return this.call('inbound.delivery_failed', params, options)
+  }
+
+  async nestedCounts(supervisorId?: string, options?: CallOptions): Promise<Record<string, number>> {
+    const { counts } = await this.call<{ counts: Record<string, number> }>('supervisor.nested_counts', { supervisor_id: supervisorId }, options)
+    return counts
   }
 
   runWatch(params: BridgeRunWatchParams, options?: CallOptions): Promise<BridgeRunWatchResult> {

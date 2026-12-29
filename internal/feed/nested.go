@@ -70,6 +70,17 @@ func DialNestedSupervisor(ctx context.Context, socket string) ([]map[string]any,
 // each active pi child's PID names under socketDir. A missing or unreachable
 // child contributes nothing; it is not an error for the parent's summary.
 func CountNested(ctx context.Context, runs []map[string]any, socketDir func() (string, error), dial NestedDial) int {
+	return countNested(ctx, runs, socketDir, dial, nil)
+}
+
+// CountNestedPerRoot attributes each descendant to its active root in a single walk.
+func CountNestedPerRoot(ctx context.Context, runs []map[string]any, socketDir func() (string, error), dial NestedDial) map[string]int {
+	counts := make(map[string]int)
+	countNested(ctx, runs, socketDir, dial, counts)
+	return counts
+}
+
+func countNested(ctx context.Context, runs []map[string]any, socketDir func() (string, error), dial NestedDial, counts map[string]int) int {
 	if dial == nil || socketDir == nil {
 		return 0
 	}
@@ -84,14 +95,28 @@ func CountNested(ctx context.Context, runs []map[string]any, socketDir func() (s
 		root: root,
 		dial: dial,
 		sem:  make(chan struct{}, nestedDialConcurrency),
-		seen: map[int]bool{},
+		seen: map[int]bool{}, counts: counts,
 	}
 	for _, run := range runs {
+		var id string
+		if counts != nil && activeRun(run) {
+			id, _ = run["run_id"].(string)
+			if id == "" {
+				id, _ = run["runtime_id"].(string)
+			}
+			if id != "" {
+				walk.mu.Lock()
+				if _, ok := counts[id]; !ok {
+					counts[id] = 0
+				}
+				walk.mu.Unlock()
+			}
+		}
 		pid, ok := activePiPID(run)
 		if !ok || !walk.claim(pid) {
 			continue
 		}
-		walk.start(pid, 1)
+		walk.start(pid, 1, id)
 	}
 	walk.wg.Wait()
 	return walk.total
@@ -109,6 +134,7 @@ type nestedWalk struct {
 	mu   sync.Mutex
 	seen map[int]bool
 
+	counts  map[string]int
 	visited int
 	total   int
 }
@@ -126,16 +152,16 @@ func (w *nestedWalk) claim(pid int) bool {
 
 // start launches one supervisor read. Adding to the wait group from inside a
 // running read is safe because the parent's own Done has not run yet.
-func (w *nestedWalk) start(pid, depth int) {
+func (w *nestedWalk) start(pid, depth int, id string) {
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
-		w.descend(pid, depth)
+		w.descend(pid, depth, id)
 	}()
 }
 
 // descend reads one supervisor and starts its active pi children.
-func (w *nestedWalk) descend(pid, depth int) {
+func (w *nestedWalk) descend(pid, depth int, id string) {
 	if depth > maxNestedDepth || w.ctx.Err() != nil {
 		return
 	}
@@ -164,12 +190,15 @@ func (w *nestedWalk) descend(pid, depth int) {
 		}
 		w.mu.Lock()
 		w.total++
+		if id != "" {
+			w.counts[id]++
+		}
 		w.mu.Unlock()
 		childPID, ok := activePiPID(child)
 		if !ok || depth+1 > maxNestedDepth || !w.claim(childPID) {
 			continue
 		}
-		w.start(childPID, depth+1)
+		w.start(childPID, depth+1, id)
 	}
 }
 

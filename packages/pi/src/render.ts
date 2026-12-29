@@ -6,6 +6,7 @@ import type {
 import { Text } from '@earendil-works/pi-tui'
 import { renderGroup, type GroupResult, extractEventText, isTerminalStatus } from '@dougbots/avenor-core'
 import { clipText, sanitizeText } from './watch.js'
+import { normalizePendingPermission } from './types.js'
 
 export function renderGroupCall(args: Record<string, unknown>, theme: Theme): Text {
   return linesText([`avenor_group ${quoted(args.action ?? 'list')}${args.group ? ` ${quoted(args.group)}` : ''}`], theme)
@@ -189,7 +190,10 @@ function partial(result: ToolResult): string[] {
 }
 
 function permission(record: RecordValue | undefined): RecordValue | undefined {
-  return asRecord(record?.pending_permission)
+  if (!record) return undefined
+  const normalized = normalizePendingPermission(record)
+  if (normalized) return normalized as unknown as RecordValue
+  return asRecord(record.pending_permission)
 }
 
 function permissionOptions(record: RecordValue | undefined): RecordValue[] {
@@ -478,8 +482,10 @@ function inspectLines(details: unknown, args: InspectArgs, expanded: boolean): s
 
 function shutdownLines(details: unknown, args: ShutdownArgs, expanded: boolean): string[] | undefined {
   const result = asRecord(details)
-  if (!result || typeof result.ok !== 'boolean' || !Array.isArray(result.cleaned_up)) return undefined
-  const paths = result.cleaned_up.filter((path): path is string => typeof path === 'string')
+  if (!result || typeof result.ok !== 'boolean') return undefined
+  const paths = Array.isArray(result.cleaned_up)
+    ? result.cleaned_up.filter((path): path is string => typeof path === 'string')
+    : []
   const supervisor = stringValue(args.supervisor_id) ? scalar(args.supervisor_id) : 'singleton'
   const lines = [
     `Avenor shutdown: ${result.ok ? 'succeeded' : 'failed'}.`,

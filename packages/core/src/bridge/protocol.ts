@@ -8,6 +8,11 @@ export type BridgeClientState = 'new' | 'starting' | 'ready' | 'closing' | 'clos
 export interface BridgeInitParams {
   protocol_version: typeof BRIDGE_PROTOCOL_VERSION
   host: BridgeHost
+  mode?: 'auto' | 'host' | 'child'
+  subagent_env?: { broker_url: string; run_id: string; broker_token: string }
+  top_level_broker_url?: string
+  top_level_node_token?: string
+  disable_top_level?: boolean
   supervisor_socket?: string
   default_dir?: string
   central?: false | { broker_url: string; node_token?: string }
@@ -15,7 +20,7 @@ export interface BridgeInitParams {
 
 export interface BridgeInitResult {
   protocol_version: typeof BRIDGE_PROTOCOL_VERSION
-  mode: 'host'
+  mode: 'host' | 'child'
   host: BridgeHost
 }
 
@@ -30,6 +35,7 @@ export interface BridgeSessionBindParams {
   session_id: string
   dir?: string
   label?: string
+  native_session_id?: string
   start_inbound?: boolean
 }
 
@@ -111,6 +117,11 @@ export interface BridgeNoticeNotification {
 export interface BridgeClientOptions {
   host: BridgeHost
   binaryPath?: string
+  mode?: BridgeInitParams['mode']
+  subagentEnv?: BridgeInitParams['subagent_env']
+  topLevelBrokerUrl?: string
+  topLevelNodeToken?: string
+  disableTopLevel?: boolean
   supervisorSocket?: string
   defaultDir?: string
   central?: BridgeInitParams['central']

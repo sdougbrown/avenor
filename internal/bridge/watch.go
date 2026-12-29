@@ -287,6 +287,9 @@ func (s *session) stream(w *watch) {
 }
 
 func (s *session) emit(ctx context.Context, n notification) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case s.notifications <- n:
 		return nil

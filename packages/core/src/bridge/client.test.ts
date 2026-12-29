@@ -8,7 +8,7 @@ import { BridgeProtocolMismatchError } from './protocol.js'
 const init = { host: 'pi', protocol_version: 1, mode: 'host' } as const
 const line = (body: object) => JSON.stringify({ jsonrpc: '2.0', ...body }) + '\n'
 
-function fixture(closeTimeoutMs?: number) {
+function fixture(closeTimeoutMs?: number, mode?: 'host') {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
     killed: false,
@@ -20,7 +20,7 @@ function fixture(closeTimeoutMs?: number) {
     sent.push(JSON.parse(data.toString()))
   })
   const client = new BridgeClient({
-    host: 'pi', binaryPath: 'stub', closeTimeoutMs,
+    host: 'pi', binaryPath: 'stub', closeTimeoutMs, mode,
     spawn(binary, args) {
       expect([binary, ...args]).toEqual(['stub', 'bridge', '--host', 'pi'])
       return child as unknown as ChildProcessWithoutNullStreams
@@ -34,6 +34,13 @@ function fixture(closeTimeoutMs?: number) {
   }
   return { child, client, sent, reply, ready }
 }
+
+test('explicit host mode rejects a child init reply', async () => {
+  const { client, sent, reply } = fixture(undefined, 'host')
+  const started = client.start()
+  reply({ id: sent[0].id, result: { ...init, mode: 'child' } })
+  await expect(started).rejects.toThrow('Invalid bridge.init response')
+})
 
 test('shares startup and shutdown, correlates split and coalesced frames', async () => {
   const { client, child, reply, sent } = fixture()
