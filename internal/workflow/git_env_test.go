@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/sdougbrown/avenor/internal/token"
@@ -13,6 +14,9 @@ import (
 // command that config names. The completion check must not hand that command
 // the supervisor's broker credentials.
 func TestGitContractHidesBrokerCredentialsFromRepoConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX #!/bin/sh fsmonitor hook is not directly executable on Windows")
+	}
 	repo, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
 	hook := filepath.Join(t.TempDir(), "hook")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho \"[$"+token.EnvBrokerOperatorToken+"]\" > '"+out+"'\n"), 0o755); err != nil {

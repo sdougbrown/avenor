@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	renameRetryBudget = 200 * time.Millisecond
-	renameRetryMax    = 32 * time.Millisecond
+	renameRetryBudget = 2 * time.Second
+	renameRetryMax    = 25 * time.Millisecond
 )
 
 // renameFile replaces path with tmpPath. Concurrent writers racing on the same
@@ -27,10 +27,11 @@ func renameFile(tmpPath, path string) error {
 		if err == nil {
 			return nil
 		}
-		if !isTransientRenameError(err) || time.Now().Add(delay).After(deadline) {
+		remaining := time.Until(deadline)
+		if !isTransientRenameError(err) || remaining <= 0 {
 			return err
 		}
-		time.Sleep(delay)
+		time.Sleep(min(delay, remaining))
 		delay = min(delay*2, renameRetryMax)
 	}
 }

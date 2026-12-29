@@ -52,8 +52,12 @@ func securePath(path string) error {
 	}
 }
 
+// trustedInstallerSID is NT SERVICE\TrustedInstaller, the default Windows
+// owner of system roots such as C:\ and C:\Program Files.
+const trustedInstallerSID = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+
 // checkOwner refuses path unless its owner is the current process user, an
-// administrator, or SYSTEM.
+// administrator, SYSTEM, or TrustedInstaller.
 func checkOwner(path string, user *windows.SID) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
@@ -71,7 +75,8 @@ func checkOwner(path string, user *windows.SID) error {
 	}
 	if (user != nil && owner.Equals(user)) ||
 		owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
-		owner.IsWellKnown(windows.WinLocalSystemSid) {
+		owner.IsWellKnown(windows.WinLocalSystemSid) ||
+		owner.String() == trustedInstallerSID {
 		return nil
 	}
 	return fmt.Errorf("%w: %s is owned by %s, not the current user or an administrator", ErrAdapterUntrusted, path, owner.String())

@@ -11,10 +11,11 @@
 // The child runs as the caller's user with the caller's privileges. The runner
 // bounds and contains the child's process tree. It does not isolate the child
 // from the user that started it, and callers must not claim otherwise. A
-// descendant that escapes containment (its own session on Unix) is beyond the
-// runner's reach, so it is not killed. The runner instead bounds its own wait
-// for the child's output pipes and reports that the captured streams were cut
-// short.
+// descendant that escapes containment (its own session on Unix, or
+// CREATE_BREAKAWAY_FROM_JOB on Windows when breakaway is permitted) is beyond
+// the runner's reach, so it is not killed. The runner instead bounds its own
+// wait for the child's output pipes and reports that the captured streams were
+// cut short.
 package commandrunner
 
 import (
