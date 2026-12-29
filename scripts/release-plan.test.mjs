@@ -73,6 +73,8 @@ describe('release-plan', () => {
     assert.equal(classifyCommit('✨ Add Scoop support (#900)'), 'feature');
     assert.equal(classifyCommit('🪟 Support Windows CLI (#881)'), 'feature');
     assert.equal(classifyCommit('🐛 Fix socket leak (#890)'), 'fix');
+    assert.equal(classifyCommit('🛡️ Harden owner check (#891)'), 'fix');
+    assert.equal(classifyCommit('🛡 Harden owner check (#892)'), 'fix');
     assert.equal(classifyCommit('♻️ Refactor release script'), 'maintenance');
     assert.equal(classifyCommit('feat(cli): add flag'), 'feature');
     assert.equal(classifyCommit('fix: handle timeout'), 'fix');
@@ -150,5 +152,17 @@ describe('release-plan', () => {
     const body = renderChangelog([], '0.62.1');
     assert.match(body, /^## v0\.62\.1/);
     assert.match(body, /Align lockstep versions/);
+  });
+
+  it('rejects malformed explicit --version overrides with a clear error', () => {
+    const { dir } = makeTempRepo();
+    try {
+      assert.throws(
+        () => buildReleasePlan(dir, { version: '1.2' }),
+        /refusing invalid semver: 1\.2/
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -14,7 +14,7 @@ const PLUGIN_MANIFEST_PATHS = [
 const MARKETPLACE_MANIFEST_PATH = '.claude-plugin/marketplace.json';
 
 const FEATURE_EMOJIS = new Set(['✨', '🪟', '🚀', '➕', '🎉', '🔥', '⚡', '🌟', '🆕', '🧩']);
-const FIX_EMOJIS = new Set(['🐛', '🔒', '🚑', '🩹', '🛡️']);
+const FIX_EMOJIS = new Set(['🐛', '🔒', '🚑', '🩹', '🛡']);
 const BUMP_SUBJECT_RE = /^(?:🐪|🔖|🚀)\s*(?:bump:|packages bump:|plugin bump:|release:)/i;
 
 export function parseSemver(raw) {
@@ -75,8 +75,8 @@ function leadingEmoji(subject) {
   const trimmed = subject.trim();
   const [first] = trimmed.split(/\s+/, 1);
   if (!first) return '';
-  // Strip variation selector-16 so e.g. 🛡️ matches 🛡 or 🛡️ reliably.
-  return first;
+  // Strip variation selector-16 so e.g. 🛡️ matches 🛡 reliably.
+  return first.replace(/\uFE0F/g, '');
 }
 
 export function classifyCommit(subject) {
@@ -85,10 +85,10 @@ export function classifyCommit(subject) {
     return 'bump';
   }
   const token = leadingEmoji(trimmed);
-  if (FEATURE_EMOJIS.has(token) || FEATURE_EMOJIS.has(token.replace(/\uFE0F/g, ''))) {
+  if (FEATURE_EMOJIS.has(token)) {
     return 'feature';
   }
-  if (FIX_EMOJIS.has(token) || FIX_EMOJIS.has(token.replace(/\uFE0F/g, ''))) {
+  if (FIX_EMOJIS.has(token)) {
     return 'fix';
   }
   // Conventional commit fallback (with or without leading emoji).
@@ -226,7 +226,11 @@ export function renderChangelog(commits, nextVersion) {
 }
 
 function runGit(cwd, args) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  }).trim();
 }
 
 export function findLatestTag(cwd) {
@@ -355,9 +359,16 @@ export function buildReleasePlan(cwd, options = {}) {
     bump = recommendedBump === 'none' ? 'patch' : recommendedBump;
   }
 
-  const nextVersion = options.version
-    ? formatSemver(parseSemver(options.version))
-    : formatSemver(bumpSemver(baseSemver, bump));
+  let nextVersion;
+  if (options.version) {
+    const parsed = parseSemver(options.version);
+    if (!parsed) {
+      throw new Error(`refusing invalid semver: ${options.version}`);
+    }
+    nextVersion = formatSemver(parsed);
+  } else {
+    nextVersion = formatSemver(bumpSemver(baseSemver, bump));
+  }
 
   const changelog = renderChangelog(commits, nextVersion);
 
