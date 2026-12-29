@@ -2307,7 +2307,12 @@ func TestDequeuePromptOrder(t *testing.T) {
 
 func testSocketPath(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(os.TempDir(), "avc-"+time.Now().Format("150405.000000")+".sock")
+	dir, err := os.MkdirTemp("", "avc-")
+	if err != nil {
+		t.Fatalf("temp socket dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return filepath.Join(dir, "c.sock")
 }
 
 type mockStableHandler struct {
