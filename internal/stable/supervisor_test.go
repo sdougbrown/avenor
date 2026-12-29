@@ -246,11 +246,11 @@ func TestManagedHTTPServerCleanupOnMap(t *testing.T) {
 
 	withFakeExec(t, func(name string, arg ...string) *exec.Cmd { return exec.Command("true") })
 
-	// Insert a managed server with a real subprocess (sleep 30) so
-	// shutdownManagedHTTPServers can exercise SIGTERM + reap.
-	cmd := exec.Command("sleep", "30")
+	// Insert a managed server with a real subprocess so
+	// shutdownManagedHTTPServers can exercise termination + reap.
+	cmd := exec.Command(workflowFixtureBinary(t), "--sleep")
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start sleep: %v", err)
+		t.Fatalf("start sleep fixture: %v", err)
 	}
 	pid := cmd.Process.Pid
 	exited := make(chan error, 1)
@@ -7568,7 +7568,7 @@ func TestResolveWorkflowRoot(t *testing.T) {
 		{"configured wins", cfgRoot, xdgRoot, homeRoot, cfgRoot},
 		{"xdg default", "", xdgRoot, "", filepath.Join(xdgRoot, "avenor", "workflows")},
 		{"home fallback", "", "", homeRoot, filepath.Join(homeRoot, ".avenor", "workflows")},
-		{"degenerate", "", "", "", "avenor/workflows"},
+		{"degenerate", "", "", "", filepath.Join("avenor", "workflows")},
 		{"relative xdg ignored", "", "rel/state", homeRoot, filepath.Join(homeRoot, ".avenor", "workflows")},
 	}
 	for _, tt := range tests {

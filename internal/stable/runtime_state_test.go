@@ -118,8 +118,10 @@ func TestPruneArtifactDirs(t *testing.T) {
 	}
 	if info, err := os.Stat(root); err != nil {
 		t.Fatal(err)
-	} else if got := info.Mode().Perm(); got != 0o700 {
-		t.Fatalf("artifact root mode = %04o, want 0700", got)
+	} else if goruntime.GOOS != "windows" {
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Fatalf("artifact root mode = %04o, want 0700", got)
+		}
 	}
 
 	stale := time.Now().Add(-artifactRetention - time.Hour)

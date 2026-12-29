@@ -46,6 +46,11 @@ func ResolveMCPLaunchWrapperPolicy(explicitPath string, getenv func(string) stri
 	wellKnown := filepath.Join(dir, mcpLaunchWrapperPolicyFile)
 	if _, err := os.Stat(wellKnown); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if dirInfo, dirErr := os.Stat(dir); dirErr == nil && !dirInfo.IsDir() {
+				return nil, "", fmt.Errorf("%s: config home %s is not a directory", wellKnown, dir)
+			} else if dirErr != nil && !errors.Is(dirErr, fs.ErrNotExist) {
+				return nil, "", dirErr
+			}
 			return nil, "", nil
 		}
 		return nil, "", err

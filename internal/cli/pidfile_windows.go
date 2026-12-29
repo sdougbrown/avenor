@@ -9,6 +9,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// closePIDFileBeforeRecheck releases the read handle before the identity
+// re-check on Windows so MoveFileExW replacements by a concurrent run are not
+// blocked by an open handle on the target path.
+const closePIDFileBeforeRecheck = true
+
 // openPIDFileForRemove opens a pid file for the read-then-remove check with
 // FILE_SHARE_DELETE, so a concurrent run's rename or replace over the path
 // still lands while this handle stays open and the identity re-check can

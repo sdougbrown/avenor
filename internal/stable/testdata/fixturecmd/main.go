@@ -51,6 +51,10 @@ type pollInput struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--sleep" {
+		time.Sleep(30 * time.Second)
+		return
+	}
 	base := strings.TrimSuffix(filepath.Base(os.Args[0]), filepath.Ext(os.Args[0]))
 	if strings.HasPrefix(base, "check-") {
 		runCheck(strings.TrimPrefix(base, "check-"))

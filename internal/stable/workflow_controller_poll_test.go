@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -465,8 +466,10 @@ func TestControllerPollAutoParkPassesWithEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat adapter staging dir: %v", err)
 	}
-	if got := stagingInfo.Mode().Perm(); got != workflow.StateDirPerm {
-		t.Fatalf("adapter staging dir mode = %o, want %o", got, workflow.StateDirPerm)
+	if goruntime.GOOS != "windows" {
+		if got := stagingInfo.Mode().Perm(); got != workflow.StateDirPerm {
+			t.Fatalf("adapter staging dir mode = %o, want %o", got, workflow.StateDirPerm)
+		}
 	}
 	// The merge node stays pending behind its human gate: no attempt, no
 	// gate decision, no merge.

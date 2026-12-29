@@ -130,6 +130,12 @@ func removePIDFile(path string, pid int) {
 	if err != nil || strings.TrimSpace(string(raw)) != strconv.Itoa(pid) {
 		return
 	}
+	if closePIDFileBeforeRecheck {
+		// Force Windows file-index resolution while the handle is still open,
+		// then close before a concurrent replacement or removal.
+		_ = os.SameFile(opened, opened)
+		_ = f.Close()
+	}
 	if pidFileRemoveCheck != nil {
 		pidFileRemoveCheck()
 	}
@@ -137,8 +143,9 @@ func removePIDFile(path string, pid int) {
 	if err != nil || !os.SameFile(opened, current) {
 		return
 	}
-	// Windows refuses to remove a file still held open by this process.
-	_ = f.Close()
+	if !closePIDFileBeforeRecheck {
+		_ = f.Close()
+	}
 	_ = os.Remove(path)
 }
 
