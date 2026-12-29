@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /**
  * Install-time lifecycle hooks run during `npm install` / `pnpm add`, before
@@ -15,7 +16,7 @@ import * as path from 'node:path'
 const INSTALL_HOOKS = ['preinstall', 'install', 'postinstall'] as const
 
 const manifestPath = path.resolve(
-  path.dirname(new URL(import.meta.url).pathname),
+  path.dirname(fileURLToPath(import.meta.url)),
   '..',
   'package.json',
 )

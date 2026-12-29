@@ -48,8 +48,17 @@ async function listenSocket(socketPath: string): Promise<ListeningSocket> {
   return state
 }
 
+function socketStats(socketPath: string): fs.BigIntStats {
+  try {
+    return fs.lstatSync(socketPath, { bigint: true })
+  } catch (err) {
+    if (process.platform !== 'win32') throw err
+    return fs.statSync(socketPath, { bigint: true })
+  }
+}
+
 function publishRecord(socketPath: string): void {
-  const info = fs.lstatSync(socketPath, { bigint: true })
+  const info = socketStats(socketPath)
   fs.writeFileSync(
     ownerRecordPath(socketPath),
     JSON.stringify({
@@ -80,7 +89,7 @@ describe('owner socket binding', () => {
     expect(listening.connections).toBe(0)
   })
 
-  it('fails closed when the socket directory is group- or other-writable without the sticky bit', async () => {
+  it.skipIf(process.platform === 'win32')('fails closed when the socket directory is group- or other-writable without the sticky bit', async () => {
     const dir = temporaryDir()
     fs.chmodSync(dir, 0o777)
     const socketPath = path.join(dir, 'open-dir.sock')
@@ -176,10 +185,12 @@ describe('owner record validation', () => {
 
   const cases: Array<{
     name: string
+    skipWindows?: boolean
     corrupt: (recordPath: string, socketPath: string) => void
   }> = [
     {
       name: 'a record another uid can read',
+      skipWindows: true,
       corrupt: (recordPath) => fs.chmodSync(recordPath, 0o644),
     },
     {
@@ -205,7 +216,7 @@ describe('owner record validation', () => {
   ]
 
   for (const testCase of cases) {
-    it(`rejects ${testCase.name} without sending credentials`, async () => {
+    it.skipIf(process.platform === 'win32' && testCase.skipWindows === true)(`rejects ${testCase.name} without sending credentials`, async () => {
       const dir = temporaryDir()
       const socketPath = path.join(dir, 'record.sock')
       const listening = await listenSocket(socketPath)

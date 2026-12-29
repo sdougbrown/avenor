@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'bun:test'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { getVersion, getInstallDir, installerBinaryPath } from './install-path.js'
 
 describe('getVersion', () => {
@@ -36,7 +37,7 @@ describe('getVersion', () => {
     delete process.env.AVENOR_VERSION
     delete process.env.npm_package_version
     const pkgPath = path.resolve(
-      path.dirname(new URL(import.meta.url).pathname),
+      path.dirname(fileURLToPath(import.meta.url)),
       '..',
       'package.json',
     )
@@ -48,7 +49,7 @@ describe('getVersion', () => {
     delete process.env.AVENOR_VERSION
     delete process.env.npm_package_version
     const pkgPath = path.resolve(
-      path.dirname(new URL(import.meta.url).pathname),
+      path.dirname(fileURLToPath(import.meta.url)),
       '..',
       'package.json',
     )

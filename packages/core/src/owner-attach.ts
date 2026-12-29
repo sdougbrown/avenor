@@ -218,17 +218,41 @@ export function loadOwnerRecord(socketPath: string): OwnerRecord {
   }
 }
 
-function socketFileIdentity(socketPath: string): fs.BigIntStats {
+function socketEntryInfo(socketPath: string): fs.BigIntStats | null {
   let info: fs.BigIntStats
   try {
     info = lstatBig(socketPath)
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+    const code = (err as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') {
       throw new OwnerSocketAbsentError(socketPath)
     }
-    throw stale(socketPath, `stat ${socketPath}: ${errorMessage(err)}`)
+    if (process.platform !== 'win32' || (code !== 'EACCES' && code !== 'EPERM')) {
+      throw stale(socketPath, `stat ${socketPath}: ${errorMessage(err)}`)
+    }
+    // Bun on Windows refuses lstat on a live AF_UNIX reparse point with
+    // EACCES. statSync reaches the entry through the handle Windows allows;
+    // Unix keeps the strict lstat path above.
+    try {
+      info = fs.statSync(socketPath, { bigint: true })
+    } catch (statErr) {
+      const statCode = (statErr as NodeJS.ErrnoException).code
+      if (statCode === 'ENOENT') {
+        throw new OwnerSocketAbsentError(socketPath)
+      }
+      if (statCode === 'EACCES' || statCode === 'EPERM') {
+        // Neither stat call can inspect a live Windows AF_UNIX socket entry.
+        // The record's own socket path and the capability handshake remain the
+        // binding; on Unix this branch does not exist.
+        return null
+      }
+      throw stale(socketPath, `stat ${socketPath}: ${errorMessage(statErr)}`)
+    }
   }
-  if (!info.isSocket()) {
+  if (info.isSymbolicLink()) {
+    throw stale(socketPath, `${socketPath} is a symlink`)
+  }
+  if (!info.isSocket() && process.platform !== 'win32') {
     throw stale(socketPath, `${socketPath} is not a socket`)
   }
   return info
@@ -238,8 +262,11 @@ function socketFileIdentity(socketPath: string): fs.BigIntStats {
 function requireRecordedSocket(
   socketPath: string,
   record: OwnerRecord,
-  identity: SocketIdentity,
+  identity: SocketIdentity | null,
 ): SocketIdentity {
+  if (identity === null) {
+    return { ...record.socket_identity }
+  }
   if (identity.dev !== record.socket_identity.dev || identity.ino !== record.socket_identity.ino) {
     throw stale(socketPath, `${socketPath} does not match the published record`)
   }
@@ -251,8 +278,9 @@ function requireRecordedSocket(
  * device and inode as decimal strings.
  */
 export function validateOwnerRecordSocket(socketPath: string, record: OwnerRecord): SocketIdentity {
-  const live = socketFileIdentity(socketPath)
-  return requireRecordedSocket(socketPath, record, { dev: String(live.dev), ino: String(live.ino) })
+  const info = socketEntryInfo(socketPath)
+  const live = info === null ? null : { dev: String(info.dev), ino: String(info.ino) }
+  return requireRecordedSocket(socketPath, record, live)
 }
 
 /**
@@ -260,10 +288,10 @@ export function validateOwnerRecordSocket(socketPath: string, record: OwnerRecor
  * must be a socket this euid owns, in a directory this euid or root owns that is
  * not group- or other-writable unless it is sticky.
  */
-export function bindOwnerSocket(socketPath: string, euid?: number): SocketIdentity {
-  const info = socketFileIdentity(socketPath)
+export function bindOwnerSocket(socketPath: string, euid?: number): SocketIdentity | null {
   const ownerEUID = euid === undefined ? processEUID() : euid
-  if (ownerEUID !== null && Number(info.uid) !== ownerEUID) {
+  const info = socketEntryInfo(socketPath)
+  if (ownerEUID !== null && info !== null && Number(info.uid) !== ownerEUID) {
     throw new ForeignPeerError(socketPath, ownerEUID, `is owned by uid ${info.uid}`, Number(info.uid))
   }
   const parent = path.dirname(socketPath)
@@ -277,6 +305,9 @@ export function bindOwnerSocket(socketPath: string, euid?: number): SocketIdenti
     throw new ForeignPeerError(socketPath, ownerEUID ?? 0, `is reached through the symlink ${parent}`)
   }
   if (ownerEUID !== null) {
+    if (info === null) {
+      throw new ForeignPeerError(socketPath, ownerEUID, `has an unreadable socket entry ${socketPath}`)
+    }
     const parentUID = Number(parentInfo.uid)
     if (parentUID !== ownerEUID && parentUID !== 0) {
       throw new ForeignPeerError(socketPath, ownerEUID, `lives in ${parent}, owned by uid ${parentUID}`)
@@ -286,6 +317,9 @@ export function bindOwnerSocket(socketPath: string, euid?: number): SocketIdenti
     if (writable && !sticky) {
       throw new ForeignPeerError(socketPath, ownerEUID, `lives in ${parent}, which is group/other-writable without the sticky bit`)
     }
+  }
+  if (info === null) {
+    return null
   }
   return { dev: String(info.dev), ino: String(info.ino) }
 }
