@@ -1054,7 +1054,7 @@ func (c *Core) executeSpawn(ctx context.Context, args spawnArgs, binding peerBin
 	// without a parent route.
 	var parentRunID string
 	if call.ParentRunID != "" {
-		if call.ParentSupervisorPath == "" || call.ParentSupervisorPath == supervisorPath {
+		if call.ParentSupervisorPath == supervisorPath || (call.ParentSupervisorPath == "" && args.SupervisorID == "") {
 			parentRunID = call.ParentRunID
 		} else if call.onUnboundParent != nil {
 			call.onUnboundParent(supervisorPath)
