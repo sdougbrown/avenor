@@ -5,14 +5,6 @@ sources = ["src/**/*.ts", "../../schemas/spawn.input.json", "../../schemas/spawn
 outputs = ["dist/index.js"]
 run = "bun run build"
 
-[tasks.js-mcp-build]
-description = "Build @dougbots/avenor-mcp"
-dir = "packages/mcp"
-depends = ["js-core-build"]
-sources = ["src/**/*.ts", "../../schemas/message.input.flat.json", "../../schemas/peers.input.flat.json", "../../schemas/workflow.input.flat.json", "tsdown.config.ts", "package.json"]
-outputs = ["dist/index.js"]
-run = "bun run build"
-
 [tasks.js-opencode-build]
 description = "Build @dougbots/avenor-opencode"
 dir = "packages/opencode"
@@ -63,7 +55,7 @@ run = "bun run build"
 
 [tasks.js-build]
 description = "Build all JS packages"
-depends = ["js-mcp-build", "js-peers-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
+depends = ["js-peers-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
 
 [tasks.js-test]
 description = "Test all JS packages"
@@ -73,7 +65,7 @@ depends = ["js-build"]
 # under runner load. bunfig [test] timeout is not honored on bun 1.4.2.
 # The plugin's offline suites run under node:test; the glob leaves out
 # preflight.mjs, which needs a live broker.
-run = "for p in core peers mcp opencode pi dsh escalation-bridge board; do (cd \"packages/$p\" && bun test --timeout 30000) || exit 1; done; node --test marketplace/plugins/avenor/test/*.test.mjs scripts/*.test.mjs"
+run = "for p in core peers opencode pi dsh escalation-bridge board; do (cd \"packages/$p\" && bun test --timeout 30000) || exit 1; done; node --test marketplace/plugins/avenor/test/*.test.mjs scripts/*.test.mjs"
 
 [tasks.js-typecheck]
 description = "Typecheck all JS packages with tsc --noEmit"
@@ -82,7 +74,6 @@ run = [
   "cd packages/core && bun run typecheck",
   "cd packages/peers && bun run typecheck",
   "cd packages/escalation-bridge && bun run typecheck",
-  "cd packages/mcp && bun run typecheck",
   "cd packages/opencode && bun run typecheck",
   "cd packages/pi && bun run typecheck",
   "cd packages/dsh && bun run typecheck",
@@ -143,7 +134,7 @@ depends = ["go-test", "js-typecheck", "js-test"]
 
 [tasks.js-dev]
 description = "Watch all JS packages"
-run = ["cd packages/core && bun run dev & cd packages/mcp && bun run dev & cd packages/opencode && bun run dev & cd packages/pi && bun run dev & wait"]
+run = ["cd packages/core && bun run dev & cd packages/opencode && bun run dev & cd packages/pi && bun run dev & wait"]
 
 [tasks.docs-dev]
 description = "Serve docs site locally"

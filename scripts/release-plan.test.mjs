@@ -34,7 +34,7 @@ function makeTempRepo() {
 
   git(['init', '-b', 'main']);
   mkdirSync(join(dir, 'packages/core/src'), { recursive: true });
-  mkdirSync(join(dir, 'packages/mcp/src'), { recursive: true });
+  mkdirSync(join(dir, 'packages/opencode/src'), { recursive: true });
   mkdirSync(join(dir, 'marketplace/plugins/avenor/.claude-plugin'), { recursive: true });
   mkdirSync(join(dir, 'marketplace/plugins/avenor/.codex-plugin'), { recursive: true });
   mkdirSync(join(dir, 'marketplace/plugins/avenor/.antigravity-plugin'), { recursive: true });
@@ -42,7 +42,7 @@ function makeTempRepo() {
   mkdirSync(join(dir, 'cmd/avenor'), { recursive: true });
 
   writeFileSync(join(dir, 'packages/core/package.json'), JSON.stringify({ name: '@dougbots/avenor-core', version: '0.36.0' }, null, 2) + '\n');
-  writeFileSync(join(dir, 'packages/mcp/package.json'), JSON.stringify({ name: '@dougbots/avenor-mcp', version: '0.36.0' }, null, 2) + '\n');
+  writeFileSync(join(dir, 'packages/opencode/package.json'), JSON.stringify({ name: '@dougbots/avenor-opencode', version: '0.36.0' }, null, 2) + '\n');
   for (const host of ['claude', 'codex', 'antigravity']) {
     writeFileSync(
       join(dir, `marketplace/plugins/avenor/.${host}-plugin/plugin.json`),
@@ -134,7 +134,7 @@ describe('release-plan', () => {
       const updated = applyLockstepVersion(dir, plan.nextVersion);
       assert.equal(updated.length, 6);
       assert.equal(JSON.parse(readFileSync(join(dir, 'packages/core/package.json'), 'utf8')).version, '0.63.0');
-      assert.equal(JSON.parse(readFileSync(join(dir, 'packages/mcp/package.json'), 'utf8')).version, '0.63.0');
+      assert.equal(JSON.parse(readFileSync(join(dir, 'packages/opencode/package.json'), 'utf8')).version, '0.63.0');
       assert.equal(
         JSON.parse(readFileSync(join(dir, 'marketplace/plugins/avenor/.claude-plugin/plugin.json'), 'utf8')).version,
         '0.63.0'

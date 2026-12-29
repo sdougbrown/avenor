@@ -13,9 +13,8 @@ import (
 )
 
 // tsToolNames lists the unprefixed owner-surface tool names the shared contract
-// defines, which the TypeScript MCP server adopts in slice 15 of the 356 stack.
-// TestToolNameParity checks this Go server's own registration against this list,
-// not against the TypeScript source.
+// defines. TestToolNameParity checks this server's own registration against
+// this list.
 //
 // The owner MCP surface registers the unprefixed contract names, while the child
 // channel servers publish avenor_message/avenor_peers into their backends' own
