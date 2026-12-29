@@ -145,6 +145,12 @@ type messageSurface struct {
 	cleanup        func()
 }
 
+func (m messageSurface) close() {
+	if m.cleanup != nil {
+		m.cleanup()
+	}
+}
+
 // sanitizeCredential keeps one credential out of a refusal's text. A broker
 // failure can quote the request it rejected, so the credential is replaced
 // wherever it appears rather than trusted to be absent.
@@ -166,6 +172,16 @@ func sanitizeCredential(message, credential string) string {
 // declaration the launch never bound has no credentials to speak with, so it
 // is refused rather than answered as the supervisor.
 func (s *Server) messageSurfaceFor(ctx context.Context, raw json.RawMessage, binding peerBinding, peerAllowed bool) (messageSurface, error) {
+	if surface, handled, err := s.overrideMessageSurface(ctx, raw, binding, peerAllowed); handled || err != nil {
+		return surface, err
+	}
+	return s.coreForCall().defaultMessageSurface(ctx, raw, s.callContext())
+}
+
+// overrideMessageSurface handles the MCP-only identity sources. The bool
+// reports whether it answered; false lets Core build its default supervisor
+// provider.
+func (s *Server) overrideMessageSurface(ctx context.Context, raw json.RawMessage, binding peerBinding, peerAllowed bool) (messageSurface, bool, error) {
 	if peerAllowed && binding.file != "" {
 		refused := func(err error, credential string) error {
 			return &router.ToolError{
@@ -176,22 +192,19 @@ func (s *Server) messageSurfaceFor(ctx context.Context, raw json.RawMessage, bin
 		}
 		peer, err := readPeerRecord(binding.file, binding.host)
 		if err != nil {
-			return messageSurface{}, refused(err, "")
+			return messageSurface{}, true, refused(err, "")
 		}
 		provider, err := peer.provider(ctx)
 		if err != nil {
-			return messageSurface{}, refused(err, peer.record.RunToken)
+			return messageSurface{}, true, refused(err, peer.record.RunToken)
 		}
-		return messageSurface{provider: provider, cleanup: func() { _ = provider.Close() }}, nil
+		return messageSurface{provider: provider, cleanup: func() { _ = provider.Close() }}, true, nil
 	}
-	// The key ladder binds one supervisor per call. A bound call uses it to tell
-	// its own conversation from a call aimed at another supervisor's run; an
-	// unbound call and a resume use it to pick the owner connection.
-	supervisorPath := s.messageSupervisorPath(raw)
 	if peerAllowed && s.hostBind != nil {
+		supervisorPath := s.coreForCall().messageSupervisorPath(raw)
 		bound, ok := s.hostBind.boundState()
 		if !ok {
-			return messageSurface{}, &router.ToolError{
+			return messageSurface{}, true, &router.ToolError{
 				Code:    "refused",
 				Message: "the bound host conversation has no active broker identity",
 				Facts:   map[string]string{},
@@ -200,25 +213,16 @@ func (s *Server) messageSurfaceFor(ctx context.Context, raw json.RawMessage, bin
 		if supervisorPath == "" || supervisorPath == bound.supervisorPath {
 			provider, err := brokerMessageProvider(ctx, bound.result.RunID, bound.result.RunToken, bound.result.BrokerURL, bound.asksDir)
 			if err != nil {
-				return messageSurface{}, &router.ToolError{
+				return messageSurface{}, true, &router.ToolError{
 					Code:    "refused",
 					Message: "the bound host conversation cannot reach its broker: " + sanitizeCredential(err.Error(), bound.result.RunToken),
 					Facts:   map[string]string{},
 				}
 			}
-			return messageSurface{provider: provider, supervisorPath: bound.supervisorPath, cleanup: func() { _ = provider.Close() }}, nil
+			return messageSurface{provider: provider, supervisorPath: bound.supervisorPath, cleanup: func() { _ = provider.Close() }}, true, nil
 		}
 	}
-	provider, cleanup, resolvedPath, err := s.getClientForSupervisorWithPath(supervisorPath)
-	if err != nil {
-		return messageSurface{}, err
-	}
-	bound, err := newMCPMessageProvider(ctx, s, provider, resolvedPath)
-	if err != nil {
-		cleanup()
-		return messageSurface{}, err
-	}
-	return messageSurface{provider: bound, supervisorPath: resolvedPath, cleanup: cleanup}, nil
+	return messageSurface{}, false, nil
 }
 
 func peerHostTitle(host string) string {
