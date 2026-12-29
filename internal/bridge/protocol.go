@@ -1,0 +1,168 @@
+// Package bridge serves host tools over newline-delimited JSON-RPC on stdio.
+package bridge
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+
+	"github.com/sdougbrown/avenor/internal/mcpserver"
+	"github.com/sdougbrown/avenor/internal/messaging"
+)
+
+const protocolVersion = 1
+
+var surfaces = map[string]messaging.Surface{
+	"pi":       messaging.SurfacePiHost,
+	"opencode": messaging.SurfaceOpenCode,
+	"dsh":      messaging.SurfaceMCP,
+}
+
+func ValidHost(host string) bool { _, ok := surfaces[host]; return ok }
+
+type request struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+// Keys retain the distinction between 1 and "1" but not alternate escapes
+// of the same string. Integer IDs never round-trip through float64.
+func key(id json.RawMessage) string {
+	if len(id) == 0 {
+		return ""
+	}
+	if id[0] == '"' {
+		var s string
+		if json.Unmarshal(id, &s) == nil {
+			return "s" + s
+		}
+	} else if (id[0] == '-' || id[0] >= '0' && id[0] <= '9') && !bytes.ContainsAny(id, ".eE") {
+		if string(id) == "-0" {
+			return "0"
+		}
+		return string(id)
+	}
+	return ""
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
+}
+
+type response struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+func (r request) reply(result any) response {
+	return response{JSONRPC: "2.0", ID: r.ID, Result: result}
+}
+func (r request) reject(code int, msg string) response {
+	return response{JSONRPC: "2.0", ID: r.ID, Error: &rpcError{Code: code, Message: msg}}
+}
+
+type session struct {
+	host string
+	opts mcpserver.CoreOptions
+	core *mcpserver.Core
+	call mcpserver.CallContext
+}
+
+func (s *session) init(r request) response {
+	if s.core != nil {
+		return r.reject(-32600, "bridge already initialized")
+	}
+	var p struct {
+		Version    json.RawMessage `json:"protocol_version"`
+		Host       string          `json:"host"`
+		Socket     string          `json:"supervisor_socket"`
+		DefaultDir string          `json:"default_dir"`
+	}
+	if json.Unmarshal(r.Params, &p) != nil {
+		return r.reject(-32602, "invalid init parameters")
+	}
+	var version int
+	if json.Unmarshal(p.Version, &version) != nil || version != protocolVersion {
+		res := r.reject(-32001, "unsupported protocol_version")
+		res.Error.Data = map[string]any{"supported": protocolVersion, "received": p.Version}
+		return res
+	}
+	if !ValidHost(p.Host) {
+		return r.reject(-32602, "host must be pi, opencode or dsh")
+	}
+	if s.host != "" && s.host != p.Host {
+		return r.reject(-32602, "host conflicts with --host")
+	}
+	opts := s.opts
+	if p.Socket != "" {
+		if opts.SupervisorSocket != "" && opts.SupervisorSocket != p.Socket {
+			return r.reject(-32602, "supervisor_socket conflicts with --supervisor-socket")
+		}
+		opts.SupervisorSocket = p.Socket
+	}
+	core, err := mcpserver.NewCore(opts)
+	if err != nil {
+		return r.reject(-32602, err.Error())
+	}
+	s.core = core
+	s.call = mcpserver.CallContext{Surface: surfaces[p.Host], SpawnExtra: mcpserver.SpawnExtra{DefaultDir: p.DefaultDir}}
+	return r.reply(map[string]any{"protocol_version": protocolVersion, "mode": "host", "host": p.Host})
+}
+
+func (s *session) tool(ctx context.Context, r request) response {
+	var p struct {
+		Tool string          `json:"tool"`
+		Args json.RawMessage `json:"args"`
+	}
+	if json.Unmarshal(r.Params, &p) != nil || p.Tool == "" || (len(p.Args) > 0 && p.Args[0] != '{') {
+		return r.reject(-32602, "expected tool name and optional args object")
+	}
+	call := s.call
+	switch p.Tool {
+	case "spawn":
+		if len(p.Args) > 0 {
+			args, err := spawnArgs(p.Args, &call)
+			if err != nil {
+				return r.reject(-32602, err.Error())
+			}
+			p.Args = args
+		}
+	case "status", "result", "inspect", "answer_permission", "events", "kill", "prompt", "shutdown", "workflow":
+	default:
+		return r.reject(-32601, "unknown tool: "+p.Tool)
+	}
+	result, err := s.core.ExecuteTool(ctx, p.Tool, p.Args, call)
+	if err != nil {
+		return r.reject(-32603, err.Error())
+	}
+	return r.reply(struct {
+		Text       string `json:"text"`
+		Structured any    `json:"structured,omitempty"`
+		IsError    bool   `json:"is_error"`
+		ErrorCode  string `json:"error_code,omitempty"`
+	}{result.Text, result.Structured, result.IsError, result.ErrorCode})
+}
+
+// Remove only host fields. Core validates the remaining spawn schema and
+// applies DefaultDir when the caller didn't supply dir.
+func spawnArgs(raw json.RawMessage, call *mcpserver.CallContext) (json.RawMessage, error) {
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, err
+	}
+	for name, dst := range map[string]any{"wait": &call.SpawnExtra.Wait, "agent_profile": &call.SpawnExtra.AgentProfile, "session_id": &call.SpawnExtra.SessionID, "parent_run_id": &call.ParentRunID} {
+		if v, ok := args[name]; ok {
+			if err := json.Unmarshal(v, dst); err != nil {
+				return nil, err
+			}
+			delete(args, name)
+		}
+	}
+	return json.Marshal(args)
+}

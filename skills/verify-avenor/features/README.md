@@ -7,6 +7,7 @@ state named in each file is the acceptance bar for that feature.
 | Feature | File | Surface |
 |---|---|---|
 | Single run | [single-run.md](single-run.md) | `avenor run` → events + sentinel |
+| Host bridge | [bridge.md](bridge.md) | `avenor bridge` → JSON-RPC handshake, supervisor tools and shutdown |
 | Supervisor + control plane | [stable-control.md](stable-control.md) | `avenor stable` + `avenor control` |
 | Peer groups | [groups.md](groups.md) | `avenor group` through a linked broker and a hub restart |
 | Broker profiles, enrollment, observer | [broker-profiles.md](broker-profiles.md) | `avenor broker init/run/enroll/accept/pending/token` + `/broker/enroll/*` + observer roster reads |

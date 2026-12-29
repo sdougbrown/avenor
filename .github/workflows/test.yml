@@ -239,6 +239,20 @@ jobs:
           done <<< "$urls"
           exit "$status"
 
+  bridge-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - uses: jdx/mise-action@v2
+      - run: go build -o avenor ./cmd/avenor
+      - run: bun install --frozen-lockfile
+      - run: mise run js-build
+      - run: mise run bridge-integration-test
+
   js:
     runs-on: ubuntu-latest
     steps:
