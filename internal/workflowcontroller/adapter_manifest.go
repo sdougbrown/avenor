@@ -1,5 +1,3 @@
-//go:build unix
-
 package workflowcontroller
 
 import (
@@ -61,6 +59,10 @@ type AdapterManifest struct {
 	CtimeNS int64
 	// digest is the SHA-256 of the manifest file bytes.
 	digest [sha256.Size]byte
+	// execDigest is the SHA-256 of the resolved executable's bytes on
+	// platforms that hash it (Windows), so a same-size in-place rewrite
+	// cannot hide behind forged file timestamps.
+	execDigest [sha256.Size]byte
 }
 
 // AdapterLoadError records one manifest file that could not be loaded: a
@@ -123,6 +125,9 @@ func LoadAdapterRegistry(dir string) (*AdapterRegistry, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if err := rejectNonDirectory(dir); err != nil {
+				return nil, err
+			}
 			return reg, nil
 		}
 		return nil, err
@@ -201,6 +206,7 @@ func loadAdapterManifest(path string) (*AdapterManifest, error) {
 	wire.MtimeNS = id.mtimeNS
 	wire.CtimeNS = id.ctimeNS
 	wire.digest = sha256.Sum256(data)
+	wire.execDigest = id.digest
 	return &wire, nil
 }
 
@@ -215,8 +221,8 @@ func validateAdapterManifest(m *AdapterManifest) error {
 	if !filepath.IsAbs(m.Executable) {
 		return fmt.Errorf("%w: executable %q must be an absolute path", ErrAdapterManifest, m.Executable)
 	}
-	if base := filepath.Base(m.Executable); isShellInterpreter(base) && containsString(m.Args, "-c") {
-		return fmt.Errorf("%w: shell interpreter %q must not be invoked with -c", ErrAdapterManifest, m.Executable)
+	if flag := shellLauncherFlag(filepath.Base(m.Executable), m.Args); flag != "" {
+		return fmt.Errorf("%w: shell interpreter %q must not be invoked with %s", ErrAdapterManifest, m.Executable, flag)
 	}
 	if m.TimeoutMS < 1 || m.TimeoutMS > AdapterMaxTimeoutMS {
 		return fmt.Errorf("%w: timeout_ms must be in [1, %d], got %d", ErrAdapterManifest, AdapterMaxTimeoutMS, m.TimeoutMS)
@@ -264,14 +270,39 @@ func validateAdapterID(id string) error {
 	return nil
 }
 
-// isShellInterpreter reports whether base names a shell or env launcher that
-// could be used to run arbitrary strings.
-func isShellInterpreter(base string) bool {
+// shellLauncherFlag returns the argument that makes the shell or launcher
+// named by base run an arbitrary command string, or "" when args contain no
+// such flag or base is not a recognized shell launcher. POSIX shells keep
+// their exact -c rule; Windows cmd and PowerShell names and flags are matched
+// case-insensitively.
+func shellLauncherFlag(base string, args []string) string {
 	switch base {
 	case "sh", "bash", "zsh", "dash", "fish", "env":
-		return true
+		if containsString(args, "-c") {
+			return "-c"
+		}
+		return ""
 	}
-	return false
+	switch strings.ToLower(base) {
+	case "cmd", "cmd.exe":
+		return firstFlagFold(args, "/c", "/k")
+	case "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+		return firstFlagFold(args, "-c", "-command", "-encodedcommand")
+	}
+	return ""
+}
+
+// firstFlagFold returns the first argument matching any of forbidden
+// case-insensitively.
+func firstFlagFold(args []string, forbidden ...string) string {
+	for _, arg := range args {
+		for _, flag := range forbidden {
+			if strings.EqualFold(arg, flag) {
+				return arg
+			}
+		}
+	}
+	return ""
 }
 
 func containsString(list []string, want string) bool {

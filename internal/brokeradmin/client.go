@@ -104,8 +104,8 @@ func LoadClient(path string) (ClientConfig, error) {
 	if !info.Mode().IsRegular() {
 		return ClientConfig{}, fmt.Errorf("client config %s is not a regular file", path)
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return ClientConfig{}, fmt.Errorf("client config %s has mode %04o, want 0600", path, perm)
+	if err := checkCredentialFileMode(info, path, "client config"); err != nil {
+		return ClientConfig{}, err
 	}
 	var cfg ClientConfig
 	if err := configfile.Load(path, &cfg); err != nil {

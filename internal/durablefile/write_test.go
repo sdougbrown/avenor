@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -52,6 +53,11 @@ func TestWriteFileAtomicReplacesTarget(t *testing.T) {
 			if err != nil {
 				t.Fatalf("stat before: %v", err)
 			}
+			// Windows resolves a stat's file ID lazily by path on the first
+			// SameFile call; load it now so the comparison sees the old target.
+			if !os.SameFile(before, before) {
+				t.Fatal("a file must be the same file as itself")
+			}
 
 			if err := WriteFileAtomic(path, TempPattern(path), []byte("new"), tt.perm); err != nil {
 				t.Fatalf("WriteFileAtomic: %v", err)
@@ -67,8 +73,11 @@ func TestWriteFileAtomicReplacesTarget(t *testing.T) {
 			if os.SameFile(before, after) {
 				t.Fatal("target was written in place; the commit must replace it")
 			}
-			if perm := after.Mode().Perm(); perm != tt.perm {
-				t.Fatalf("mode = %04o, want %04o", perm, tt.perm)
+			// NTFS reports 0666 regardless of the requested POSIX mode.
+			if runtime.GOOS != "windows" {
+				if perm := after.Mode().Perm(); perm != tt.perm {
+					t.Fatalf("mode = %04o, want %04o", perm, tt.perm)
+				}
 			}
 			assertOnlyTarget(t, dir)
 		})
@@ -189,6 +198,18 @@ func TestWriteFileAtomicExclusiveReportsPublishedTemp(t *testing.T) {
 	}
 	if _, statErr := os.Stat(leftover.Path); statErr != nil {
 		t.Fatalf("leftover temp %s: %v", leftover.Path, statErr)
+	}
+}
+
+func TestFsyncDirFlushesDirectory(t *testing.T) {
+	if err := FsyncDir(t.TempDir()); err != nil {
+		t.Fatalf("FsyncDir: %v", err)
+	}
+}
+
+func TestFsyncDirMissingFails(t *testing.T) {
+	if err := FsyncDir(filepath.Join(t.TempDir(), "absent")); err == nil {
+		t.Fatal("FsyncDir on a missing directory = nil, want an error")
 	}
 }
 

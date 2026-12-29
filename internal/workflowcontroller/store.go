@@ -232,12 +232,26 @@ func (s *ControllerStore) List() (Controllers, error) {
 	return s.loadAll(s.Get)
 }
 
+// rejectNonDirectory reports an error when dir exists on disk as a non-directory.
+// Windows reports a regular file passed to os.ReadDir as ERROR_PATH_NOT_FOUND,
+// which os.IsNotExist / fs.ErrNotExist treats as a missing directory.
+func rejectNonDirectory(dir string) error {
+	if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return nil
+}
+
 // controllerIDs lists the controller directory names in sorted order. A
 // missing controllers directory is not an error.
 func (s *ControllerStore) controllerIDs() ([]string, error) {
-	entries, err := os.ReadDir(s.ControllersRoot())
+	dir := s.ControllersRoot()
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if err := rejectNonDirectory(dir); err != nil {
+				return nil, err
+			}
 			return nil, nil
 		}
 		return nil, err

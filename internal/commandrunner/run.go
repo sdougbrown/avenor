@@ -1,21 +1,21 @@
-//go:build unix
-
 // Package commandrunner runs one supervisor-side child program under the
 // safeguards its callers share. Every run uses no shell, an explicit
 // environment, bounded stdout and stderr, and a deadline. The child's process
-// group is killed on timeout, cancellation, output overflow, or child exit.
-// Supervisor code that runs an external program under a declared contract uses
-// this runner — the workflow controller's external-gate adapters and workflow
-// completion commands — so their safeguards cannot drift apart. Other
-// supervisor code still calls git directly; this package makes no claim about
-// call sites it does not serve.
+// group (Unix) or job object (Windows) is killed on timeout, cancellation,
+// output overflow, or child exit. Supervisor code that runs an external
+// program under a declared contract uses this runner — the workflow
+// controller's external-gate adapters and workflow completion commands — so
+// their safeguards cannot drift apart. Other supervisor code still calls git
+// directly; this package makes no claim about call sites it does not serve.
 //
 // The child runs as the caller's user with the caller's privileges. The runner
-// bounds and contains a process group. It does not isolate the child from the
-// user that started it, and callers must not claim otherwise. A descendant that
-// escapes the process group (its own session) is beyond the runner's reach, so
-// it is not killed. The runner instead bounds its own wait for the child's
-// output pipes and reports that the captured streams were cut short.
+// bounds and contains the child's process tree. It does not isolate the child
+// from the user that started it, and callers must not claim otherwise. A
+// descendant that escapes containment (its own session on Unix, or
+// CREATE_BREAKAWAY_FROM_JOB on Windows when breakaway is permitted) is beyond
+// the runner's reach, so it is not killed. The runner instead bounds its own
+// wait for the child's output pipes and reports that the captured streams were
+// cut short.
 package commandrunner
 
 import (
@@ -28,7 +28,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -99,52 +98,6 @@ type Result struct {
 // can hold those pipes open indefinitely, and no caller may block on one.
 const pipeDrainDelay = 500 * time.Millisecond
 
-// txtbsyRetry bounds how long a start keeps retrying a transient ETXTBSY. The
-// refusal lasts only while another process's child, holding an inherited copy
-// of the program open for writing between its fork and exec, has not yet
-// exec'd or exited, so the wait is a hang guard on that race, not a budget on
-// a healthy start.
-const txtbsyRetry = 5 * time.Second
-
-// start starts a command built fresh from spec, retrying while exec refuses
-// with ETXTBSY. A concurrent fork in this process inherits every descriptor
-// open for writing, the program's included, until its child execs; exec of a
-// program some other child holds that way fails ETXTBSY until the holder execs
-// or exits. The refusal is transient, and a retry needs a new Cmd because a
-// failed Start leaves the old one unusable (go.dev/issue/22315).
-func start(ctx context.Context, spec Spec, stdout, stderr, stdin *os.File) (*exec.Cmd, error) {
-	deadline := time.Now().Add(txtbsyRetry)
-	for {
-		cmd := &exec.Cmd{
-			Path: spec.Path,
-			Args: spec.Args,
-			Dir:  spec.Dir,
-			Env:  envOrEmpty(spec.Env),
-			// Start the child in its own process group so the whole group can be
-			// killed on timeout, cancellation, or an output-limit violation.
-			SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
-			Stdout:      stdout,
-			Stderr:      stderr,
-			Stdin:       stdin,
-		}
-		err := cmd.Start()
-		if !errors.Is(err, syscall.ETXTBSY) {
-			if err != nil {
-				return nil, err
-			}
-			return cmd, nil
-		}
-		if time.Now().After(deadline) {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("%w: %w", ErrCanceled, ctx.Err())
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
 // Run executes spec and returns its bounded result. A child that ran and
 // exited — zero or not — is a result, not an error. A deadline, cancellation,
 // output overflow, or start failure returns an error wrapping one of this
@@ -155,20 +108,20 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	}
 	stdoutBuf := &boundedBuffer{limit: spec.Limits.Stdout}
 	stderrBuf := &boundedBuffer{limit: spec.Limits.Stderr}
-	// The child's process-group id is only known after Start, so the buffers'
-	// kill hook waits for it. Start never waits on child output, so that wait
-	// cannot deadlock. A kill before Start succeeded is a no-op (pgid stays
-	// zero), and SIGKILL to a vanished group is not an error. Repeated kills
-	// from stdout and stderr racing to the limit are therefore safe.
-	pgidReady := make(chan struct{})
-	var pgid int
+	// The child's containment is only known after Start, so the buffers' kill
+	// hook waits for it. Start never waits on child output, so that wait
+	// cannot deadlock. A kill before Start succeeded is a no-op (contain is
+	// nil), and killing an already-empty containment is not an error. Repeated
+	// kills from stdout and stderr racing to the limit are therefore safe.
+	containReady := make(chan struct{})
+	var contain *childContainment
 	var killOnce sync.Once
 	kill := func() {
-		<-pgidReady
-		if pgid == 0 {
+		<-containReady
+		if contain == nil {
 			return
 		}
-		killOnce.Do(func() { killProcessGroup(pgid) })
+		killOnce.Do(func() { contain.kill() })
 	}
 	stdoutBuf.kill = kill
 	stderrBuf.kill = kill
@@ -190,7 +143,7 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	}
 
 	if err := ctx.Err(); err != nil {
-		close(pgidReady)
+		close(containReady)
 		stdoutRead.Close()
 		stdoutWrite.Close()
 		stderrRead.Close()
@@ -210,9 +163,9 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 			return Result{}, err
 		}
 	}
-	cmd, err := start(ctx, spec, stdoutWrite, stderrWrite, stdinRead)
+	cmd, startedContain, err := startChild(ctx, spec, stdoutWrite, stderrWrite, stdinRead)
 	if err != nil {
-		close(pgidReady)
+		close(containReady)
 		stdoutRead.Close()
 		stdoutWrite.Close()
 		stderrRead.Close()
@@ -223,8 +176,8 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		}
 		return Result{}, fmt.Errorf("start: %w", err)
 	}
-	pgid = cmd.Process.Pid
-	close(pgidReady)
+	contain = startedContain
+	close(containReady)
 	// The child holds its own duplicates now: keeping ours open would withhold
 	// EOF from the drain.
 	stdoutWrite.Close()
@@ -247,7 +200,7 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
-	return wait(ctx, spec, waitCh, stdoutBuf, stderrBuf, pgid, streams, stdoutRead, stderrRead)
+	return wait(ctx, spec, waitCh, stdoutBuf, stderrBuf, contain, streams, stdoutRead, stderrRead)
 }
 
 // streamDrain reads the child's output pipes into the bounded buffers. Its done
@@ -298,9 +251,9 @@ func (d *streamDrain) finish(stdoutRead, stderrRead *os.File) (held bool) {
 }
 
 // wait selects the child's exit, the deadline, or the context's cancellation,
-// kills the child's process group on the two deadline paths, and classifies
+// kills the child's containment on the two deadline paths, and classifies
 // the outcome.
-func wait(ctx context.Context, spec Spec, waitCh <-chan error, stdoutBuf, stderrBuf *boundedBuffer, pgid int, streams *streamDrain, stdoutRead, stderrRead *os.File) (Result, error) {
+func wait(ctx context.Context, spec Spec, waitCh <-chan error, stdoutBuf, stderrBuf *boundedBuffer, contain *childContainment, streams *streamDrain, stdoutRead, stderrRead *os.File) (Result, error) {
 	var timeoutCh <-chan time.Time
 	switch {
 	case spec.TimeoutC != nil:
@@ -321,16 +274,16 @@ func wait(ctx context.Context, spec Spec, waitCh <-chan error, stdoutBuf, stderr
 	case waitErr = <-waitCh:
 	case <-timeoutCh:
 		timedOut = true
-		killProcessGroup(pgid)
+		contain.kill()
 		waitErr = <-waitCh
 	case <-ctx.Done():
 		canceled = true
-		killProcessGroup(pgid)
+		contain.kill()
 		waitErr = <-waitCh
 	}
 
-	// Reap any orphaned group members left behind by the child.
-	killProcessGroup(pgid)
+	// Reap any orphaned descendants left behind by the child.
+	contain.kill()
 
 	// The drain is bounded from here, whatever ended the child. An escaped
 	// descendant may still hold the pipes, and the captured bytes stop where
@@ -375,12 +328,6 @@ func envOrEmpty(env []string) []string {
 		return []string{}
 	}
 	return env
-}
-
-// killProcessGroup sends SIGKILL to the whole process group. A vanished group
-// is not an error.
-func killProcessGroup(pgid int) {
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 // boundedBuffer captures a stream up to limit bytes. A write that would exceed

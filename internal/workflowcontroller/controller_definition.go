@@ -58,6 +58,9 @@ func LoadControllerDefinitions(dir string) (ControllerDefinitions, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if err := rejectNonDirectory(dir); err != nil {
+				return loaded, err
+			}
 			return loaded, nil
 		}
 		return loaded, err

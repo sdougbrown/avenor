@@ -113,8 +113,8 @@ func Load(path string) (Config, error) {
 	if !info.Mode().IsRegular() {
 		return Config{}, fmt.Errorf("broker config %s is not a regular file", path)
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return Config{}, fmt.Errorf("broker config %s has mode %04o, want 0600", path, perm)
+	if err := checkCredentialFileMode(info, path, "broker config"); err != nil {
+		return Config{}, err
 	}
 	var cfg Config
 	if err := configfile.Load(path, &cfg); err != nil {

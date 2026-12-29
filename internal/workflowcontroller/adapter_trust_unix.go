@@ -78,6 +78,8 @@ type execIdentity struct {
 	size    int64
 	mtimeNS int64
 	ctimeNS int64
+	// digest is populated on platforms that hash executable contents (Windows).
+	digest [sha256.Size]byte
 }
 
 // resolveSecureExecutable validates a manifest executable and records its

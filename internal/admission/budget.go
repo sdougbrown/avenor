@@ -7,10 +7,10 @@
 // supervisors. It is deliberately not a workflow scheduler, priority policy, or
 // durable work queue.
 //
-// The budget is backed by a single JSON file protected by an exclusive flock so
-// that sibling and nested supervisors in separate processes can atomically
-// reserve and release capacity. Each reservation records the PID of the
-// process that holds it so a root's reaper can reclaim capacity from
+// The budget is backed by a single JSON file protected by an exclusive OS file
+// lock so that sibling and nested supervisors in separate processes can
+// atomically reserve and release capacity. Each reservation records the PID of
+// the process that holds it so a root's reaper can reclaim capacity from
 // orphaned or crashed descendants.
 package admission
 
@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 
 	"github.com/sdougbrown/avenor/internal/token"
 	"time"
@@ -146,10 +145,10 @@ func CreateRoot(path string, capacity int) (*Budget, error) {
 	if err != nil {
 		return nil, fmt.Errorf("admission: marshal budget: %w", err)
 	}
-	// Create with O_EXCL|O_NOFOLLOW to refuse a pre-placed symlink or existing
-	// file, preventing a symlink-following overwrite attack on the selected
-	// budget path.
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	// Create exclusively and refuse a pre-placed symlink or existing file,
+	// preventing a symlink-following overwrite attack on the selected budget
+	// path.
+	f, err := openBudgetFileCreate(path)
 	if err != nil {
 		return nil, fmt.Errorf("admission: create budget file: %w", err)
 	}
@@ -170,9 +169,9 @@ func CreateRoot(path string, capacity int) (*Budget, error) {
 // Open joins an existing tree budget file as a nested participant. The
 // returned Budget shares the root's capacity across processes.
 func Open(path string) (*Budget, error) {
-	// O_NOFOLLOW refuses a symlink so a nested supervisor cannot be tricked into
-	// writing through a symlink planted at the inherited budget path.
-	f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NOFOLLOW, 0)
+	// Refuse a symlink so a nested supervisor cannot be tricked into writing
+	// through a symlink planted at the inherited budget path.
+	f, err := openBudgetFileExisting(path)
 	if err != nil {
 		return nil, fmt.Errorf("admission: open budget file: %w", err)
 	}
@@ -409,14 +408,6 @@ func (b *Budget) readWithFlock() (*budgetFile, error) {
 	return readBudget(b.f)
 }
 
-func lock(f *os.File) error {
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-}
-
-func unlock(f *os.File) error {
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-}
-
 func readBudget(f *os.File) (*budgetFile, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("admission: seek: %w", err)
@@ -464,19 +455,4 @@ func writeBudget(f *os.File, bf *budgetFile) error {
 		return fmt.Errorf("admission: sync: %w", err)
 	}
 	return nil
-}
-
-// pidAlive reports whether a process with the given PID exists. A PID whose
-// process has exited (ESRCH) is considered dead. EPERM (the process exists
-// but is owned by another user) is treated as alive so the reaper never
-// reclaims a live reservation and oversubscribes the budget. PID reuse is
-// not a correctness risk to admission safety: a reused PID is alive, so a
-// stale reservation is retained rather than reclaimed, which can only leak
-// capacity (bounded by the budget) — never oversubscribe.
-func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
 }

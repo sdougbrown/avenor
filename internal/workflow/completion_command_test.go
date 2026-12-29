@@ -14,9 +14,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -25,6 +25,9 @@ import (
 // absolute path.
 func commandScript(t *testing.T, dir, name, body string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX #!/bin/sh scripts are not directly executable without a shell on Windows")
+	}
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 		t.Fatalf("write script: %v", err)
@@ -521,7 +524,7 @@ func cleanupEscaped(t *testing.T, dir string) {
 		}
 		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 		if err == nil && pid > 1 {
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			killTestProcessGroup(pid)
 		}
 	})
 }
@@ -1125,7 +1128,7 @@ func assertCheckProcessGone(t *testing.T, dir string) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		if testProcessGone(pid) {
 			return
 		}
 		if time.Now().After(deadline) {
