@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,22 @@ import (
 	"github.com/sdougbrown/avenor/internal/backendlaunch"
 	"github.com/sdougbrown/avenor/internal/runtime"
 )
+
+func absTestPath(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatalf("abs %q: %v", path, err)
+	}
+	return abs
+}
+
+func pooTestExecutable() string {
+	if goruntime.GOOS == "windows" {
+		return "poo.exe"
+	}
+	return "poo"
+}
 
 func TestSessionIdentityResolveResumeLaunchSpec(t *testing.T) {
 	mapping := newSessionBackendMap()
@@ -77,7 +94,7 @@ func TestRunRosterPooResolvesNamedCommandLaunch(t *testing.T) {
 	}, func(string) string { return "" }, &stderr); code != 0 {
 		t.Fatalf("run() = %d, want 0; stderr=%s", code, stderr.String())
 	}
-	want := backendlaunch.Spec{Command: "/opt/umpire-bot/bin/umpire-poo", Args: []string{"serve", "--verbose"}, Settings: "/etc/umpire-bot/poo-settings.yaml"}
+	want := backendlaunch.Spec{Command: absTestPath(t, "/opt/umpire-bot/bin/umpire-poo"), Args: []string{"serve", "--verbose"}, Settings: "/etc/umpire-bot/poo-settings.yaml"}
 	if got.Launch.Command != want.Command || !slices.Equal(got.Launch.Args, want.Args) || got.Launch.Settings != want.Settings {
 		t.Fatalf("StartOptions.Launch = %+v, want %+v", got.Launch, want)
 	}
@@ -94,7 +111,7 @@ func TestRunRosterPooResolvesPooOnPath(t *testing.T) {
 	t.Cleanup(func() { newProvider = oldNewProvider })
 
 	pathDir := t.TempDir()
-	stub := filepath.Join(pathDir, "poo")
+	stub := filepath.Join(pathDir, pooTestExecutable())
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +224,7 @@ func TestRunLoopPhaseRosterPooLaunchReachesStartOptions(t *testing.T) {
 	if code := run([]string{"--dir", dir, "--loop-file", loopPath, "--roster-file", rosterPath}, func(string) string { return "" }, &stderr); code != 0 {
 		t.Fatalf("run() = %d, want 0; stderr=%s", code, stderr.String())
 	}
-	if got.Launch.Command != "/opt/bin/umpire-poo" || !slices.Equal(got.Launch.Args, []string{"serve"}) || got.Launch.Settings != "/etc/poo.yaml" {
+	if got.Launch.Command != absTestPath(t, "/opt/bin/umpire-poo") || !slices.Equal(got.Launch.Args, []string{"serve"}) || got.Launch.Settings != "/etc/poo.yaml" {
 		t.Fatalf("phase StartOptions.Launch = %+v, want the roster entry's launch", got.Launch)
 	}
 }
@@ -223,7 +240,7 @@ func TestRunBackendPooWithoutAnEntryResolvesPooOnPath(t *testing.T) {
 	t.Cleanup(func() { newProvider = oldNewProvider })
 
 	pathDir := t.TempDir()
-	stub := filepath.Join(pathDir, "poo")
+	stub := filepath.Join(pathDir, pooTestExecutable())
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}

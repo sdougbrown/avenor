@@ -137,6 +137,8 @@ func removePIDFile(path string, pid int) {
 	if err != nil || !os.SameFile(opened, current) {
 		return
 	}
+	// Windows refuses to remove a file still held open by this process.
+	_ = f.Close()
 	_ = os.Remove(path)
 }
 

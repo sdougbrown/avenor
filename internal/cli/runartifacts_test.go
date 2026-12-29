@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,6 +45,9 @@ func requireFile(t *testing.T, path, want string) {
 // requireMode asserts path is owner-only readable and writable.
 func requireMode(t *testing.T, path string, want os.FileMode) {
 	t.Helper()
+	if goruntime.GOOS == "windows" {
+		return
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat %s: %v", filepath.Base(path), err)
@@ -290,6 +294,9 @@ func TestRunArtifacts(t *testing.T) {
 // removed, and no result file advertising a truncated answer. The rows cover a
 // live turn, the retry backoff, and a start still in flight.
 func TestRunCancelledBySignal(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("synchronous SIGTERM delivery is unsupported on Windows")
+	}
 	for _, tt := range []struct {
 		name       string
 		turns      []scriptedTurn
