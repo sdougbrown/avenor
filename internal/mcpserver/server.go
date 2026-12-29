@@ -1128,10 +1128,16 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 	if isTerminalStatus(status) && !hasPendingPermission(status) {
 		s.retrieveFinalOutput(cl, supervisorPath, key, status)
 		if stringField(status, "final_output") == "" && status["_historical_turn"] != true {
-			if ri == nil {
-				ri = &RunInfo{RuntimeID: stringField(status, "runtime_id"), SupervisorID: supervisorPath, RunID: key, SentinelPath: stringField(status, "sentinel_file"), EventLogPath: stringField(status, "event_path")}
+			turn := RunInfo{SupervisorID: supervisorPath, RunID: key, RuntimeID: cmp.Or(stringField(status, "runtime_id"), key)}
+			if ri != nil {
+				turn = *ri
 			}
-			if history, ok, _ := s.runHistory(ctx, cl, ri, nil, control.EventHistoryLimit); ok {
+			turn.SentinelPath = cmp.Or(turn.SentinelPath, stringField(status, "sentinel_file"))
+			history, ok, err := s.runHistory(ctx, cl, &turn, nil, control.EventHistoryLimit)
+			if err != nil {
+				return nil, nil, fmt.Errorf("read history: %w", err)
+			}
+			if ok {
 				if preview := runview.BuildInspect(status, history.Events, nil).FinalOutput; preview != "" {
 					status["final_output"], status["final_output_truncated"] = preview, true
 				}
@@ -1795,9 +1801,10 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 			var cleanup func()
 			var dialErr error
 			cl, cleanup, dialErr = s.getReadClientForSupervisor(ri.SupervisorID)
-			if dialErr == nil {
-				defer cleanup()
+			if dialErr != nil {
+				return nil, nil, dialErr
 			}
+			defer cleanup()
 		}
 		// History takes the newest N before filtering. Cursor and filtered
 		// pages need the retained window, not just its tail.

@@ -64,6 +64,45 @@ func TestInspectStatusOnlyGolden(t *testing.T) {
 	checkGolden(t, "status-only", runview.BuildInspect(status, nil, nil))
 }
 
+func TestInspectPendingPermissionOverlay(t *testing.T) {
+	rows := []map[string]any{{"event": "permission.request", "request_id": "replayed"}}
+	details := map[string]any{"request_id": "current"}
+	for _, tc := range []struct {
+		name   string
+		status map[string]any
+		want   string
+	}{
+		{"supervisor", map[string]any{"pending_permission": true, "permission": details}, "current"},
+		{"translated", map[string]any{"pending_permission": details}, "current"},
+		{"empty", map[string]any{"pending_permission": map[string]any{}}, "replayed"},
+		{"missing details", map[string]any{"pending_permission": true}, "replayed"},
+		{"stale details", map[string]any{"pending_permission": false, "permission": details}, "replayed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runview.BuildInspect(tc.status, rows, nil)
+			if got.PendingPermission == nil || got.PendingPermission.RequestID != tc.want || !reflect.DeepEqual(got.PendingPermission, got.Snapshot.PendingPermission) {
+				t.Fatalf("pending = %+v, snapshot = %+v, want %q", got.PendingPermission, got.Snapshot.PendingPermission, tc.want)
+			}
+		})
+	}
+}
+
+func TestInspectTerminalPhase(t *testing.T) {
+	rows := []map[string]any{{"event": "agent.status", "phase": "thinking"}}
+	for _, state := range []string{"failed", "timeout", "killed", "done"} {
+		status := map[string]any{"status": state}
+		if got := runview.BuildInspect(status, rows, nil).Snapshot; !got.Ended || got.Phase != "thinking" {
+			t.Errorf("%s: ended=%t phase=%q, want ended and replayed phase", state, got.Ended, got.Phase)
+		}
+		for _, phase := range []string{"stopped", ""} {
+			status["phase"] = phase
+			if got := runview.BuildInspect(status, rows, nil).Snapshot; !got.Ended || got.Phase != phase {
+				t.Errorf("%s: ended=%t phase=%q, want ended and status phase %q", state, got.Ended, got.Phase, phase)
+			}
+		}
+	}
+}
+
 func TestInspectTerminalPrecedence(t *testing.T) {
 	full := strings.Repeat("🐎", events.MaxFinalOutputRunes)
 	rows := []map[string]any{
@@ -92,6 +131,20 @@ func TestReducerReplayWindowAndSnapshotIsolation(t *testing.T) {
 	r.Apply(map[string]any{"event": "agent.message_chunk", "text": "b"})
 	if !r.Apply(a) || first.Transcript[0].Text != "a" || r.Snapshot().AssistantText != "aba" {
 		t.Fatal("expected bounded replay and independent snapshots")
+	}
+	r.Apply(map[string]any{"event": "tool.call", "id": "a", "seq": 1, "ts": 10})
+	r.Apply(map[string]any{"event": "tool.call_update", "id": "a", "status": "done", "seq": 2, "ts": 20})
+	r.Apply(map[string]any{"event": "tool.call", "id": "b", "seq": 3, "ts": 30})
+	v := r.Snapshot()
+	*v.LatestSeq, *v.LastTS = -1, -1
+	*v.Transcript[1].Seq, *v.Transcript[1].TS = -1, -1
+	*v.Tools[0].StartedAt, *v.Tools[0].UpdatedAt, *v.Tools[0].EndedAt = -1, -1, -1
+	*v.LiveTools[0].StartedAt, *v.LiveTools[0].UpdatedAt = -1, -1
+	got := r.Snapshot()
+	if *got.LatestSeq != 3 || *got.LastTS != 30 || *got.Transcript[1].Seq != 1 || *got.Transcript[1].TS != 10 ||
+		*got.Tools[0].StartedAt != 10 || *got.Tools[0].UpdatedAt != 20 || *got.Tools[0].EndedAt != 20 ||
+		*got.LiveTools[0].StartedAt != 30 || *got.LiveTools[0].UpdatedAt != 30 {
+		t.Fatal("mutating snapshot sequence or timestamps changed the reducer")
 	}
 }
 

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,72 @@ func TestEventsHistoryFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(nil, 0, 55)
+}
+
+func TestEventsHistoryDialError(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "missing.sock")
+	s, err := NewServer(Options{Transport: "stdio", NoAutostart: true, SupervisorSocket: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.registry.Store(&RunInfo{RunID: "public", RuntimeID: "rt_1", SupervisorID: socket, EventLogPath: filepath.Join(dir, "missing.log")}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = s.handleAvenorEvents(t.Context(), nil, eventsArgs{RunID: "public"})
+	if err == nil || !strings.Contains(err.Error(), "supervisor unavailable at "+socket) {
+		t.Fatalf("expected dial error for %s, got %v", socket, err)
+	}
+}
+
+func TestResultHistoryTurnGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name, after string
+		registered  bool
+		want        any
+	}{
+		{"same turn", "first.done", false, "history"},
+		{"resumed", "next.done", false, nil},
+		{"registered without sentinel", "next.done", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := "first.done"
+			f := &historyFake{fakeClient: &fakeClient{statusFunc: func(runtimeID string) (map[string]any, error) {
+				status := map[string]any{"runtime_id": runtimeID, "status": "done", "sentinel_file": path}
+				path = tc.after
+				return status, nil
+			}}, rows: []map[string]any{{"event": "session.end", "final_output": "history"}}}
+			s, err := NewServer(Options{Transport: "stdio", NoAutostart: true, ControlClient: f})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.registered {
+				if err := s.registry.Store(&RunInfo{RunID: "rt_1", RuntimeID: "rt_1"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, out, err := s.handleAvenorResult(t.Context(), nil, resultArgs{RunID: "rt_1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.(map[string]any)["output"]; got != tc.want {
+				t.Fatalf("output = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResultHistoryError(t *testing.T) {
+	want := errors.New("history unavailable")
+	f := &historyFake{fakeClient: &fakeClient{statusResult: map[string]any{"status": "done"}}, err: want}
+	s, err := NewServer(Options{Transport: "stdio", NoAutostart: true, ControlClient: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = s.handleAvenorResult(t.Context(), nil, resultArgs{RunID: "rt_1"})
+	if !errors.Is(err, want) {
+		t.Fatalf("expected history error, got %v", err)
+	}
 }
 
 func TestResultReductionFallback(t *testing.T) {

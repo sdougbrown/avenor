@@ -147,7 +147,12 @@ func (i *Identity) merge(next Identity) {
 // echoes advance the cursor but don't replay their semantic payload.
 func (r *Reducer) Apply(raw map[string]any) bool {
 	e, ok := NormalizeEvent(raw)
-	if !ok || !r.accept(e) {
+	return ok && r.ApplyNormalized(e)
+}
+
+// ApplyNormalized takes ownership of an event returned by NormalizeEvent.
+func (r *Reducer) ApplyNormalized(e NormalizedEvent) bool {
+	if !r.accept(e) {
 		return false
 	}
 	v := &r.view
@@ -295,17 +300,35 @@ func (v *SnapshotView) mergePermission(p *PermissionSummary, resolved bool) {
 	v.Permissions = push(v.Permissions, *p, v.Limits.Permissions)
 }
 
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
+}
+
 // Snapshot publishes a point-in-time view without replay bookkeeping.
 func (r *Reducer) Snapshot() SnapshotView {
 	v := r.view
+	v.LatestSeq = clonePtr(v.LatestSeq)
+	v.LastTS = clonePtr(v.LastTS)
 	v.Identity.Children = slices.Clone(v.Identity.Children)
 	v.Usage = maps.Clone(v.Usage)
 	v.Transcript = slices.Clone(v.Transcript)
+	for i := range v.Transcript {
+		entry := &v.Transcript[i]
+		entry.Seq = clonePtr(entry.Seq)
+		entry.TS = clonePtr(entry.TS)
+	}
 	v.Tools = slices.Clone(v.Tools)
 	v.LiveTools = []ToolState{}
-	for _, tool := range v.Tools {
+	for i := range v.Tools {
+		tool := &v.Tools[i]
+		tool.StartedAt = clonePtr(tool.StartedAt)
+		tool.UpdatedAt = clonePtr(tool.UpdatedAt)
+		tool.EndedAt = clonePtr(tool.EndedAt)
 		if tool.Live {
-			v.LiveTools = append(v.LiveTools, tool)
+			v.LiveTools = append(v.LiveTools, *tool)
 		}
 	}
 	v.Permissions = slices.Clone(v.Permissions)

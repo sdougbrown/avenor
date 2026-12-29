@@ -156,12 +156,13 @@ func readFinalOutput(path string) (string, bool, error) {
 	r := runview.NewReducer(nil)
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		if len(strings.TrimSpace(string(line))) > 0 {
-			var event map[string]any
-			if err := json.Unmarshal(line, &event); err == nil {
-				r.Apply(event)
-				if text := stringField(event, "final_output"); event["event"] == "session.end" && text != "" {
-					output = text
+		var raw map[string]any
+		if len(line) > 0 && json.Unmarshal(line, &raw) == nil {
+			if e, ok := runview.NormalizeEvent(raw); ok {
+				if e.Event == "session.end" && e.FinalOutput != "" {
+					output = e.FinalOutput
+				} else if output == "" {
+					r.ApplyNormalized(e)
 				}
 			}
 		}

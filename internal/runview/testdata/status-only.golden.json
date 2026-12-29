@@ -5,7 +5,7 @@
   "snapshot": {
     "identity": {"runtime_id":"rt", "run_id":"public", "run_label":"worker"},
     "limits": {"transcript_entries":64,"text_chars":4000,"tool_preview_chars":1000,"tools":24,"permissions":16,"legacy_keys":128},
-    "latest_seq":0, "phase":"done", "ended":true, "final_output":"answer",
+    "latest_seq":0, "ended":true, "final_output":"answer",
     "assistant_text":"", "thought_text":"", "user_text":"",
     "transcript":[], "tools":[], "live_tools":[], "permissions":[]
   },

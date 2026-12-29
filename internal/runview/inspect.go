@@ -29,21 +29,26 @@ func BuildInspect(status map[string]any, rawEvents []map[string]any, limits *Lim
 	}
 	v := &r.view
 	v.Identity.merge(identity(status))
-	phase := field(status, "phase")
-	v.Phase = cmp.Or(phase, v.Phase)
+	phase, hasPhase := status["phase"].(string)
+	if hasPhase {
+		v.Phase = phase
+	}
 	v.PhaseLabel = cmp.Or(field(status, "phase_label"), v.PhaseLabel)
 	v.LatestSeq = cmp.Or(sequence(status["latest_seq"]), v.LatestSeq)
 	v.StopReason = cmp.Or(field(status, "stop_reason"), v.StopReason)
 	if usage, ok := status["usage"].(map[string]any); ok {
 		v.Usage = usage
 	}
-	if pending, ok := status["pending_permission"].(map[string]any); ok {
-		v.PendingPermission = permission(pending)
+	pending := status["pending_permission"]
+	if pending == true {
+		pending = status["permission"]
+	}
+	if details, ok := pending.(map[string]any); ok {
+		v.PendingPermission = cmp.Or(permission(details), v.PendingPermission)
 	}
 	v.FinalOutput = events.BoundedFinalOutput(cmp.Or(field(status, "final_output"), v.FinalOutput, v.AssistantText))
 	if runstate.IsTurnComplete(runstate.RuntimeStatus(field(status, "status")), runstate.Phase(phase)) {
 		v.finish()
-		v.Phase = cmp.Or(phase, "done")
 	}
 	s := r.Snapshot()
 	return InspectResult{RunID: s.Identity.RunID, Label: s.Identity.RunLabel, Status: status, Snapshot: s,

@@ -73,6 +73,25 @@ func TestLifecycleNoticeConformance(t *testing.T) {
 	}
 }
 
+func TestParseLifecycleNoticeHeaderEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, body string
+	}{
+		{"empty body", `[avenor lifecycle: done] run "worker" (rt_1)`, ""},
+		{"escaped label", `[avenor lifecycle: done] run "a\\b\n\t\x01\" (fake)" (rt_1)` + "\nOutput: ok", "Output: ok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := ParseLifecycleNotice(tc.text)
+			if !ok || got != (LifecycleNotice{Status: "done", ChildID: "rt_1", Body: tc.body}) {
+				t.Fatalf("parsed %+v, ok=%t", got, ok)
+			}
+		})
+	}
+	if _, ok := ParseLifecycleNotice(`[avenor lifecycle: done run "worker" (rt_1)`); ok {
+		t.Error("accepted a lifecycle prefix without a closing bracket")
+	}
+}
+
 func TestLifecycleNoticeHeaderAndDisplay(t *testing.T) {
 	for _, text := range []string{"ordinary tell", "mentions [avenor lifecycle: done]", "[avenor lifecycle: done] no header", "[avenor lifecycle: done] run \"label\"\n (fake)"} {
 		if _, ok := ParseLifecycleNotice(text); ok {

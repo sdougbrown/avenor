@@ -77,6 +77,18 @@ func TestReadFinalOutputReadsBeyondScannerLimit(t *testing.T) {
 	}
 }
 
+func TestReadFinalOutputLegacyAliases(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.log")
+	want := strings.Repeat("é", events.MaxFinalOutputRunes+1)
+	if err := os.WriteFile(path, []byte(`{"type":"session.end","finalOutput":"`+want+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, complete, err := readFinalOutput(path)
+	if err != nil || !complete || got != want {
+		t.Fatalf("readFinalOutput: %d bytes, complete=%t, err=%v; want all %d bytes", len(got), complete, err, len(want))
+	}
+}
+
 func TestReadEventsFilterByType(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "events-filter.log")
