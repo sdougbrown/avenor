@@ -31,7 +31,7 @@ checksum:
   name_template: checksums.txt
 
 changelog:
-  disable: true
+  use: github-native
 
 release:
   draft: false
@@ -66,3 +66,15 @@ nfpms:
     formats:
       - deb
       - rpm
+
+scoops:
+  - name: avenor
+    repository:
+      owner: sdougbrown
+      name: scoop-bucket
+      branch: main
+      token: "{{ .Env.SCOOP_BUCKET_GITHUB_TOKEN }}"
+    skip_upload: '{{ if not .Env.SCOOP_BUCKET_GITHUB_TOKEN }}true{{ else }}auto{{ end }}'
+    homepage: https://avenor.douggo.com
+    description: "Multi-agent supervisor and workflow orchestrator"
+    license: MIT

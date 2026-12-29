@@ -4,43 +4,53 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing vX.Y.Z tag to release'
+        required: true
+        type: string
+      skip_ci_check:
+        description: 'Skip verifying that Test succeeded on this commit'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', github.event.inputs.tag) || github.ref }}
           fetch-depth: 0
+
+      - name: Verify main CI passed on tagged commit
+        if: ${{ github.event_name != 'workflow_dispatch' || !github.event.inputs.skip_ci_check }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          echo "Checking Test workflow status for commit ${SHA}..."
+          PASSED="$(gh api "repos/${REPO}/actions/workflows/test.yml/runs?head_sha=${SHA}&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success")] | length')"
+          if [ "${PASSED}" -lt 1 ]; then
+            echo "::error::No completed successful Test workflow run found for ${SHA}. Wait for main CI to finish or re-run Release via workflow_dispatch."
+            exit 1
+          fi
+          echo "Verified ${PASSED} successful Test run(s) on ${SHA}."
 
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Setup mise
-        uses: jdx/mise-action@v2
-
-      - name: Install package dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Build Go binary
-        run: mise run go-build
-
-      - name: Test Go packages
-        run: mise run go-test
-
-      - name: Build JS packages
-        run: mise run js-build
-
-      - name: Test JS packages
-        run: mise run js-test
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
@@ -50,3 +60,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          SCOOP_BUCKET_GITHUB_TOKEN: ${{ secrets.SCOOP_BUCKET_GITHUB_TOKEN }}

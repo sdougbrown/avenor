@@ -73,7 +73,7 @@ depends = ["js-build"]
 # under runner load. bunfig [test] timeout is not honored on bun 1.4.2.
 # The plugin's offline suites run under node:test; the glob leaves out
 # preflight.mjs, which needs a live broker.
-run = "for p in core peers mcp opencode pi dsh escalation-bridge board; do (cd \"packages/$p\" && bun test --timeout 30000) || exit 1; done; node --test marketplace/plugins/avenor/test/*.test.mjs"
+run = "for p in core peers mcp opencode pi dsh escalation-bridge board; do (cd \"packages/$p\" && bun test --timeout 30000) || exit 1; done; node --test marketplace/plugins/avenor/test/*.test.mjs scripts/*.test.mjs"
 
 [tasks.js-typecheck]
 description = "Typecheck all JS packages with tsc --noEmit"
@@ -154,3 +154,7 @@ run = "bun run dev"
 description = "Build docs site"
 dir = "docs"
 run = "bun run build"
+
+[tasks.release-plan]
+description = "Inspect changes since the last release tag, suggest the next lockstep version, and draft changelog notes"
+run = "node scripts/release-plan.mjs"
