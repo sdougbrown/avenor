@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	"github.com/sdougbrown/avenor/internal/runtime/internal/identitytest"
+	"github.com/sdougbrown/avenor/internal/testproc"
 )
 
 // closeableProvider is the provider surface these tests drive: everything the
@@ -242,8 +242,8 @@ func collectUntil(t *testing.T, ch <-chan events.Event, timeout time.Duration, d
 
 func assertPIDGone(t *testing.T, pid int) {
 	t.Helper()
-	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("child process %d outlived Close: %v", pid, err)
+	if !testproc.Gone(pid) {
+		t.Fatalf("child process %d outlived Close", pid)
 	}
 }
 

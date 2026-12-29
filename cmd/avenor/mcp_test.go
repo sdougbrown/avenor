@@ -167,8 +167,8 @@ func (s *stubControlClient) Cancel(runtimeID string) error                      
 func (s *stubControlClient) PromptWithOptions(runtimeID, text string, opts control.PromptOptions) error {
 	return nil
 }
-func (s *stubControlClient) Close() error                                           { return nil }
-func (s *stubControlClient) Closed() bool                                           { return false }
+func (s *stubControlClient) Close() error { return nil }
+func (s *stubControlClient) Closed() bool { return false }
 func (s *stubControlClient) AnswerPermission(runtimeID, requestID, optionID string) error {
 	return nil
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/control"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/supervisor"
+	"github.com/sdougbrown/avenor/internal/testproc"
 )
 
 // requireAvenorBinary returns the real avenor binary. Launcher evidence is a
@@ -286,7 +286,7 @@ func TestMCPAttachReloadsRotatedOwnerRecord(t *testing.T) {
 		t.Fatalf("load first record: %v", err)
 	}
 	pid := first.lifecycle.Cmd.Process.Pid
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+	if err := testproc.Kill(pid); err != nil {
 		t.Fatalf("kill supervisor: %v", err)
 	}
 	<-first.lifecycle.Exited
@@ -325,7 +325,7 @@ func TestFreshLauncherRespawnsAfterSIGKILL(t *testing.T) {
 		t.Fatalf("first autostart attach: %v", err)
 	}
 	pid := first.lifecycle.Cmd.Process.Pid
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+	if err := testproc.Kill(pid); err != nil {
 		t.Fatalf("kill supervisor: %v", err)
 	}
 	<-first.lifecycle.Exited

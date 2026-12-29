@@ -29,6 +29,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging/localhttp"
 	avruntime "github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
+	"github.com/sdougbrown/avenor/internal/testproc"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -1746,7 +1747,7 @@ func TestCloseAnswersWhileARunIsLive(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the live prompt never returned after Close")
 	}
-	if err := syscall.Kill(session.PID, 0); err == nil {
+	if !testproc.Gone(session.PID) {
 		t.Fatalf("poo process %d is still alive after Close", session.PID)
 	}
 }
@@ -1756,7 +1757,7 @@ func TestCloseAnswersWhileARunIsLive(t *testing.T) {
 func killRecordedDescendant(pidFile string) {
 	if raw, err := os.ReadFile(pidFile); err == nil {
 		if pid, err := strconv.Atoi(string(raw)); err == nil {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+			_ = testproc.Kill(pid)
 		}
 	}
 }
@@ -1986,7 +1987,7 @@ func TestPromptReturnsWhenThePromptContextIsCanceled(t *testing.T) {
 	if err := provider.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := syscall.Kill(session.PID, 0); err == nil {
+	if !testproc.Gone(session.PID) {
 		t.Fatalf("poo process %d survived Close", session.PID)
 	}
 }
@@ -2034,7 +2035,7 @@ func TestCloseEscalatesFromSIGTERMToSIGKILL(t *testing.T) {
 	if budget := exitGrace + killGrace + 5*time.Second; elapsed > budget {
 		t.Fatalf("Close took %s, want it to return within %s", elapsed, budget)
 	}
-	if err := syscall.Kill(session.PID, 0); err == nil {
+	if !testproc.Gone(session.PID) {
 		t.Fatalf("poo process %d survived Close", session.PID)
 	}
 }

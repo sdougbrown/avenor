@@ -367,8 +367,8 @@ func (c *spawnCountingClient) Cancel(string) error   { return nil }
 func (c *spawnCountingClient) PromptWithOptions(string, string, control.PromptOptions) error {
 	return nil
 }
-func (c *spawnCountingClient) Close() error          { return nil }
-func (c *spawnCountingClient) Closed() bool          { return false }
+func (c *spawnCountingClient) Close() error { return nil }
+func (c *spawnCountingClient) Closed() bool { return false }
 func (c *spawnCountingClient) MessageSendContext(ctx context.Context, req messaging.SendRequest) (messaging.SendResult, error) {
 	return messaging.SendResult{}, nil
 }

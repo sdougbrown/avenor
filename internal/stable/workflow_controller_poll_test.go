@@ -19,10 +19,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/avenor/internal/testproc"
 	"github.com/sdougbrown/avenor/internal/workflow"
 	"github.com/sdougbrown/avenor/internal/workflowcontroller"
 )
@@ -683,7 +683,7 @@ func TestControllerDisableKillsInFlightAdapter(t *testing.T) {
 	if _, err := fmt.Sscanf(strings.TrimSpace(string(raw)), "%d", &childPID); err != nil {
 		t.Fatalf("parse child.pid %q: %v", raw, err)
 	}
-	if err := syscall.Kill(childPID, 0); err != nil {
+	if testproc.Gone(childPID) {
 		t.Fatalf("child %d not alive before disable", childPID)
 	}
 
@@ -693,7 +693,7 @@ func TestControllerDisableKillsInFlightAdapter(t *testing.T) {
 		t.Fatalf("disable: %v", err)
 	}
 	waitFor(t, "adapter process group gone", func() bool {
-		return syscall.Kill(childPID, 0) != nil
+		return testproc.Gone(childPID)
 	})
 	// The cursor stays frozen in flight: the next leader reuses its poll ID.
 	rec, _, _ := f.cstore.Get("c1")

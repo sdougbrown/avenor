@@ -331,7 +331,7 @@ func TestRunCancelledBySignal(t *testing.T) {
 			waitForTest(t, "the signal window", started)
 			// Whatever the window, the pid file is already the live run's.
 			requireFile(t, pidPath, strconv.Itoa(os.Getpid())+"\n")
-			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			if err := raiseSignalSynchronously(syscall.SIGTERM); err != nil {
 				t.Fatalf("send SIGTERM: %v", err)
 			}
 			if got := awaitRun(t, done, "SIGTERM"); got.code != 130 {

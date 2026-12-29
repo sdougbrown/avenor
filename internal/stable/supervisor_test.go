@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +26,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	"github.com/sdougbrown/avenor/internal/teamrunner"
+	"github.com/sdougbrown/avenor/internal/testproc"
 	"github.com/sdougbrown/avenor/internal/token"
 	"github.com/sdougbrown/avenor/internal/workflow"
 )
@@ -272,10 +272,8 @@ func TestManagedHTTPServerCleanupOnMap(t *testing.T) {
 
 	// shutdown() already consumed the exited channel, so cmd.Wait() has
 	// completed and the process is fully reaped. Verify it's gone.
-	if proc, err := os.FindProcess(pid); err == nil {
-		if err := proc.Signal(syscall.Signal(0)); err == nil {
-			t.Fatalf("process %d still running after shutdown", pid)
-		}
+	if !testproc.Gone(pid) {
+		t.Fatalf("process %d still running after shutdown", pid)
 	}
 }
 

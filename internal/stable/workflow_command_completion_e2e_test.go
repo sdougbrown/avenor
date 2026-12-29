@@ -21,10 +21,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 
 	"github.com/sdougbrown/avenor/client"
+	"github.com/sdougbrown/avenor/internal/testproc"
 	"github.com/sdougbrown/avenor/internal/workflow"
 )
 
@@ -398,7 +398,7 @@ func TestAutoHandoffCommandCheckCanceledMidRun(t *testing.T) {
 	// The cancellation killed the check's process group: nothing of the check
 	// outlives the attempt.
 	waitFor(t, "the check's process group to be killed by the cancel", func() bool {
-		return syscall.Kill(checkPID, 0) == syscall.ESRCH
+		return testproc.Gone(checkPID)
 	})
 	if checkPID <= 1 {
 		t.Fatalf("check recorded an implausible pid %d", checkPID)

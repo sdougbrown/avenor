@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 	"github.com/sdougbrown/avenor/internal/runtime/warmqueue"
+	"github.com/sdougbrown/avenor/internal/testproc"
 )
 
 func TestSelectPermissionOption(t *testing.T) {
@@ -943,8 +943,8 @@ func assertRecordedChildGone(t *testing.T, pidFile string) {
 // assertPIDGone proves the process pid has exited.
 func assertPIDGone(t *testing.T, pid int) {
 	t.Helper()
-	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("child process %d outlived Close: %v", pid, err)
+	if !testproc.Gone(pid) {
+		t.Fatalf("child process %d outlived Close", pid)
 	}
 }
 
