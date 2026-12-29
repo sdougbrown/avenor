@@ -942,11 +942,17 @@ func (c *Client) WorkflowStatus(workflowID string) (map[string]any, error) {
 // WorkflowWait polls until the workflow is terminal or timeout elapses.
 // A timeout <= 0 returns after the first poll; the server defaults to 5s.
 func (c *Client) WorkflowWait(workflowID string, timeout time.Duration) (map[string]any, error) {
+	return c.WorkflowWaitContext(context.Background(), workflowID, timeout)
+}
+
+// WorkflowWaitContext is WorkflowWait bounded by ctx: cancellation releases
+// the caller immediately without waiting for the server-side polling budget.
+func (c *Client) WorkflowWaitContext(ctx context.Context, workflowID string, timeout time.Duration) (map[string]any, error) {
 	var result map[string]any
 	// The server polls for the whole requested budget, so the response wait must
 	// outlast it. The default 30s budget would time out a longer wait while the
 	// server kept polling.
-	err := c.call(context.Background(), "workflow.wait", map[string]any{
+	err := c.call(ctx, "workflow.wait", map[string]any{
 		"workflow_id": workflowID,
 		"timeout_ms":  int64(timeout.Milliseconds()),
 	}, &result, responseWait(timeout, 30*time.Second))
@@ -955,8 +961,13 @@ func (c *Client) WorkflowWait(workflowID string, timeout time.Duration) (map[str
 
 // WorkflowInspect returns the full instance detail for a workflow.
 func (c *Client) WorkflowInspect(workflowID string) (map[string]any, error) {
+	return c.WorkflowInspectContext(context.Background(), workflowID)
+}
+
+// WorkflowInspectContext is WorkflowInspect bounded by ctx.
+func (c *Client) WorkflowInspectContext(ctx context.Context, workflowID string) (map[string]any, error) {
 	var result map[string]any
-	err := c.Call("workflow.inspect", map[string]string{"workflow_id": workflowID}, &result)
+	err := c.CallContext(ctx, "workflow.inspect", map[string]string{"workflow_id": workflowID}, &result)
 	return result, err
 }
 
@@ -973,8 +984,13 @@ func (c *Client) WorkflowEvents(workflowID string, afterSeq int64, limit int) (m
 
 // WorkflowCommand sends a raw command payload to a workflow instance.
 func (c *Client) WorkflowCommand(workflowID string, command json.RawMessage) (map[string]any, error) {
+	return c.WorkflowCommandContext(context.Background(), workflowID, command)
+}
+
+// WorkflowCommandContext is WorkflowCommand bounded by ctx.
+func (c *Client) WorkflowCommandContext(ctx context.Context, workflowID string, command json.RawMessage) (map[string]any, error) {
 	var result map[string]any
-	err := c.Call("workflow.command", map[string]any{
+	err := c.CallContext(ctx, "workflow.command", map[string]any{
 		"workflow_id": workflowID,
 		"command":     command,
 	}, &result)

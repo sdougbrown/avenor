@@ -1652,6 +1652,68 @@ func TestControlVerbContextStopsWaitingWhenCancelled(t *testing.T) {
 	}
 }
 
+// TestWorkflowContextVerbsStopWaitingWhenCancelled proves workflow.wait,
+// workflow.inspect and workflow.command release a cancelled caller promptly,
+// leaving the connection usable for subsequent calls.
+func TestWorkflowContextVerbsStopWaitingWhenCancelled(t *testing.T) {
+	verbs := []struct {
+		name string
+		call func(ctx context.Context, c *Client) error
+	}{
+		{"workflow.wait", func(ctx context.Context, c *Client) error {
+			_, err := c.WorkflowWaitContext(ctx, "wf_1", time.Minute)
+			return err
+		}},
+		{"workflow.inspect", func(ctx context.Context, c *Client) error {
+			_, err := c.WorkflowInspectContext(ctx, "wf_1")
+			return err
+		}},
+		{"workflow.command", func(ctx context.Context, c *Client) error {
+			_, err := c.WorkflowCommandContext(ctx, "wf_1", json.RawMessage(`{"op":"gate"}`))
+			return err
+		}},
+	}
+	for _, verb := range verbs {
+		t.Run(verb.name, func(t *testing.T) {
+			serverConn, clientConn := net.Pipe()
+			defer serverConn.Close()
+			// Read requests so the synchronous pipe write completes, and never
+			// answer: only cancellation can release the caller.
+			go func() {
+				reader := bufio.NewReader(serverConn)
+				for {
+					if _, err := reader.ReadString('\n'); err != nil {
+						return
+					}
+				}
+			}()
+			c := newClient(clientConn)
+			defer c.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() {
+				time.Sleep(20 * time.Millisecond)
+				cancel()
+			}()
+
+			done := make(chan error, 1)
+			go func() { done <- verb.call(ctx, c) }()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("%s = %v, want context.Canceled", verb.name, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s ignored cancellation and kept waiting", verb.name)
+			}
+			if c.Closed() {
+				t.Fatal("cancelling the call closed the connection")
+			}
+		})
+	}
+}
+
 // TestWorkflowWaitOutlivesServerPollingBudget pins the client-side deadline for
 // workflow.wait: the server polls for the whole requested budget, so the
 // response timer must outlast it rather than fall back to call's 30s default.

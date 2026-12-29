@@ -13,12 +13,13 @@ templates/escalation-bridge/
   bridge.py    reference bridge: watches for parked gates, asks, records decisions
 ```
 
-A TypeScript port of the bridge ships as
-[`@dougbots/avenor-escalation-bridge`](../../packages/escalation-bridge/) for
-consumption from TypeScript applications; it derives identical `response_hash`
-values for the same decision (for the string/integer/bool/null payloads the
-protocol calls for), so decision files and the audit trail are
-interchangeable between the two implementations.
+Avenor ships the same bridge natively as `avenor escalation-bridge` (implemented in
+Go), and [`@dougbots/avenor-escalation-bridge`](../../packages/escalation-bridge/) is a
+thin TypeScript wrapper that spawns it for TypeScript applications. Both derive
+identical `response_hash` values for the same decision (for the
+string/integer/bool/null payloads the protocol calls for), so decision files and
+the audit trail are interchangeable between the Python and Go/TypeScript
+implementations.
 
 ## The protocol in one pass
 
