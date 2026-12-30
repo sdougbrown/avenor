@@ -13,6 +13,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
+	"github.com/sdougbrown/avenor/internal/supervisor"
 )
 
 type sessionState uint8
@@ -46,6 +47,7 @@ type bindingState struct {
 	provider *askclaim.Provider
 	label    string
 	named    bool
+	naming   bool
 }
 
 func (b *bindingState) messageProvider(ctx context.Context, _ json.RawMessage) (router.Provider, string, func(), error) {
@@ -136,18 +138,16 @@ func (s *session) handle(ctx context.Context, r request) response {
 		return r.reject(-32603, "session unbound")
 	}
 	b := c.current
-	needName := !b.named && (p.Dir != "" || p.Label != "")
-	c.mu.Unlock()
-	if needName {
-		if label, named := b.resolveDefaultName(ctx, s.host, p); named {
-			c.mu.Lock()
-			if c.generation == generation && c.state == bound && c.current == b && !b.named {
-				b.label, b.named = label, true
-			}
-			c.mu.Unlock()
+	if !b.named && !b.naming && (p.Dir != "" || p.Label != "") {
+		b.naming = true
+		c.mu.Unlock()
+		label, named := b.resolveDefaultName(ctx, s.host, p)
+		c.mu.Lock()
+		b.naming = false
+		if c.current == b && named {
+			b.label, b.named = label, true
 		}
 	}
-	c.mu.Lock()
 	if c.generation != generation || c.state != bound || c.current != b {
 		c.mu.Unlock()
 		return r.reject(-32603, "session unbound")
@@ -155,7 +155,6 @@ func (s *session) handle(ctx context.Context, r request) response {
 	if p.StartInbound {
 		if err := c.inbound(s, p.ID, true); err != nil {
 			c.mu.Unlock()
-			c.unbind()
 			return r.reject(-32603, err.Error())
 		}
 	}
@@ -174,7 +173,7 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 	if c.state == unbound {
 		c.state = binding
 		c.generation++
-		bindCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		bindCtx, cancel := context.WithCancel(s.ctx)
 		a := &bindAttempt{done: make(chan struct{}), cancel: cancel}
 		c.attempt = a
 		go func() {
@@ -213,7 +212,9 @@ func (s *session) bindOwner(ctx context.Context, id string) (*bindingState, erro
 	if surface == "" {
 		return nil, errors.New("host does not support conversation binding")
 	}
-	cl, path, err := s.core.SupervisorClient(ctx, "")
+	startup, stop := context.WithTimeout(ctx, supervisor.StartupTimeout)
+	cl, path, err := s.core.SupervisorClient(startup, "")
+	stop()
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +224,9 @@ func (s *session) bindOwner(ctx context.Context, id string) (*bindingState, erro
 	if !ok {
 		return nil, errors.New("supervisor does not support conversation binding")
 	}
-	identity, err := binder.MessageBindContext(ctx, messaging.MessageBindRequest{Host: s.host, SessionID: id})
+	bindCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	identity, err := binder.MessageBindContext(bindCtx, messaging.MessageBindRequest{Host: s.host, SessionID: id})
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 // Naming is optional. An unreadable listing means we cannot assume a label
@@ -19,7 +20,9 @@ func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p se
 	id := b.identity.RunID
 	name := p.Label
 	if name == "" {
-		top, err := exec.CommandContext(ctx, "git", "-C", p.Dir, "rev-parse", "--show-toplevel").Output()
+		cmd := exec.CommandContext(ctx, "git", "-C", p.Dir, "rev-parse", "--show-toplevel")
+		cmd.Env = runtime.ScrubIdentityEnv(cmd.Environ())
+		top, err := cmd.Output()
 		if err != nil {
 			top = nil
 		}

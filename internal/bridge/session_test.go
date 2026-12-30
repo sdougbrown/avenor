@@ -170,6 +170,8 @@ func TestSessionInboundToggleAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.rpc(3, "session.bind", `{"session_id":"alice","start_inbound":true}`)
+	h.expect("3", -32603)
 	h.rpc(2, "session.inbound", active)
 	h.expect("2", -32603)
 	if err := unlock(); err != nil {
