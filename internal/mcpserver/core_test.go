@@ -283,6 +283,24 @@ func (c *concurrentCoreClient) MessagePreflightContext(context.Context) (messagi
 	return messaging.PreflightResult{Protocol: messaging.ProtocolVersion, Generation: "gen-test"}, nil
 }
 
+func TestServerConcurrentFirstCallSharesCore(t *testing.T) {
+	s := &Server{}
+	defer s.Close()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			<-start
+			core := s.coreForCall()
+			if core != s.Core || core.registry == nil || core.registry != s.registry {
+				t.Error("call did not observe the shared core and registry")
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+}
+
 func TestCoreConcurrentExecuteToolCallContextsDoNotCrossContaminate(t *testing.T) {
 	cl := newConcurrentCoreClient()
 	core, err := NewCore(CoreOptions{NoAutostart: true, ControlClient: cl})

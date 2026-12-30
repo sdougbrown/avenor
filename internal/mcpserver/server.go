@@ -428,9 +428,6 @@ func coreOptionsFromOptions(opts Options) CoreOptions {
 // get one from NewServer; package tests that build a literal Server with only
 // opts/registry get a Core over those same fields.
 func (s *Server) coreForCall() *Core {
-	if s.Core != nil {
-		return s.Core
-	}
 	s.coreInitMu.Lock()
 	defer s.coreInitMu.Unlock()
 	if s.Core != nil {
