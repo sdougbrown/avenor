@@ -1,10 +1,9 @@
-import { SUPERVISOR_RUN_ID, type BridgeClient } from '@dougbots/avenor-core'
+import type { BridgeClient } from '@dougbots/avenor-core'
 import { inboundMessage } from './inbound.js'
 import type { ParentAgent } from './types.js'
 import type { DelegationTracker } from './provider.js'
 import { callTool } from './tool-defaults.js'
 
-export const HOST_RUN_ID = SUPERVISOR_RUN_ID
 export type DshBridge = Pick<BridgeClient, 'start' | 'sessionBind' | 'sessionInbound' | 'toolCall' | 'onNotification' | 'close'>
 
 export interface MessagingSurface {
