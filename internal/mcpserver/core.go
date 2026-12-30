@@ -1447,7 +1447,9 @@ func (c *Core) readRunEvents(ctx context.Context, cl ControlClient, ri *RunInfo,
 			if dialErr != nil {
 				return nil, 0, nil, dialErr
 			}
-			defer cleanup()
+			if cleanup != nil {
+				defer cleanup()
+			}
 		}
 		window := limit
 		if afterSeq != nil || len(types) > 0 || window <= 0 {
