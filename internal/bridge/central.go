@@ -16,6 +16,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging/localhttp"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/peeridentity"
+	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 type generation struct {
@@ -31,7 +32,7 @@ type generation struct {
 }
 
 func (s *session) configureCentral(raw json.RawMessage) error {
-	if s.host == "dsh" || os.Getenv("AVENOR_RUN_ID") != "" || os.Getenv("AVENOR_RUNTIME_ID") != "" || os.Getenv("AVENOR_BROKER_TOKEN") != "" || string(raw) == "false" {
+	if s.host == "dsh" || os.Getenv(runtime.EnvBrokerRunID) != "" || os.Getenv(runtime.EnvRuntimeID) != "" || os.Getenv(runtime.EnvBrokerToken) != "" || string(raw) == "false" {
 		return nil
 	}
 	var cfg brokeradmin.ClientConfig
@@ -88,6 +89,9 @@ func (s *session) startGeneration(ctx context.Context, id string) (*generation, 
 	if ctx.Err() != nil || g.primary() == nil {
 		g.close()
 		return nil, errors.Join(err, ctx.Err())
+	}
+	if g.local == nil {
+		s.notice(ctx, id, "local", err, "bind_failed", "local binding failed; only central messaging is available", false)
 	}
 	return g, nil
 }

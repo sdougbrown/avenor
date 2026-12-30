@@ -19,6 +19,7 @@ import {
   BridgeClient,
   boundFinalOutput,
   codeFence,
+  DEFAULT_RUN_REDUCER_LIMITS,
   extractTurnText,
   isValidBrokerSessionId,
   isTerminalStatus,
@@ -139,19 +140,10 @@ const FINAL_OUTPUT_CHARS = 1_500
 const METADATA_TEXT_CHARS = 400
 const TRANSCRIPT_PREVIEW_ENTRIES = 3
 
-const EMPTY_SNAPSHOT_LIMITS = {
-  transcript_entries: 64,
-  text_chars: 4_000,
-  tool_preview_chars: 1_000,
-  tools: 24,
-  permissions: 16,
-  legacy_keys: 128,
-}
-
 function emptySnapshot(identity: RunSnapshotView['identity'] = {}): RunSnapshotView {
   return {
     identity,
-    limits: { ...EMPTY_SNAPSHOT_LIMITS },
+    limits: { ...DEFAULT_RUN_REDUCER_LIMITS },
     ended: false,
     assistant_text: '',
     thought_text: '',

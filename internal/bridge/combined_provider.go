@@ -12,9 +12,8 @@ import (
 // Origins outlive individual tool calls, but never cross session generations.
 // Equal ids from independent authorities are not credentials.
 type origins struct {
-	mu    sync.Mutex
-	ids   map[string]origin
-	order []string
+	mu  sync.Mutex
+	ids map[string]origin
 }
 
 type origin struct {
@@ -37,11 +36,7 @@ func (o *origins) remember(id string, p origin) {
 		}
 		return
 	}
-	if len(o.order) >= 1024 {
-		delete(o.ids, o.order[0])
-		o.order = o.order[1:]
-	}
-	o.order = append(o.order, id)
+	// Withdrawal and resume must route back to the original broker for the entire generation.
 	o.ids[id] = p
 }
 func (o *origins) owner(id string) origin {

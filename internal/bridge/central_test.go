@@ -26,6 +26,16 @@ func topLevel(t *testing.T, url string) *host {
 	h.call("bridge.init", fmt.Sprintf(`{"host":"opencode","protocol_version":1,"central":{"broker_url":%q}}`, url))
 	return h
 }
+
+func bindCentralOnly(h *host, params string) map[string]any {
+	h.t.Helper()
+	h.rpc(1, "session.bind", params)
+	if n := h.notification("bridge.notice"); n["scope"] != "local" || n["terminal"] != false || n["code"] != "bind_failed" {
+		h.t.Fatal(n)
+	}
+	return h.expect("1", 0).Result.(map[string]any)
+}
+
 func TestCentralRetryPublishRetire(t *testing.T) {
 	var attempts atomic.Int32
 	requests := make(chan map[string]any, 10)
@@ -56,7 +66,7 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 	if attempts.Load() != 0 {
 		t.Fatal("title triggered binding")
 	}
-	b := h.call("session.bind", bindA)
+	b := bindCentralOnly(h, bindA)
 	first, second := <-requests, <-requests
 	if first["token"] == nil || first["token"] != second["token"] || first["run_id"] != second["run_id"] || first["node_token"] != nil || first["run_id"] != b["run_id"] {
 		t.Fatal("registration did not reuse peer identity")
@@ -117,7 +127,7 @@ func TestCentralTerminalReleasesLockAndRefusesSenderSwitch(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 			h := topLevel(t, srv.URL)
-			b := h.call("session.bind", `{"session_id":"alice","start_inbound":true}`)
+			b := bindCentralOnly(h, `{"session_id":"alice","start_inbound":true}`)
 			close(allow)
 			if n := h.notification("bridge.notice"); n["terminal"] != true || n["scope"] != "central" || n["code"] != "peer_retired" {
 				t.Fatal(n)
@@ -164,7 +174,7 @@ func TestLifecycleAndOrdinaryTellDeliveryFailure(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	h := topLevel(t, srv.URL)
-	b := h.call("session.bind", `{"session_id":"alice","start_inbound":true}`)
+	b := bindCentralOnly(h, `{"session_id":"alice","start_inbound":true}`)
 	close(allow)
 	if n := h.notification("inbound.ask"); n["message"] != "hello" || n["expects_reply"] != false {
 		t.Fatal(n)

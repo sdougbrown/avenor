@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -142,6 +143,9 @@ func TestCombinedAskAndResumeStayOnOrigin(t *testing.T) {
 	visible = nil
 	_, _ = p.Send(ctx, messaging.SendRequest{})
 	_, _ = p.Resume(ctx, messaging.ResumeRequest{Target: "child"})
+	for i := range 1024 {
+		p.outgoing.remember(strconv.Itoa(i), origin{provider: central})
+	}
 	next := CombinedProvider{Provider: central, outgoing: p.outgoing, resumed: p.resumed}
 	_, _ = next.Withdraw(ctx, messaging.WithdrawRequest{MessageID: "ask1"})
 	if local.sent != 1 || local.withdrawn != 1 || central.withdrawn != 0 {

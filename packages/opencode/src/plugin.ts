@@ -64,5 +64,4 @@ export async function createAvenorPlugin(
 }
 
 /** The V1 plugin entrypoint. OpenCode 2 uses the default export in index.ts. */
-/** The V1 plugin entrypoint. OpenCode 2 uses the default export in index.ts. */
 export const AvenorPlugin: Plugin = async (ctx) => createAvenorPlugin(ctx)

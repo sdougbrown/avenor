@@ -42,7 +42,7 @@ func TestSlowRetireDoesNotBlockConversationOperations(t *testing.T) {
 	}))
 	defer srv.Close()
 	h := topLevel(t, srv.URL)
-	h.call("session.bind", bindA)
+	bindCentralOnly(h, bindA)
 	h.rpc(2, "session.unbind", bindA)
 	select {
 	case <-retireStarted:

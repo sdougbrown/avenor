@@ -31,7 +31,7 @@ func TestPublishFailsOnTransientErrorAndRefusesInvalidTitle(t *testing.T) {
 	}))
 	defer srv.Close()
 	h := topLevel(t, srv.URL)
-	h.call("session.bind", bindA)
+	bindCentralOnly(h, bindA)
 
 	h.rpc(2, "session.harness_name", `{"session_id":"alice","title":"first"}`)
 	if notice := h.notification("bridge.notice"); notice["code"] == "" {
