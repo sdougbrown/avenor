@@ -44,18 +44,23 @@ func (b *bindingState) resolveDefaultName(ctx context.Context, s *session, p ses
 		}
 		name = defaultHostLabel(s.host, p.Dir, top, id, taken)
 	}
+	return b.applyDefaultName(ctx, name)
+}
+
+func (b *bindingState) applyDefaultName(ctx context.Context, name string) (string, bool) {
 	if !messaging.ValidSessionName(name) {
 		return "", false
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	result, err := b.provider.RenameDefault(ctx, name)
-	if err == nil {
-		label := result.Label
-		if label == "" {
-			label = name
-		}
-		return label, true
+	if err != nil {
+		return "", false
 	}
-	return "", false
+	if result.Label != "" {
+		return result.Label, true
+	}
+	return name, true
 }
 
 // A nil listing means occupancy is unknown, not that the name is free.

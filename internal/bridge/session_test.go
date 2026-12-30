@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/askclaim"
 	"github.com/sdougbrown/avenor/internal/childmessaging"
 	"github.com/sdougbrown/avenor/internal/feed"
+	"github.com/sdougbrown/avenor/internal/mcpserver"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
@@ -37,7 +38,7 @@ type bindingClient struct {
 }
 
 func (c *bindingClient) MessageBindContext(ctx context.Context, r messaging.MessageBindRequest) (messaging.MessageBindResult, error) {
-	if r.Host != "dsh" {
+	if r.Host != "dsh" && r.Host != "opencode" {
 		return messaging.MessageBindResult{}, errors.New("wrong host")
 	}
 	n := c.binds.Add(1)
@@ -379,5 +380,167 @@ func TestHostFallbackRetriesStalePeers(t *testing.T) {
 	got := h.call("tool.call", `{"tool":"peers","args":{"action":"list"}}`)
 	if got["is_error"] != false || c.preflights.Load() != 2 || c.binds.Load() != 0 {
 		t.Fatal(got, c.preflights.Load())
+	}
+}
+
+func TestShutdownToolUnbindsInFlightBind(t *testing.T) {
+	t.Setenv("AVENOR_HOME", t.TempDir())
+	b := broker.New("")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Stop() })
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	cl := &bindingClient{
+		control: &control{spawned: make(chan map[string]any, 1), waiting: make(chan struct{})},
+		broker:  b,
+		before: func(_ context.Context, n int32) error {
+			if n == 1 {
+				close(started)
+				<-release
+			}
+			return nil
+		},
+	}
+	cl.endpoint.Store(b.URL())
+	defer closeIfNeeded(release)
+
+	s := &session{
+		host:          "dsh",
+		opts:          mcpserver.CoreOptions{ControlClient: cl, SupervisorSocket: "sock"},
+		ctx:           t.Context(),
+		output:        t.Context(),
+		notifications: make(chan notification, 8),
+	}
+	if res := s.init(request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "bridge.init", Params: json.RawMessage(`{"protocol_version":1,"host":"dsh"}`)}); res.Error != nil {
+		t.Fatalf("init: %+v", res.Error)
+	}
+
+	bindRes := make(chan response, 1)
+	go func() {
+		bindRes <- s.handle(t.Context(), request{
+			JSONRPC: "2.0", ID: json.RawMessage("2"), Method: "session.bind",
+			Params: json.RawMessage(`{"session_id":"alice","start_inbound":true}`),
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(budget):
+		t.Fatal("bind did not reach owner")
+	}
+	rawConv, ok := s.conversations.Load("alice")
+	if !ok {
+		t.Fatal("missing conversation")
+	}
+	conv := rawConv.(*conversation)
+
+	shutdownRes := make(chan response, 1)
+	go func() {
+		shutdownRes <- s.handle(t.Context(), request{
+			JSONRPC: "2.0", ID: json.RawMessage("3"), Method: "tool.call",
+			Params: json.RawMessage(`{"tool":"shutdown","args":{}}`),
+		})
+	}()
+
+	// Wait until shutdown's unbindMatching holds conv.cleanup (blocking on the
+	// in-flight bind) or returns prematurely (which fails the test).
+	deadline := time.Now().Add(budget)
+	for {
+		select {
+		case res := <-shutdownRes:
+			closeIfNeeded(release)
+			t.Fatalf("shutdown returned before in-flight bind finished: %+v", res)
+		default:
+		}
+		if !conv.cleanup.TryLock() {
+			break
+		}
+		conv.cleanup.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for shutdown to enter unbindMatching")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+
+	var bRes, sRes response
+	select {
+	case bRes = <-bindRes:
+	case <-time.After(budget):
+		t.Fatal("timed out waiting for bind response")
+	}
+	select {
+	case sRes = <-shutdownRes:
+	case <-time.After(budget):
+		t.Fatal("timed out waiting for shutdown response")
+	}
+	if sRes.Error != nil {
+		t.Fatalf("shutdown error: %+v", sRes.Error)
+	}
+	if bRes.Error == nil {
+		t.Fatalf("in-flight bind succeeded across supervisor shutdown: %+v", bRes.Result)
+	}
+	if s.bound("alice") != nil {
+		t.Fatal("conversation remained bound after supervisor shutdown")
+	}
+	checkLock(t, cl, false)
+
+	// Rebinding now creates a fresh generation; an unrelated supervisor unbind
+	// must leave it intact.
+	started2, release2 := make(chan struct{}), make(chan struct{})
+	cl.before = func(_ context.Context, n int32) error {
+		if n == 2 {
+			close(started2)
+			<-release2
+		}
+		return nil
+	}
+	defer closeIfNeeded(release2)
+	bind2 := make(chan response, 1)
+	go func() {
+		bind2 <- s.handle(t.Context(), request{
+			JSONRPC: "2.0", ID: json.RawMessage("4"), Method: "session.bind",
+			Params: json.RawMessage(bindA),
+		})
+	}()
+	select {
+	case <-started2:
+	case <-time.After(budget):
+		t.Fatal("second bind did not reach owner")
+	}
+	otherDone := make(chan struct{})
+	go func() {
+		s.unbindSupervisor("other-sock")
+		close(otherDone)
+	}()
+	deadline = time.Now().Add(budget)
+	for {
+		if !conv.cleanup.TryLock() {
+			break
+		}
+		conv.cleanup.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for unrelated unbindSupervisor")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release2)
+	select {
+	case <-otherDone:
+	case <-time.After(budget):
+		t.Fatal("unrelated unbindSupervisor did not finish")
+	}
+	select {
+	case res := <-bind2:
+		if res.Error != nil {
+			t.Fatalf("bind2 failed after unrelated supervisor unbind: %+v", res.Error)
+		}
+	case <-time.After(budget):
+		t.Fatal("bind2 did not finish")
+	}
+	if s.bound("alice") == nil || cl.binds.Load() != 2 {
+		t.Fatalf("bound=%v binds=%d, want bound with 2 binds", s.bound("alice") != nil, cl.binds.Load())
 	}
 }

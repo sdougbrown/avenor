@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -16,6 +18,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/peeridentity"
+	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
 
 func topLevel(t *testing.T, url string) *host {
@@ -239,5 +242,57 @@ func TestCentralPersistenceRollback(t *testing.T) {
 	h.expect("2", -32603)
 	if !retired.Load() {
 		t.Fatal("peer left registered after persistence failure")
+	}
+}
+
+func TestDualBindingUsesSingleLabelForLocalAndCentral(t *testing.T) {
+	for _, name := range []string{"AVENOR_RUN_ID", "AVENOR_RUNTIME_ID", "AVENOR_BROKER_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	dir := filepath.Join(t.TempDir(), "acme")
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	var sessionLists atomic.Int32
+	renames := make(chan map[string]any, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/register":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(body)
+		case "/sessions":
+			sessionLists.Add(1)
+			fmt.Fprintf(w, `{"messaging_protocol":%d,"generation":"central","sessions":[{"run_id":"other","label":"opencode-acme"}]}`, messaging.ProtocolVersion)
+		case "/rename":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			renames <- body
+			_ = json.NewEncoder(w).Encode(map[string]any{"run_id": body["run_id"], "label": body["name"]})
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	b := broker.New("")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Stop() })
+	cl := &bindingClient{control: &control{spawned: make(chan map[string]any, 1), waiting: make(chan struct{})}, broker: b}
+	cl.endpoint.Store(b.URL())
+	h := startWithClient(t, "opencode", cl)
+	h.call("bridge.init", fmt.Sprintf(`{"host":"opencode","protocol_version":1,"central":{"broker_url":%q}}`, srv.URL))
+
+	params, _ := json.Marshal(map[string]string{"session_id": "alice", "dir": dir})
+	got := h.call("session.bind", string(params))
+	if got["label"] != "opencode-acme" {
+		t.Fatalf("local label = %#v, want opencode-acme", got["label"])
+	}
+	rename := <-renames
+	if rename["name"] != "opencode-acme" || rename["default"] != true {
+		t.Fatalf("central rename = %#v, want opencode-acme default rename", rename)
+	}
+	if n := sessionLists.Load(); n != 1 {
+		t.Fatalf("central /sessions calls = %d, want 1 (protocol preflight only, no extra listing)", n)
 	}
 }

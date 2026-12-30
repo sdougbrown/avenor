@@ -39,10 +39,11 @@ type conversation struct {
 }
 
 type bindAttempt struct {
-	done     chan struct{}
-	finished chan struct{}
-	cancel   context.CancelFunc
-	err      error
+	done        chan struct{}
+	finished    chan struct{}
+	cancel      context.CancelFunc
+	err         error
+	unbindPaths map[string]struct{}
 }
 
 type bindingState struct {
@@ -171,10 +172,10 @@ func (s *session) handle(ctx context.Context, r request) response {
 	if !b.named && !b.naming && (p.Dir != "" || p.Label != "") {
 		b.naming = true
 		c.mu.Unlock()
-		if g.central != nil && g.central != b {
-			g.central.resolveDefaultName(ctx, s, p)
-		}
 		label, named := b.resolveDefaultName(ctx, s, p)
+		if g.central != nil && g.central != b && named {
+			g.central.applyDefaultName(ctx, label)
+		}
 		c.mu.Lock()
 		b.naming = false
 		if c.current == g && named {
@@ -219,7 +220,14 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 			defer cancel()
 			b, err := s.startGeneration(bindCtx, id)
 			c.mu.Lock()
-			if c.attempt != a {
+			_, pathUnbound := a.unbindPaths[localPath(b)]
+			if c.attempt != a || (err == nil && pathUnbound) {
+				if c.attempt == a {
+					c.attempt = nil
+					c.state = unbound
+					a.err = errors.New("session unbound")
+					close(a.done)
+				}
 				c.mu.Unlock()
 				if b != nil {
 					b.close()
@@ -294,23 +302,42 @@ func (c *conversation) stopInboundWorker() {
 	}
 }
 
-func (c *conversation) unbind() { c.unbindMatching(nil) }
+func localPath(g *generation) string {
+	if g == nil || g.local == nil {
+		return ""
+	}
+	return g.local.path
+}
+
+func (c *conversation) unbind() { c.unbindMatching("", nil) }
 
 func (c *conversation) unbindSupervisor(path string) {
 	if path == "" {
 		return
 	}
-	c.unbindMatching(func(g *generation) bool { return g.local != nil && g.local.path == path })
+	c.unbindMatching(path, func(g *generation) bool { return localPath(g) == path })
 }
 
 // unbindMatching detaches the current generation under c.mu, then runs the
 // blocking inbound stop and generation close (which includes network retire and
 // disk cleanup) without holding the conversation lock.
-func (c *conversation) unbindMatching(match func(*generation) bool) {
+func (c *conversation) unbindMatching(path string, match func(*generation) bool) {
 	c.cleanup.Lock()
 	defer c.cleanup.Unlock()
 	c.mu.Lock()
 	if match != nil {
+		for c.state == binding && c.attempt != nil {
+			a := c.attempt
+			if path != "" {
+				if a.unbindPaths == nil {
+					a.unbindPaths = make(map[string]struct{})
+				}
+				a.unbindPaths[path] = struct{}{}
+			}
+			c.mu.Unlock()
+			<-a.finished
+			c.mu.Lock()
+		}
 		if c.state != bound || c.current == nil || !match(c.current) {
 			c.mu.Unlock()
 			return
