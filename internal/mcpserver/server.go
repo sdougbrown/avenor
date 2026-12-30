@@ -262,8 +262,9 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Transport == "http" && strings.TrimSpace(opts.AuthToken) == "" {
 		return nil, fmt.Errorf("--transport http requires MCP_AUTH_TOKEN, --auth-token, or --auth-token-file")
 	}
-	if opts.NoAutostart && opts.SupervisorSocket == "" && opts.ControlClient == nil {
-		return nil, fmt.Errorf("--no-autostart requires --supervisor-socket")
+	core, err := NewCore(coreOptionsFromOptions(opts))
+	if err != nil {
+		return nil, err
 	}
 	hostBind, err := newHostBind(opts.Transport, opts.BindHost, opts.BindSession, opts.BindHandoff)
 	if err != nil {
@@ -278,10 +279,6 @@ func NewServer(opts Options) (*Server, error) {
 		inbox = newMCPInbox()
 	}
 
-	core, err := NewCore(coreOptionsFromOptions(opts))
-	if err != nil {
-		return nil, err
-	}
 	s := &Server{
 		Core:     core,
 		opts:     opts,
