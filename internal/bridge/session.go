@@ -154,7 +154,7 @@ func (s *session) handle(ctx context.Context, r request) response {
 			return r.reply(map[string]bool{"ok": true})
 		}
 		c.mu.Lock()
-		err := c.inbound(s, p.ID, true)
+		err := c.startInbound(s, p.ID)
 		c.mu.Unlock()
 		if err != nil {
 			return r.reject(-32603, err.Error())
@@ -186,7 +186,7 @@ func (s *session) handle(ctx context.Context, r request) response {
 		return r.reject(-32603, "session unbound")
 	}
 	if p.StartInbound {
-		if err := c.inbound(s, p.ID, true); err != nil {
+		if err := c.startInbound(s, p.ID); err != nil {
 			c.mu.Unlock()
 			return r.reject(-32603, err.Error())
 		}
@@ -359,14 +359,7 @@ type notification struct {
 
 // Called with mu held. The worker never takes mu: cancellation interrupts
 // both the broker request and a blocked handoff to the stdio loop.
-func (c *conversation) inbound(s *session, id string, active bool) error {
-	if !active {
-		if c.stopInbound != nil {
-			c.stopInbound()
-			c.stopInbound = nil
-		}
-		return nil
-	}
+func (c *conversation) startInbound(s *session, id string) error {
 	if c.state != bound {
 		return errors.New("session not bound")
 	}

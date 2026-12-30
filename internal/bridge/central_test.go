@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,6 +38,14 @@ func bindCentralOnly(h *host, params string) map[string]any {
 }
 
 func TestCentralRetryPublishRetire(t *testing.T) {
+	data, err := os.ReadFile("testdata/publication.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contract map[string]map[string]any
+	if err := json.Unmarshal(data, &contract); err != nil {
+		t.Fatal(err)
+	}
 	var attempts atomic.Int32
 	requests := make(chan map[string]any, 10)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +53,10 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 			return
+		}
+		if r.URL.Path != "/register" && r.URL.Path != "/retire" {
+			delete(body, "run_id")
+			delete(body, "token")
 		}
 		requests <- body
 		switch r.URL.Path {
@@ -55,7 +68,7 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 			json.NewEncoder(w).Encode(body)
 		case "/session_name":
 			w.WriteHeader(400)
-			fmt.Fprint(w, `{"code":"invalid-name"}`)
+			json.NewEncoder(w).Encode(contract["refusal"])
 		case "/retire":
 			w.WriteHeader(503)
 		}
@@ -75,7 +88,7 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 		t.Fatal("no record")
 	}
 	h.call("session.activity", `{"session_id":"alice","status":"running","pending_permission":true}`)
-	if body := <-requests; body["status"] != "running" || body["pending_permission"] != true || body["backend"] != "opencode" {
+	if body := <-requests; !reflect.DeepEqual(body, contract["heartbeat"]) {
 		t.Fatal(body)
 	}
 	for _, dir := range []string{"bad\npath", strings.Repeat("é", 2049)} {
@@ -89,6 +102,10 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 	if body := <-requests; body["stop_reason"] != "max_tokens" || body["truncated"] != true || utf8.RuneCountInString(body["final_output"].(string)) != 4096 {
 		t.Fatal("turn not bounded/normalized")
 	}
+	h.call("session.last_turn", `{"sequence":2,"final_output":"done","stop_reason":"stop"}`)
+	if body := <-requests; !reflect.DeepEqual(body, contract["turn"]) {
+		t.Fatal(body)
+	}
 	h.rpc(2, "session.harness_name", `{"title":"bad"}`)
 	if notice := h.notification("bridge.notice"); notice["code"] != "invalid-name" {
 		t.Fatal(notice)
@@ -96,7 +113,9 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 	if h.expect("2", 0).Result.(map[string]any)["refused"] != true {
 		t.Fatal("missing refusal")
 	}
-	<-requests
+	if body := <-requests; !reflect.DeepEqual(body, contract["title"]) {
+		t.Fatal(body)
+	}
 	h.send(shutdownLine)
 	h.expect("9", 0)
 	if n := h.notification("bridge.notice"); n["scope"] != "central" || n["code"] != "http_503" {
