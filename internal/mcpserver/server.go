@@ -29,7 +29,6 @@ import (
 	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/runstate"
 	"github.com/sdougbrown/avenor/internal/runtime"
-	"github.com/sdougbrown/avenor/internal/runview"
 	"github.com/sdougbrown/avenor/internal/shellquote"
 	"github.com/sdougbrown/avenor/internal/spawnselection"
 	"github.com/sdougbrown/avenor/internal/workflowtool"
@@ -1144,7 +1143,7 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 				return nil, nil, fmt.Errorf("read history: %w", err)
 			}
 			if ok {
-				if preview := runview.BuildInspect(status, history.Events, nil).FinalOutput; preview != "" {
+				if preview := historyResultPreview(status, history.Events); preview != "" {
 					status["final_output"], status["final_output_truncated"] = preview, true
 				}
 			}
@@ -1807,7 +1806,7 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		if cl == nil {
 			var cleanup func()
 			var dialErr error
-			cl, cleanup, dialErr = s.getReadClientForSupervisor(ri.SupervisorID)
+			cl, cleanup, _, dialErr = s.acquireSupervisor(ri.SupervisorID, historyAccess)
 			if dialErr != nil {
 				return nil, nil, dialErr
 			}
@@ -1977,6 +1976,8 @@ type supervisorAccess int
 const (
 	// readAccess acquires a credential-free connection.
 	readAccess supervisorAccess = iota
+	// historyAccess is an optional read that must never launch a supervisor.
+	historyAccess
 	// ownerAccess authenticates as the socket's published owner.
 	ownerAccess
 )
@@ -2059,7 +2060,7 @@ func (s *Server) acquireSupervisor(supervisorID string, access supervisorAccess)
 				s.controlClient = nil
 				return nil, nil, "", fmt.Errorf("supervisor unavailable at %s: %w", s.opts.SupervisorSocket, err)
 			}
-			if access == readAccess {
+			if access != ownerAccess {
 				// The persistent client is the owner connection, so a read-only
 				// call closes its own connection instead of caching it.
 				return cl, func() { cl.Close() }, s.defaultSupervisorPath, nil
@@ -2070,6 +2071,9 @@ func (s *Server) acquireSupervisor(supervisorID string, access supervisorAccess)
 	}
 
 	if s.controlClient == nil || s.controlClient.Closed() {
+		if access == historyAccess {
+			return nil, func() {}, "", nil
+		}
 		if s.opts.NoAutostart {
 			return nil, nil, "", fmt.Errorf("no supervisor running: autostart disabled")
 		}

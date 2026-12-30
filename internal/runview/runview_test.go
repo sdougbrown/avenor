@@ -119,13 +119,15 @@ func TestInspectTerminalPrecedence(t *testing.T) {
 		{"event": "permission.request", "request_id": "pending"},
 	}
 	got := runview.BuildInspect(map[string]any{"status": "failed", "final_output": full}, rows, nil)
-	if !got.Snapshot.Ended || got.PendingPermission != nil || len(got.LiveTools) != 0 || got.Tools[0].Live || got.FinalOutput != full || got.Snapshot.FinalOutput != full {
+	want := strings.Repeat("🐎", 4000)
+	if !got.Snapshot.Ended || got.PendingPermission != nil || len(got.LiveTools) != 0 || got.Tools[0].Live || got.FinalOutput != want || got.Snapshot.FinalOutput != want {
 		t.Fatal("terminal status lost precedence over incomplete replay")
 	}
 	rows = append(rows, map[string]any{"event": "session.end", "final_output": full + "extra"})
 	v := runview.BuildInspect(nil, rows, nil).Snapshot
-	if v.FinalOutput != full || v.Transcript[len(v.Transcript)-1].Text != strings.Repeat("🐎", 3995)+"extra" {
-		t.Error("protocol and display bounds must be independent")
+	want = strings.Repeat("🐎", 3995) + "extra"
+	if v.FinalOutput != want || v.Transcript[len(v.Transcript)-1].Text != want {
+		t.Error("snapshot and transcript must retain the same display tail")
 	}
 }
 

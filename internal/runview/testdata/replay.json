@@ -25,6 +25,11 @@
     ]
   },
   {
+    "name":"output-tail",
+    "limits":{"text_chars":4},
+    "events":[{"event":"session.end","final_output":"head-tail"}]
+  },
+  {
     "name":"resolved-ended",
     "limits":{"tool_preview_chars":3,"transcript_entries":5},
     "events":[

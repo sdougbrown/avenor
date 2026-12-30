@@ -46,7 +46,7 @@ func BuildInspect(status map[string]any, rawEvents []map[string]any, limits *Lim
 	if details, ok := pending.(map[string]any); ok {
 		v.PendingPermission = cmp.Or(permission(details), v.PendingPermission)
 	}
-	v.FinalOutput = events.BoundedFinalOutput(cmp.Or(field(status, "final_output"), v.FinalOutput, v.AssistantText))
+	v.FinalOutput = events.TailRunes(cmp.Or(field(status, "final_output"), v.FinalOutput, v.AssistantText), v.Limits.TextChars)
 	if runstate.IsTurnComplete(runstate.RuntimeStatus(field(status, "status")), runstate.Phase(phase)) {
 		v.finish()
 	}

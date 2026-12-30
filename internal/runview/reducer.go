@@ -170,7 +170,7 @@ func (r *Reducer) ApplyNormalized(e NormalizedEvent) bool {
 		maps.Copy(v.Usage, e.Usage)
 	}
 	if e.FinalOutput != "" {
-		v.FinalOutput = events.BoundedFinalOutput(e.FinalOutput)
+		v.FinalOutput = events.TailRunes(e.FinalOutput, v.Limits.TextChars)
 	}
 	echo := e.Alias && e.SemanticFingerprint != "" && e.SemanticFingerprint == r.lastSemanticFingerprint && e.SourceEvent != r.lastSourceEvent
 	r.lastSourceEvent = e.SourceEvent
@@ -249,7 +249,7 @@ func (v *SnapshotView) finish() {
 	for i := range v.Tools {
 		v.Tools[i].Live = false
 	}
-	v.FinalOutput = cmp.Or(v.FinalOutput, events.BoundedFinalOutput(v.AssistantText))
+	v.FinalOutput = cmp.Or(v.FinalOutput, events.TailRunes(v.AssistantText, v.Limits.TextChars))
 }
 
 func (v *SnapshotView) mergeTool(e NormalizedEvent) {

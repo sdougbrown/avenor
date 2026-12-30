@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/avenor/client"
 )
@@ -85,6 +86,47 @@ func TestEventsHistoryCursorGap(t *testing.T) {
 	page := out.(map[string]any)
 	if page["oldest_seq"] != int64(45) || page["latest_seq"] != int64(46) {
 		t.Fatalf("expected retained start before filtering and cursor at match: %+v", page)
+	}
+}
+
+func TestEventsHistoryNoAutostart(t *testing.T) {
+	old := startSupervisorFunc
+	t.Cleanup(func() { startSupervisorFunc = old })
+	startSupervisorFunc = func(string, time.Duration, string) (*supervisorLifecycle, error) {
+		t.Fatal("history read launched a supervisor")
+		return nil, nil
+	}
+	s, err := NewServer(Options{Transport: "stdio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.registry.Store(&RunInfo{RunID: "public", RuntimeID: "rt_1", EventLogPath: filepath.Join(t.TempDir(), "absent")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.handleAvenorEvents(t.Context(), nil, eventsArgs{RunID: "public"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHistoryWarmResume(t *testing.T) {
+	f := &historyFake{fakeClient: &fakeClient{statusResult: map[string]any{"status": "done"}}, rows: []map[string]any{
+		{"event": "session.end", "seq": 1, "final_output": "old"},
+		{"event": "session.end", "seq": 2},
+	}}
+	s, err := NewServer(Options{Transport: "stdio", ControlClient: f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.registry.Store(&RunInfo{RunID: "public", RuntimeID: "rt_1", EventLogPath: filepath.Join(t.TempDir(), "absent")}); err != nil {
+		t.Fatal(err)
+	}
+	_, out, err := s.handleAvenorResult(t.Context(), nil, resultArgs{RunID: "public"})
+	if err != nil || out.(map[string]any)["output"] != nil {
+		t.Errorf("result: %v %v", out, err)
+	}
+	_, out, err = s.handleAvenorEvents(t.Context(), nil, eventsArgs{RunID: "public"})
+	if err != nil || len(out.(map[string]any)["events"].([]map[string]any)) != 1 {
+		t.Errorf("events: %v %v", out, err)
 	}
 }
 

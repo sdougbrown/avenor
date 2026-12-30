@@ -42,8 +42,35 @@ func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, 
 		if err != nil || s.otherTurnOwnsSentinel(ri, stringField(status, "sentinel_file")) {
 			return client.HistoryResult{}, false, nil
 		}
+		// Warm resumes reuse the runtime ring. Keep the current terminal
+		// event, but never replay a prior turn into the new one.
+		for i := len(result.Events) - 1; i >= 0; i-- {
+			row := result.Events[i]
+			kind := stringField(row, "event")
+			if kind == "" {
+				kind = stringField(row, "type")
+			}
+			if kind == "session.start" {
+				result.Events = result.Events[i:]
+				break
+			}
+			if kind == "session.end" && (i < len(result.Events)-1 || !isTerminalStatus(status)) {
+				result.Events = result.Events[i+1:]
+				break
+			}
+		}
 	}
 	return result, true, nil
+}
+
+// Protocol previews retain the output head, unlike inspect's display tail.
+func historyResultPreview(status map[string]any, rows []map[string]any) string {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if e, ok := runview.NormalizeEvent(rows[i]); ok && e.FinalOutput != "" {
+			return events.BoundedFinalOutput(e.FinalOutput)
+		}
+	}
+	return runview.BuildInspect(status, rows, nil).FinalOutput
 }
 
 type eventPage struct {
