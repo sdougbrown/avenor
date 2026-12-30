@@ -24,17 +24,6 @@ export interface BridgeToolCallResult {
   error_code?: string
 }
 
-export interface BridgeNotification {
-  jsonrpc: '2.0'
-  method: string
-  params?: unknown
-}
-
-export interface BridgeNoticeNotification extends BridgeNotification {
-  method: 'bridge.notice'
-  params: { text: string }
-}
-
 export interface BridgeClientOptions {
   host: BridgeHost
   binaryPath?: string

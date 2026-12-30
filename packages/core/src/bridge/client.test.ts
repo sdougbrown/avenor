@@ -88,18 +88,6 @@ test('abort before send writes nothing; in-flight abort sends one cancellation a
   expect(client.state).toBe('ready')
 })
 
-test('bad notification listeners do not interrupt dispatch or unsubscribe', async () => {
-  const { client, ready, reply } = fixture()
-  await ready()
-  const seen: string[] = []
-  client.onNotification(() => { throw new Error('bad listener') })
-  const off = client.onNotification(msg => seen.push(msg.method))
-  reply({ method: 'bridge.notice' })
-  off()
-  reply({ method: 'other' })
-  expect(seen).toEqual(['bridge.notice'])
-})
-
 test('unexpected exit rejects every pending call with bounded stderr', async () => {
   const { client, child, ready } = fixture()
   await ready()

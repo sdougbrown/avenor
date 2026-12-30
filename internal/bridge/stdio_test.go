@@ -144,18 +144,25 @@ func TestFrameRecovery(t *testing.T) {
 	h.send(initLine)
 	h.expect("1", 0)
 }
+func TestSpawnRejectsParentRoute(t *testing.T) {
+	var call mcpserver.CallContext
+	if _, err := spawnArgs(json.RawMessage(`{"parent_run_id":"parent"}`), &call); err == nil || call.ParentRunID != "" {
+		t.Fatal("accepted a request-supplied parent route")
+	}
+}
+
 func TestConcurrentCallsAndCancelSpawnWait(t *testing.T) {
 	h := start(t, "")
 	h.send(initLine)
 	h.expect("1", 0)
-	h.send(`{"jsonrpc":"2.0","id":"2","method":"tool.call","params":{"tool":"spawn","args":{"prompt":"work","label":"mine","wait":true,"session_id":"s1","agent_profile":"profile","parent_run_id":"parent"}}}`)
+	h.send(`{"jsonrpc":"2.0","id":"2","method":"tool.call","params":{"tool":"spawn","args":{"prompt":"work","label":"mine","wait":true,"session_id":"s1","agent_profile":"profile"}}}`)
 	select {
 	case <-h.cl.waiting:
 	case <-time.After(5 * time.Second):
 		t.Fatal("spawn did not enter wait")
 	}
 	p := <-h.cl.spawned
-	if p["dir"] != "/work" || p["session_id"] != "s1" || p["agent_profile"] != "profile" || p["parent_run_id"] != "parent" {
+	if p["dir"] != "/work" || p["session_id"] != "s1" || p["agent_profile"] != "profile" {
 		t.Fatal(p)
 	}
 	h.send(`{"jsonrpc":"2.0","id":"\u0032","method":"tool.call"}`)

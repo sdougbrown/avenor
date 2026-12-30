@@ -60,7 +60,9 @@ type ToolResult struct {
 type MessageProviderFactory func(ctx context.Context, raw json.RawMessage) (router.Provider, string, func(), error)
 
 // SpawnExtra holds trusted surface-only spawn options that are not part of the
-// MCP spawn schema. Never decode these overrides from tool request data.
+// MCP spawn schema. Never decode them from MCP tool requests. The host that
+// owns the private bridge stdio pipes supplies wait, agent_profile and
+// session_id per call; parent routing still requires a separate binding.
 type SpawnExtra struct {
 	AgentProfile string `json:"agent_profile,omitempty"`
 	SessionID    string `json:"session_id,omitempty"`

@@ -26,7 +26,7 @@ test.skipIf(!binary || binary === resolveFakeAvenorBinary())('real bridge starts
     expect(sockets()).toHaveLength(0)
     const status = await client.toolCall('status')
     expect(status.is_error).toBe(false)
-    expect(status.structured).toBeDefined()
+    expect(status.structured).toEqual({ runs: [], count: 0 })
     expect(sockets().length).toBeGreaterThan(0)
     const children = process.platform === 'linux'
       ? readdirSync(`/proc/${child.pid}/task`).flatMap(tid => {

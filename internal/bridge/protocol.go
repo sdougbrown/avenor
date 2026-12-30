@@ -155,7 +155,10 @@ func spawnArgs(raw json.RawMessage, call *mcpserver.CallContext) (json.RawMessag
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	for name, dst := range map[string]any{"wait": &call.SpawnExtra.Wait, "agent_profile": &call.SpawnExtra.AgentProfile, "session_id": &call.SpawnExtra.SessionID, "parent_run_id": &call.ParentRunID} {
+	if _, ok := args["parent_run_id"]; ok {
+		return nil, errors.New("parent_run_id requires a bound parent route")
+	}
+	for name, dst := range map[string]any{"wait": &call.SpawnExtra.Wait, "agent_profile": &call.SpawnExtra.AgentProfile, "session_id": &call.SpawnExtra.SessionID} {
 		if v, ok := args[name]; ok {
 			if err := json.Unmarshal(v, dst); err != nil {
 				return nil, err
