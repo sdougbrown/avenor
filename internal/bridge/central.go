@@ -83,7 +83,7 @@ func (s *session) startGeneration(ctx context.Context, id string) (*generation, 
 		g.central = central
 		if centralErr != nil {
 			s.notice(ctx, id, "central", centralErr, "registration_failed", "central registration failed; messaging unavailable", true)
-			err = centralErr
+			err = errors.Join(err, centralErr)
 		}
 	}
 	if ctx.Err() != nil || g.primary() == nil {

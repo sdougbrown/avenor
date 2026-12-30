@@ -296,3 +296,19 @@ func TestDualBindingUsesSingleLabelForLocalAndCentral(t *testing.T) {
 		t.Fatalf("central /sessions calls = %d, want 1 (protocol preflight only, no extra listing)", n)
 	}
 }
+
+func TestStartGenerationJoinsLocalAndCentralErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"code":"auth_rejected","message":"bad token"}`)
+	}))
+	t.Cleanup(srv.Close)
+	h := topLevel(t, srv.URL)
+	h.rpc(2, "session.bind", bindA)
+	h.notification("bridge.notice")
+	res := h.expect("2", -32603)
+	msg := res.Error.Message
+	if !strings.Contains(msg, "supervisor does not support conversation binding") || !strings.Contains(msg, "401") {
+		t.Fatalf("joined bind error = %q, want both local and central causes", msg)
+	}
+}
