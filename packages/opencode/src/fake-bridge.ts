@@ -257,8 +257,6 @@ export function fakeBridge() {
       state.closed++
       for (const id of watches.keys()) closeWatch(id, 'bridge_disconnected')
     },
-    // Fake-side helpers used only by tests (not part of the bridge contract).
-    ...({} as object),
   }
 
   return {

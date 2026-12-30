@@ -78,6 +78,13 @@ func TestCentralRetryPublishRetire(t *testing.T) {
 	if body := <-requests; body["status"] != "running" || body["pending_permission"] != true || body["backend"] != "opencode" {
 		t.Fatal(body)
 	}
+	for _, dir := range []string{"bad\npath", strings.Repeat("é", 2049)} {
+		params, _ := json.Marshal(map[string]string{"session_id": "alice", "status": "running", "dir": dir})
+		h.call("session.activity", string(params))
+		if body := <-requests; body["dir"] != nil || body["repo"] != nil || body["status"] != "running" {
+			t.Fatal("invalid metadata sent with heartbeat")
+		}
+	}
 	h.call("session.last_turn", fmt.Sprintf(`{"sequence":1,"stop_reason":"length","final_output":%q}`, strings.Repeat("🎲", 5000)))
 	if body := <-requests; body["stop_reason"] != "max_tokens" || body["truncated"] != true || utf8.RuneCountInString(body["final_output"].(string)) != 4096 {
 		t.Fatal("turn not bounded/normalized")

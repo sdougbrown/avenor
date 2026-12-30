@@ -761,7 +761,14 @@ type HeartbeatRequest struct {
 }
 
 func (t *Transport) Heartbeat(ctx context.Context, r HeartbeatRequest) error {
-	return t.getBrokerJSON(ctx, http.MethodPost, "/heartbeat", "", map[string]any{"backend": r.Backend, "session_id": r.SessionID, "dir": r.Dir, "repo": r.Repo, "status": r.Status, "pending_permission": r.PendingPermission}, nil)
+	body := map[string]any{"backend": r.Backend, "session_id": r.SessionID, "status": r.Status, "pending_permission": r.PendingPermission}
+	if r.Dir != "" && len(r.Dir) <= 4096 && !strings.ContainsAny(r.Dir, "\x00\r\n") {
+		body["dir"] = r.Dir
+	}
+	if r.Repo != "" && len(r.Repo) <= 256 && !strings.ContainsAny(r.Repo, "\x00\r\n") {
+		body["repo"] = r.Repo
+	}
+	return t.getBrokerJSON(ctx, http.MethodPost, "/heartbeat", "", body, nil)
 }
 
 func (t *Transport) SetSessionName(ctx context.Context, name string) error {
