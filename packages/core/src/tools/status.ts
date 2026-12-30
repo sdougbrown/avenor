@@ -89,7 +89,7 @@ function presentStatus(source: Record<string, unknown> | null, sentinel: Record<
 
 function normalizePermission(raw: Record<string, unknown> | null | undefined): StatusResult['pending_permission'] | undefined {
   if (!raw) return undefined
-  const request_id = stringField(raw, 'request_id', 'requestID') ?? ''
+  const request_id = stringField(raw, 'request_id', 'requestID', 'requestId') ?? ''
   const description =
     stringField(raw, 'description', 'question', 'tool', 'title') ?? ''
   const optionsRaw = raw.options
@@ -115,7 +115,7 @@ function normalizePermission(raw: Record<string, unknown> | null | undefined): S
   return { request_id, description, options }
 }
 
-function extractPendingPermission(liveStatus: Record<string, unknown> | null): StatusResult['pending_permission'] | undefined {
+export function extractPendingPermission(liveStatus: Record<string, unknown> | null): StatusResult['pending_permission'] | undefined {
   if (!liveStatus) return undefined
 
   const permission = normalizePermission(asRecord(liveStatus.permission))

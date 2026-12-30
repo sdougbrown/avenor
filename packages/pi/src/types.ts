@@ -1,3 +1,4 @@
+import { extractPendingPermission } from '@dougbots/avenor-core'
 import type { RunPermissionSummary, StatusListResult, StatusResult, TerminalStatus } from '@dougbots/avenor-core'
 
 function recordValue(value: unknown): Record<string, unknown> | undefined {
@@ -6,57 +7,10 @@ function recordValue(value: unknown): Record<string, unknown> | undefined {
     : undefined
 }
 
-function pickString(record: Record<string, unknown>, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    const value = record[key]
-    if (typeof value === 'string' && value) return value
-  }
-  return undefined
-}
-
-/**
- * Normalize the permissions shape Go status carries on the wire, accepting
- * both the `{ pending_permission: true, permission: { ... } }` form and an
- * already-normalized `pending_permission` object.
- */
 export function normalizePendingPermission(source: unknown): RunPermissionSummary | undefined {
   const record = recordValue(source)
-  if (!record) return undefined
-  const direct = record.pending_permission
-  let candidate: Record<string, unknown> | undefined
-  if (recordValue(direct)) {
-    const object = recordValue(direct)!
-    // An already-shaped object stays as-is so callers see the broker's fields
-    // unchanged; only the boolean + permission split needs flattening.
-    if (typeof object.description === 'string' || Array.isArray(object.options)) {
-      return object as unknown as RunPermissionSummary
-    }
-    candidate = object
-  }
-  else if (direct === false) return undefined
-  else if (direct === true || direct === undefined || direct === null) candidate = recordValue(record.permission)
-  if (!candidate) return undefined
-
-  const request_id = pickString(candidate, 'request_id', 'requestId') ?? ''
-  const description = pickString(candidate, 'description', 'question', 'tool', 'title') ?? ''
-  const rawOptions = Array.isArray(candidate.options) ? candidate.options : []
-  const options = rawOptions.flatMap(item => {
-    const option = recordValue(item)
-    if (!option) return []
-    const option_id = pickString(option, 'option_id', 'optionId') ?? ''
-    const label = pickString(option, 'label', 'name') ?? ''
-    const kind = pickString(option, 'kind') ?? ''
-    return [{
-      option_id,
-      label,
-      kind,
-      ...((option.requires_message === true || option.requiresMessage === true)
-        ? { requires_message: true }
-        : {}),
-    }]
-  })
-  if (!request_id && !description && options.length === 0) return undefined
-  return { request_id, description, options }
+  if (!record || record.pending_permission === false) return undefined
+  return extractPendingPermission(record)
 }
 
 /** Return a status/view record with its pending permission normalized. */
