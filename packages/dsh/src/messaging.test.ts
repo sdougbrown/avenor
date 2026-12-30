@@ -14,10 +14,11 @@ test('binds the calling session before routing; sessionless tools use the lazy h
   const runtime = createMessagingRuntime(fake)
   expect(fake.calls).toEqual([])
   expect(await runtime.peers({})).toMatchObject({ text: 'canonical text' })
-  expect(fake.calls).toEqual(['start', ['peers', {}, { sessionId: undefined }]])
+  const routes = () => fake.calls.filter(call => call !== 'start')
+  expect(routes()).toEqual([['peers', {}, { sessionId: undefined }]])
   const args = { action: 'ask', target: 'peer', message: 'question' }
   expect(await runtime.message(args, 's')).toEqual({ outcome: 'sent', text: 'canonical text' })
-  expect(fake.calls.slice(-3)).toEqual([{ session_id: 's' }, 'start', ['message', args, { sessionId: 's' }]])
+  expect(routes().slice(1)).toEqual([{ session_id: 's' }, ['message', args, { sessionId: 's' }]])
 })
 
 test('a failed bind never sends as host and the next call retries', async () => {

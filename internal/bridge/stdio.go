@@ -135,6 +135,45 @@ serve:
 	// A blocking inherited descriptor can block Close itself. Process exit
 	// remains bounded even if a peer holds the other end open indefinitely.
 	go in.Close()
+	// Keep the writer open until all in-flight destructive polls finish.
+	// Explicit unbind still interrupts a blocked request or handoff.
+	pollsDone := make(chan struct{})
+	go func() {
+		defer close(pollsDone)
+		s.conversations.Range(func(_, value any) bool {
+			c := value.(*conversation)
+			c.mu.Lock()
+			done := c.inboundDone
+			c.mu.Unlock()
+			if done != nil {
+				select {
+				case <-done:
+				case <-drainDeadline.Done():
+					return false
+				}
+			}
+			return true
+		})
+	}()
+drain:
+	for {
+		select {
+		case <-pollsDone:
+			break drain
+		case <-broken.Done():
+			break drain
+		case <-drainDeadline.Done():
+			break drain
+		case n := <-s.notifications:
+			select {
+			case replies <- n:
+			case <-broken.Done():
+				break drain
+			case <-drainDeadline.Done():
+				break drain
+			}
+		}
+	}
 	close(replies)
 	drained := make(chan struct{})
 	go func() {

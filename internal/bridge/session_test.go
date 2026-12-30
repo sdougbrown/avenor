@@ -193,6 +193,54 @@ func TestSessionInboundToggleAndShutdown(t *testing.T) {
 	h.wait()
 	checkLock(t, c, false)
 }
+func TestShutdownDrainsPoll(t *testing.T) {
+	h, c := startDSH(t, nil)
+	target, err := url.Parse(c.broker.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	ready, release := make(chan struct{}), make(chan struct{})
+	proxy.ModifyResponse = func(res *http.Response) error {
+		if res.Request.URL.Path == "/poll-control" {
+			close(ready)
+			select {
+			case <-release:
+			case <-res.Request.Context().Done():
+			}
+		}
+		return nil
+	}
+	srv := httptest.NewServer(proxy)
+	t.Cleanup(srv.Close)
+	defer closeIfNeeded(release)
+	c.endpoint.Store(srv.URL)
+	h.call("session.bind", bindA)
+	h.call("session.bind", `{"session_id":"bob"}`)
+	h.call("tool.call", `{"tool":"message","session_id":"alice","args":{"action":"tell","target":"bob","message":"last"}}`)
+	h.call("session.inbound", `{"session_id":"bob","active":true}`)
+	select {
+	case <-ready:
+	case <-time.After(budget):
+		t.Fatal("no poll response")
+	}
+	h.send(shutdownLine)
+	h.expect("9", 0)
+	close(release)
+	var n notification
+	if err := h.out.Decode(&n); err != nil || n.Method != "inbound.ask" {
+		t.Fatalf("final notification: %v %+v", err, n)
+	}
+	h.wait()
+}
+func closeIfNeeded(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
 func TestSessionBrokerAskReply(t *testing.T) {
 	h, c := startDSH(t, nil)
 	target, err := url.Parse(c.broker.URL())

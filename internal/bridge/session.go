@@ -31,6 +31,7 @@ type conversation struct {
 	attempt     *bindAttempt
 	current     *bindingState
 	stopInbound func()
+	inboundDone <-chan struct{}
 }
 
 type bindAttempt struct {
@@ -279,7 +280,12 @@ func (c *conversation) inbound(s *session, id string, active bool) error {
 		return errors.New("session not bound")
 	}
 	if c.stopInbound != nil {
-		return nil
+		select {
+		case <-c.inboundDone:
+			c.stopInbound = nil // Terminal broker refusal; retry on explicit activation.
+		default:
+			return nil
+		}
 	}
 	if err := s.ctx.Err(); err != nil {
 		return err
@@ -293,14 +299,18 @@ func (c *conversation) inbound(s *session, id string, active bool) error {
 	if held {
 		return errors.New("inbox consumer lock held by another consumer")
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
+	ctx, cancel := context.WithCancel(context.WithoutCancel(s.ctx))
 	done := make(chan struct{})
+	c.inboundDone = done
 	c.stopInbound = func() { cancel(); <-done }
 	go func() {
 		defer close(done)
+		defer cancel()
 		defer unlock()
 		_ = feed.Consume(ctx, feed.ConsumerConfig{
 			Surface: b.provider.Surface(), RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL, AsksDir: b.provider.Dir,
+			// Shutdown stops new polls but lets a destructive read finish.
+			Alive:          func() bool { return s.ctx.Err() == nil },
 			CancelInFlight: true, Log: s.opts.Stderr, LogPrefix: "avenor bridge",
 			OnRow: func(msg feed.Message) error {
 				if ctx.Err() != nil {
