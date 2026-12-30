@@ -21,7 +21,7 @@ func TestBridgeFlags(t *testing.T) {
 	}{
 		{[]string{"--host", "unknown"}, "--host"},
 		{[]string{"--no-autostart"}, "--no-autostart requires --supervisor-socket"},
-		{[]string{"--launch-wrapper-policy", t.TempDir() + "/missing"}, "launch wrapper policy"},
+		{[]string{"--mcp-launch-wrapper-policy", t.TempDir() + "/missing"}, "launch wrapper policy"},
 		{[]string{"--max-wait=-1s"}, "--max-wait"},
 	} {
 		var out, diagnostic bytes.Buffer

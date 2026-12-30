@@ -45,7 +45,7 @@ export class BridgeClient {
     if (o.noAutostart) args.push('--no-autostart')
     if (o.idleTimeout) args.push('--idle-timeout', o.idleTimeout)
     if (o.maxWait) args.push('--max-wait', o.maxWait)
-    if (o.launchWrapperPolicy) args.push('--launch-wrapper-policy', o.launchWrapperPolicy)
+    if (o.launchWrapperPolicy) args.push('--mcp-launch-wrapper-policy', o.launchWrapperPolicy)
     const timer = setTimeout(() => this.fail('bridge.init timed out'), 10_000)
     try {
       const child = this.child = (o.spawn ?? spawn)(o.binaryPath ?? findAvenorBinary(), args)

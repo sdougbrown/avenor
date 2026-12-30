@@ -175,7 +175,7 @@ func app() *clicontract.App {
 					{Name: "no-autostart", Kind: clicontract.Bool, Usage: "disable automatic supervisor start"},
 					{Name: "idle-timeout", Kind: clicontract.Duration, Usage: "idle timeout for an autostarted supervisor", Default: 30 * time.Minute},
 					{Name: "max-wait", Kind: clicontract.Duration, Usage: "polling budget for blocking tools that name no timeout (0 disables)", Default: 25 * time.Second},
-					{Name: "launch-wrapper-policy", Kind: clicontract.String, Usage: "launch wrapper policy file forwarded to an autostarted supervisor"},
+					{Name: "mcp-launch-wrapper-policy", Kind: clicontract.String, Usage: "launch wrapper policy file forwarded to an autostarted supervisor"},
 				},
 				InputRules: []*clicontract.Rule{
 					clicontract.EnabledOn("no-autostart", clicontract.Or(clicontract.Not(clicontract.Truthy("no-autostart")), clicontract.Truthy("supervisor-socket")), "--no-autostart requires --supervisor-socket"),

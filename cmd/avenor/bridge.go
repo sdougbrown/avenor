@@ -22,7 +22,7 @@ func handleBridge(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	if err := mcpMaxWaitError(inv.Durations["max-wait"]); err != nil {
 		return nil, usageErrorf("avenor bridge: %v", err)
 	}
-	_, policy, err := resolveMCPLaunchWrapperPolicy(inv.Flags["launch-wrapper-policy"])
+	_, policy, err := resolveMCPLaunchWrapperPolicy(inv.Flags["mcp-launch-wrapper-policy"])
 	if err != nil {
 		return nil, fmt.Errorf("avenor bridge: launch wrapper policy: %w", err)
 	}
