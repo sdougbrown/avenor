@@ -14,7 +14,7 @@ export async function callTool<T>(bridge: DshBridge, tool: string, args: object,
 // The provider and the registered controls share the same wire conversions.
 export function bridgeTools(bridge: DshBridge): CoreTools & ControlTools & AnswerDeps {
   return {
-    spawn({ sessionId, rosterFile, rosterEntry, ...args }) {
+    spawn({ sessionId, parent_run_id: _parent, rosterFile, rosterEntry, ...args }) {
       return callTool(bridge, 'spawn', { ...args, roster_file: rosterFile, roster_entry: rosterEntry }, { sessionId })
     },
     async result({ runId, supervisorId, wait, timeout, signal }: ResultRequest & { signal?: AbortSignal }) {

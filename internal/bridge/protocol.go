@@ -14,10 +14,10 @@ import (
 
 const protocolVersion = 1
 
-var surfaces = map[string]messaging.Surface{
-	"pi":       messaging.SurfacePiHost,
-	"opencode": messaging.SurfaceOpenCode,
-	"dsh":      messaging.SurfaceDSHHost,
+var surfaces = map[string]struct{ host, child messaging.Surface }{
+	"pi":       {messaging.SurfacePiHost, messaging.SurfacePiChild},
+	"opencode": {messaging.SurfaceOpenCode, messaging.SurfaceOpenCode},
+	"dsh":      {messaging.SurfaceDSHHost, messaging.SurfaceDSHChild},
 }
 
 func ValidHost(host string) bool { _, ok := surfaces[host]; return ok }
@@ -116,7 +116,7 @@ func (s *session) init(r request) response {
 		return r.reject(-32602, err.Error())
 	}
 	s.core, s.host = core, p.Host
-	s.call = mcpserver.CallContext{Surface: surfaces[p.Host], SpawnExtra: mcpserver.SpawnExtra{DefaultDir: p.DefaultDir}}
+	s.call = mcpserver.CallContext{Surface: surfaces[p.Host].host, SpawnExtra: mcpserver.SpawnExtra{DefaultDir: p.DefaultDir}}
 	return r.reply(map[string]any{"protocol_version": protocolVersion, "mode": "host", "host": p.Host})
 }
 

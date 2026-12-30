@@ -5,7 +5,7 @@ import {
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
 import { controlToolDefinitions, type ControlTools } from './control-tools.js'
 import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
-import { createMessagingRuntime, HOST_RUN_ID, type DshBridge, type MessagingRuntime } from './messaging.js'
+import { createMessagingRuntime, type DshBridge, type MessagingRuntime } from './messaging.js'
 import { bridgeTools } from './tool-defaults.js'
 import {
   createAvenorProvider,
@@ -31,7 +31,7 @@ export type HostConfig = AvenorSelection & {
    * send-only.
    */
   readonly messaging?: boolean
-  /** The run id a messaging-enabled child addresses; defaults to `supervisor`. */
+  /** Parent hint for custom seams. The bridge derives parent routes from sessions. */
   readonly parentRunId?: string
 }
 
@@ -50,7 +50,7 @@ function selectionOf(config: HostConfig): AvenorSelection {
 export interface SeamRequest {
   readonly selection: AvenorSelection
   readonly messaging: boolean
-  readonly parentRunId: string
+  readonly parentRunId?: string
 }
 
 /** Builds the broker seam for one start; injectable for tests. */
@@ -77,7 +77,7 @@ export function register(
   // Messaging defaults on: each session binds its own conversation, so its
   // children are addressable without a bundle row opting in.
   const messaging = config.messaging !== false
-  const parentRunId = config.parentRunId || HOST_RUN_ID
+  const parentRunId = config.parentRunId || undefined
 
   // Fail activation, not the first delegation: the same selection check core's
   // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.
@@ -98,7 +98,7 @@ export function register(
   const makeSeam: SeamFactory = deps.makeSeam ?? (options => createCoreSeam({ ...options, tools }))
   ctx.subagents.registerProvider(
     createAvenorProvider(
-      makeSeam({ selection: selectionOf(config), messaging, parentRunId }),
+      makeSeam({ selection: selectionOf(config), messaging, ...(parentRunId ? { parentRunId } : {}) }),
       messaging ? runtime : undefined,
     ),
   )

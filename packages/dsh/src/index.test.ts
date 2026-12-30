@@ -4,6 +4,25 @@ import type { AvenorSeam } from './provider.js'
 import type { MessagingRuntime } from './messaging.js'
 import type { HostContext, ParentAgent, SubagentProvider } from './types.js'
 
+import { fakeBridge } from './fake-bridge.js'
+
+it('delegates without a parent route for a sessionless parent', async () => {
+  const fake = fakeContext()
+  const { bridge } = fakeBridge()
+  let wire: object | undefined
+  register(fake.ctx, {}, { bridge: { ...bridge, async toolCall(tool, args) {
+    if (tool === 'spawn') wire = args
+    return { text: '', is_error: false, structured: tool === 'spawn'
+      ? { run_id: 'child' } : { ready: true, status: 'completed' } }
+  } } })
+  await fake.providers[0].start!({
+    parent: { status: 'idle', inject() {}, followup() {} },
+    prompt: [{ type: 'text', text: 'hello' }], signal: new AbortController().signal,
+  })
+  expect(wire).toMatchObject({ messaging: true })
+  expect(wire).not.toHaveProperty('parent_run_id')
+})
+
 function fakeContext() {
   const providers: SubagentProvider[] = []
   const tools: unknown[] = []
@@ -126,7 +145,7 @@ describe('plugin entry', () => {
     })
 
     expect(seams.requests).toEqual([
-      { selection: { backend: 'dsh', model: 'grace/qwen' }, messaging: true, parentRunId: 'supervisor' },
+      { selection: { backend: 'dsh', model: 'grace/qwen' }, messaging: true },
     ])
   })
 
@@ -140,7 +159,7 @@ describe('plugin entry', () => {
     })
 
     expect(seams.requests).toEqual([
-      { selection: { agent: 'planner' }, messaging: true, parentRunId: 'supervisor' },
+      { selection: { agent: 'planner' }, messaging: true },
     ])
   })
 
@@ -174,7 +193,7 @@ describe('plugin entry', () => {
     })
 
     expect(seams.requests).toEqual([
-      { selection: { rosterFile: '/roster.json', rosterEntry: 'reviewer' }, messaging: true, parentRunId: 'supervisor' },
+      { selection: { rosterFile: '/roster.json', rosterEntry: 'reviewer' }, messaging: true },
     ])
   })
 
@@ -190,7 +209,7 @@ describe('plugin entry', () => {
     // Messaging defaults on: each session binds its own conversation, so its
     // children are addressable without a bundle row opting in.
     expect(seams.requests).toEqual([
-      { selection: {}, messaging: true, parentRunId: 'supervisor' },
+      { selection: {}, messaging: true },
     ])
   })
 
@@ -204,11 +223,11 @@ describe('plugin entry', () => {
     })
 
     expect(seams.requests).toEqual([
-      { selection: {}, messaging: false, parentRunId: 'supervisor' },
+      { selection: {}, messaging: false },
     ])
   })
 
-  it('falls back to the supervisor host run for an empty parentRunId', () => {
+  it('omits an empty parentRunId', () => {
     const fake = fakeContext()
     const seams = recordingSeamFactory()
     register(fake.ctx, { parentRunId: '' }, {
@@ -217,10 +236,8 @@ describe('plugin entry', () => {
       runtime: fakeRuntime().runtime,
     })
 
-    // An empty parentRunId would produce `parent_run_id: ''`, which the Go
-    // spawn gate treats as unset and skips EnsureRun and the parent note.
     expect(seams.requests).toEqual([
-      { selection: {}, messaging: true, parentRunId: 'supervisor' },
+      { selection: {}, messaging: true },
     ])
   })
 

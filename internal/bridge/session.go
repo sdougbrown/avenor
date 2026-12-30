@@ -208,6 +208,10 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 }
 
 func (s *session) bindOwner(ctx context.Context, id string) (*bindingState, error) {
+	surface := surfaces[s.host].child
+	if surface == "" {
+		return nil, errors.New("host does not support conversation binding")
+	}
 	cl, path, err := s.core.SupervisorClient(ctx, "")
 	if err != nil {
 		return nil, err
@@ -225,13 +229,6 @@ func (s *session) bindOwner(ctx context.Context, id string) (*bindingState, erro
 	dir, err := askclaim.DefaultDir(appdir.StateHome(), identity.BrokerURL, identity.RunID)
 	if err != nil {
 		return nil, err
-	}
-	surface := s.call.Surface
-	switch s.host {
-	case "dsh":
-		surface = messaging.SurfaceDSHChild
-	case "pi":
-		surface = messaging.SurfacePiChild
 	}
 	provider, err := childmessaging.NewMessageProvider(surface, childmessaging.Options{RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL})
 	if err != nil {

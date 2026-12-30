@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,18 +20,9 @@ func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p se
 	name := p.Label
 	if name == "" {
 		top, err := exec.CommandContext(ctx, "git", "-C", p.Dir, "rev-parse", "--show-toplevel").Output()
-		work := ""
-		if err == nil {
-			work = messaging.SanitizeSessionLabel(filepath.Base(strings.TrimSpace(string(top))))
+		if err != nil {
+			top = nil
 		}
-		crowded := work == ""
-		if crowded {
-			work = messaging.SanitizeSessionLabel(filepath.Base(p.Dir))
-		}
-		if work == "" {
-			return "", false
-		}
-		name = messaging.SanitizeSessionLabel(host + "-" + work)
 		var listing messaging.PeersResult
 		err = b.provider.Prepare(ctx)
 		if err == nil {
@@ -46,15 +38,16 @@ func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p se
 				node = peer.Node
 			}
 		}
-		for _, peer := range peers {
-			if !peer.Self && peer.Label == name && (node == "" || peer.Node == "" || node == peer.Node) {
-				crowded = true
-				break
+		var taken []string
+		if err == nil {
+			taken = make([]string, 0, len(peers))
+			for _, peer := range peers {
+				if !peer.Self && (node == "" || peer.Node == "" || node == peer.Node) {
+					taken = append(taken, peer.Label)
+				}
 			}
 		}
-		if crowded || err != nil {
-			name = messaging.LabelWithRunTail(name, id)
-		}
+		name = defaultHostLabel(host, p.Dir, strings.TrimSpace(string(top)), id, taken)
 	}
 	if !messaging.ValidSessionName(name) {
 		return "", false
@@ -68,4 +61,24 @@ func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p se
 		return label, true
 	}
 	return "", false
+}
+
+// A nil listing means occupancy is unknown, not that the name is free.
+func defaultHostLabel(host, dir, top, id string, taken []string) string {
+	work := ""
+	if top != "" {
+		work = messaging.SanitizeSessionLabel(filepath.Base(top))
+	}
+	fallback := work == ""
+	if fallback {
+		work = messaging.SanitizeSessionLabel(filepath.Base(dir))
+	}
+	if work == "" {
+		return ""
+	}
+	name := messaging.SanitizeSessionLabel(host + "-" + work)
+	if fallback || taken == nil || slices.Contains(taken, name) {
+		return messaging.LabelWithRunTail(name, id)
+	}
+	return name
 }
