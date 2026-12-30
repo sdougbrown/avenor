@@ -16,7 +16,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
-import { isTerminalStatus, sanitizeNoticeText } from '@dougbots/avenor-core'
+import { isTerminalStatus, openRunWatch, sanitizeNoticeText } from '@dougbots/avenor-core'
 import type {
   BridgeNotification,
   BridgeRunClosedNotification,
@@ -154,75 +154,26 @@ export async function openBridgeRunWatch(
   const snapshotListeners = new Set<(snapshot: RunSnapshotView) => void>()
   const closeListeners = new Set<(params: BridgeRunClosedNotification['params']) => void>()
   let snapshot = normalizeSnapshotView(options.initialSnapshot)
-  let watchId = ''
-  let closed = false
-  let serverClosed = false
-  const buffered: BridgeNotification[] = []
-
-  const notifySnapshot = () => {
-    for (const listener of [...snapshotListeners]) {
-      try { listener(snapshot) } catch { /* isolate listeners */ }
-    }
-  }
-  const applyRawSnapshot = (raw: unknown) => {
-    snapshot = normalizeSnapshotView(raw, snapshot)
-    notifySnapshot()
-  }
-  const matches = (params: { watch_id?: string; run_id?: string }): boolean =>
-    typeof params.watch_id === 'string' &&
-    params.watch_id === watchId &&
-    params.run_id === run.runId
-  const handleClosed = (params: BridgeRunClosedNotification['params']) => {
-    if (serverClosed) return
-    if (params.final_snapshot) applyRawSnapshot(params.final_snapshot)
-    serverClosed = true
-    if (!closed) {
-      unsubscribe()
+  const watch = await openRunWatch(bridge, {
+    run_id: run.runId,
+    ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
+  }, {
+    latestSeq: snapshot.latest_seq,
+    snapshot(raw) {
+      snapshot = normalizeSnapshotView(raw, snapshot)
+      for (const listener of [...snapshotListeners]) {
+        try { listener(snapshot) } catch { /* isolate listeners */ }
+      }
+    },
+    closed(params) {
       for (const listener of [...closeListeners]) {
         try { listener(params) } catch { /* isolate listeners */ }
       }
-    }
-  }
-  const handleNotification = (notification: BridgeNotification) => {
-    if (notification.method !== 'run.snapshot' && notification.method !== 'run.closed') return
-    if (!watchId) {
-      buffered.push(notification)
-      return
-    }
-    if (!matches(notification.params)) return
-    if (notification.method === 'run.snapshot') {
-      applyRawSnapshot(notification.params.snapshot)
-    } else {
-      handleClosed(notification.params)
-    }
-  }
-  const unsubscribe = bridge.onNotification(handleNotification)
-
-  let result: BridgeRunWatchResult
-  try {
-    result = await bridge.runWatch({
-      run_id: run.runId,
-      ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
-    })
-  } catch (error) {
-    unsubscribe()
-    throw error
-  }
-  watchId = result.watch_id
-  if (result.snapshot) snapshot = normalizeSnapshotView(result.snapshot, snapshot)
-  // Deliver a watch response and its first update can share a stdout chunk.
-  for (const notification of buffered.splice(0)) {
-    if (notification.method !== 'run.snapshot' && notification.method !== 'run.closed') continue
-    if (!matches(notification.params)) continue
-    if (notification.method === 'run.snapshot') applyRawSnapshot(notification.params.snapshot)
-    else handleClosed(notification.params)
-  }
-  if (closed && !serverClosed) void bridge.runUnwatch(watchId).catch(() => {})
-  if (!serverClosed && snapshotListeners.size > 0) notifySnapshot()
-
+    },
+  })
   return {
-    watchId,
-    get closed() { return closed || serverClosed },
+    watchId: watch.watchId,
+    get closed() { return watch.closed },
     snapshot: () => snapshot,
     subscribe(listener) {
       snapshotListeners.add(listener)
@@ -232,12 +183,7 @@ export async function openBridgeRunWatch(
       closeListeners.add(listener)
       return () => { closeListeners.delete(listener) }
     },
-    async close() {
-      if (closed) return
-      closed = true
-      unsubscribe()
-      if (watchId && !serverClosed) await bridge.runUnwatch(watchId).catch(() => {})
-    },
+    close: watch.close,
   }
 }
 

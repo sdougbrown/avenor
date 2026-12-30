@@ -509,6 +509,10 @@ describe('bridge run watch', () => {
     })
     const handle = await openBridgeRunWatch(fake.bridge, { runId: 'run-1' })
     expect(handle.snapshot().assistant_text).toBe('matched')
+    for (const seq of [9, 3]) {
+      fake.snapshot({ watchId: handle.watchId, runId: 'run-1', snapshot: { ...snapshotFromEvents([]), latest_seq: seq } })
+    }
+    expect(handle.snapshot().latest_seq).toBe(9)
   })
 
   it('unwatches the active watch on dispose and normalizes Go permission payloads', async () => {
