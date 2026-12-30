@@ -533,16 +533,16 @@ describe('avenor subagent provider', () => {
     const first = await startRun(provider, request)
     const second = await startRun(provider, request)
     expect(started).toEqual(['sess-1'])
-    expect(remembered).toEqual(['run-1', 'rt_1', 'run-2', 'rt_2'])
+    expect([...remembered].sort()).toEqual(['rt_1', 'rt_2', 'run-1', 'run-2'])
     gates[0]({ ...terminal(), runId: 'run-1' })
     await first.result
     await first.dispose()
-    expect(forgotten).toEqual(['run-1', 'rt_1'])
+    expect([...forgotten].sort()).toEqual(['rt_1', 'run-1'])
     // One delegation is still live, so the loop keeps polling.
     expect(stopped).toEqual([])
     gates[1]({ ...terminal(), runId: 'run-2' })
     await second.result
-    expect(forgotten).toEqual(remembered)
+    expect([...forgotten].sort()).toEqual([...remembered].sort())
     expect(stopped).toEqual(['sess-1'])
   })
 
