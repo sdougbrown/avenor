@@ -57,7 +57,7 @@ func translateAgentEnd(payload map[string]any, sessionID string) []events.Event 
 			// pi serialises AgentMessage fields in camelCase (stopReason);
 			// accept the snake_case alias for older shims.
 			if stopReason := firstNonEmptyString(lastMsg, "stopReason", "stop_reason"); stopReason != "" {
-				fields["stop_reason"] = normalizePiStopReason(stopReason)
+				fields["stop_reason"] = events.NormalizeStopReason(stopReason)
 			}
 			if errorMessage := firstNonEmptyString(lastMsg, "errorMessage", "error_message"); errorMessage != "" {
 				fields["error_message"] = errorMessage
@@ -69,7 +69,7 @@ func translateAgentEnd(payload map[string]any, sessionID string) []events.Event 
 	}
 	if _, ok := fields["stop_reason"]; !ok {
 		if stopReason := firstNonEmptyString(payload, "stopReason", "stop_reason"); stopReason != "" {
-			fields["stop_reason"] = normalizePiStopReason(stopReason)
+			fields["stop_reason"] = events.NormalizeStopReason(stopReason)
 		}
 	}
 	if errorMessage := firstNonEmptyString(payload, "errorMessage", "error_message"); errorMessage != "" {
@@ -96,24 +96,6 @@ func translateAgentEnd(payload map[string]any, sessionID string) []events.Event 
 		}
 	}
 	return []events.Event{{Event: "session.end", SessionID: sessionID, Fields: fields}}
-}
-
-// normalizePiStopReason maps pi's raw stop reasons onto avenor's canonical
-// stop reasons (see runtime.ExitCodeForStopReason). pi reports OpenAI-style
-// values on AgentMessage.stopReason (e.g. "stop" for a successful turn);
-// an unmapped value would fall through to the generic exit-1 failure path
-// and classify every completed pi run as retryable.
-func normalizePiStopReason(stopReason string) string {
-	switch stopReason {
-	case "stop", "end_of_turn":
-		return "end_turn"
-	case "length":
-		return "max_tokens"
-	case "aborted":
-		return "cancelled"
-	default:
-		return stopReason
-	}
 }
 
 func translateMessageUpdate(payload map[string]any, sessionID string) []events.Event {

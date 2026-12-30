@@ -134,14 +134,7 @@ func (g *generation) write(ctx context.Context, b *bindingState, method string, 
 	case "session.harness_name":
 		return t.SetSessionName(ctx, p.Title)
 	default:
-		switch p.Reason {
-		case "stop", "end_of_turn":
-			p.Reason = "end_turn"
-		case "length":
-			p.Reason = "max_tokens"
-		case "aborted":
-			p.Reason = "cancelled"
-		}
+		p.Reason = events.NormalizeStopReason(p.Reason)
 		output := events.BoundedFinalOutput(p.Output)
 		return t.SetLastMessage(ctx, localhttp.LastMessageRequest{Sequence: p.Sequence, StopReason: p.Reason, FinalOutput: output, Truncated: p.Truncated || output != p.Output})
 	}

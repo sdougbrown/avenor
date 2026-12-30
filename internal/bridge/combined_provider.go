@@ -47,7 +47,7 @@ func (o *origins) owner(id string) origin {
 
 // CombinedProvider is request-scoped: one router execution resolves once and
 // keeps that authority through RunState, Send, Wait and Resume. Only the
-// bounded origin tables are shared across concurrent calls.
+// generation's origin tables are shared across concurrent calls.
 type CombinedProvider struct {
 	router.Provider   // central, including self updates, group and preflight
 	local             func() router.Provider
@@ -56,6 +56,7 @@ type CombinedProvider struct {
 	route             router.Provider
 	claim             router.AskClaimer
 	ambiguous         bool
+	directory         *listing
 }
 
 func (p *CombinedProvider) Caller() messaging.Caller {
@@ -94,6 +95,16 @@ func readListing(ctx context.Context, p router.Provider) (messaging.PeersResult,
 	return res, rows, err
 }
 func (p *CombinedProvider) list(ctx context.Context, local router.Provider) (listing, error) {
+	if p.directory != nil {
+		return *p.directory, nil
+	}
+	l, err := p.loadDirectory(ctx, local)
+	if err == nil {
+		p.directory = &l
+	}
+	return l, err
+}
+func (p *CombinedProvider) loadDirectory(ctx context.Context, local router.Provider) (listing, error) {
 	central, remote, err := readListing(ctx, p.Provider)
 	l := listing{aliases: map[string]string{}, hidden: map[string]bool{}}
 	if local == nil {

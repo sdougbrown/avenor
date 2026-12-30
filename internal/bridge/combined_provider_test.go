@@ -11,6 +11,7 @@ import (
 )
 
 type authority struct {
+	reads int
 	router.Provider
 	id                                                  string
 	listing                                             messaging.PeersResult
@@ -33,6 +34,7 @@ func (a *authority) Wait(_ context.Context, r messaging.WaitRequest) (messaging.
 }
 func (a *authority) Generation() string { return a.listing.Generation }
 func (a *authority) Peers(context.Context, messaging.PeersRequest) (messaging.PeersResult, error) {
+	a.reads++
 	return a.listing, nil
 }
 func (a *authority) Resolve(_ context.Context, ref, node string) (messaging.Resolution, error) {
@@ -92,6 +94,22 @@ func authorities() (*authority, *authority) {
 	remote := &authority{id: "central", listing: messaging.PeersResult{Generation: "hub", Peers: []messaging.Peer{{RunID: "child@node"}, {RunID: "remote"}}}}
 	return local, remote
 }
+func TestCombinedListingOncePerRequest(t *testing.T) {
+	local, central := authorities()
+	for i := 1; i <= 2; i++ {
+		p := CombinedProvider{Provider: central, local: func() router.Provider { return local }, resumed: &origins{}}
+		if _, err := p.Peers(t.Context(), messaging.PeersRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Resolve(t.Context(), "child", ""); err != nil {
+			t.Fatal(err)
+		}
+		if local.reads != i || central.reads != i {
+			t.Fatalf("request %d: local=%d central=%d", i, local.reads, central.reads)
+		}
+	}
+}
+
 func TestCombinedDynamicListingAndProjection(t *testing.T) {
 	ctx := t.Context()
 	local, central := authorities()
@@ -99,6 +117,7 @@ func TestCombinedDynamicListingAndProjection(t *testing.T) {
 	p := CombinedProvider{Provider: central, local: func() router.Provider { return visible }, outgoing: &origins{}, resumed: &origins{}}
 	check := func(ids ...string) {
 		t.Helper()
+		p = CombinedProvider{Provider: central, local: p.local, action: p.action, outgoing: p.outgoing, resumed: p.resumed}
 		r, err := p.Peers(ctx, messaging.PeersRequest{})
 		if err != nil || len(r.Records) != len(ids) {
 			t.Fatal(r, err)
