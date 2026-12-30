@@ -558,11 +558,16 @@ func TestSpawnOnAnotherSupervisorNamesNoParent(t *testing.T) {
 	s.defaultSupervisorPath = "/run/own.sock"
 	bindDeclared(t, s)
 
-	if got := s.boundParentRun("/run/own.sock"); got != "run_poo" {
-		t.Fatalf("bound parent on its supervisor = %q, want the bound run", got)
+	// Keep the conversation bound to own.sock while targeting a different default.
+	s.defaultSupervisorPath = "/run/other.sock"
+	cl.spawnResult = map[string]any{"runtime_id": "rt_1", "session_id": "ses_1"}
+	if _, _, err := s.handleAvenorSpawn(t.Context(), nil, spawnArgs{Dir: t.TempDir(), Prompt: "work"}); err != nil {
+		t.Fatal(err)
 	}
-	if got := s.boundParentRun("/run/other.sock"); got != "" {
-		t.Fatalf("bound parent on another supervisor = %q, want none", got)
+	if params := cl.spawnedParams(); params == nil {
+		t.Fatal("spawn not forwarded")
+	} else if _, ok := params["parent_run_id"]; ok {
+		t.Fatalf("unexpected parent: %v", params["parent_run_id"])
 	}
 	if cl.bindCount() != 1 {
 		t.Fatalf("binds = %d, want only the launch's own bind", cl.bindCount())

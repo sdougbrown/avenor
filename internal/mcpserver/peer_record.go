@@ -161,23 +161,6 @@ func sanitizeCredential(message, credential string) string {
 	return strings.ReplaceAll(message, credential, "[redacted]")
 }
 
-// messageSurfaceFor chooses the caller's identity. A bound Codex or Claude
-// call speaks as its own run; resume keeps the owner path because a
-// broker-authenticated run may only continue a run it spawned.
-//
-// A launch-declared conversation speaks as the run it bound, which is the same
-// run the host's inbox feed claims asks under: the two readings of "the
-// conversation's own ask" meet in one ask directory, so a reply works whether
-// the ask arrived through the MCP inbox or through `avenor feed broker`. A
-// declaration the launch never bound has no credentials to speak with, so it
-// is refused rather than answered as the supervisor.
-func (s *Server) messageSurfaceFor(ctx context.Context, raw json.RawMessage, binding peerBinding, peerAllowed bool) (messageSurface, error) {
-	if surface, handled, err := s.overrideMessageSurface(ctx, raw, binding, peerAllowed); handled || err != nil {
-		return surface, err
-	}
-	return s.coreForCall().defaultMessageSurface(ctx, raw, s.callContext())
-}
-
 // overrideMessageSurface handles the MCP-only identity sources. The bool
 // reports whether it answered; false lets Core build its default supervisor
 // provider.

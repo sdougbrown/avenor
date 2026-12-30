@@ -947,10 +947,6 @@ func withDefaultCancelActorValue(raw json.RawMessage, actor string) json.RawMess
 	return out
 }
 
-func withDefaultCancelActor(raw json.RawMessage) json.RawMessage {
-	return withDefaultCancelActorValue(raw, "mcp")
-}
-
 // dialSupervisorClient and attachSupervisorClient are the two seams for
 // acquiring a supervisor control client. Read-only handlers dial anonymously
 // so they never read or transmit the owner record; owner-gated handlers attach
@@ -977,9 +973,6 @@ const (
 // at the lazy-supervisor lock boundary in concurrency tests.
 var beforeSupervisorLock = func() {}
 
-// persistentControlClientForTest returns the currently dialed persistent
-// control client under the supervisor lock. Test-only accessor for
-// asserting disconnect/redial behavior without reading unexported fields.
 func (s *Server) Run() error {
 	return s.ServeTransport(context.Background(), &mcp.StdioTransport{})
 }

@@ -60,7 +60,7 @@ type ToolResult struct {
 type MessageProviderFactory func(ctx context.Context, raw json.RawMessage) (router.Provider, string, func(), error)
 
 // SpawnExtra holds trusted surface-only spawn options that are not part of the
-// MCP spawn schema, so the MCP surface keeps its strict unknown-field decoding.
+// MCP spawn schema. Never decode these overrides from tool request data.
 type SpawnExtra struct {
 	AgentProfile string `json:"agent_profile,omitempty"`
 	SessionID    string `json:"session_id,omitempty"`
