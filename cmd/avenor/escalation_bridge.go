@@ -50,9 +50,10 @@ func handleEscalationBridge(ctx context.Context, inv clicontract.Invocation, std
 	}
 	runCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	opts.Log = func(message string) { fmt.Fprintln(stderr, message) }
 	runErr := escalationbridge.Run(runCtx, opts)
 	if runCtx.Err() != nil {
-		fmt.Fprintln(os.Stdout, "bridge: interrupted")
+		opts.Log("bridge: interrupted")
 		return exitCode(130), nil
 	}
 	if runErr != nil {

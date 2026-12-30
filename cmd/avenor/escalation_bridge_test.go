@@ -146,6 +146,9 @@ func TestEscalationBridgeCanceledContextExits130(t *testing.T) {
 	cancel()
 	var stderr bytes.Buffer
 	result, err := handleEscalationBridge(ctx, inv, &stderr)
+	if stderr.String() != "bridge: interrupted\n" {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
 	if err != nil {
 		t.Fatalf("handleEscalationBridge: %v", err)
 	}

@@ -172,28 +172,29 @@ describe('real avenor binary', () => {
           template,
         ],
         stdout: 'pipe',
-        stderr: 'ignore',
+        stderr: 'pipe',
         stdin: 'ignore',
         env: { ...process.env, AVENOR_BIN: binary },
       })
       const decoder = new TextDecoder()
-      let stdout = ''
-      const reader = proc.stdout.getReader()
+      let stderr = ''
+      const reader = proc.stderr.getReader()
       try {
-        while (!stdout.includes('bridge: watching')) {
+        while (!stderr.includes('bridge: watching')) {
           const { value, done } = await reader.read()
           if (done) break
-          stdout += decoder.decode(value)
+          stderr += decoder.decode(value)
         }
-        expect(stdout).toContain('bridge: watching')
+        expect(stderr).toContain('bridge: watching')
         proc.kill('SIGINT')
         for (;;) {
           const { value, done } = await reader.read()
           if (done) break
-          stdout += decoder.decode(value)
+          stderr += decoder.decode(value)
         }
         expect(await proc.exited).toBe(130)
-        expect(stdout).toContain('bridge: interrupted')
+        expect(stderr).toContain('bridge: interrupted')
+        expect(await new Response(proc.stdout).text()).toBe('')
       } finally {
         reader.releaseLock()
       }
