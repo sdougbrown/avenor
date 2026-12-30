@@ -65,18 +65,12 @@ func (s *session) configure(p piOptions, raw json.RawMessage) error {
 	if p.Disable || string(raw) == "false" {
 		return nil
 	}
-	var cfg brokeradmin.ClientConfig
+	cfg, err := centralConfig(raw)
+	if err != nil {
+		return err
+	}
 	if len(raw) > 0 {
-		if json.Unmarshal(raw, &cfg) != nil || cfg.BrokerURL == "" {
-			return errors.New("invalid central configuration")
-		}
 		url = cfg.BrokerURL
-	} else if os.Getenv(runtime.EnvRuntimeID) == "" {
-		var err error
-		cfg, _, err = brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath())
-		if err != nil {
-			return errors.New("cannot load central client configuration")
-		}
 	}
 	endpoint := cmp.Or(p.URL, url, cfg.BrokerURL)
 	if endpoint == "" {

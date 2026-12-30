@@ -40,24 +40,31 @@ func (s *session) configureCentral(raw json.RawMessage) error {
 	if s.host == "dsh" || os.Getenv(runtime.EnvBrokerRunID) != "" || os.Getenv(runtime.EnvRuntimeID) != "" || os.Getenv(runtime.EnvBrokerToken) != "" || string(raw) == "false" {
 		return nil
 	}
+	cfg, err := centralConfig(raw)
+	if err == nil && cfg.BrokerURL != "" {
+		s.central = &cfg
+	}
+	return err
+}
+
+func centralConfig(raw json.RawMessage) (brokeradmin.ClientConfig, error) {
 	var cfg brokeradmin.ClientConfig
 	if len(raw) > 0 {
 		if json.Unmarshal(raw, &cfg) != nil || cfg.BrokerURL == "" {
-			return errors.New("invalid central configuration")
+			return cfg, errors.New("invalid central configuration")
 		}
-	} else {
+	} else if os.Getenv(runtime.EnvRuntimeID) == "" {
 		loaded, ok, err := brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath())
 		if err != nil {
-			return errors.New("cannot load central client configuration")
+			return cfg, errors.New("cannot load central client configuration")
 		}
-		if !ok {
-			return nil
+		if ok {
+			cfg = loaded
 		}
-		cfg = loaded
 	}
-	s.central = &cfg
-	return nil
+	return cfg, nil
 }
+
 func (s *session) notice(ctx context.Context, id, scope string, err error, code, message string, terminal bool) {
 	var status *localhttp.StatusError
 	var refusal *localhttp.BrokerError

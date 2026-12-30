@@ -1,6 +1,7 @@
 // Shared test fixtures for the pi extension test suites. Kept out of the
 // *.test.ts files so every suite builds its harness from one set.
 import { mock } from 'bun:test'
+import { RunReducer } from '@dougbots/avenor-core'
 import type { InspectResult, RunPermissionSummary, RunSnapshotView, StatusResult } from '@dougbots/avenor-core'
 import type { ExtensionDeps, ExtensionOptions } from './index.js'
 import type { PiBridge } from './bridge.js'
@@ -394,125 +395,9 @@ export function snapshotFromEvents(
   events: readonly Record<string, any>[],
   limits?: Partial<RunSnapshotView['limits']>,
 ): RunSnapshotView {
-  const snapshot: RunSnapshotView = {
-    identity: {},
-    limits: {
-      transcript_entries: 64,
-      text_chars: 4_000,
-      tool_preview_chars: 1_000,
-      tools: 24,
-      permissions: 16,
-      legacy_keys: 128,
-      ...(limits ?? {}),
-    },
-    ended: false,
-    assistant_text: '',
-    thought_text: '',
-    user_text: '',
-    transcript: [],
-    tools: [],
-    live_tools: [],
-    permissions: [],
-  }
-  const appendText = (kind: 'assistant' | 'thought' | 'user', event: string, text: string, seq?: number) => {
-    if (kind === 'assistant') snapshot.assistant_text += text
-    else if (kind === 'thought') snapshot.thought_text += text
-    else snapshot.user_text += text
-    const last = snapshot.transcript[snapshot.transcript.length - 1]
-    if (last && last.kind === kind && last.event === event) {
-      last.text = `${last.text ?? ''}${text}`
-      if (seq !== undefined) last.seq = seq
-    } else {
-      snapshot.transcript.push({ kind, event, source_event: event, text, ...(seq !== undefined ? { seq } : {}) })
-    }
-  }
-  for (const event of events) {
-    const name = typeof event.event === 'string' ? event.event : typeof event.type === 'string' ? event.type : ''
-    const seq = typeof event.seq === 'number' ? event.seq : undefined
-    if (seq !== undefined) snapshot.latest_seq = Math.max(snapshot.latest_seq ?? 0, seq)
-    snapshot.last_event = name
-    if (name === 'session.start') {
-      snapshot.identity = {
-        ...snapshot.identity,
-        runtime_id: event.runtime_id ?? snapshot.identity.runtime_id,
-        session_id: event.session_id ?? snapshot.identity.session_id,
-        run_id: event.run_id ?? snapshot.identity.run_id,
-        run_label: event.run_label ?? snapshot.identity.run_label,
-        backend: event.backend ?? snapshot.identity.backend,
-        agent: event.agent ?? snapshot.identity.agent,
-        model: event.model ?? snapshot.identity.model,
-        dir: event.dir ?? snapshot.identity.dir,
-        parent_id: event.parent_id ?? snapshot.identity.parent_id,
-        event_path: event.event_path ?? snapshot.identity.event_path,
-      }
-      snapshot.phase = event.phase ?? snapshot.phase
-      snapshot.phase_label = event.phase_label ?? snapshot.phase_label
-    } else if (name === 'agent.message_chunk') {
-      appendText('assistant', name, String(event.delta ?? event.text ?? ''), seq)
-    } else if (name === 'agent.thought_chunk') {
-      appendText('thought', name, String(event.delta ?? event.text ?? ''), seq)
-    } else if (name === 'user.message_chunk') {
-      appendText('user', name, String(event.delta ?? event.text ?? ''), seq)
-    } else if (name === 'tool.call') {
-      const tool = {
-        id: event.id,
-        key: event.id,
-        title: event.title,
-        kind: event.kind,
-        status: event.status ?? 'running',
-        preview: event.input ?? event.preview,
-        live: true,
-      }
-      snapshot.tools.push(tool)
-      snapshot.live_tools.push(tool)
-      snapshot.transcript.push({
-        kind: 'tool',
-        event: name,
-        source_event: name,
-        title: event.title,
-        status: event.status,
-        text: event.input ?? event.preview,
-        ...(seq !== undefined ? { seq } : {}),
-      })
-    } else if (name === 'tool.result' || name === 'tool.end') {
-      const id = event.id
-      const tool = snapshot.tools.find(entry => entry.id === id)
-      if (tool) {
-        tool.status = event.status ?? 'done'
-        tool.live = false
-      }
-      snapshot.live_tools = snapshot.live_tools.filter(entry => entry.id !== id)
-    } else if (name === 'permission.request') {
-      const permission: RunPermissionSummary = {
-        request_id: event.request_id ?? '',
-        description: event.description ?? '',
-        options: Array.isArray(event.options) ? event.options : [],
-      }
-      snapshot.permissions.push(permission)
-      snapshot.pending_permission = permission
-      snapshot.transcript.push({
-        kind: 'permission',
-        event: name,
-        source_event: name,
-        text: permission.description,
-        request_id: permission.request_id,
-        ...(seq !== undefined ? { seq } : {}),
-      })
-    } else if (name === 'permission.answered' || name === 'permission.resolved') {
-      snapshot.pending_permission = undefined
-    } else if (name === 'session.end') {
-      snapshot.ended = true
-      snapshot.final_output = event.final_output ?? snapshot.assistant_text
-      snapshot.stop_reason = event.stop_reason ?? snapshot.stop_reason
-    } else if (name === 'session.phase') {
-      snapshot.phase = event.phase ?? snapshot.phase
-      snapshot.phase_label = event.phase_label ?? snapshot.phase_label
-    }
-  }
-  if (snapshot.limits.transcript_entries > 0 && snapshot.transcript.length > snapshot.limits.transcript_entries) {
-    snapshot.transcript = snapshot.transcript.slice(-snapshot.limits.transcript_entries)
-  }
-  return snapshot
+  const reducer = new RunReducer(limits)
+  for (const event of events) reducer.apply(event)
+  return normalizeSnapshotView(reducer.snapshot())
 }
 
 export function buildSnapshot(): RunSnapshotView {
