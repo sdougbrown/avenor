@@ -113,8 +113,16 @@ function spawnAdapter(): BridgeSpawn {
 export async function runBridge(options: BridgeOptions): Promise<number> {
   const binary = options.binaryPath ?? findAvenorBinary()
   const args = buildBridgeArgs(options)
+  return spawnBridge(binary, args, { spawn: options.spawn, signal: options.signal })
+}
+
+function spawnBridge(
+  binary: string,
+  args: string[],
+  options: Pick<BridgeOptions, 'spawn' | 'signal'> & { cli?: boolean },
+): Promise<number> {
   const spawn = options.spawn ?? spawnAdapter()
-  return await new Promise<number>((resolve, reject) => {
+  return new Promise<number>((resolve, reject) => {
     let child: BridgeChild
     try {
       child = spawn(binary, args, { stdio: 'inherit' })
@@ -167,6 +175,10 @@ export async function runBridge(options: BridgeOptions): Promise<number> {
         resolve(code)
         return
       }
+      if (options.cli && forwarded === 'SIGINT') {
+        resolve(130)
+        return
+      }
       resolve(exitSignal ? signalExitCode(exitSignal) : 1)
     })
   })
@@ -178,59 +190,5 @@ export async function runBridge(options: BridgeOptions): Promise<number> {
  * resolving with its exit code (130 on SIGINT).
  */
 export async function runBridgeCli(argv: string[] = process.argv.slice(2)): Promise<number> {
-  const binary = findAvenorBinary()
-  const args = ['escalation-bridge', ...argv]
-  const spawn = spawnAdapter()
-  return await new Promise<number>((resolve, reject) => {
-    let child: BridgeChild
-    try {
-      child = spawn(binary, args, { stdio: 'inherit' })
-    } catch (err) {
-      reject(actionableSpawnError(binary, err))
-      return
-    }
-    let settled = false
-    let forwarded: NodeJS.Signals | null = null
-    const forward = (signal: NodeJS.Signals) => {
-      if (forwarded !== null) {
-        if (child.exitCode === null) child.kill('SIGKILL')
-        return
-      }
-      forwarded = signal
-      if (child.exitCode === null) child.kill(signal)
-    }
-    const onSigint = () => forward('SIGINT')
-    const onSigterm = () => forward('SIGTERM')
-    const onProcessExit = () => {
-      if (child.exitCode === null) child.kill('SIGTERM')
-    }
-    process.on('SIGINT', onSigint)
-    process.on('SIGTERM', onSigterm)
-    process.once('exit', onProcessExit)
-    const cleanup = () => {
-      process.removeListener('SIGINT', onSigint)
-      process.removeListener('SIGTERM', onSigterm)
-      process.removeListener('exit', onProcessExit)
-    }
-    child.once('error', (err: Error) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      reject(actionableSpawnError(binary, err))
-    })
-    child.once('close', (code: number | null, exitSignal: NodeJS.Signals | null) => {
-      if (settled) return
-      settled = true
-      cleanup()
-      if (code !== null) {
-        resolve(code)
-        return
-      }
-      if (forwarded === 'SIGINT' || exitSignal === 'SIGINT') {
-        resolve(130)
-        return
-      }
-      resolve(exitSignal ? signalExitCode(exitSignal) : 1)
-    })
-  })
+  return spawnBridge(findAvenorBinary(), ['escalation-bridge', ...argv], { cli: true })
 }

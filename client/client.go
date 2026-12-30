@@ -358,8 +358,9 @@ func (c *Client) Call(method string, params any, result any) error {
 }
 
 // CallContext issues a request and stops waiting for the response when ctx is
-// done. The request itself is not withdrawn: the connection stays usable and a
-// server-side blocking verb still settles on its own timeout.
+// done. After a successful write, cancellation leaves the connection usable
+// and does not withdraw the request. If cancellation interrupts the write,
+// the client closes the connection because the frame may be incomplete.
 func (c *Client) CallContext(ctx context.Context, method string, params any, result any) error {
 	return c.call(ctx, method, params, result, 0)
 }
