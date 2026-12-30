@@ -14,6 +14,7 @@ import {
   formatPromptOutput,
   formatStatusOutput,
   formatWorkflowControllerStatusOutput,
+  type MessageToolResult,
 } from './render.js'
 import {
   BridgeClient,
@@ -519,21 +520,6 @@ type GoSpawnResult = {
   runtime_id?: string
   parent_route?: boolean
   parent_warning?: string
-}
-
-type GoMessageResult = {
-  action?: string
-  outcome?: string
-  text?: string
-  message_id?: string
-  run_id?: string
-  label?: string
-  reply?: string
-  picked_up?: boolean
-  target_status?: string
-  reply_id?: string
-  sentinel_file?: string
-  on_event?: string
 }
 
 export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = {}): AvenorCore {
@@ -1375,7 +1361,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   // --- Resumed runs and the conversation turn producer ------------------------
 
-  async function trackResumed(sessionId: string, supervisorId: string | undefined, result: GoMessageResult): Promise<void> {
+  async function trackResumed(sessionId: string, supervisorId: string | undefined, result: MessageToolResult): Promise<void> {
     const runId = result.run_id ?? ''
     if (!runId) return
     const run: TrackedRun = {
@@ -2054,7 +2040,7 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
               signal: context.abort,
             })
           }
-          const structured = { ...((response.structured ?? {}) as GoMessageResult) }
+          const structured = { ...((response.structured ?? {}) as MessageToolResult) }
           if (!structured.text && response.text) structured.text = response.text
           if (action === 'resume' && structured.outcome === 'resumed' && structured.run_id) {
             void trackResumed(context.sessionID, undefined, structured)

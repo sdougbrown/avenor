@@ -54,16 +54,20 @@ func (s *session) publish(ctx context.Context, r request) response {
 	if p.SessionID != "" {
 		g = s.bound(p.SessionID)
 	} else {
+		ambiguous := false
 		s.conversations.Range(func(id, _ any) bool {
 			if cur := s.bound(id.(string)); cur != nil {
 				if g != nil {
-					g = nil
+					ambiguous = true
 					return false
 				}
 				g = cur
 			}
 			return true
 		})
+		if ambiguous {
+			return r.reject(-32602, "session_id required when multiple sessions are bound")
+		}
 	}
 	// A title event can precede first use. Only session.bind creates a peer.
 	if g == nil {

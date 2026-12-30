@@ -9,6 +9,14 @@ import (
 	"testing"
 )
 
+func TestPublishRequiresSessionWhenAmbiguous(t *testing.T) {
+	h, _ := startDSH(t, nil)
+	h.call("session.bind", bindA)
+	h.call("session.bind", `{"session_id":"bob"}`)
+	h.rpc(2, "session.activity", `{"status":"running"}`)
+	h.expect("2", -32602)
+}
+
 func TestPublishFailsOnTransientErrorAndRefusesInvalidTitle(t *testing.T) {
 	var mode atomic.Value
 	mode.Store("fail")
