@@ -36,6 +36,10 @@ type SubjectUnchangedResult struct {
 	Reason string
 }
 
+func decisionFileName(activationID, gateID string) string {
+	return fmt.Sprintf("decision-%s-%s.json", activationID, gateID)
+}
+
 // WaitForDecision polls for the transport's decision file while re-checking
 // workflow state on every tick. Reason is "answered", "timeout", "unparked",
 // "terminal", or an "invalid decision file (...)" message when a malformed or
@@ -62,7 +66,7 @@ func WaitForDecision(
 	if logf == nil {
 		logf = func(string) {}
 	}
-	decisionFile := filepath.Join(decisionsDir, fmt.Sprintf("decision-%s-%s.json", activationID, gate.ID))
+	decisionFile := filepath.Join(decisionsDir, decisionFileName(activationID, gate.ID))
 	deadline := now().Add(opts.GateTimeout)
 	var malformedRaw *string
 	for {

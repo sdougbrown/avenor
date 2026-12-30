@@ -447,7 +447,7 @@ func (r *runner) questionPayload(
 		"allowed_outcomes": allowedOutcomes,
 		"selected_outcome": activation["selected_outcome"],
 		"outputs":          LatestOutputs(detail),
-		"decision_file":    fmt.Sprintf("decision-%s-%s.json", activationID, gateID),
+		"decision_file":    decisionFileName(activationID, gateID),
 		// The human must be able to decide from the message alone.
 		"note": "Include what is being authorized, its exact scope, and what denial means.",
 	}
