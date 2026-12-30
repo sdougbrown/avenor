@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { findAvenorBinary } from './binary.js'
+import { findAvenorBinary } from '../binary.js'
 import {
   BRIDGE_PROTOCOL_VERSION, BridgeError, BridgeProtocolMismatchError,
   type BridgeClientOptions, type BridgeClientState, type BridgeInitParams,

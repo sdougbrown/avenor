@@ -15,7 +15,7 @@ import {
 } from './owner-attach.js'
 import { validateSpawnSelection } from './spawn-selection.js'
 import { ensureRunPaths, socketsRoot, validateSupervisorSocketPath } from './paths.js'
-import { findAvenorBinary } from './bridge/binary.js'
+import { findAvenorBinary } from './binary.js'
 
 export { findAvenorBinary }
 

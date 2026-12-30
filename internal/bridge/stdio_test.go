@@ -119,8 +119,10 @@ func TestLazyInitAndRefusals(t *testing.T) {
 	}
 	h.send(initLine)
 	h.expect("1", -32600)
-	h.send(`{"jsonrpc":"2.0","id":2,"method":"tool.call","params":{"tool":"message"}}`)
-	h.expect("2", -32601)
+	for _, name := range []string{"message", "peers", "group", "unknown"} {
+		h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tool.call","params":{"tool":%q}}`, name))
+		h.expect("2", -32601)
+	}
 	if n := h.cl.calls.Load(); n != 0 {
 		t.Fatalf("unexpected supervisor calls: %d", n)
 	}

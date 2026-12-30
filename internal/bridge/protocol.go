@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/sdougbrown/avenor/internal/mcpserver"
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -124,20 +125,18 @@ func (s *session) tool(ctx context.Context, r request) response {
 		return r.reject(-32602, "expected tool name and optional args object")
 	}
 	call := s.call
-	switch p.Tool {
-	case "spawn":
-		if len(p.Args) > 0 {
-			args, err := spawnArgs(p.Args, &call)
-			if err != nil {
-				return r.reject(-32602, err.Error())
-			}
-			p.Args = args
+	call.DisableMessaging = true
+	if p.Tool == "spawn" && len(p.Args) > 0 {
+		args, err := spawnArgs(p.Args, &call)
+		if err != nil {
+			return r.reject(-32602, err.Error())
 		}
-	case "status", "result", "inspect", "answer_permission", "events", "kill", "prompt", "shutdown", "workflow":
-	default:
-		return r.reject(-32601, "unknown tool: "+p.Tool)
+		p.Args = args
 	}
 	result, err := s.core.ExecuteTool(ctx, p.Tool, p.Args, call)
+	if errors.Is(err, mcpserver.ErrUnknownTool) {
+		return r.reject(-32601, err.Error())
+	}
 	if err != nil {
 		return r.reject(-32603, err.Error())
 	}
