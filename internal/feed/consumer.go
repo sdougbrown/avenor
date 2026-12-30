@@ -314,9 +314,13 @@ func logLost(out io.Writer, prefix string, rows []messaging.InboundMessage) {
 func terminalConflict(code string) bool {
 	code = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(code)), "_", "-")
 	switch code {
-	case "registration-mismatch", "peer-retired", "peer-expired", "run-retired",
-		"generation-mismatch", "invalid-request":
+	case "registration-mismatch", "peer-retired", "peer-expired", "run-retired":
 		return true
+	}
+	for _, class := range messaging.WireErrors() {
+		if class.Code == code {
+			return class.Status >= 400 && class.Status < 500 && class.Status != 429
+		}
 	}
 	return false
 }

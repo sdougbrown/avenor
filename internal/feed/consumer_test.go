@@ -31,6 +31,19 @@ func awaitConsume(t *testing.T, done <-chan error) error {
 	}
 }
 
+func TestTerminalConflictWireCodes(t *testing.T) {
+	for _, code := range []string{"generation_mismatch", "invalid-request", "sender-mismatch"} {
+		if !terminalConflict(code) {
+			t.Errorf("permanent conflict %q would retry", code)
+		}
+	}
+	for _, code := range []string{"duplicate-consumer", "target-unavailable", "fence-capacity"} {
+		if terminalConflict(code) {
+			t.Errorf("transient conflict %q would stop polling", code)
+		}
+	}
+}
+
 func TestConsumeCodelessConflictRetriesBeforeCodedTerminal(t *testing.T) {
 	var polls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
