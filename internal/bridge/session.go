@@ -200,7 +200,9 @@ func (s *session) handle(ctx context.Context, r request) response {
 	if p.StartInbound {
 		if err := c.startInbound(s, p.ID); err != nil {
 			c.mu.Unlock()
-			c.unbindMatching("", func(cur *generation) bool { return cur == g })
+			if s.host == "pi" {
+				c.unbindMatching("", func(cur *generation) bool { return cur == g })
+			}
 			return r.reject(-32603, err.Error())
 		}
 	}
