@@ -1,11 +1,23 @@
 import { describe, expect, it } from 'bun:test'
+import policy from '../../../schemas/thinking_policy.umpire.json'
+import fixture from '../../../schemas/thinking_policy.conformance.json'
 
 import {
   spawnFieldDescription,
   spawnFieldNames,
   spawnFieldProperties,
   spawnSurfaceFields,
+  THINKING_LEVELS,
 } from './spawn-schema'
+
+it('publishes exactly the canonical thinking levels accepted by Go', () => {
+  const rule = policy.rules.find(r => r.check?.op === 'in')
+  expect(rule?.check?.value).toEqual([...THINKING_LEVELS])
+  const levels = new Set<string>(THINKING_LEVELS)
+  for (const { value, valid } of fixture.canonicalCases) {
+    if (value !== '') expect(levels.has(value)).toBe(valid)
+  }
+})
 
 const SURFACES = ['go', 'pi', 'opencode'] as const
 

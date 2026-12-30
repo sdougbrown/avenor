@@ -1,0 +1,6 @@
+{
+  "groups": [{"name":"api","scope":"local","member_count":2,"post_count":3,"summary_version":4}],
+  "groupText": "list: ok\napi (local) members=2 posts=3 summary_version=4 closed=false",
+  "peers": [{"run_id":"r","label":"Dev","self":true,"backend":"pi","groups":["api","local:api"]}],
+  "peerText": "**Active sessions:**\n  Dev (r) (self) [pi, groups=api,local:api]"
+}
