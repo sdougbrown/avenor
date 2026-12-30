@@ -144,6 +144,15 @@ func TestEscalationBridgeCanceledContextExits130(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	t.Run("startup error takes precedence", func(t *testing.T) {
+		inv.Flags["template"] = filepath.Join(dir, "missing.json")
+		defer func() { inv.Flags["template"] = templatePath }()
+		var stderr bytes.Buffer
+		_, err := handleEscalationBridge(ctx, inv, &stderr)
+		if err == nil || !strings.Contains(err.Error(), "read template") || stderr.Len() != 0 {
+			t.Fatalf("err = %v, stderr = %q", err, stderr.String())
+		}
+	})
 	var stderr bytes.Buffer
 	result, err := handleEscalationBridge(ctx, inv, &stderr)
 	if stderr.String() != "bridge: interrupted\n" {

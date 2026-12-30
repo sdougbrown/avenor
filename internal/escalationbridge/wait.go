@@ -36,6 +36,10 @@ type SubjectUnchangedResult struct {
 	Reason string
 }
 
+func isTerminalWorkflowStatus(status string) bool {
+	return status == "completed" || status == "failed" || status == "canceled"
+}
+
 func decisionFileName(activationID, gateID string) string {
 	return fmt.Sprintf("decision-%s-%s.json", activationID, gateID)
 }
@@ -127,8 +131,7 @@ func WaitForDecision(
 			logf(fmt.Sprintf("bridge: %s no longer parked; dropping wait on %s", activationID, gate.ID))
 			return WaitResult{Reason: "unparked"}, nil
 		}
-		switch instanceStatus(detail) {
-		case "completed", "failed", "canceled":
+		if isTerminalWorkflowStatus(instanceStatus(detail)) {
 			return WaitResult{Reason: "terminal"}, nil
 		}
 	}

@@ -282,14 +282,7 @@ func (r *runner) tick(ctx context.Context) (bool, error) {
 	}
 	instance := mapObject(result["instance"])
 	status := mapString(instance["status"])
-	terminal := isTruthy(result["terminal"])
-	if !terminal {
-		switch status {
-		case "completed", "failed", "canceled":
-			terminal = true
-		}
-	}
-	if terminal {
+	if isTruthy(result["terminal"]) || isTerminalWorkflowStatus(status) {
 		outcome := mapString(instance["terminal_outcome"])
 		r.logf("bridge: workflow terminal (%s, outcome %s)", status, outcome)
 		return true, nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -52,7 +53,7 @@ func handleEscalationBridge(ctx context.Context, inv clicontract.Invocation, std
 	defer stop()
 	opts.Log = func(message string) { fmt.Fprintln(stderr, message) }
 	runErr := escalationbridge.Run(runCtx, opts)
-	if runCtx.Err() != nil {
+	if runCtx.Err() != nil && (runErr == nil || errors.Is(runErr, context.Canceled)) {
 		opts.Log("bridge: interrupted")
 		return exitCode(130), nil
 	}

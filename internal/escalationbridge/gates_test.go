@@ -6,7 +6,52 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/sdougbrown/avenor/internal/workflow"
 )
+
+func TestHumanGatesMatchWorkflowTemplate(t *testing.T) {
+	path := filepath.Join("..", "..", "templates", "escalation-bridge", "demo.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var template workflow.Template
+	if err := json.Unmarshal(data, &template); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadHumanGates(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make(map[string][]GateDefinition)
+	for _, node := range template.Nodes {
+		for _, gate := range node.Gates {
+			if gate.Type != workflow.GateHuman {
+				continue
+			}
+			g := GateDefinition{ID: string(gate.ID), Name: &gate.Name, Type: string(gate.Type), Required: gate.Required, SubjectType: gate.SubjectType}
+			for _, outcome := range gate.AllowedOutcomes {
+				g.AllowedOutcomes = append(g.AllowedOutcomes, string(outcome))
+			}
+			if gate.SubjectBinding != nil {
+				g.SubjectBinding = json.RawMessage(`{}`)
+			}
+			id := string(node.ID)
+			want[id] = append(want[id], g)
+		}
+	}
+	for _, gates := range got {
+		for i := range gates {
+			if gates[i].Bound() {
+				gates[i].SubjectBinding = json.RawMessage(`{}`)
+			}
+		}
+	}
+	if len(want) == 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("bridge gates = %+v, workflow gates = %+v", got, want)
+	}
+}
 
 func mergeAuthGate() GateDefinition {
 	return GateDefinition{
