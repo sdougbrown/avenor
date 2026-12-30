@@ -236,6 +236,46 @@ func TestPiDetachedOwner(t *testing.T) {
 	}
 }
 
+func TestPiInactiveTurnRetry(t *testing.T) {
+	g, _, _ := piOwner(t, "http://localhost:8801")
+	r := request{Method: "session.last_turn", Params: []byte(`{"session_id":"pi","sequence":1}`)}
+	for range 2 {
+		if result := g.s.publish(t.Context(), r).Result.(map[string]any); result["ok"] != false {
+			t.Fatal(result)
+		}
+	}
+}
+
+func TestPiInboundDrain(t *testing.T) {
+	c := &conversation{}
+	c.stopInbound = func() {
+		if !c.mu.TryLock() {
+			t.Fatal("conversation locked during drain")
+		}
+		c.mu.Unlock()
+	}
+	c.stopInboundWorker()
+}
+
+func TestPiOwnerAfterRefusal(t *testing.T) {
+	g, c, _ := piOwner(t, "http://localhost:8801")
+	done := make(chan struct{})
+	close(done)
+	c.inboundDone = done
+	c.stopInbound = func() {}
+	if err := g.attachOwner(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer g.owner.Load().provider.Close()
+	defer c.stopInboundWorker()
+	c.mu.Lock()
+	err := c.startInbound(g.s, g.id)
+	c.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPiOwnerListenRetry(t *testing.T) {
 	g, c, cl := piOwner(t, "http://localhost:8801")
 	c.stopInbound = func() {}

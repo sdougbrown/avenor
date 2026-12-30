@@ -77,7 +77,8 @@ func (s *session) publish(ctx context.Context, r request) response {
 	defer cancel()
 	stop := context.AfterFunc(g.ctx, cancel)
 	defer stop()
-	if r.Method == "session.last_turn" && s.host == "pi" {
+	queuedTurn := r.Method == "session.last_turn" && s.host == "pi"
+	if queuedTurn {
 		if s.child != nil {
 			return r.reply(result)
 		}
@@ -134,7 +135,7 @@ func (s *session) publish(ctx context.Context, r request) response {
 			g.s.notice(g.ctx, g.id, target.name, err, "publication_failed", msg, false)
 		}
 	}
-	if nonRefusedFailure || attempted > 0 && succeeded == 0 {
+	if nonRefusedFailure || (queuedTurn || attempted > 0) && succeeded == 0 {
 		result["ok"] = false
 		if failureMsg == "" {
 			failureMsg = "failed to publish " + r.Method

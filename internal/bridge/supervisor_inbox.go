@@ -36,7 +36,19 @@ func (g *generation) attachOwner(ctx context.Context) error {
 			_ = b.provider.Close()
 			return err
 		}
-		c.stopInbound = func() { cancel(); old(); workers.Wait() }
+		// A central refusal alone no longer means all inbox workers have exited.
+		previous := c.inboundDone
+		done := make(chan struct{})
+		c.inboundDone = done
+		go func() {
+			workers.Wait()
+			cancel()
+			if previous != nil {
+				<-previous
+			}
+			close(done)
+		}()
+		c.stopInbound = func() { cancel(); old(); <-done }
 	}
 	g.owner.Store(b)
 	return nil

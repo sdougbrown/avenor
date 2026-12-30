@@ -319,11 +319,14 @@ func (s *session) newBinding(identity messaging.MessageBindResult, path string) 
 }
 
 func (c *conversation) stopInboundWorker() {
+	c.cleanup.Lock()
+	defer c.cleanup.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.stopInbound != nil {
-		c.stopInbound()
-		c.stopInbound = nil
+	stop := c.stopInbound
+	c.stopInbound = nil
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
 }
 

@@ -10,7 +10,9 @@ import (
 	"github.com/sdougbrown/avenor/internal/brokeradmin"
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/runtime"
 	"github.com/sdougbrown/avenor/internal/supervisor"
+	"github.com/sdougbrown/avenor/internal/token"
 )
 
 type piOptions struct {
@@ -42,8 +44,8 @@ func (s *session) configure(p piOptions, raw json.RawMessage) error {
 			return errors.New("host mode does not accept subagent_env")
 		}
 	} else {
-		url = os.Getenv("AVENOR_BROKER_URL")
-		id, token := os.Getenv("AVENOR_RUN_ID"), os.Getenv("AVENOR_BROKER_TOKEN")
+		url = os.Getenv(runtime.EnvBrokerURL)
+		id, token := os.Getenv(runtime.EnvBrokerRunID), os.Getenv(runtime.EnvBrokerToken)
 		if p.Child != nil {
 			url, id, token = p.Child.URL, p.Child.ID, p.Child.Token
 		}
@@ -69,7 +71,7 @@ func (s *session) configure(p piOptions, raw json.RawMessage) error {
 			return errors.New("invalid central configuration")
 		}
 		url = cfg.BrokerURL
-	} else if os.Getenv("AVENOR_RUNTIME_ID") == "" {
+	} else if os.Getenv(runtime.EnvRuntimeID) == "" {
 		var err error
 		cfg, _, err = brokeradmin.LoadClientOptional(brokeradmin.DefaultClientConfigPath())
 		if err != nil {
@@ -88,7 +90,7 @@ func (s *session) configure(p piOptions, raw json.RawMessage) error {
 		cfg.NodeToken = ""
 	}
 	cfg.BrokerURL = base
-	envToken := os.Getenv("AVENOR_NODE_TOKEN")
+	envToken := os.Getenv(token.EnvNodeToken)
 	if len(raw) > 0 {
 		envToken = cmp.Or(cfg.NodeToken, envToken)
 	}
