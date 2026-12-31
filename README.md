@@ -1,16 +1,34 @@
 # Avenor
 
-Most agent harnesses will only let you call a single layer of sub-agents. That's normally all you need. For large projects, you may want to reach for more advanced orchestration models. (I did.)
+Most agent harnesses let you call one layer of sub-agents. That's normally all you need. For large projects it stops being enough. (I hit the ceiling.)
 
-Avenor allows any given top-level agent (the one you're chatting with) to kick off an entirely separate process that is no longer bound by the single-level sub-agent restriction. Now your sub-agents can call sub-agents. Let your horses run wild!
+Avenor runs teams of agents across the machines you own and the harnesses you already pay for. That means Claude Code, Codex, Antigravity, OpenCode, Pi, poo, and the rest. The agents talk to each other. When one needs permission, the question goes upstream to whoever is supervising instead of stalling the run. The whole thing keeps going after you close the laptop. Your sub-agents can spawn sub-agents. Let your horses run wild!
 
-The way I have this organized personally is to have a "jockey" agent that is write-restricted, forcing it to spawn "horse" or "mule" sub-agents to do write-oriented work for it. An amusing pattern, and keeps implementing agents from getting confused and doing the wrong thing. Each agent above keeps focusing the prompts so that the implementors don't get distracted and start doing things they aren't supposed to.
+The way I organize it: a "jockey" agent that is write-restricted, so it has to spawn "horse" or "mule" sub-agents for anything that touches files. An amusing pattern, and it keeps the implementers from wandering off. Each layer narrows the prompt, so the agent holding the keyboard only sees the part it needs.
 
-Avenor supports eleven backends: `opencode-acp` (default), `opencode-http`, `codex-app-server`, `agy`, `gemini-acp`, `cursor-acp`, `dsh`, `fx`, `pi`, `claude`, and `poo`. For MCP-compatible clients, `avenor mcp` is the Go-native MCP server — no Node/Bun required. Separate `@dougbots/avenor-*` packages provide harness integrations (Pi, OpenCode, DSH, and the escalation bridge). See [docs/mcp.md](docs/mcp.md) for MCP setup and tool details, or install the MCP server with bundled orchestration instructions via the [Claude Code plugin guide](docs/claude-plugin.md) or the [Codex plugin guide](docs/codex-plugin.md). Get your agent to check the docs to ensure it uses the CLI correctly. (Hilariously, this CLI is intended for your agent to use, not you as a human.)
+## What's underneath
 
-A template pack in [`templates/`](templates/) covers the full dispatch matrix: Claude Code dispatching to OpenCode jockey, Claude Code dispatching to Codex, and Codex dispatching to OpenCode jockey. Each folder has agent prompts, permission boundaries, and dispatch skills ready to adapt to your own setup. For the full CLI reference and common orchestration patterns, start at [docs/cli.md](docs/cli.md).
+- **Spawn, await, result.** Start a child run on any backend, wait for it to need attention or finish, read its complete final reply. This is the whole dispatch loop, and it works the same whichever harness is on the other end. See [CLI reference](docs/cli.md) and [backends](docs/backends.md).
+- **Peer messaging and groups.** Sessions find each other and `tell` or `ask` across machines. They can also share a group: a message board with a roster and a pinned summary that one owner keeps current. See [messaging](docs/messaging.md) and [peer groups](docs/groups.md).
+- **Permission brokering.** A backend can ask for approval mid-run. Avenor's job is to broker that request to a parent, a file, or a human without turning the harness into a blocking prompt. See [permission handler](docs/permission-handler.md).
+- **The hub.** A broker joins sessions and supervisors on different machines into one peer view. See [Join a hub](#join-a-hub).
+- **Durable supervisors.** `avenor stable` holds many child runtimes under one control socket and outlives any single agent. See [stable](docs/stable.md) and [control protocol](docs/control-protocol.md).
+- **Workflows.** A workflow splits work into stages, each an attempt, and the kernel only completes a stage when its declared evidence exists. A model that skips a stage and claims it ran fails instead of passing on its own say-so. Stages, gates, and progress live in a durable store, so they survive agent and supervisor replacement. See [workflows](docs/workflow.md), the [workflow controller](docs/workflow-controller.md), and [human gate escalation](docs/escalation.md).
 
-## Installation
+## Run, loop, team, or workflow
+
+| You have | Use | It guarantees |
+| --- | --- | --- |
+| One task, and you'll check the result yourself | `avenor run` | One run, an event log, a sentinel when it settles. |
+| Build once, then test, review, fix until clean | [Loop](docs/loop.md) | Phases repeat until one exits, aborts, or hits `max_iterations`. |
+| Independent work that fans out, then needs reconciling | [Team](docs/team.md) | Parallel agents, each owning a task, then a post phase to collect. |
+| Stages that can't be skipped and must survive a crash | [Workflow](docs/workflow.md) | A stage completes only when its declared evidence exists. Gates can wait on CI or a human. Progress is durable. |
+
+Each step down that table adds state to keep and rules to learn. Start at the top.
+
+## Install
+
+An agent can do this for you. Hand it this page and tell it to install Avenor. The CLI is mostly meant for the agent anyway. (Hilariously, you're the secondary user.)
 
 ```bash
 # Homebrew (macOS)
@@ -21,11 +39,58 @@ mise use -g github:sdougbrown/avenor
 
 # Install script (macOS & Linux)
 curl -fsSL https://avenor.douggo.com/install.sh | sh
+
+# Go
+go install github.com/sdougbrown/avenor/cmd/avenor@latest
 ```
 
-Or with Go: `go install github.com/sdougbrown/avenor/cmd/avenor@latest`
+Binaries, `.deb`, and `.rpm` packages are on [GitHub Releases](https://github.com/sdougbrown/avenor/releases/latest).
 
-Binaries, `.deb`, and `.rpm` packages on [GitHub Releases](https://github.com/sdougbrown/avenor/releases/latest).
+Then give your harness the plugin. It bundles the MCP server (`avenor mcp`) and the orchestration skills (`avenor-orchestrate`, `avenor-groups`, `avenor-workflow`), so the agent doesn't have to find the tools itself. Start a new session afterward; plugins load at session start.
+
+```bash
+# Claude Code
+claude plugin marketplace add sdougbrown/avenor
+claude plugin install avenor@avenor
+
+# Codex
+codex plugin marketplace add sdougbrown/avenor
+codex plugin add avenor@avenor
+```
+
+Plugin guides: [Claude Code](docs/claude-plugin.md), [Codex](docs/codex-plugin.md), [Antigravity](docs/agy-plugin.md).
+
+### MCP without the plugin
+
+Any MCP client can run the Go-native server. No Node or Bun needed:
+
+```json
+{
+  "mcpServers": {
+    "avenor": {
+      "command": "avenor",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+[docs/mcp.md](docs/mcp.md) covers the HTTP transport and every tool. Separate `@dougbots/avenor-*` packages provide harness integrations (Pi, OpenCode, DSH, and the escalation bridge).
+
+A template pack in [`templates/`](templates/) covers the dispatch matrix: Claude Code to an OpenCode jockey, Claude Code to Codex, and Codex to an OpenCode jockey. Each folder has agent prompts, permission boundaries, and dispatch skills to adapt.
+
+## One night, three issues
+
+Say you have three issues in [poo](https://github.com/sdougbrown/poo). Each runs as its own pipeline: assess, plan, harden the plan, execute stage by stage, review, correct, open draft PRs. One coordinator session starts them, and you go to bed.
+
+- Around two in the morning the coordinator hits a provider limit and goes dormant. A second session notices, joins the group, reads the campaign's state files, and takes over. Nothing is lost because the state lives in files, not in a transcript.
+- That relief session runs 117 of the campaign's 136 runs. It applies the decision policy on its own and parks the two calls it can't own on a pending list.
+- The original coordinator wakes up to hours-old completions. It checks the files, finds a live manager, and steps back instead of becoming a second writer.
+- In the morning the returning session becomes a liaison and moves into a chat room. The campaign logs 28 decisions in all. The agents make most of them under the policy. The ones that need you, you answer from your phone, and the liaison relays them to the manager.
+
+That night happened, on [poo issues #865–#867](https://github.com/sdougbrown/poo/issues/865).
+
+No single agent was clever here. The state was durable, the writer was singular, and groups and messages carried the rest.
 
 ## Join a hub
 
@@ -42,18 +107,59 @@ On each additional node, request pairing:
 avenor broker enroll --url https://hub.example.com
 ```
 
-The client prints a pairing code and waits. Accept it on the hub with
-`avenor broker accept <CODE>`. Run `avenor broker pending` to list pending
-requests, or `avenor broker accept --batch` to accept several nodes. After
-enrollment, the following components read the node client config and join the
-hub automatically:
+The client prints a pairing code and waits. Accept it on the hub with `avenor broker accept <CODE>`. Run `avenor broker pending` to list pending requests, or `avenor broker accept --batch` to accept several nodes. After enrollment, these read the node client config and join the hub automatically:
 
 - `avenor stable` and autostarted supervisors
 - the Pi extension
 - the OpenCode plugin
 - the Claude Code, Codex, and Antigravity plugin hooks
 
-See [Broker profiles](docs/messaging.md#broker-profiles-and-node-client-config) and [Enrolling a node](docs/messaging.md#enrolling-a-node) for details.
+See [Broker profiles](docs/messaging.md#broker-profiles-and-node-client-config) and [Enrolling a node](docs/messaging.md#enrolling-a-node).
+
+## Control sockets
+
+A run can expose a Unix-domain control socket. While the run works, another process can use the socket to inspect status, tail events, answer permissions, cancel, or steer it:
+
+```bash
+avenor run \
+  --control-socket /tmp/avenor.sock \
+  --prompt "List the files in this directory and exit." \
+  --on-event /tmp/events.ndjson \
+  --sentinel-file /tmp/done.env
+
+avenor control --socket /tmp/avenor.sock status
+avenor control --socket /tmp/avenor.sock tail
+avenor control --socket /tmp/avenor.sock prompt "Continue with the next step"
+avenor control --socket /tmp/avenor.sock cancel
+```
+
+For long-lived orchestration, `avenor stable` supervises many child runtimes:
+
+```bash
+avenor stable --control-socket /tmp/avenor-stable.sock
+
+avenor control --socket /tmp/avenor-stable.sock spawn \
+  --prompt "Review PR #42" \
+  --dir /repo/A \
+  --label review-42
+
+avenor control --socket /tmp/avenor-stable.sock list
+avenor control --socket /tmp/avenor-stable.sock prompt "Continue" rt_1
+avenor control --socket /tmp/avenor-stable.sock cancel rt_1
+avenor control --socket /tmp/avenor-stable.sock shutdown graceful
+```
+
+The socket also speaks newline-delimited JSON-RPC 2.0. See [control protocol](docs/control-protocol.md) and [stable](docs/stable.md).
+
+## Permissions, loops, and events
+
+- **Permissions.** When a backend forwards tool approval through ACP `session/request_permission`, point `--permission-handler file:<path>` at a file. Avenor writes the request there and `avenor answer --option <id> <path>` writes the response back atomically. See [permission handler](docs/permission-handler.md).
+- **Loops.** `avenor run --loop-file loop.json --auto-approve --sentinel-file run.done` runs the phases in a config. Phases emit `<|workflow: exit | label|>` to finish clean or `<|workflow: abort | reason|>` to escalate. See [loop](docs/loop.md).
+- **Events.** Every run writes a typed NDJSON event log; `avenor watch --follow --classify /tmp/events.ndjson` tails and classifies it. See [events](docs/events.md) and [watch](docs/watch.md).
+
+## Backends
+
+`opencode-acp` (default), `opencode-http`, `codex-app-server`, `agy`, `gemini-acp`, `cursor-acp`, `dsh`, `fx`, `pi`, `claude`, and `poo`. Pass `--backend` to choose. See [backends](docs/backends.md).
 
 ## Development
 
@@ -71,71 +177,6 @@ mise run js-test     # JS tests only
 ```
 
 The direct equivalents are still ordinary commands such as `go build -o avenor ./cmd/avenor`, `go test ./...`, `bun run build`, and `bun run test`.
-
-## Permission handling
-
-Permission handling matters because a backend can ask for approval mid-run, and Avenor's job is to broker that request without turning the harness into a blocking human-in-the-loop primitive. When your backend forwards tool approval through ACP `session/request_permission`, point `--permission-handler` at a file path:
-
-```bash
---permission-handler file:<path>
-```
-
-Avenor writes the request there; `avenor answer --option <id> <path>` writes the response back atomically. See [docs/permission-handler.md](docs/permission-handler.md) for the request and response JSON shapes.
-
-## Control sockets
-
-Avenor can expose a Unix-domain control socket. Another process then inspects status, tails live events, answers permissions, cancels work, and sends steered, follow-up, or interrupting prompts while a run is active:
-
-```bash
-avenor run \
-  --control-socket /tmp/avenor.sock \
-  --prompt "List the files in this directory and exit." \
-  --on-event /tmp/events.ndjson \
-  --sentinel-file /tmp/done.env
-
-avenor control --socket /tmp/avenor.sock status
-avenor control --socket /tmp/avenor.sock tail
-avenor control --socket /tmp/avenor.sock prompt "Continue with the next step"
-avenor control --socket /tmp/avenor.sock cancel
-```
-
-For long-lived orchestration, `avenor stable` starts a supervisor that can spawn and manage multiple child runtimes:
-
-```bash
-avenor stable --control-socket /tmp/avenor-stable.sock
-
-avenor control --socket /tmp/avenor-stable.sock spawn \
-  --prompt "Review PR #42" \
-  --dir /repo/A \
-  --label review-42
-
-avenor control --socket /tmp/avenor-stable.sock list
-avenor control --socket /tmp/avenor-stable.sock prompt "Continue" rt_1
-avenor control --socket /tmp/avenor-stable.sock cancel rt_1
-avenor control --socket /tmp/avenor-stable.sock shutdown graceful
-```
-
-The socket also speaks newline-delimited JSON-RPC 2.0 directly, and `--http-debug` can expose loopback-only HTTP/SSE endpoints for debugging. See [docs/control-protocol.md](docs/control-protocol.md) and [docs/stable.md](docs/stable.md) for the full method list, event stream, ownership rules, and stable supervisor reference.
-
-## Phase loops
-
-When a single prompt isn't enough — build once, then test → review → fix until clean — define a loop config and let Avenor run the phases:
-
-```bash
-avenor run --loop-file loop.json --auto-approve --sentinel-file run.done
-```
-
-Phases emit `<|workflow: exit | label|>` to finish clean or `<|workflow: abort | reason|>` to escalate. Pre phases run once. Loop phases repeat until exit, abort, or `max_iterations`. See [docs/loop.md](docs/loop.md) for the full config reference, prompt templates, lifecycle events, and abort mechanics.
-
-## Event monitoring
-
-Every run writes a structured NDJSON event log. Tail and classify it while a run is active:
-
-```bash
-avenor watch --follow --classify /tmp/events.ndjson
-```
-
-Events are typed (`agent.message_chunk`, `tool.call`, `permission.request`, `session.end`, etc.) and carry enough context to drive automated handling — permission responses, downstream triggers, or log aggregation. See [docs/events.md](docs/events.md) and [docs/watch.md](docs/watch.md).
 
 ## Name
 
