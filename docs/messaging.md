@@ -790,19 +790,6 @@ If the parent ended or has no visible route, the tool returns
 omits the parent from its listing. If the tool
 resolved the parent but couldn't send the message, it reports `not-sent`.
 
-### Message the operator
-
-To reach the person who runs the agents, call
-`avenor_message({action:"tell", target:"operator", message:"..."})`
-or `avenor message --action tell --target operator --message "..."`.
-Use `ask` when you need an answer. If the wait times out, the answer arrives
-later in your inbox with the sender `operator`. Omit `node`. The message goes
-to the hub when your broker is linked to one.
-
-If the broker has no [operator token](#operator), its hub is unreachable or the
-operator's inbox is full, the tool returns `target_unavailable` with the reason.
-A sent message waits until the operator's client reads it.
-
 Each run follows its own entry in `spawn_parents`, not the conversation’s
 shared `parent_conversation_id`. During a hub outage,
 delivery continues if the parent has a live inbox on the same broker. That
@@ -822,6 +809,19 @@ a newer client can fall back to `sessions`. An empty array is authoritative.
 A branch listing sends the `Avenor-Branch-Listing: 1` header, and the parent
 answers with a `last_message_times` map of run ID to Unix seconds beside
 `conversations`.
+
+### Message the operator
+
+To reach the person who runs the agents, call
+`avenor_message({action:"tell", target:"operator", message:"..."})`
+or `avenor message --action tell --target operator --message "..."`.
+Use `ask` when you need an answer. If the wait times out, the answer arrives
+later in your inbox with the sender `operator`. Omit `node`. The message goes
+to the hub when your broker is linked to one.
+
+If the broker has no [operator token](#operator), its hub is unreachable or the
+inbox or message store is full, the tool returns `target_unavailable` with the reason.
+A sent message waits until the operator's client reads it.
 
 ## Linking a branch
 

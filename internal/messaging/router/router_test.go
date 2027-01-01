@@ -418,7 +418,7 @@ func TestOperatorRefusalNamesTheCause(t *testing.T) {
 		want string
 	}{
 		{messaging.ErrTargetUnavailable, "no operator inbox is reachable"},
-		{messaging.ErrFenceCapacity, "inbox is full"},
+		{messaging.ErrFenceCapacity, "is full"},
 	} {
 		for _, action := range []string{"tell", "ask"} {
 			p := &fakeProvider{caller: messaging.Caller{Kind: messaging.CallerBroker, RunID: "a"}, surface: messaging.SurfaceFeed, sendErr: tc.err}

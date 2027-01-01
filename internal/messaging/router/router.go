@@ -638,7 +638,7 @@ func operatorDenial(target string, outcome messaging.Outcome, err error) *ToolEr
 	denial := unavailableTarget(target)
 	switch {
 	case errors.Is(err, messaging.ErrFenceCapacity):
-		denial.Message = "the operator's inbox is full; the message was not sent"
+		denial.Message = "the operator's inbox or the broker's message store is full; the message was not sent"
 	case errors.Is(err, messaging.ErrTargetUnavailable):
 		denial.Message = "no operator inbox is reachable: the broker has no operator token, or its hub is unreachable"
 	default:
