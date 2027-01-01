@@ -52,20 +52,18 @@ A manifest sets `version` to 1 and decodes strictly, so unknown fields are
 rejected. It names `id`, `executable` (an absolute path), `args`, `timeout_ms`,
 `max_stdout_bytes`, `max_stderr_bytes`, `inherit_env` (the environment
 variable names the adapter may receive) and `inputs` (a map of input names to
-`string`, `integer`, `number` or `boolean` types). A manifest that names a
-shell interpreter with a shell flag is refused.
+`string`, `integer`, `number` or `boolean` types). Avenor rejects recognized shell launchers with specific command flags, such as `sh -c`, `cmd /c` and `pwsh -Command`.
 
 On Unix, every path component of the manifest and executable must be owned by
 the supervisor user or root. Non-symlink components must lack group and world
 write, except for a sticky world-writable directory such as `/tmp`; a symlink
 component is checked for ownership only. The executable must resolve to a
 regular file executable by its owner. The loader records the manifest SHA-256
-and the executable's device, inode, size, mtime and ctime, and before each run
-it refuses a changed manifest or executable.
+and the executable's device, inode, size, mtime and ctime. Before each run it
+refuses a changed manifest or executable.
 
-On Windows the ownership check accepts the current user, an administrator,
-SYSTEM or TrustedInstaller. Symbolic links and other reparse points are
-refused, the executable must carry an `.exe` or `.com` extension, and the
+On Windows, the owner must be the current user, the built-in Administrators group, SYSTEM or TrustedInstaller. Symbolic links and other reparse points are
+refused, and the executable must carry an `.exe` or `.com` extension. The
 recorded identity adds a SHA-256 digest of the file bytes to the volume, file
 index, size and timestamps.
 
