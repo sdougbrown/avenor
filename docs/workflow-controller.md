@@ -33,9 +33,11 @@ avenor stable --workflow-root /path/to/workflows \
   --workflow-controller-dir ~/.avenor/controllers
 ```
 
-The registry load applies trust checks (ownership, modes, strict manifest
-shape) at startup and before every adapter execution. A failed load disables
-controller activity for that process; workflow RPCs keep serving.
+Avenor loads adapter manifests at startup and when a controller is enabled.
+It rechecks trust before each execution. If the registry directory cannot be
+loaded, adapter polls report `adapter_unavailable` and external gates remain
+parked. Controller dispatch and workflow RPCs continue. An invalid manifest
+affects only that adapter.
 
 An adapter's stdout is a verdict, so the controller only reads it whole: the
 call is bounded by the manifest's `timeout_ms`, its process group is killed at
@@ -45,6 +47,34 @@ behind a descendant that escaped its process group is refused rather than
 parsed — the capture may be cut short, so it never becomes a gate result. A
 refused call is a transient poll failure: the gate stays parked and the next
 poll tries again.
+
+A manifest sets `version` to 1 and decodes strictly, so unknown fields are
+rejected. It names `id`, `executable` (an absolute path), `args`, `timeout_ms`,
+`max_stdout_bytes`, `max_stderr_bytes`, `inherit_env` (the environment
+variable names the adapter may receive) and `inputs` (a map of input names to
+`string`, `integer`, `number` or `boolean` types). A manifest that names a
+shell interpreter with a shell flag is refused.
+
+On Unix, every path component of the manifest and executable must be owned by
+the supervisor user or root. Non-symlink components must lack group and world
+write, except for a sticky world-writable directory such as `/tmp`; a symlink
+component is checked for ownership only. The executable must resolve to a
+regular file executable by its owner. The loader records the manifest SHA-256
+and the executable's device, inode, size, mtime and ctime, and before each run
+it refuses a changed manifest or executable.
+
+On Windows the ownership check accepts the current user, an administrator,
+SYSTEM or TrustedInstaller. Symbolic links and other reparse points are
+refused, the executable must carry an `.exe` or `.com` extension, and the
+recorded identity adds a SHA-256 digest of the file bytes to the volume, file
+index, size and timestamps.
+
+The adapter trust checks live in
+`internal/workflowcontroller/adapter_trust_unix.go`,
+`internal/workflowcontroller/adapter_trust_windows.go` and
+`internal/workflowcontroller/adapter_manifest.go`. Failure cases are pinned
+in `adapter_manifest_test.go`, `adapter_test.go` and the stable poll
+integration tests in `workflow_controller_poll_test.go`.
 
 A controller can also be declared ahead of time instead of created through
 the socket: with `--workflow-controller-dir` pointing at a directory of
