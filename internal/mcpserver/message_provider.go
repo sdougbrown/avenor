@@ -19,7 +19,8 @@ import (
 // no broker token and implements no rename on the transport: resume and rename
 // are control verbs, and a reply has no inbound delivery to claim here.
 type mcpMessageProvider struct {
-	server         *Server
+	core           *Core
+	surface        messaging.Surface
 	client         ControlClient
 	supervisorPath string
 	generationMu   sync.RWMutex
@@ -36,12 +37,17 @@ type mcpMessageProvider struct {
 // newMCPMessageProvider preflights the control store under ctx, so a caller can
 // bound or cancel the constructor's one blocking RPC.
 func newMCPMessageProvider(ctx context.Context, server *Server, client ControlClient, supervisorPath string) (*mcpMessageProvider, error) {
+	return newCoreMessageProvider(ctx, server.coreForCall(), client, supervisorPath, messaging.SurfaceMCP)
+}
+
+func newCoreMessageProvider(ctx context.Context, core *Core, client ControlClient, supervisorPath string, surface messaging.Surface) (*mcpMessageProvider, error) {
 	pre, err := client.MessagePreflightContext(ctx)
 	if err != nil {
 		return nil, err
 	}
 	p := &mcpMessageProvider{
-		server:         server,
+		core:           core,
+		surface:        surface,
 		client:         client,
 		supervisorPath: supervisorPath,
 		transport:      newControlTransport(client),
@@ -162,7 +168,12 @@ func (p *mcpMessageProvider) Caller() messaging.Caller {
 	return messaging.Caller{Kind: messaging.CallerOwner, RunID: messaging.SupervisorRunID}
 }
 
-func (p *mcpMessageProvider) Surface() messaging.Surface { return messaging.SurfaceMCP }
+func (p *mcpMessageProvider) Surface() messaging.Surface {
+	if p.surface != "" {
+		return p.surface
+	}
+	return messaging.SurfaceMCP
+}
 
 func (p *mcpMessageProvider) Role() string { return "host" }
 
@@ -189,7 +200,7 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref, node string) (mes
 		if ref == messaging.SupervisorRunID {
 			return messaging.Resolution{RunID: messaging.SupervisorRunID, Label: messaging.SupervisorRunID, Match: messaging.MatchUnique}, nil
 		}
-		if info := p.server.registry.Lookup(p.supervisorPath, ref); info != nil && info.RuntimeID != "" {
+		if info := p.core.registry.Lookup(p.supervisorPath, ref); info != nil && info.RuntimeID != "" {
 			p.resolvedRun = info
 			return messaging.Resolution{
 				RunID:       info.RuntimeID,
@@ -201,7 +212,7 @@ func (p *mcpMessageProvider) Resolve(ctx context.Context, ref, node string) (mes
 		// A public run id outlives the MCP server process, so the id-only rung
 		// rehydrates it from the supervisor's list. Labels and runtime ids stay
 		// with the broker listing below, keeping the two resolution planes.
-		if info, err := p.server.lookupRunByPublicID(p.client, p.supervisorPath, ref); err != nil {
+		if info, err := p.core.lookupRunByPublicID(p.client, p.supervisorPath, ref); err != nil {
 			return messaging.Resolution{}, err
 		} else if info != nil && info.RuntimeID != "" {
 			p.resolvedRun = info
@@ -259,7 +270,7 @@ func (p *mcpMessageProvider) peerTurn(runID string) *RunInfo {
 	if runID == "" {
 		return nil
 	}
-	if info := p.server.registry.LookupRuntime(p.supervisorPath, runID); info != nil {
+	if info := p.core.registry.LookupRuntime(p.supervisorPath, runID); info != nil {
 		return info
 	} else if status, err := p.client.Status(runID); err == nil {
 		// Several registered turns can share a runtime id (a warm resume,
@@ -269,7 +280,7 @@ func (p *mcpMessageProvider) peerTurn(runID string) *RunInfo {
 		// that cannot be read, keeps the ambiguity rather than answering
 		// with an entry the map iteration reached.
 		if path := stringField(status, "sentinel_file"); path != "" {
-			return p.server.registry.LookupRuntimeTurn(p.supervisorPath, runID, path)
+			return p.core.registry.LookupRuntimeTurn(p.supervisorPath, runID, path)
 		}
 	}
 	return nil
@@ -291,7 +302,7 @@ func (p *mcpMessageProvider) RunState(ctx context.Context, runID string) (messag
 		return p.peerRunState(ctx, runID)
 	}
 	if info := p.resolvedRun; info != nil && info.RuntimeID == runID {
-		status, err := p.server.queryRunStatus(p.client, p.supervisorPath, info.RunID)
+		status, err := p.core.queryRunStatus(p.client, p.supervisorPath, info.RunID)
 		if err != nil {
 			// A historical turn whose terminal sentinel cannot be read: the
 			// turn is over, its final status is unknown, and it is not
@@ -311,7 +322,7 @@ func (p *mcpMessageProvider) RunState(ctx context.Context, runID string) (messag
 	// The registry deliberately keeps a dead run discoverable by run id for its
 	// persisted terminal result. Read that fallback narrowly: no entry, no
 	// terminal sentinel, or a sentinel read error keeps the original failure.
-	if info := p.server.registry.Lookup(p.supervisorPath, runID); info != nil {
+	if info := p.core.registry.Lookup(p.supervisorPath, runID); info != nil {
 		if terminal, ok := terminalStatusFromRunInfo(info); ok {
 			return runFactsFromStatus(runID, terminal), nil
 		}
@@ -438,7 +449,7 @@ func (p *mcpMessageProvider) Resume(ctx context.Context, req messaging.ResumeReq
 	if err != nil {
 		return messaging.ResumeResult{}, authorityToolError(err)
 	}
-	if err := p.server.registerResumed(p.client, p.supervisorPath, res); err != nil {
+	if err := p.core.registerResumed(p.client, p.supervisorPath, res); err != nil {
 		return messaging.ResumeResult{}, fmt.Errorf("resume succeeded but registration failed for run_id %q runtime_id %q: %w", res.RunID, res.RuntimeID, err)
 	}
 	return res, nil
@@ -497,7 +508,7 @@ func (p *mcpMessageProvider) turnIdentity(target string, info *RunInfo) (string,
 	if target == messaging.SupervisorRunID {
 		return "", nil
 	}
-	if p.server.registry.LookupRuntime(p.supervisorPath, target) == nil {
+	if p.core.registry.LookupRuntime(p.supervisorPath, target) == nil {
 		return "", nil
 	}
 	if info == nil || info.RuntimeID != target {

@@ -21,7 +21,7 @@ func TestConversationLastPinsRecordedTurnNotLiveTurn(t *testing.T) {
 		{RunID: "live", RuntimeID: live, SupervisorID: testSupervisorPath, SentinelPath: "/live-turn"},
 		{RunID: "recorded", RuntimeID: recorded, SupervisorID: testSupervisorPath, SentinelPath: "/recorded-turn"},
 	} {
-		if err := p.server.registry.Store(info); err != nil {
+		if err := p.core.registry.Store(info); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -52,7 +52,7 @@ func TestMessageProviderPinsOperationsToResolvedTurn(t *testing.T) {
 	info := &RunInfo{RunID: "a", RuntimeID: "rt", SupervisorID: testSupervisorPath, SentinelPath: "/turn-a"}
 	// The registry is what marks the runtime as turn-bound; the resolution must
 	// be present and matching for the sentinel to pin.
-	if err := p.server.registry.Store(info); err != nil {
+	if err := p.core.registry.Store(info); err != nil {
 		t.Fatal(err)
 	}
 	p.resolvedRun = info

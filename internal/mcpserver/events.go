@@ -23,7 +23,7 @@ type historyControlClient interface {
 
 // History is runtime-scoped, unlike a durable log. Check ownership after
 // reading so a concurrent resume cannot supply the previous turn's events.
-func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, after *int64, limit int) (client.HistoryResult, bool, error) {
+func (c *Core) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, after *int64, limit int) (client.HistoryResult, bool, error) {
 	h, ok := cl.(historyControlClient)
 	if !ok || ri == nil || ri.RuntimeID == "" {
 		return client.HistoryResult{}, false, nil
@@ -39,7 +39,7 @@ func (s *Server) runHistory(ctx context.Context, cl ControlClient, ri *RunInfo, 
 	if len(result.Events) > 0 {
 		status, err := cl.Status(ri.RuntimeID)
 		// Unverified history must not replace an already-read terminal result.
-		if err != nil || s.otherTurnOwnsSentinel(ri, stringField(status, "sentinel_file")) {
+		if err != nil || c.otherTurnOwnsSentinel(ri, stringField(status, "sentinel_file")) {
 			return client.HistoryResult{}, false, nil
 		}
 		// Warm resumes reuse the runtime ring. Keep the current terminal

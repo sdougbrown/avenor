@@ -342,7 +342,7 @@ func TestMCPMessageProviderResumeRegistrationFailureIsUnclassified(t *testing.T)
 		}, nil
 	}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		RunID:        "pub-holder",
 		RuntimeID:    "rt-holder",
 		Label:        heldLabel,
@@ -401,7 +401,7 @@ func TestMCPMessageProviderResumeRegistersRun(t *testing.T) {
 		t.Fatalf("Resume result = %#v, want %#v passed through unchanged", got, want)
 	}
 
-	stored := p.server.registry.LookupLabel(testSupervisorPath, label)
+	stored := p.core.registry.LookupLabel(testSupervisorPath, label)
 	if stored == nil {
 		t.Fatalf("registry has no entry for label %q after resume", label)
 	}
@@ -465,7 +465,7 @@ func TestMCPMessageProviderResumeRegistersRunWhenStatusFails(t *testing.T) {
 		t.Fatalf("Status calls = %v, want the resumed runtime %q queried", cl.statusCapturedRuntimeIDs, runtimeID)
 	}
 
-	stored := p.server.registry.LookupLabel(testSupervisorPath, label)
+	stored := p.core.registry.LookupLabel(testSupervisorPath, label)
 	if stored == nil {
 		t.Fatalf("registry has no entry for label %q after a failed status lookup", label)
 	}
@@ -496,7 +496,7 @@ func TestMCPMessageProviderResolveByPublicIDReapsStaleLabel(t *testing.T) {
 		"sentinel_file": filepath.Join(t.TempDir(), "avenor-run-"+publicID+".done"),
 	}}}}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		RunID:        "pub-stale",
 		RuntimeID:    "rt-stale",
 		Label:        label,
@@ -534,7 +534,7 @@ func TestMCPMessageProviderLookupRunByPublicIDRehydrates(t *testing.T) {
 	}}}}
 	p := newTestMessageProvider(t, cl)
 
-	info, err := p.server.lookupRunByPublicID(cl, testSupervisorPath, publicID)
+	info, err := p.core.lookupRunByPublicID(cl, testSupervisorPath, publicID)
 	if err != nil {
 		t.Fatalf("lookupRunByPublicID(%q) error = %v", publicID, err)
 	}
@@ -589,7 +589,7 @@ func TestMCPMessageProviderResolvedPublicTurnUsesItsState(t *testing.T) {
 		"status": "running", "sentinel_file": filepath.Join(dir, "new.done"),
 	}}}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt", SentinelPath: oldPath}); err != nil {
+	if err := p.core.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt", SentinelPath: oldPath}); err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := p.Resolve(context.Background(), "old", "")
@@ -616,7 +616,7 @@ func TestMCPMessageProviderHistoricalTurnRefusesResume(t *testing.T) {
 		"sentinel_file": filepath.Join(dir, "new.done"),
 	}}}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt", SentinelPath: oldPath}); err != nil {
+	if err := p.core.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt", SentinelPath: oldPath}); err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := p.Resolve(context.Background(), "old", "")
@@ -671,7 +671,7 @@ func TestMCPMessageProviderHistoricalPublicRunIDRefusesResume(t *testing.T) {
 		{SupervisorID: testSupervisorPath, RunID: turn1, Label: "v464", RuntimeID: "rt_1", SentinelPath: turn1Sentinel},
 		{SupervisorID: testSupervisorPath, RunID: turn2, Label: "v464-followup", RuntimeID: "rt_1", SentinelPath: turn2Sentinel},
 	} {
-		if err := p.server.registry.Store(info); err != nil {
+		if err := p.core.registry.Store(info); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -718,7 +718,7 @@ func TestMCPMessageProviderSentinellessTurnRefusesResume(t *testing.T) {
 		{SupervisorID: testSupervisorPath, RunID: "old", RuntimeID: "rt"},
 		{SupervisorID: testSupervisorPath, RunID: "new", RuntimeID: "rt", SentinelPath: filepath.Join(dir, "new.done")},
 	} {
-		if err := p.server.registry.Store(info); err != nil {
+		if err := p.core.registry.Store(info); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -751,7 +751,7 @@ func TestMCPMessageProviderRunStateFallsBackToTerminalSentinel(t *testing.T) {
 	statusErr := errors.New("no such runtime")
 	cl := &fakeMessageControlClient{fakeClient: &fakeClient{statusErr: statusErr}}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		SupervisorID: testSupervisorPath,
 		RunID:        publicID,
 		RuntimeID:    "rt_1",
@@ -822,7 +822,7 @@ func TestMCPMessageProviderRunStateAnswersTheAbsenceAnswerFromTheSentinelFirst(t
 		peersFunc: branchPeerListing(publicID),
 	}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		SupervisorID: testSupervisorPath,
 		RunID:        publicID,
 		RuntimeID:    "rt_1",
@@ -993,7 +993,7 @@ func TestMCPMessageProviderSentinellessResolvedTurnFailsClosedBeforeControl(t *t
 		return messaging.SendResult{}, nil
 	}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		SupervisorID: testSupervisorPath,
 		RunID:        "old",
 		RuntimeID:    "rt",
@@ -1033,7 +1033,7 @@ func TestMCPMessageProviderUnresolvedTurnFailsClosed(t *testing.T) {
 		return messaging.SendResult{}, nil
 	}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		SupervisorID: testSupervisorPath,
 		RunID:        "old",
 		RuntimeID:    "rt",
@@ -1102,7 +1102,7 @@ func TestMCPMessageProviderStatusAndRunStateAgreeOnTerminalFallback(t *testing.T
 	}
 	cl := &fakeMessageControlClient{fakeClient: &fakeClient{statusErr: errors.New("no such runtime")}}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{
+	if err := p.core.registry.Store(&RunInfo{
 		SupervisorID: testSupervisorPath,
 		RunID:        publicID,
 		RuntimeID:    "rt_1",
@@ -1111,7 +1111,7 @@ func TestMCPMessageProviderStatusAndRunStateAgreeOnTerminalFallback(t *testing.T
 		t.Fatalf("registry.Store: %v", err)
 	}
 
-	status, err := p.server.queryRunStatus(cl, testSupervisorPath, publicID)
+	status, err := p.core.queryRunStatus(cl, testSupervisorPath, publicID)
 	if err != nil {
 		t.Fatalf("queryRunStatus error = %v", err)
 	}
@@ -1139,7 +1139,7 @@ func TestMCPMessageProviderSentinellessTurnWithoutOtherOwnerStaysLive(t *testing
 		"sentinel_file": filepath.Join(dir, "unknown.done"),
 	}}}
 	p := newTestMessageProvider(t, cl)
-	if err := p.server.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "solo", RuntimeID: "rt"}); err != nil {
+	if err := p.core.registry.Store(&RunInfo{SupervisorID: testSupervisorPath, RunID: "solo", RuntimeID: "rt"}); err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := p.Resolve(context.Background(), "solo", "")

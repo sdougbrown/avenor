@@ -16,7 +16,6 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/localhttp"
-	"github.com/sdougbrown/avenor/internal/messaging/router"
 	"github.com/sdougbrown/avenor/internal/peeridentity"
 	"github.com/sdougbrown/avenor/internal/runtime/broker"
 )
@@ -314,21 +313,16 @@ func TestPeerSurfaceSpeaksAsTheClaudeSession(t *testing.T) {
 
 	file := writeHostPeerRecord(t, "claude", broker.URL, "claude-a001f5", "tok_secret")
 	server := &Server{}
-	raw := json.RawMessage(`{"action":"list"}`)
-	surface, err := server.messageSurfaceFor(context.Background(), raw, peerBinding{host: "claude", file: file}, true)
-	if err != nil {
-		t.Fatalf("messageSurfaceFor: %v", err)
+	res, err := server.handleAvenorPeers(t.Context(), toolRequest(t, map[string]any{"action": "list", "claude_peer_file": file}))
+	if err != nil || res.IsError {
+		t.Fatalf("list peers: %+v, %v", res, err)
 	}
-	defer surface.cleanup()
-	result, err := router.ExecutePeers(context.Background(), surface.provider, raw)
-	if err != nil {
-		t.Fatalf("ExecutePeers: %v", err)
-	}
+	peers := res.StructuredContent.(map[string]any)["peers"].([]messaging.PeerRecord)
 	if gotRunID != "claude-a001f5" {
 		t.Fatalf("broker saw run %q, want the Claude session's own", gotRunID)
 	}
 	var self []string
-	for _, peer := range result.Peers {
+	for _, peer := range peers {
 		if peer.Self {
 			self = append(self, peer.RunID)
 		}
@@ -341,9 +335,9 @@ func TestPeerSurfaceSpeaksAsTheClaudeSession(t *testing.T) {
 func TestPeerBindingRefusesAnotherHostsRecord(t *testing.T) {
 	file := writeHostPeerRecord(t, "codex", "http://127.0.0.1:9", "rt_codex", "tok")
 	server := &Server{}
-	_, err := server.messageSurfaceFor(context.Background(), json.RawMessage(`{"action":"list"}`), peerBinding{host: "claude", file: file}, true)
-	if err == nil || !strings.Contains(err.Error(), "Claude peer record cannot be used") {
-		t.Fatalf("a Codex record bound as a Claude one: err=%v", err)
+	res, err := server.handleAvenorPeers(t.Context(), toolRequest(t, map[string]any{"action": "list", "claude_peer_file": file}))
+	if err != nil || !res.IsError || !strings.Contains(resultObject(t, res)["text"].(string), "Claude peer record cannot be used") {
+		t.Fatalf("wrong-host record: %+v, %v", res, err)
 	}
 }
 
@@ -363,18 +357,13 @@ func TestPeerSurfaceSpeaksAsTheCodexSession(t *testing.T) {
 
 	file := writeCodexPeerRecord(t, broker.URL, "rt_codex", "tok_secret")
 	server := &Server{}
-	surface, err := server.messageSurfaceFor(context.Background(), json.RawMessage(`{"action":"list"}`), peerBinding{host: "codex", file: file}, true)
-	if err != nil {
-		t.Fatalf("messageSurfaceFor: %v", err)
+	res, err := server.handleAvenorPeers(t.Context(), toolRequest(t, map[string]any{"action": "list", "codex_peer_file": file}))
+	if err != nil || res.IsError {
+		t.Fatalf("list peers: %+v, %v", res, err)
 	}
-	defer surface.cleanup()
-
-	result, err := router.ExecutePeers(context.Background(), surface.provider, json.RawMessage(`{"action":"list"}`))
-	if err != nil {
-		t.Fatalf("ExecutePeers: %v", err)
-	}
-	if len(result.Peers) != 2 {
-		t.Fatalf("peers = %d, want 2", len(result.Peers))
+	peers := res.StructuredContent.(map[string]any)["peers"].([]messaging.PeerRecord)
+	if len(peers) != 2 {
+		t.Fatalf("peers = %d, want 2", len(peers))
 	}
 	if gotRunID != "rt_codex" {
 		t.Fatalf("broker saw run %q, want the Codex session's own", gotRunID)
@@ -386,8 +375,10 @@ func TestPeerSurfaceSpeaksAsTheCodexSession(t *testing.T) {
 
 func TestMessageSurfaceRejectsAStaleCodexRecord(t *testing.T) {
 	server := &Server{}
-	if _, err := server.messageSurfaceFor(context.Background(), json.RawMessage(`{"action":"list"}`), peerBinding{host: "codex", file: "/tmp/peers/codex/x/identity.json"}, true); err == nil {
-		t.Fatal("a missing record was accepted")
+	file := filepath.Join(t.TempDir(), "missing.json")
+	res, err := server.handleAvenorPeers(t.Context(), toolRequest(t, map[string]any{"action": "list", "codex_peer_file": file}))
+	if err != nil || !res.IsError || resultObject(t, res)["code"] != "refused" {
+		t.Fatalf("missing record: %+v, %v", res, err)
 	}
 }
 
@@ -400,8 +391,7 @@ func TestResumeIgnoresACodexPeerBinding(t *testing.T) {
 			NoAutostart:      true,
 		},
 	}
-	raw := json.RawMessage(`{"action":"resume","target":"x","message":"y"}`)
-	if _, err := server.messageSurfaceFor(context.Background(), raw, peerBinding{host: "codex", file: file}, false); err == nil {
+	if _, err := server.handleAvenorMessage(t.Context(), toolRequest(t, map[string]any{"action": "resume", "target": "x", "message": "y", "codex_peer_file": file})); err == nil {
 		t.Fatal("resume used the peer binding")
 	} else if strings.Contains(err.Error(), "peer record") {
 		t.Fatalf("resume read the peer record: %v", err)
@@ -471,19 +461,9 @@ func TestCodexReplyClaimsThePollersAskRecord(t *testing.T) {
 		waiting <- waitResult{result, err}
 	}()
 
-	raw := json.RawMessage(`{"action":"reply","reply_to":"` + id + `","message":"codex answer"}`)
 	server := &Server{}
-	surface, err := server.messageSurfaceFor(t.Context(), raw, peerBinding{host: "codex", file: file}, true)
-	if err != nil {
-		t.Fatalf("messageSurfaceFor: %v", err)
-	}
-	defer surface.cleanup()
-	rt, err := router.NewRouter(surface.provider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := rt.Execute(t.Context(), raw)
-	if err != nil || result.Outcome != messaging.OutcomeReplied {
+	result, err := server.handleAvenorMessage(t.Context(), toolRequest(t, map[string]any{"action": "reply", "reply_to": id, "message": "codex answer", "codex_peer_file": file}))
+	if err != nil || result.IsError || resultObject(t, result)["outcome"] != string(messaging.OutcomeReplied) {
 		t.Fatalf("reply = %+v, %v; want replied", result, err)
 	}
 	waited := <-waiting

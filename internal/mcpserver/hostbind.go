@@ -233,27 +233,3 @@ func (s *Server) bindHostConversation(ctx context.Context) error {
 	s.hostBind.setIdentity(supervisorPath, res, asksDir)
 	return nil
 }
-
-// boundParentRun returns the broker run a spawn on supervisorPath must name as
-// its parent, or "" when the child starts without a parent route.
-//
-// The run is the one the launch bound, and it belongs to the supervisor that
-// minted it: a spawn aimed elsewhere is told nothing, because that supervisor
-// holds no record of the conversation and nothing would consume from a run it
-// minted. A supervisor that no longer holds the binding refuses the parent, so a
-// conversation whose identity went stale is reported to the host instead of
-// silently naming a parent nothing reads.
-func (s *Server) boundParentRun(supervisorPath string) string {
-	if s.hostBind == nil {
-		return ""
-	}
-	boundPath, boundRun := s.hostBind.identity()
-	if boundRun == "" {
-		return ""
-	}
-	if boundPath == supervisorPath {
-		return boundRun
-	}
-	s.reportUnboundParent("spawn targets supervisor %s, but the conversation's parent run %s lives on %s, so the child starts without a parent route", supervisorPath, boundRun, boundPath)
-	return ""
-}
