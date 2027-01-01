@@ -4,7 +4,7 @@ Control socket client, supervisor lifecycle, and tool implementations for the av
 
 Avenor is a CLI daemon that runs AI agent sessions. This package manages that daemon's process and provides typed wrappers around its JSON-RPC control socket — the interface used to spawn runs, check status, follow up on sessions, and shut everything down cleanly.
 
-It is a **private** workspace package consumed by `@dougbots/avenor-mcp` and `@dougbots/avenor-opencode`. It is not published to npm.
+Shared workspace package consumed by the other `@dougbots/avenor-*` packages.
 
 ## Binary discovery
 

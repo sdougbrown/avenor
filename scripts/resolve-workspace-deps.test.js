@@ -35,7 +35,7 @@ function writePackage(dir, pkg) {
 describe("resolve-workspace-deps", () => {
   it("resolves workspace:* to ^version", async () => {
     const root = setupWorkspace("0.3.0");
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     writePackage(pkgDir, {
       name: "test-pkg",
       version: "1.0.0",
@@ -76,7 +76,7 @@ describe("resolve-workspace-deps", () => {
 
   it("handles no workspace deps gracefully (no-op)", async () => {
     const root = setupWorkspace();
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     writePackage(pkgDir, {
       name: "test-pkg",
       version: "1.0.0",
@@ -94,7 +94,7 @@ describe("resolve-workspace-deps", () => {
 
   it("handles missing dependencies field", async () => {
     const root = setupWorkspace();
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     const pkg = { name: "test-pkg", version: "1.0.0" };
     writeFileSync(join(pkgDir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
 
@@ -125,7 +125,7 @@ describe("resolve-workspace-deps", () => {
 
   it("throws when workspace dep is not found in sibling packages", async () => {
     const root = setupWorkspace();
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     writePackage(pkgDir, {
       name: "test-pkg",
       version: "1.0.0",
@@ -141,7 +141,7 @@ describe("resolve-workspace-deps", () => {
 
   it("resolves workspace:* in devDependencies", async () => {
     const root = setupWorkspace("0.4.0");
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     writePackage(pkgDir, {
       name: "test-pkg",
       version: "1.0.0",
@@ -159,7 +159,7 @@ describe("resolve-workspace-deps", () => {
 
   it("resolves workspace:* in peerDependencies", async () => {
     const root = setupWorkspace("0.5.0");
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     writePackage(pkgDir, {
       name: "test-pkg",
       version: "1.0.0",
@@ -177,7 +177,7 @@ describe("resolve-workspace-deps", () => {
 
   it("resolves workspace:* in optionalDependencies", async () => {
     const root = setupWorkspace("0.6.0");
-    const pkgDir = createPackageDir(root, "mcp");
+    const pkgDir = createPackageDir(root, "opencode");
     writePackage(pkgDir, {
       name: "test-pkg",
       version: "1.0.0",

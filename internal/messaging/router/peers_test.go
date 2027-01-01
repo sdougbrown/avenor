@@ -667,8 +667,8 @@ func jsonValue(t *testing.T, name string, value any) any {
 }
 
 // TestSurfaceResultFixture pins the result objects the Go host returns to the
-// same shared fixture the TypeScript MCP host and the OpenCode plugin assert
-// against, so no surface can drift in keys, nesting or casing.
+// same shared fixture the other surfaces assert against, so no surface can
+// drift in keys, nesting or casing.
 func TestSurfaceResultFixture(t *testing.T) {
 	raw, err := os.ReadFile("../../../schemas/message_route.result.json")
 	if err != nil {

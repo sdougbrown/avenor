@@ -7,7 +7,7 @@ import {
   spawnSurfaceFields,
 } from './spawn-schema'
 
-const SURFACES = ['go', 'mcp', 'pi', 'opencode'] as const
+const SURFACES = ['go', 'pi', 'opencode'] as const
 
 describe('spawn input schema', () => {
   it('describes every field it declares', () => {
@@ -33,10 +33,6 @@ describe('spawn input schema', () => {
       'label', 'launch_wrapper', 'messaging', 'model', 'park', 'persist_sessions', 'prompt',
       'prompt_file', 'roster_entry', 'roster_file', 'server_url', 'supervisor_id',
       'thinking', 'timeout',
-    ])
-    expect(spawnSurfaceFields('mcp')).toEqual([
-      'agent', 'backend', 'dir', 'label', 'model', 'prompt', 'prompt_file',
-      'roster_entry', 'roster_file', 'server_url', 'supervisor_id', 'thinking', 'timeout',
     ])
     expect(spawnSurfaceFields('pi')).toEqual([
       'agent', 'backend', 'delegation', 'dir', 'label', 'messaging', 'model',

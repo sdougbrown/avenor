@@ -21,7 +21,6 @@ jobs:
       any_changed: ${{ steps.versions.outputs.any_changed }}
       core_changed: ${{ steps.versions.outputs.core_changed }}
       peers_changed: ${{ steps.versions.outputs.peers_changed }}
-      mcp_changed: ${{ steps.versions.outputs.mcp_changed }}
       opencode_changed: ${{ steps.versions.outputs.opencode_changed }}
       pi_changed: ${{ steps.versions.outputs.pi_changed }}
       dsh_changed: ${{ steps.versions.outputs.dsh_changed }}
@@ -43,7 +42,7 @@ jobs:
           const fs = require('node:fs');
           const path = require('node:path');
 
-          const packages = ['core', 'peers', 'mcp', 'opencode', 'pi', 'dsh', 'escalation-bridge'];
+          const packages = ['core', 'peers', 'opencode', 'pi', 'dsh', 'escalation-bridge'];
           // Output names feed `steps.versions.outputs.<name>` in an expression,
           // where a hyphen reads as subtraction, so each directory maps to a
           // snake_case name.
@@ -139,24 +138,6 @@ jobs:
       - name: Publish @dougbots/avenor-peers
         if: needs.detect-version-changes.outputs.peers_changed == 'true'
         working-directory: packages/peers
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          PKG=$(node -p "require('./package.json').name")
-          TAG="latest"
-          if echo "$VERSION" | grep -q "-"; then TAG="alpha"; fi
-          if npm show "$PKG@$VERSION" version > /dev/null 2>&1; then
-            echo "$PKG@$VERSION already published, skipping"
-          else
-            bun ../../scripts/resolve-workspace-deps.js
-            bun pm pack
-            git checkout -- package.json
-            PKG_FILE=$(node -p "require('./package.json').name.replace(/^@/, '').replace('/', '-')")-${VERSION}.tgz
-            npm publish "$PKG_FILE" --provenance --access public --tag "$TAG"
-          fi
-
-      - name: Publish @dougbots/avenor-mcp
-        if: needs.detect-version-changes.outputs.mcp_changed == 'true'
-        working-directory: packages/mcp
         run: |
           VERSION=$(node -p "require('./package.json').version")
           PKG=$(node -p "require('./package.json').name")
