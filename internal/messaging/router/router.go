@@ -216,7 +216,12 @@ func (r *Router) Execute(ctx context.Context, input json.RawMessage) (Result, er
 	if action == actionResume && typed.IdempotencyKey != "" {
 		return r.resume(ctx, typed, res)
 	}
-	facts, err := r.provider.RunState(ctx, res.RunID)
+	// A linked branch cannot see the hub's operator run, so the send itself
+	// decides whether an operator inbox exists.
+	facts := messaging.RunFacts{RunID: res.RunID, Live: true}
+	if typed.Target != messaging.OperatorRunID {
+		facts, err = r.provider.RunState(ctx, res.RunID)
+	}
 	if typed.Target == messaging.ReservedParentAlias && (errors.Is(err, messaging.ErrTargetUnavailable) || err == nil && !facts.Live) {
 		return Result{}, unavailableTarget(typed.Target)
 	}
@@ -325,6 +330,9 @@ func (r *Router) tell(ctx context.Context, input messageInput, res messaging.Res
 		Body:       string(body),
 		NoReply:    true,
 	})
+	if denial := operatorDenial(input.Target, sent.Outcome, err); denial != nil {
+		return Result{}, denial
+	}
 	if err != nil && sent.Outcome == "" {
 		return Result{}, refused(err)
 	}
@@ -360,6 +368,9 @@ func (r *Router) ask(ctx context.Context, input messageInput, res messaging.Reso
 		var clientErr *askclient.Error
 		if !errors.As(askErr, &clientErr) {
 			return Result{}, refused(askErr)
+		}
+		if denial := operatorDenial(input.Target, clientErr.Outcome, clientErr.Err); denial != nil {
+			return Result{}, denial
 		}
 		result.MessageID = clientErr.MessageID
 		result.Outcome, result.Text = outcomeText(actionAsk, clientErr.Outcome, map[string]string{
@@ -518,9 +529,9 @@ func (r *Router) controlReply(ctx context.Context, input messageInput) (Result, 
 }
 
 // IsReservedTarget reports whether ref is a reserved alias or the supervisor's
-// own run id, so a caller binding a supervisor must not treat it as a run key.
+// or operator's run id, so a caller binding a supervisor must not treat it as a run key.
 func IsReservedTarget(ref string) bool {
-	return ref == "" || ref == aliasSelf || ref == messaging.SupervisorRunID
+	return ref == "" || ref == aliasSelf || ref == messaging.SupervisorRunID || ref == messaging.OperatorRunID
 }
 
 // resolveTarget handles reserved references before the provider reads labels.
@@ -533,6 +544,15 @@ func resolveTarget(ctx context.Context, p Provider, action, ref, node string) (m
 			return messaging.Resolution{}, invalidRequest(action, `target "parent" cannot be combined with node`)
 		}
 		return resolveParent(ctx, p)
+	}
+	if ref == messaging.OperatorRunID && action != "last" {
+		if action != actionTell && action != actionAsk {
+			return messaging.Resolution{}, invalidRequest(action, `target "operator" requires tell or ask`)
+		}
+		if node != "" {
+			return messaging.Resolution{}, invalidRequest(action, `target "operator" cannot be combined with node`)
+		}
+		return messaging.Resolution{Match: messaging.MatchUnique, RunID: messaging.OperatorRunID, Label: messaging.OperatorRunID}, nil
 	}
 	target := ref
 	if ref == aliasSelf {
@@ -607,6 +627,24 @@ func AmbiguousName(ref string, candidates []string) *ToolError {
 
 func unavailableTarget(ref string) *ToolError {
 	return &ToolError{Code: "target_unavailable", Message: "no destination available for " + quote(ref), Facts: map[string]string{"target": quote(ref)}}
+}
+
+// operatorDenial explains a send the operator's inbox refused. It returns nil
+// for any other target, and for a send that may have arrived.
+func operatorDenial(target string, outcome messaging.Outcome, err error) *ToolError {
+	if target != messaging.OperatorRunID || outcome != messaging.OutcomeNotSent {
+		return nil
+	}
+	denial := unavailableTarget(target)
+	switch {
+	case errors.Is(err, messaging.ErrFenceCapacity):
+		denial.Message = "the operator's inbox is full; the message was not sent"
+	case errors.Is(err, messaging.ErrTargetUnavailable):
+		denial.Message = "no operator inbox is reachable: the broker has no operator token, or its hub is unreachable"
+	default:
+		return nil
+	}
+	return denial
 }
 
 func resolutionLabel(res messaging.Resolution, ref string) string {

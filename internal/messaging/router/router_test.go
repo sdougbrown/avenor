@@ -31,6 +31,7 @@ type fakeProvider struct {
 	reply           string
 	replyID         string
 	fenceFull       bool
+	sendErr         error
 	peers           []messaging.Peer
 	conversations   []messaging.Conversation
 	peerErr         error
@@ -67,6 +68,9 @@ type fakeProvider struct {
 
 func (p *fakeProvider) Send(_ context.Context, req messaging.SendRequest) (messaging.SendResult, error) {
 	p.sent = req
+	if p.sendErr != nil {
+		return messaging.SendResult{Outcome: messaging.OutcomeNotSent, MessageID: req.MessageID}, p.sendErr
+	}
 	if p.fenceFull {
 		return messaging.SendResult{Outcome: messaging.OutcomeNotSent, MessageID: req.MessageID}, nil
 	}
@@ -388,6 +392,41 @@ func TestParentRejectsNodeAndResume(t *testing.T) {
 		var denial *ToolError
 		if !errors.As(err, &denial) || denial.Code != "invalid_request" {
 			t.Errorf("%s: %v", input, err)
+		}
+	}
+}
+
+func TestOperatorRejectsNodeAndResume(t *testing.T) {
+	for _, input := range []string{
+		`{"action":"tell","target":"operator","node":"here","message":"hi"}`,
+		`{"action":"ask","target":"operator","node":"here","message":"hi"}`,
+		`{"action":"resume","target":"operator","message":"hi"}`,
+	} {
+		_, err := newTestRouter(t, &fakeProvider{}).Execute(t.Context(), json.RawMessage(input))
+		var denial *ToolError
+		if !errors.As(err, &denial) || denial.Code != "invalid_request" {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+}
+
+// TestOperatorRefusalNamesTheCause keeps a refused operator send from reading
+// as a generic not-sent, which tells an agent nothing it can act on.
+func TestOperatorRefusalNamesTheCause(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{messaging.ErrTargetUnavailable, "no operator inbox is reachable"},
+		{messaging.ErrFenceCapacity, "inbox is full"},
+	} {
+		for _, action := range []string{"tell", "ask"} {
+			p := &fakeProvider{caller: messaging.Caller{Kind: messaging.CallerBroker, RunID: "a"}, surface: messaging.SurfaceFeed, sendErr: tc.err}
+			_, err := newTestRouter(t, p).Execute(t.Context(), json.RawMessage(fmt.Sprintf(`{"action":%q,"target":"operator","message":"hi"}`, action)))
+			var denial *ToolError
+			if !errors.As(err, &denial) || denial.Code != "target_unavailable" || !strings.Contains(denial.Message, tc.want) {
+				t.Errorf("%s after %v: %v", action, tc.err, err)
+			}
 		}
 	}
 }

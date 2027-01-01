@@ -222,7 +222,7 @@ func (p *targetProvider) Resolve(ctx context.Context, ref, node string) (messagi
 
 func selectTargetProvider(ctx context.Context, identity messageIdentity, target, node string) (childmessaging.Options, *targetProvider) {
 	hub := hubOptions(identity.Peer)
-	if target == "" || target == "self" || !identity.HasLocal || node == "" && target == hub.RunID {
+	if target == "" || target == "self" || !identity.HasLocal || node == "" && (target == hub.RunID || target == messaging.OperatorRunID) {
 		return hub, nil
 	}
 	if node == "" && target == identity.Local.RunID {

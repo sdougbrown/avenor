@@ -18,6 +18,11 @@ every surface returns the same snake_case result object
   reaches only the child. Adding `node` must return `invalid_request`.
   A top-level caller gets `no_parent`; a child whose parent ended gets
   `target_unavailable`. Neither call sends a message.
+- `target: "operator"` — from a spawned child of a linked supervisor, `ask` with
+  a short `timeout_ms`. Attach at the hub with the operator token and verify one
+  copy. Reply, and verify the child's inbox receives it from `operator`. On a
+  hub without an operator token, expect `target_unavailable`. Adding `node`
+  returns `invalid_request`.
 - `ask` — deliver text and wait for one reply. `timeout_ms` is a whole number of
   milliseconds, `0`–`600000`; absent or zero uses the shared 600 s cap. The wait
   is bounded, but the ask keeps its edge until it is answered, withdrawn, or its

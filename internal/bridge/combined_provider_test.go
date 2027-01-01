@@ -245,3 +245,20 @@ func TestCombinedClaimsAndSelfWrites(t *testing.T) {
 		t.Fatal("misrouted identity operation")
 	}
 }
+
+// TestCombinedSendsTheOperatorToTheHub covers a session that holds both
+// brokers: the hub owns the operator's inbox.
+func TestCombinedSendsTheOperatorToTheHub(t *testing.T) {
+	local, central := authorities()
+	p := &CombinedProvider{Provider: central, local: func() router.Provider { return local }, outgoing: &origins{}, resumed: &origins{}}
+	rt, err := router.NewRouter(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Execute(t.Context(), []byte(`{"action":"tell","target":"operator","message":"hello"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.sends) != 0 || len(central.sends) != 1 || central.sends[0].To.RunID != "operator" || central.sends[0].From.RunID != central.id {
+		t.Fatalf("local=%+v central=%+v", local.sends, central.sends)
+	}
+}
