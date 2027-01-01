@@ -1,7 +1,7 @@
 import type { Plugin } from '@opencode/plugin'
 import { tool } from '@opencode-ai/plugin'
 
-import { createAvenorCore, type AvenorCore, type PermissionAsk, type PluginHost } from './core.js'
+import { createAvenorCore, type AvenorCore, type AvenorCoreOptions, type PermissionAsk, type PluginHost } from './core.js'
 import { AvenorPanel } from './panel-rpc.js'
 
 type V2Context = Plugin.Context
@@ -249,11 +249,10 @@ export function createV2EventHandler(
  * chat.message the prompt hook. V1's experimental.text.complete has no V2
  * equivalent, so generated channel blocks are only reformatted on admission.
  */
-export async function setupAvenor(ctx: V2Context): Promise<() => void> {
+export async function setupAvenor(ctx: V2Context, options: AvenorCoreOptions = {}): Promise<() => void> {
   const core = createAvenorCore(v2Host(ctx), {
     retainPanelHistory: true,
-    peerRecoveryIntervalMs: 5_000,
-    peerIdleTimeoutMs: 48 * 60 * 60 * 1_000,
+    ...options,
   })
   const registrations: Array<{ dispose(): Promise<void> | void }> = []
 

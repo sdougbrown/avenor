@@ -320,7 +320,11 @@ func (t *Transport) Receive(ctx context.Context, req messaging.ReceiveRequest) (
 		return messaging.ReceiveResult{}, err
 	}
 	if status != http.StatusOK {
-		return messaging.ReceiveResult{}, statusError(envelope{Status: status})
+		body, err := envelopeOf(status, raw)
+		if err != nil {
+			return messaging.ReceiveResult{}, err
+		}
+		return messaging.ReceiveResult{}, statusError(body)
 	}
 	var entries []controlEntry
 	if err := json.Unmarshal(raw, &entries); err != nil {
@@ -531,6 +535,7 @@ func (e envelope) fenceAck() messaging.FenceAck {
 // StatusError reports an HTTP status with its existing local protocol classification.
 type StatusError struct {
 	Status int
+	Code   string
 	err    error
 }
 
@@ -556,7 +561,7 @@ func statusError(e envelope) error {
 	} else {
 		err = fmt.Errorf("%w: local broker answered %d without a messaging result", ErrUnsupportedLocalProtocol, e.Status)
 	}
-	return &StatusError{Status: e.Status, err: err}
+	return &StatusError{Status: e.Status, Code: e.Code, err: err}
 }
 
 // unenvelopedOutcome reports the outcome for a response the messaging envelope
@@ -734,9 +739,9 @@ func (t *Transport) getBrokerJSON(ctx context.Context, method, path, query strin
 			brokerErr.Message = string(trimmed)
 		}
 		if status == http.StatusUnauthorized {
-			return fmt.Errorf("%w: local broker rejected the run token", messaging.ErrAuthRejected)
+			return statusError(envelope{Status: status, Code: brokerErr.Code})
 		}
-		return brokerErr
+		return &StatusError{Status: status, Code: brokerErr.Code, err: brokerErr}
 	}
 	if out == nil {
 		return nil
@@ -748,6 +753,40 @@ func (t *Transport) getBrokerJSON(ctx context.Context, method, path, query strin
 		return fmt.Errorf("%w: %v", ErrUnsupportedLocalProtocol, err)
 	}
 	return nil
+}
+
+type HeartbeatRequest struct {
+	Backend, SessionID, Dir, Repo, Status string
+	PendingPermission                     bool
+}
+
+func (t *Transport) Heartbeat(ctx context.Context, r HeartbeatRequest) error {
+	body := map[string]any{"backend": r.Backend, "session_id": r.SessionID, "status": r.Status, "pending_permission": r.PendingPermission}
+	if r.Dir != "" && len(r.Dir) <= 4096 && !strings.ContainsAny(r.Dir, "\x00\r\n") {
+		body["dir"] = r.Dir
+	}
+	if r.Repo != "" && len(r.Repo) <= 256 && !strings.ContainsAny(r.Repo, "\x00\r\n") {
+		body["repo"] = r.Repo
+	}
+	return t.getBrokerJSON(ctx, http.MethodPost, "/heartbeat", "", body, nil)
+}
+
+func (t *Transport) SetSessionName(ctx context.Context, name string) error {
+	return t.getBrokerJSON(ctx, http.MethodPost, "/session_name", "", map[string]any{"name": name}, nil)
+}
+
+type LastMessageRequest struct {
+	Sequence                uint64
+	FinalOutput, StopReason string
+	Truncated               bool
+}
+
+func (t *Transport) SetLastMessage(ctx context.Context, r LastMessageRequest) error {
+	return t.getBrokerJSON(ctx, http.MethodPost, "/last_message", "", map[string]any{"sequence": r.Sequence, "final_output": r.FinalOutput, "stop_reason": r.StopReason, "truncated": r.Truncated}, nil)
+}
+
+func (t *Transport) Retire(ctx context.Context) error {
+	return t.getBrokerJSON(ctx, http.MethodPost, "/retire", "", nil, nil)
 }
 
 func (t *Transport) Group(ctx context.Context, r messaging.GroupRequest) (messaging.GroupResponse, error) {

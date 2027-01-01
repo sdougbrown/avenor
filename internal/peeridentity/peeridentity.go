@@ -20,6 +20,8 @@ import (
 
 	"github.com/sdougbrown/avenor/internal/brokeradmin"
 	"github.com/sdougbrown/avenor/internal/durablefile"
+	"github.com/sdougbrown/avenor/internal/messaging"
+	"github.com/sdougbrown/avenor/internal/messaging/localhttp"
 	"github.com/sdougbrown/avenor/internal/token"
 )
 
@@ -116,7 +118,7 @@ func ReadFile(file, host string) (Record, string, error) {
 
 func validateBrokerURL(raw string) error {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return fmt.Errorf("peer record carries no broker URL")
 	}
 	if parsed.Scheme == "http" && !loopbackHost(parsed.Hostname()) {
@@ -156,6 +158,11 @@ func Write(host string, record Record) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
+	unlock, err := durablefile.Lock(path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	record.Version = recordVersion
 	record.Provisioned = false
 	data, err := json.MarshalIndent(record, "", "  ")
@@ -185,6 +192,14 @@ func RemoveIfRun(host, sessionID, runID string) error {
 	if path == "" {
 		return nil
 	}
+	unlock, err := durablefile.Lock(path + ".lock")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -203,24 +218,35 @@ func RemoveIfRun(host, sessionID, runID string) error {
 // config and returns the minted record. The caller owns retiring it and
 // removing the stored record.
 func Register(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID, label string) (Record, error) {
-	if cfg.BrokerURL == "" || cfg.NodeToken == "" {
-		return Record{}, fmt.Errorf("peer identity: node client config is incomplete")
-	}
-	if err := validateBrokerURL(cfg.BrokerURL); err != nil {
-		return Record{}, fmt.Errorf("peer identity: %w", err)
-	}
 	suffix, err := token.NewHex(3)
 	if err != nil {
 		return Record{}, err
 	}
-	runID := host + "-" + suffix
-	body, err := json.Marshal(map[string]any{
-		"run_id":     runID,
-		"peer":       true,
-		"node_token": cfg.NodeToken,
-		"backend":    host,
-		"session_id": sessionID,
-	})
+	return RegisterWithIdentity(ctx, cfg, host, sessionID, label, host+"-"+suffix, "")
+}
+
+// RegisterWithIdentity lets retries present the same credentials even when
+// the original confirmation was lost. Empty runToken asks the broker to mint it.
+func RegisterWithIdentity(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID, label, runID, runToken string) (Record, error) {
+	if err := validateBrokerURL(cfg.BrokerURL); err != nil {
+		return Record{}, fmt.Errorf("peer identity: %w", err)
+	}
+	u, _ := url.Parse(cfg.BrokerURL)
+	if cfg.NodeToken == "" && !loopbackHost(u.Hostname()) {
+		return Record{}, errors.New("peer identity: node token required for remote broker")
+	}
+	if runID == "" || !messaging.ValidSessionID(sessionID) || !messaging.ValidSessionID(host) {
+		return Record{}, errors.New("peer identity: invalid identity")
+	}
+	payload := map[string]any{"run_id": runID, "peer": true, "backend": host, "session_id": sessionID}
+	if cfg.NodeToken != "" {
+		payload["node_token"] = cfg.NodeToken
+	}
+	if runToken != "" {
+		payload["token"] = runToken
+	}
+	cfg.BrokerURL = strings.TrimSuffix(cfg.BrokerURL, "/")
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return Record{}, err
 	}
@@ -241,17 +267,22 @@ func Register(ctx context.Context, cfg brokeradmin.ClientConfig, host, sessionID
 		return Record{}, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Record{}, fmt.Errorf("peer identity: register refused (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		var refusal struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(raw, &refusal)
+		return Record{}, &localhttp.BrokerError{Status: resp.StatusCode, Code: refusal.Code, Message: fmt.Sprintf("peer identity: register refused (%d)", resp.StatusCode)}
 	}
 	var answer struct {
 		RunID string `json:"run_id"`
 		Token string `json:"token"`
+		Peer  bool   `json:"peer"`
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return Record{}, err
 	}
-	if answer.RunID == "" || answer.Token == "" {
-		return Record{}, fmt.Errorf("peer identity: register returned no run credential")
+	if answer.RunID != runID || answer.Token == "" || (runToken != "" && (!answer.Peer || answer.Token != runToken)) {
+		return Record{}, fmt.Errorf("peer identity: broker did not confirm chosen credentials")
 	}
 	record := Record{
 		SessionID: sessionID,
@@ -301,16 +332,17 @@ func Retire(ctx context.Context, record Record) {
 	if record.BrokerURL == "" || record.RunID == "" || record.RunToken == "" {
 		return
 	}
-	body, _ := json.Marshal(map[string]any{"run_id": record.RunID, "token": record.RunToken})
-	retireCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(retireCtx, http.MethodPost, record.BrokerURL+"/retire", bytes.NewReader(body))
+	_ = RetireErr(ctx, record.BrokerURL, record.RunID, record.RunToken)
+}
+
+func RetireErr(ctx context.Context, brokerURL, runID, token string) error {
+	if err := validateBrokerURL(brokerURL); err != nil {
+		return err
+	}
+	t, err := localhttp.New("", messaging.LocalCredentials{BaseURL: brokerURL, RunID: runID, Token: token, Timeout: 5 * time.Second})
 	if err != nil {
-		return
+		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
-	}
+	defer t.Close()
+	return t.Retire(ctx)
 }

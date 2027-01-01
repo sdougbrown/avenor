@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/mcpserver"
@@ -28,6 +29,7 @@ func Serve(ctx context.Context, in io.ReadCloser, out io.WriteCloser, host strin
 	replies := make(chan any, 256)
 	flushed := make(chan struct{})
 	broken, fail := context.WithCancel(context.Background())
+	s.output = broken
 	defer fail()
 	go func() {
 		defer close(flushed)
@@ -66,6 +68,9 @@ serve:
 			canceled := call.ctx.Err() != nil
 			call.cancel()
 			if canceled {
+				if result.watch != nil {
+					s.watches.remove(result.watch)
+				}
 				continue
 			}
 			reply = result
@@ -106,8 +111,6 @@ serve:
 			case r.Method == "bridge.shutdown":
 				reply = r.reply(map[string]bool{"ok": true})
 				stop()
-			case r.Method != "tool.call" && r.Method != "session.bind" && r.Method != "session.inbound" && r.Method != "session.unbind":
-				reply = r.reject(-32601, "method not found")
 			case len(active) >= maxRequests:
 				reply = r.reject(-32000, "too many requests")
 			default:
@@ -119,6 +122,10 @@ serve:
 		}
 		select {
 		case replies <- reply:
+			if res, ok := reply.(response); ok && res.watch != nil {
+				s.watches.workers.Add(1)
+				go s.stream(res.watch)
+			}
 		case <-broken.Done():
 			break serve
 		}
@@ -155,33 +162,36 @@ serve:
 			return true
 		})
 	}()
-drain:
+pollDrain:
 	for {
 		select {
 		case <-pollsDone:
-			break drain
+			break pollDrain
 		case <-broken.Done():
-			break drain
+			break pollDrain
 		case <-drainDeadline.Done():
-			break drain
+			break pollDrain
 		case n := <-s.notifications:
 			select {
 			case replies <- n:
 			case <-broken.Done():
-				break drain
+				break pollDrain
 			case <-drainDeadline.Done():
-				break drain
+				break pollDrain
 			}
 		}
 	}
-	close(replies)
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
+		var workers sync.WaitGroup
 		s.conversations.Range(func(_, value any) bool {
-			value.(*conversation).unbind()
+			workers.Add(1)
+			go func() { defer workers.Done(); value.(*conversation).unbind() }()
 			return true
 		})
+		workers.Wait()
+		s.watches.workers.Wait()
 		for range active {
 			select {
 			case <-completed:
@@ -190,16 +200,30 @@ drain:
 			}
 		}
 	}()
+drain:
+	for {
+		select {
+		case n := <-s.notifications:
+			select {
+			case replies <- n:
+			case <-broken.Done():
+				break drain
+			case <-drainDeadline.Done():
+				break drain
+			}
+		case <-drained:
+			break drain
+		case <-drainDeadline.Done():
+			break drain
+		}
+	}
+	close(replies)
 	select {
 	case <-flushed:
 	case <-broken.Done():
 		go out.Close()
-	case <-drainDeadline.Done():
+	case <-closeDeadline.Done():
 		go out.Close()
-	}
-	select {
-	case <-drained:
-	case <-drainDeadline.Done():
 	}
 	if s.core != nil {
 		coreClosed := make(chan struct{})

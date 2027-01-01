@@ -24,6 +24,7 @@ type control struct {
 
 func (c *control) Closed() bool                    { c.calls.Add(1); return false }
 func (c *control) Close() error                    { c.closed.Store(true); return nil }
+func (c *control) Shutdown(string) error           { return nil }
 func (c *control) List() ([]map[string]any, error) { c.calls.Add(1); return nil, nil }
 func (c *control) Status(id string) (map[string]any, error) {
 	c.calls.Add(1)

@@ -1,0 +1,6 @@
+{
+  "heartbeat": {"backend":"opencode","session_id":"alice","status":"running","pending_permission":true},
+  "turn": {"sequence":2,"final_output":"done","stop_reason":"end_turn","truncated":false},
+  "title": {"name":"bad"},
+  "refusal": {"code":"invalid-name"}
+}

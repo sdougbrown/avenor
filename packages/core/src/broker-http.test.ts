@@ -1,9 +1,24 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { createBrokerChildBroker, postBroker, publishBrokerActivity } from './broker-http.js'
+import contract from '../../../internal/bridge/testdata/publication.json'
+import { createBrokerChildBroker, isInvalidNameRefusal, postBroker, publishBrokerActivity, publishHarnessName, publishLastTurn } from './broker-http.js'
 import { createChildMessageProvider, peerRecords } from './tools/message-provider.js'
 import { executeMessage, executePeers } from './message.js'
 
 const env = { brokerUrl: 'http://127.0.0.1:1', runId: 'rt_1', token: 'tok' } as const
+
+it('matches the Go bridge publication contract', async () => {
+  const { calls, fetchImpl } = stubFetch({
+    '/heartbeat': () => new Response('ok'),
+    '/last_message': () => Response.json({}),
+    '/session_name': () => Response.json(contract.refusal, { status: 400 }),
+  })
+  await publishBrokerActivity(env, { backend: 'opencode', session_id: 'alice', status: 'running', pending_permission: true }, fetchImpl)
+  await publishLastTurn(env, contract.turn, fetchImpl)
+  expect(await publishHarnessName(env, 'bad', fetchImpl).catch(isInvalidNameRefusal)).toBe(true)
+  expect(calls.map(call => call.body)).toEqual(
+    [contract.heartbeat, contract.turn, contract.title].map(body => ({ ...body, run_id: env.runId, token: env.token })),
+  )
+})
 
 /** Reject the way fetch does when its signal aborts, so abort paths are real. */
 function waitUntilAborted(init: RequestInit | undefined): Promise<Response> {

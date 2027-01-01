@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { RunSnapshotView, RunReducerLimits } from '../run-reducer.js'
 
 export const BRIDGE_PROTOCOL_VERSION = 1
 export type BridgeHost = 'pi' | 'opencode' | 'dsh'
@@ -9,6 +10,7 @@ export interface BridgeInitParams {
   host: BridgeHost
   supervisor_socket?: string
   default_dir?: string
+  central?: false | { broker_url: string; node_token?: string }
 }
 
 export interface BridgeInitResult {
@@ -31,12 +33,60 @@ export interface BridgeSessionBindParams {
   start_inbound?: boolean
 }
 
+export interface BridgePublishResult {
+  ok: boolean
+  refused?: boolean
+  message?: string
+  error?: string
+}
+
 export interface BridgeSessionBindResult {
+  supervisor_socket?: string
   run_id: string
   label: string
 }
 
-export type BridgeNotification = BridgeInboundAskNotification
+export interface BridgePublishParams {
+  session_id?: string
+  target?: 'bound' | 'central' | 'both'
+}
+export interface BridgeSessionActivityParams extends BridgePublishParams {
+  dir?: string
+  status: string
+  pending_permission?: boolean
+}
+export interface BridgeSessionHarnessNameParams extends BridgePublishParams { title: string }
+export interface BridgeSessionLastTurnParams extends BridgePublishParams {
+  sequence: number
+  final_output: string
+  stop_reason: string
+  truncated?: boolean
+}
+export interface BridgeInboundDeliveryFailedParams { session_id: string; message_id: string; reason: string }
+export interface BridgeRunWatchParams {
+  run_id: string
+  supervisor_id?: string
+  limits?: Partial<RunReducerLimits>
+}
+export type BridgeRunSnapshot = RunSnapshotView
+export interface BridgeRunWatchResult { watch_id: string; snapshot: BridgeRunSnapshot }
+export interface BridgeRunSnapshotNotification {
+  jsonrpc: '2.0'
+  method: 'run.snapshot'
+  params: BridgeRunWatchResult & { run_id: string }
+}
+export interface BridgeRunClosedNotification {
+  jsonrpc: '2.0'
+  method: 'run.closed'
+  params: { watch_id: string; run_id: string; reason: string; final_snapshot?: BridgeRunSnapshot; retryable: boolean }
+}
+export interface BridgeLifecycleNoticeNotification {
+  jsonrpc: '2.0'
+  method: 'lifecycle.notice'
+  params: { session_id: string; message_id?: string; notice: { status: string; child_id: string; body: string }; raw_text: string }
+}
+export type BridgeNotification = BridgeNoticeNotification | BridgeInboundAskNotification
+  | BridgeLifecycleNoticeNotification | BridgeRunSnapshotNotification | BridgeRunClosedNotification
 
 export interface BridgeInboundAskNotification {
   jsonrpc: '2.0'
@@ -52,11 +102,18 @@ export interface BridgeInboundAskNotification {
   }
 }
 
+export interface BridgeNoticeNotification {
+  jsonrpc: '2.0'
+  method: 'bridge.notice'
+  params: { text?: string; session_id?: string; scope: string; code: string; message: string; terminal: boolean }
+}
+
 export interface BridgeClientOptions {
   host: BridgeHost
   binaryPath?: string
   supervisorSocket?: string
   defaultDir?: string
+  central?: BridgeInitParams['central']
   noAutostart?: boolean
   idleTimeout?: string
   maxWait?: string

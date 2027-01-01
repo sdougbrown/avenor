@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/appdir"
@@ -13,6 +14,7 @@ import (
 	"github.com/sdougbrown/avenor/internal/feed"
 	"github.com/sdougbrown/avenor/internal/messaging"
 	"github.com/sdougbrown/avenor/internal/messaging/router"
+	"github.com/sdougbrown/avenor/internal/stable"
 	"github.com/sdougbrown/avenor/internal/supervisor"
 )
 
@@ -26,22 +28,26 @@ const (
 )
 
 type conversation struct {
+	cleanup     sync.Mutex
 	mu          sync.Mutex
 	state       sessionState
 	generation  uint64
 	attempt     *bindAttempt
-	current     *bindingState
+	current     *generation
 	stopInbound func()
 	inboundDone <-chan struct{}
 }
 
 type bindAttempt struct {
-	done   chan struct{}
-	cancel context.CancelFunc
-	err    error
+	done        chan struct{}
+	finished    chan struct{}
+	cancel      context.CancelFunc
+	err         error
+	unbindPaths map[string]struct{}
 }
 
 type bindingState struct {
+	invalid  atomic.Bool
 	identity messaging.MessageBindResult
 	path     string
 	provider *askclaim.Provider
@@ -70,10 +76,13 @@ func (p *sessionProvider) Reply(ctx context.Context, req messaging.ReplyRequest)
 		return messaging.SendResult{Outcome: messaging.OutcomeEdgeAbsent, MessageID: req.MessageID}, nil
 	}
 	result, err := p.Provider.Reply(ctx, req)
-	p.notSent = result.Outcome == messaging.OutcomeNotSent ||
+	p.notSent = restoreReply(result, err)
+	return result, err
+}
+func restoreReply(result messaging.SendResult, err error) bool {
+	return result.Outcome == messaging.OutcomeNotSent ||
 		result.Outcome == messaging.OutcomeAuthRejected ||
 		(result.Outcome == "" && err != nil)
-	return result, err
 }
 
 func (p *sessionProvider) RestoreAsk(id, asker string) {
@@ -82,7 +91,7 @@ func (p *sessionProvider) RestoreAsk(id, asker string) {
 	}
 }
 
-func (s *session) bound(id string) *bindingState {
+func (s *session) bound(id string) *generation {
 	value, ok := s.conversations.Load(id)
 	if !ok {
 		return nil
@@ -94,6 +103,8 @@ func (s *session) bound(id string) *bindingState {
 }
 
 type sessionParams struct {
+	MessageID    string `json:"message_id"`
+	Reason       string `json:"reason"`
 	ID           string `json:"session_id"`
 	Dir          string `json:"dir"`
 	Label        string `json:"label"`
@@ -102,8 +113,16 @@ type sessionParams struct {
 }
 
 func (s *session) handle(ctx context.Context, r request) response {
-	if r.Method == "tool.call" {
+	switch r.Method {
+	case "tool.call":
 		return s.tool(ctx, r)
+	case "run.watch", "run.unwatch":
+		return s.watch(ctx, r)
+	case "session.activity", "session.last_turn", "session.harness_name":
+		return s.publish(ctx, r)
+	case "session.bind", "session.unbind", "session.inbound", "inbound.delivery_failed":
+	default:
+		return r.reject(-32601, "method not found")
 	}
 	var p sessionParams
 	if json.Unmarshal(r.Params, &p) != nil || !messaging.ValidSessionID(p.ID) || (r.Method == "session.inbound" && p.Active == nil) {
@@ -123,9 +142,20 @@ func (s *session) handle(ctx context.Context, r request) response {
 			return r.reject(-32603, err.Error())
 		}
 	}
+	if r.Method == "inbound.delivery_failed" {
+		if p.MessageID == "" || p.Reason == "" {
+			return r.reject(-32602, "message_id and reason required")
+		}
+		c.stopInboundWorker()
+		return r.reply(map[string]bool{"ok": true})
+	}
 	if r.Method == "session.inbound" {
+		if !*p.Active {
+			c.stopInboundWorker()
+			return r.reply(map[string]bool{"ok": true})
+		}
 		c.mu.Lock()
-		err := c.inbound(s, p.ID, *p.Active)
+		err := c.startInbound(s, p.ID)
 		c.mu.Unlock()
 		if err != nil {
 			return r.reject(-32603, err.Error())
@@ -137,35 +167,44 @@ func (s *session) handle(ctx context.Context, r request) response {
 		c.mu.Unlock()
 		return r.reject(-32603, "session unbound")
 	}
-	b := c.current
+	g := c.current
+	b := g.primary()
 	if !b.named && !b.naming && (p.Dir != "" || p.Label != "") {
 		b.naming = true
 		c.mu.Unlock()
-		label, named := b.resolveDefaultName(ctx, s.host, p)
+		label, named := b.resolveDefaultName(ctx, s, p)
+		if g.central != nil && g.central != b && named {
+			g.central.applyDefaultName(ctx, label)
+		}
 		c.mu.Lock()
 		b.naming = false
-		if c.current == b && named {
+		if c.current == g && named {
 			b.label, b.named = label, true
 		}
 	}
-	if c.generation != generation || c.state != bound || c.current != b {
+	if c.generation != generation || c.state != bound || c.current != g {
 		c.mu.Unlock()
 		return r.reject(-32603, "session unbound")
 	}
 	if p.StartInbound {
-		if err := c.inbound(s, p.ID, true); err != nil {
+		if err := c.startInbound(s, p.ID); err != nil {
 			c.mu.Unlock()
 			return r.reject(-32603, err.Error())
 		}
 	}
 	runID, label := b.identity.RunID, b.label
+	supervisorSocket := b.path
 	c.mu.Unlock()
-	return r.reply(map[string]string{"run_id": runID, "label": label})
+	return r.reply(map[string]any{"run_id": runID, "label": label, "supervisor_socket": supervisorSocket})
 }
 
 // The in-flight RPC belongs to this generation, not to the first waiter.
 func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64, error) {
 	c.mu.Lock()
+	if c.state == stopping || s.ctx.Err() != nil {
+		c.mu.Unlock()
+		return 0, errors.New("session stopping")
+	}
 	if c.state == bound {
 		defer c.mu.Unlock()
 		return c.generation, nil
@@ -174,16 +213,24 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 		c.state = binding
 		c.generation++
 		bindCtx, cancel := context.WithCancel(s.ctx)
-		a := &bindAttempt{done: make(chan struct{}), cancel: cancel}
+		a := &bindAttempt{done: make(chan struct{}), finished: make(chan struct{}), cancel: cancel}
 		c.attempt = a
 		go func() {
+			defer close(a.finished)
 			defer cancel()
-			b, err := s.bindOwner(bindCtx, id)
+			b, err := s.startGeneration(bindCtx, id)
 			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.attempt != a {
+			_, pathUnbound := a.unbindPaths[localPath(b)]
+			if c.attempt != a || (err == nil && pathUnbound) {
+				if c.attempt == a {
+					c.attempt = nil
+					c.state = unbound
+					a.err = errors.New("session unbound")
+					close(a.done)
+				}
+				c.mu.Unlock()
 				if b != nil {
-					_ = b.provider.Close()
+					b.close()
 				}
 				return
 			}
@@ -195,6 +242,7 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 				c.current = b
 			}
 			close(a.done)
+			c.mu.Unlock()
 		}()
 	}
 	a, gen := c.attempt, c.generation
@@ -230,20 +278,71 @@ func (s *session) bindOwner(ctx context.Context, id string) (*bindingState, erro
 	if err != nil {
 		return nil, err
 	}
+	return s.newBinding(identity, path)
+}
+func (s *session) newBinding(identity messaging.MessageBindResult, path string) (*bindingState, error) {
 	dir, err := askclaim.DefaultDir(appdir.StateHome(), identity.BrokerURL, identity.RunID)
 	if err != nil {
 		return nil, err
 	}
-	provider, err := childmessaging.NewMessageProvider(surface, childmessaging.Options{RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL})
+	provider, err := childmessaging.NewMessageProvider(surfaces[s.host].child, childmessaging.Options{RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL})
 	if err != nil {
 		return nil, err
 	}
 	return &bindingState{identity: identity, path: path, provider: &askclaim.Provider{MessageProvider: provider, Dir: dir}, label: identity.RunID}, nil
 }
 
-func (c *conversation) unbind() {
+func (c *conversation) stopInboundWorker() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	stop := c.stopInbound
+	c.stopInbound = nil
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+func localPath(g *generation) string {
+	if g == nil || g.local == nil {
+		return ""
+	}
+	return g.local.path
+}
+
+func (c *conversation) unbind() { c.unbindMatching("", nil) }
+
+func (c *conversation) unbindSupervisor(path string) {
+	if path == "" {
+		return
+	}
+	c.unbindMatching(path, func(g *generation) bool { return localPath(g) == path })
+}
+
+// unbindMatching detaches the current generation under c.mu, then runs the
+// blocking inbound stop and generation close (which includes network retire and
+// disk cleanup) without holding the conversation lock.
+func (c *conversation) unbindMatching(path string, match func(*generation) bool) {
+	c.cleanup.Lock()
+	defer c.cleanup.Unlock()
+	c.mu.Lock()
+	if match != nil {
+		for c.state == binding && c.attempt != nil {
+			a := c.attempt
+			if path != "" {
+				if a.unbindPaths == nil {
+					a.unbindPaths = make(map[string]struct{})
+				}
+				a.unbindPaths[path] = struct{}{}
+			}
+			c.mu.Unlock()
+			<-a.finished
+			c.mu.Lock()
+		}
+		if c.state != bound || c.current == nil || !match(c.current) {
+			c.mu.Unlock()
+			return
+		}
+	}
 	c.generation++
 	c.state = stopping
 	if a := c.attempt; a != nil {
@@ -251,16 +350,32 @@ func (c *conversation) unbind() {
 		a.cancel()
 		a.err = errors.New("session unbound")
 		close(a.done)
+		// Join registration (including rollback) before admitting another generation.
+		c.mu.Unlock()
+		<-a.finished
+		c.mu.Lock()
 	}
-	if c.stopInbound != nil {
-		c.stopInbound()
-		c.stopInbound = nil
+	stop := c.stopInbound
+	c.stopInbound = nil
+	g := c.current
+	c.current = nil
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
-	if c.current != nil {
-		_ = c.current.provider.Close()
-		c.current = nil
+	if g != nil {
+		g.close()
 	}
+	c.mu.Lock()
 	c.state = unbound
+	c.mu.Unlock()
+}
+
+func (s *session) unbindSupervisor(path string) {
+	s.conversations.Range(func(_, value any) bool {
+		value.(*conversation).unbindSupervisor(path)
+		return true
+	})
 }
 
 type notification struct {
@@ -271,14 +386,7 @@ type notification struct {
 
 // Called with mu held. The worker never takes mu: cancellation interrupts
 // both the broker request and a blocked handoff to the stdio loop.
-func (c *conversation) inbound(s *session, id string, active bool) error {
-	if !active {
-		if c.stopInbound != nil {
-			c.stopInbound()
-			c.stopInbound = nil
-		}
-		return nil
-	}
+func (c *conversation) startInbound(s *session, id string) error {
 	if c.state != bound {
 		return errors.New("session not bound")
 	}
@@ -293,7 +401,26 @@ func (c *conversation) inbound(s *session, id string, active bool) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	b := c.current
+	ctx, cancel := context.WithCancel(context.WithoutCancel(c.current.ctx))
+	var workers sync.WaitGroup
+	stop := func() { cancel(); workers.Wait() }
+	for _, b := range []*bindingState{c.current.local, c.current.central} {
+		if b == nil || b.invalid.Load() {
+			continue
+		}
+		if err := b.listen(ctx, s, id, b == c.current.central, &workers); err != nil {
+			stop()
+			return err
+		}
+	}
+	done := make(chan struct{})
+	c.inboundDone = done
+	go func() { workers.Wait(); cancel(); close(done) }()
+	c.stopInbound = stop
+	return nil
+}
+
+func (b *bindingState) listen(ctx context.Context, s *session, id string, central bool, workers *sync.WaitGroup) error {
 	identity := b.identity
 	unlock, held, err := feed.AcquireLock(feed.DefaultLockDir(appdir.StateHome()), identity.BrokerURL, identity.RunID)
 	if err != nil {
@@ -302,35 +429,45 @@ func (c *conversation) inbound(s *session, id string, active bool) error {
 	if held {
 		return errors.New("inbox consumer lock held by another consumer")
 	}
-	ctx, cancel := context.WithCancel(context.WithoutCancel(s.ctx))
-	done := make(chan struct{})
-	c.inboundDone = done
-	c.stopInbound = func() { cancel(); <-done }
+	workers.Add(1)
 	go func() {
-		defer close(done)
-		defer cancel()
-		defer unlock()
+		defer workers.Done()
+		var terminal error
 		_ = feed.Consume(ctx, feed.ConsumerConfig{
 			Surface: b.provider.Surface(), RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL, AsksDir: b.provider.Dir,
 			// Shutdown stops new polls but lets a destructive read finish.
 			Alive:          func() bool { return s.ctx.Err() == nil },
 			CancelInFlight: true, Log: s.opts.Stderr, LogPrefix: "avenor bridge",
+			StopOnTerminal: true, OnError: func(err error, fatal bool) {
+				if !central {
+					return
+				}
+				if fatal {
+					terminal = err
+					b.invalid.Store(true)
+					return
+				}
+				s.notice(ctx, id, "central", err, "inbox_retry", "inbox temporarily unavailable; retrying", false)
+			},
 			OnRow: func(msg feed.Message) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
+				}
+				if n, ok := stable.ParseLifecycleNotice(msg.Text); ok && s.host != "dsh" {
+					return s.emit(ctx, notification{"2.0", "lifecycle.notice", map[string]any{"session_id": id, "message_id": msg.ID, "notice": map[string]string{"status": n.Status, "child_id": n.ChildID, "body": n.Body}, "raw_text": msg.Text}})
 				}
 				params := map[string]any{"session_id": id, "from_run_id": msg.From, "message_id": msg.ID, "message": msg.Text, "expects_reply": msg.ExpectsReply, "answerable": msg.Answerable}
 				if msg.Sender != "" {
 					params["sender"] = msg.Sender
 				}
-				select {
-				case s.notifications <- notification{"2.0", "inbound.ask", params}:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
+				return s.emit(ctx, notification{"2.0", "inbound.ask", params})
 			},
 		})
+		_ = unlock()
+		if terminal != nil {
+			_ = b.provider.Close()
+			s.notice(ctx, id, "central", terminal, "inbox_refused", "central peer refused; local supervisor tools remain available", true)
+		}
 	}()
 	return nil
 }

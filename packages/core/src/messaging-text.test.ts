@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
+import stopReasons from '../../../internal/events/testdata/stop_reasons.json'
 import messageInputSchema from '../../../schemas/message.input.json'
 import {
   MAX_FINAL_OUTPUT_RUNES,
@@ -65,15 +66,13 @@ describe('extractTurnText', () => {
 
 describe('normalizeTurnStopReason', () => {
   it('maps exactly the pi turn endings Go normalises', () => {
-    expect(normalizeTurnStopReason('stop')).toBe('end_turn')
-    expect(normalizeTurnStopReason('end_of_turn')).toBe('end_turn')
-    expect(normalizeTurnStopReason('length')).toBe('max_tokens')
-    expect(normalizeTurnStopReason('aborted')).toBe('cancelled')
-    expect(normalizeTurnStopReason('error')).toBe('error')
+    for (const [raw, canonical] of Object.entries(stopReasons)) {
+      expect(normalizeTurnStopReason(raw)).toBe(canonical)
+    }
   })
 
   it('passes through every spelling Go passes through, so host and child agree', () => {
-    // internal/runtime/pi/events.go:normalizePiStopReason leaves these alone
+    // events.NormalizeStopReason leaves these alone
     // (TestTranslateAgentEndMapsPiStopReasons pins the same words), so a Pi
     // host that rewrote them would disagree with the same turn seen as a child.
     for (const raw of ['end-turn', 'tool-calls', 'tool_calls', 'toolUse', 'end_turn']) {

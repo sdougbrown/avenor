@@ -14,6 +14,19 @@ import {
 } from './render.js'
 
 describe('OpenCode Avenor result renderers', () => {
+  it('renders null cleanup paths like an empty list', () => {
+    expect(formatShutdownOutput({}, { ok: true, cleaned_up: null }).output)
+      .toEqual(formatShutdownOutput({}, { ok: true, cleaned_up: [] }).output)
+  })
+
+  it('renders permission options from Go waiting records', () => {
+    const permission = { id: 'p', tool: 'read', description: 'Read file', options: [{ option_id: 'allow', label: 'Allow once' }] }
+    const waiting = { status: 'waiting', pending_permission: true, permission }
+    const result = formatStatusOutput({}, waiting)
+    expect(result.output).toContain('Allow once')
+    expect(result.metadata.pending_permission).toMatchObject(permission)
+  })
+
   it('renders every message action from the contract text', () => {
     expect(formatMessageOutput(
       { action: 'tell', target: 'mesh-a' },
@@ -102,7 +115,7 @@ describe('OpenCode Avenor result renderers', () => {
 
     const resumed = formatMessageResumeOutput(
       { action: 'resume', target: 'run-1' },
-      { action: 'resume', outcome: 'resumed', runId: 'run-2', label: 'again', text: 'resumed' },
+      { action: 'resume', outcome: 'resumed', run_id: 'run-2', label: 'again', text: 'resumed' },
     )
     expect(resumed.title).toBe('again — resumed')
     expect(resumed.output).toContain('Source run: run-1\nRun: run-2')
@@ -202,7 +215,7 @@ describe('OpenCode Avenor result renderers', () => {
     })
     expect(formatMessageResumeOutput(
       { action: 'resume', target: 'run-1' },
-      { action: 'resume', outcome: 'resumed', runId: null as any, label: 'again' },
+      { action: 'resume', outcome: 'resumed', label: 'again' },
     )).toEqual({
       title: 'again — resumed',
       output: ['Avenor message result unavailable.', retry].join('\n'),

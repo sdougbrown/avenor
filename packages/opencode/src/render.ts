@@ -1,8 +1,7 @@
-import { renderGroup, type GroupResult, extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, resultOutput, sanitizeNoticeText } from '@dougbots/avenor-core'
+import { renderGroup, type GroupResult, extractEventText, isTerminalStatus, peersDetails, renderPeerList, renderPeerMatches, sanitizeNoticeText } from '@dougbots/avenor-core'
 import type {
   InspectResult,
   PeersRouterResult,
-  ProviderResult,
   ResultResult,
   StatusListResult,
   StatusResult,
@@ -16,6 +15,22 @@ const STATUS_ROWS = 12
 const COLLECTION_ITEMS = 8
 const INSPECT_ITEMS = 5
 const CLEANUP_ITEMS = 8
+
+/** The structured result the Go bridge returns for a message tool call. */
+export type MessageToolResult = {
+  action?: string
+  outcome?: string
+  text?: string
+  message_id?: string
+  run_id?: string
+  label?: string
+  reply?: string
+  picked_up?: boolean
+  target_status?: string
+  reply_id?: string
+  sentinel_file?: string
+  on_event?: string
+}
 
 type RichToolResult = {
   title: string
@@ -152,7 +167,12 @@ function output(lines: string[] | undefined, tool: string): string {
 }
 
 function permission(record: RecordValue | undefined): RecordValue | undefined {
-  return asRecord(record?.pending_permission)
+  return asRecord(record?.pending_permission === true ? record.permission : record?.pending_permission)
+}
+
+function permissionMetadata(record: RecordValue): RecordValue {
+  const pending = permission(record)
+  return pending ? { ...record, pending_permission: pending } : record
 }
 
 function permissionOptions(record: RecordValue | undefined): RecordValue[] {
@@ -291,8 +311,8 @@ function permissionLines(details: unknown, args: PermissionArgs): string[] | und
   ]
 }
 
-function messageResumeLines(result: ProviderResult, args: MessageArgs): string[] | undefined {
-  const runId = stringValue(result.runId)
+function messageResumeLines(result: MessageToolResult, args: MessageArgs): string[] | undefined {
+  const runId = stringValue(result.run_id)
   const label = stringValue(result.label)
   if (!runId || !label) return undefined
   return [
@@ -405,8 +425,9 @@ function inspectLines(details: unknown, args: InspectArgs): string[] | undefined
 
 function shutdownLines(details: unknown, args: ShutdownArgs): string[] | undefined {
   const result = asRecord(details)
-  if (!result || typeof result.ok !== 'boolean' || !Array.isArray(result.cleaned_up)) return undefined
-  const paths = result.cleaned_up.filter((path): path is string => typeof path === 'string')
+  const cleaned = result?.cleaned_up ?? []
+  if (!result || typeof result.ok !== 'boolean' || !Array.isArray(cleaned)) return undefined
+  const paths = cleaned.filter((path): path is string => typeof path === 'string')
   const supervisor = stringValue(args.supervisor_id) ? scalar(args.supervisor_id) : 'singleton'
   return [
     `Avenor shutdown: ${result.ok ? 'succeeded' : 'failed'}.`,
@@ -419,13 +440,15 @@ function shutdownLines(details: unknown, args: ShutdownArgs): string[] | undefin
   ]
 }
 
-export function formatStatusOutput(args: StatusArgs, result: StatusResult | StatusListResult): RichToolResult {
+type GoWaitingStatus = { status: string; pending_permission: boolean; permission: RecordValue }
+
+export function formatStatusOutput(args: StatusArgs, result: StatusResult | StatusListResult | GoWaitingStatus): RichToolResult {
   const statuses = 'runs' in result ? result.runs : undefined
   if (statuses) {
     return {
       title: `Avenor status — ${statuses.length} runs`,
       output: output(statusLines(statuses, args), 'status'),
-      metadata: { results: statuses, count: statuses.length },
+      metadata: { results: statuses.map(status => permissionMetadata({ ...status })), count: statuses.length },
     }
   }
   const record: RecordValue = { ...result }
@@ -435,7 +458,7 @@ export function formatStatusOutput(args: StatusArgs, result: StatusResult | Stat
   return {
     title: `${label} — ${state}`,
     output: output(statusLines(result, args), 'status'),
-    metadata: { ...result },
+    metadata: permissionMetadata(record),
   }
 }
 
@@ -447,7 +470,7 @@ export function formatResultOutput(args: ResultArgs, result: ResultResult): Rich
   return {
     title: `${label} — ${state}${result.timed_out === true ? ' (wait timed out)' : ''}`,
     output: output(resultLines(result, args), 'result'),
-    metadata: { ...result },
+    metadata: permissionMetadata(record),
   }
 }
 
@@ -465,32 +488,50 @@ export function formatAnswerPermissionOutput(args: PermissionArgs, result: { ok:
   }
 }
 
-export function formatMessageResumeOutput(args: MessageArgs, result: ProviderResult): RichToolResult {
-  const runId = stringValue(result.runId) ?? scalar(args.target)
+function messageMetadata(result: MessageToolResult): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    action: result.action ?? '',
+    outcome: result.outcome ?? '',
+    text: result.text ?? '',
+  }
+  if (result.message_id) out.message_id = result.message_id
+  if (result.run_id) out.run_id = result.run_id
+  if (result.label) out.label = result.label
+  if (result.reply) out.reply = result.reply
+  if (result.picked_up !== undefined) out.picked_up = result.picked_up
+  if (result.target_status) out.target_status = result.target_status
+  if (result.reply_id) out.reply_id = result.reply_id
+  if (result.sentinel_file) out.sentinel_file = result.sentinel_file
+  if (result.on_event) out.on_event = result.on_event
+  return out
+}
+
+export function formatMessageResumeOutput(args: MessageArgs, result: MessageToolResult): RichToolResult {
+  const runId = stringValue(result.run_id) ?? scalar(args.target)
   const label = stringValue(result.label) ?? scalar(args.label) ?? runId
   return {
     title: `${label} — resumed`,
     output: output(messageResumeLines(result, args), 'message'),
-    metadata: resultOutput(result),
+    metadata: messageMetadata(result),
   }
 }
 
 /** Every message action's prose comes from the contract's `text`; only a resume
  * keeps the structured acknowledgement lines the old follow-up tool rendered. */
-export function formatMessageOutput(args: MessageArgs, result: ProviderResult): RichToolResult {
+export function formatMessageOutput(args: MessageArgs, result: MessageToolResult): RichToolResult {
   if (args.action === 'resume') return formatMessageResumeOutput(args, result)
   const action = stringValue(result.action) ?? scalar(args.action)
   const outcome = stringValue(result.outcome) ?? 'unknown'
   return {
     title: `Avenor ${action} — ${outcome}`,
     output: stringValue(result.text) ?? output(undefined, 'message'),
-    metadata: resultOutput(result),
+    metadata: messageMetadata(result),
   }
 }
 
-export function formatGroupOutput(result: GroupResult): RichToolResult {
-  const { text, details } = renderGroup(result)
-  return { title: `Avenor group — ${result.action}`, output: text, metadata: details }
+export function formatGroupOutput(result: GroupResult, text?: string): RichToolResult {
+  const rendered = renderGroup(result)
+  return { title: `Avenor group — ${result.action}`, output: text || rendered.text, metadata: rendered.details }
 }
 
 export function formatPeersOutput(args: PeersArgs, result: PeersRouterResult): RichToolResult {
@@ -527,7 +568,7 @@ export function formatInspectOutput(args: InspectArgs, result: InspectResult): R
   }
 }
 
-export function formatShutdownOutput(args: ShutdownArgs, result: { ok: boolean; cleaned_up: string[] }): RichToolResult {
+export function formatShutdownOutput(args: ShutdownArgs, result: { ok: boolean; cleaned_up: string[] | null }): RichToolResult {
   return {
     title: 'Avenor — shut down',
     output: output(shutdownLines(result, args), 'shutdown'),

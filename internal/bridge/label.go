@@ -2,32 +2,24 @@ package bridge
 
 import (
 	"context"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/sdougbrown/avenor/internal/messaging"
-	"github.com/sdougbrown/avenor/internal/runtime"
 )
 
 // Naming is optional. An unreadable listing means we cannot assume a label
 // is free, and a failed rename leaves the bound identity usable.
-func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p sessionParams) (string, bool) {
+func (b *bindingState) resolveDefaultName(ctx context.Context, s *session, p sessionParams) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	id := b.identity.RunID
 	name := p.Label
 	if name == "" {
-		cmd := exec.CommandContext(ctx, "git", "-C", p.Dir, "rev-parse", "--show-toplevel")
-		cmd.Env = runtime.ScrubIdentityEnv(cmd.Environ())
-		top, err := cmd.Output()
-		if err != nil {
-			top = nil
-		}
+		top := s.repo(ctx, p.Dir)
 		var listing messaging.PeersResult
-		err = b.provider.Prepare(ctx)
+		err := b.provider.Prepare(ctx)
 		if err == nil {
 			listing, err = b.provider.Peers(ctx, messaging.PeersRequest{Sender: messaging.Identity{RunID: id}, Generation: b.provider.Generation()})
 		}
@@ -50,20 +42,25 @@ func (b *bindingState) resolveDefaultName(ctx context.Context, host string, p se
 				}
 			}
 		}
-		name = defaultHostLabel(host, p.Dir, strings.TrimSpace(string(top)), id, taken)
+		name = defaultHostLabel(s.host, p.Dir, top, id, taken)
 	}
+	return b.applyDefaultName(ctx, name)
+}
+
+func (b *bindingState) applyDefaultName(ctx context.Context, name string) (string, bool) {
 	if !messaging.ValidSessionName(name) {
 		return "", false
 	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	result, err := b.provider.RenameDefault(ctx, name)
-	if err == nil {
-		label := result.Label
-		if label == "" {
-			label = name
-		}
-		return label, true
+	if err != nil {
+		return "", false
 	}
-	return "", false
+	if result.Label != "" {
+		return result.Label, true
+	}
+	return name, true
 }
 
 // A nil listing means occupancy is unknown, not that the name is free.

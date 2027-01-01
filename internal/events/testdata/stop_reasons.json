@@ -1,0 +1,7 @@
+{
+  "stop": "end_turn",
+  "end_of_turn": "end_turn",
+  "length": "max_tokens",
+  "aborted": "cancelled",
+  "error": "error"
+}

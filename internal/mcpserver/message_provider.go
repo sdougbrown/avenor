@@ -40,6 +40,11 @@ func newMCPMessageProvider(ctx context.Context, server *Server, client ControlCl
 	return newCoreMessageProvider(ctx, server.coreForCall(), client, supervisorPath, messaging.SurfaceMCP)
 }
 
+// OwnerProvider gives a bound host the supervisor's public-id and resume authority.
+func (c *Core) OwnerProvider(ctx context.Context, cl ControlClient, path string, surface messaging.Surface) (router.Provider, error) {
+	return newCoreMessageProvider(ctx, c, cl, path, surface)
+}
+
 func newCoreMessageProvider(ctx context.Context, core *Core, client ControlClient, supervisorPath string, surface messaging.Surface) (*mcpMessageProvider, error) {
 	pre, err := client.MessagePreflightContext(ctx)
 	if err != nil {

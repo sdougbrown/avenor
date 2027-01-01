@@ -84,9 +84,9 @@ type CallContext struct {
 	GroupProviderOverride  messaging.GroupProvider
 	SpawnExtra             SpawnExtra
 
-	// onUnboundParent lets the MCP adapter emit its deduplicated diagnostic when
-	// a launch-bound parent belongs to another supervisor.
-	onUnboundParent func(supervisorPath string)
+	// OnUnboundParent lets a surface report a spawn whose parent belongs to
+	// another supervisor.
+	OnUnboundParent func(supervisorPath string)
 }
 
 func (call CallContext) normalized() CallContext {
@@ -561,6 +561,18 @@ func (c *Core) executeStatus(ctx context.Context, args statusArgs) (statusToolOu
 		}
 	}
 	return statusToolOutput{statusRun: statusRunFromMap(shapeStatusForView(ts, args.View))}, nil
+}
+
+// RuntimeID resolves public handles for clients of the supervisor event stream.
+func (c *Core) RuntimeID(cl ControlClient, path, key string) (string, error) {
+	ri, err := c.lookupRun(cl, path, key)
+	if err != nil {
+		return "", err
+	}
+	if ri != nil {
+		return ri.RuntimeID, nil
+	}
+	return key, nil
 }
 
 // lookupRun resolves key (an MCP run UUID or a label) against the selected
@@ -1061,15 +1073,17 @@ func (c *Core) executeSpawn(ctx context.Context, args spawnArgs, binding peerBin
 	// supervisor; elsewhere no consumer serves that run, so the child starts
 	// without a parent route.
 	var parentRunID string
+	parentRoute := false
 	if call.ParentRunID != "" {
 		if call.ParentSupervisorPath == supervisorPath || (call.ParentSupervisorPath == "" && args.SupervisorID == "") {
 			parentRunID = call.ParentRunID
-		} else if call.onUnboundParent != nil {
-			call.onUnboundParent(supervisorPath)
+		} else if call.OnUnboundParent != nil {
+			call.OnUnboundParent(supervisorPath)
 		}
 	}
 	if parentRunID != "" {
 		params["parent_run_id"] = parentRunID
+		parentRoute = true
 	} else if binding.file != "" {
 		peer, err := readPeerRecord(binding.file, binding.host)
 		if err != nil {
@@ -1078,6 +1092,7 @@ func (c *Core) executeSpawn(ctx context.Context, args spawnArgs, binding peerBin
 		params["parent_run_id"] = peer.record.RunID
 		params["parent_peer"] = true
 		params["parent_broker_url"] = peer.record.BrokerURL
+		parentRoute = true
 	}
 
 	if args.Label != "" && args.IdempotencyKey == "" {
@@ -1154,6 +1169,7 @@ func (c *Core) executeSpawn(ctx context.Context, args spawnArgs, binding peerBin
 		"run_id":        runID,
 		"label":         label,
 		"supervisor_id": supervisorPath,
+		"parent_route":  parentRoute,
 		"wait_hint":     waitHint,
 	}
 	if runtimeID != "" {
@@ -1230,7 +1246,7 @@ func (c *Core) executeShutdown(ctx context.Context, args shutdownArgs) (map[stri
 		}
 	}
 
-	var cleanedUp []string
+	cleanedUp := []string{}
 	for _, ri := range c.registry.All() {
 		if ri.SupervisorID == supervisorPath {
 			c.registry.Remove(ri.SupervisorID, ri.RunID)
@@ -1815,6 +1831,12 @@ func (c *Core) acquireSupervisor(supervisorID string, access supervisorAccess) (
 		c.defaultSupervisorPath = lc.SocketPath
 	}
 	return c.controlClient, nil, c.defaultSupervisorPath, nil
+}
+
+// SupervisorPath resolves supervisorID to the control socket path this Core
+// uses for it, falling back to the configured default supervisor.
+func (c *Core) SupervisorPath(supervisorID string) string {
+	return c.getSupervisorPath(supervisorID)
 }
 
 func (c *Core) getSupervisorPath(supervisorID string) string {
