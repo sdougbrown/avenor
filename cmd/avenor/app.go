@@ -376,6 +376,22 @@ func app() *clicontract.App {
 				},
 			},
 			{
+				Name:  "escalation-bridge",
+				Short: "watch a workflow for parked human gates and record transport decisions",
+				Flags: []clicontract.Flag{
+					{Name: "socket", Kind: clicontract.String, Usage: "Avenor stable control socket path", Required: true},
+					{Name: "workflow-id", Kind: clicontract.String, Usage: "workflow instance id to watch", Required: true},
+					{Name: "webhook-url", Kind: clicontract.String, Usage: "transport endpoint for the question payload", Required: true},
+					{Name: "decision-dir", Kind: clicontract.String, Usage: "directory the transport writes decision files into", Required: true},
+					{Name: "template", Kind: clicontract.String, Usage: "template JSON the workflow was instantiated from", Required: true},
+					{Name: "wait", Kind: clicontract.String, Usage: "workflow.wait timeout per tick (default 30s)", Default: "30s"},
+					{Name: "gate-timeout", Kind: clicontract.String, Usage: "max wait per asked gate before re-asking (default 15m)", Default: "15m"},
+					{Name: "poll", Kind: clicontract.String, Usage: "decision-file poll interval (default 2s, floor 1s)", Default: "2s"},
+				},
+				InputRules: nonEmptyRequiredRules("socket", "workflow-id", "webhook-url", "decision-dir", "template"),
+				Handle:     handleEscalationBridge,
+			},
+			{
 				Name:            "control",
 				Short:           "drive a running supervisor over its control socket",
 				PersistentFlags: bindCoordinateFlags(),

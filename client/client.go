@@ -358,8 +358,9 @@ func (c *Client) Call(method string, params any, result any) error {
 }
 
 // CallContext issues a request and stops waiting for the response when ctx is
-// done. The request itself is not withdrawn: the connection stays usable and a
-// server-side blocking verb still settles on its own timeout.
+// done. After a successful write, cancellation leaves the connection usable
+// and does not withdraw the request. If cancellation interrupts the write,
+// the client closes the connection because the frame may be incomplete.
 func (c *Client) CallContext(ctx context.Context, method string, params any, result any) error {
 	return c.call(ctx, method, params, result, 0)
 }
@@ -401,6 +402,10 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		c.mu.Unlock()
 		return fmt.Errorf("call %s: %w", method, ErrConnectionClosed)
 	}
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return fmt.Errorf("call %s: %w", method, err)
+	}
 	// Register the response waiter before writing so an already-running
 	// readLoop cannot receive and discard a fast response.
 	respCh := make(chan Response, 1)
@@ -411,14 +416,34 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		go c.readLoop()
 	})
 
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = c.conn.SetWriteDeadline(deadline)
+	}
+	var stopCancel func() bool
+	var cancelDone chan struct{}
+	if ctx.Done() != nil {
+		cancelDone = make(chan struct{})
+		stopCancel = context.AfterFunc(ctx, func() {
+			_ = c.conn.SetWriteDeadline(time.Now())
+			close(cancelDone)
+		})
+	}
 	data = append(data, '\n')
-	if _, err := c.conn.Write(data); err != nil {
+	_, writeErr := c.conn.Write(data)
+	if stopCancel != nil && !stopCancel() {
+		<-cancelDone
+	}
+	_ = c.conn.SetWriteDeadline(time.Time{})
+	if writeErr != nil {
 		// A failed write means the connection is dead; mark it so callers can
 		// redial instead of waiting out the response timeout.
 		c.markClosed()
 		delete(c.pending, id)
 		c.mu.Unlock()
-		return fmt.Errorf("write request: %w", err)
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("call %s: %w", method, err)
+		}
+		return fmt.Errorf("write request: %w", writeErr)
 	}
 	c.mu.Unlock()
 
@@ -942,11 +967,17 @@ func (c *Client) WorkflowStatus(workflowID string) (map[string]any, error) {
 // WorkflowWait polls until the workflow is terminal or timeout elapses.
 // A timeout <= 0 returns after the first poll; the server defaults to 5s.
 func (c *Client) WorkflowWait(workflowID string, timeout time.Duration) (map[string]any, error) {
+	return c.WorkflowWaitContext(context.Background(), workflowID, timeout)
+}
+
+// WorkflowWaitContext is WorkflowWait bounded by ctx: cancellation releases
+// the caller immediately without waiting for the server-side polling budget.
+func (c *Client) WorkflowWaitContext(ctx context.Context, workflowID string, timeout time.Duration) (map[string]any, error) {
 	var result map[string]any
 	// The server polls for the whole requested budget, so the response wait must
 	// outlast it. The default 30s budget would time out a longer wait while the
 	// server kept polling.
-	err := c.call(context.Background(), "workflow.wait", map[string]any{
+	err := c.call(ctx, "workflow.wait", map[string]any{
 		"workflow_id": workflowID,
 		"timeout_ms":  int64(timeout.Milliseconds()),
 	}, &result, responseWait(timeout, 30*time.Second))
@@ -955,8 +986,13 @@ func (c *Client) WorkflowWait(workflowID string, timeout time.Duration) (map[str
 
 // WorkflowInspect returns the full instance detail for a workflow.
 func (c *Client) WorkflowInspect(workflowID string) (map[string]any, error) {
+	return c.WorkflowInspectContext(context.Background(), workflowID)
+}
+
+// WorkflowInspectContext is WorkflowInspect bounded by ctx.
+func (c *Client) WorkflowInspectContext(ctx context.Context, workflowID string) (map[string]any, error) {
 	var result map[string]any
-	err := c.Call("workflow.inspect", map[string]string{"workflow_id": workflowID}, &result)
+	err := c.CallContext(ctx, "workflow.inspect", map[string]string{"workflow_id": workflowID}, &result)
 	return result, err
 }
 
@@ -973,8 +1009,13 @@ func (c *Client) WorkflowEvents(workflowID string, afterSeq int64, limit int) (m
 
 // WorkflowCommand sends a raw command payload to a workflow instance.
 func (c *Client) WorkflowCommand(workflowID string, command json.RawMessage) (map[string]any, error) {
+	return c.WorkflowCommandContext(context.Background(), workflowID, command)
+}
+
+// WorkflowCommandContext is WorkflowCommand bounded by ctx.
+func (c *Client) WorkflowCommandContext(ctx context.Context, workflowID string, command json.RawMessage) (map[string]any, error) {
 	var result map[string]any
-	err := c.Call("workflow.command", map[string]any{
+	err := c.CallContext(ctx, "workflow.command", map[string]any{
 		"workflow_id": workflowID,
 		"command":     command,
 	}, &result)
