@@ -32,7 +32,7 @@ func (b *Broker) SetOperatorToken(token string) {
 
 // reservedRunID reports whether only the broker itself can mint runID.
 func reservedRunID(runID string) bool {
-	return runID == operatorSenderID || runID == messaging.OperatorRunID
+	return runID == operatorSenderID || messaging.ReadsAsOperator(runID)
 }
 
 // handleOperatorAttach trades the operator token for the operator run's

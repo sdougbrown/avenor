@@ -35,7 +35,7 @@ A worker running as the supervisor's user opens the `0600` socket and calls `wor
 
 A worker tells another agent that the operator approved a deploy.
 
-**Avenor checks.** A message from run ID `operator` came from a client that holds the operator token. The broker stamps the sender, and refuses that ID from every other run, registration and linked branch. An operator message grants nothing by itself: permission requests and workflow gates keep their own credentials.
+**Avenor checks.** A message from run ID `operator` came from a client that holds the operator token. The broker stamps the sender, and refuses that ID from every other run, registration and linked branch. It also refuses copies that differ only in case, spacing or punctuation. It does not detect lookalike letters from other scripts. An operator message grants nothing by itself: permission requests and workflow gates keep their own credentials.
 
 **You arrange.** Keep the operator token from workers. A worker that runs as your OS user with a shell can read a broker profile on that machine, and can then send as you. Store the profile only on the machines that need it. Run workers you don't trust with it under a separate OS identity or in a sandbox.
 

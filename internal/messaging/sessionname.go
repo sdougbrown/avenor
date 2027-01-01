@@ -70,6 +70,21 @@ const ReservedSelfAlias = "self"
 // ReservedParentAlias addresses the caller's immediate spawn parent.
 const ReservedParentAlias = "parent"
 
+// ReadsAsOperator reports whether name is the operator's run id or differs from
+// it only in case, spacing, punctuation, invisible characters or an "@"
+// suffix. A reader takes that name as the operator speaking, so no other run
+// can use a close copy of it. Letters from other scripts that look alike are
+// not detected.
+func ReadsAsOperator(name string) bool {
+	name, _, _ = strings.Cut(strings.TrimLeft(name, "@"), "@")
+	return strings.EqualFold(OperatorRunID, strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, name))
+}
+
 // ValidSessionName applies the one session display-name rule: 1-64 runes with
 // no control, format, line- or paragraph-separator characters, and not a
 // reserved reference — the empty reference, self, parent, or the supervisor
@@ -81,7 +96,7 @@ func ValidSessionName(name string) bool {
 	if len(runes) == 0 || len(runes) > MaxSessionNameRunes {
 		return false
 	}
-	if name == ReservedSelfAlias || name == ReservedParentAlias || name == SupervisorRunID || name == OperatorRunID {
+	if name == ReservedSelfAlias || name == ReservedParentAlias || name == SupervisorRunID || ReadsAsOperator(name) {
 		return false
 	}
 	return !disallowedIdentifierRunes(name)

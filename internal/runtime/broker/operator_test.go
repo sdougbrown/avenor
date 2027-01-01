@@ -130,8 +130,22 @@ func TestOnlyTheOperatorSpeaksAsTheOperator(t *testing.T) {
 		if configured {
 			b.SetOperatorToken(testOperatorToken)
 		}
-		if status, _ := postBroker(t, b.Addr(), "register", `{"run_id":"operator"}`); status != http.StatusBadRequest {
-			t.Errorf("register = %d", status)
+		for _, name := range []string{"operator", "Operator", " operator", "operator\u200b", "@operator", "operator@hub"} {
+			raw, err := json.Marshal(map[string]string{"run_id": name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status, _ := postBroker(t, b.Addr(), "register", string(raw)); status != http.StatusBadRequest {
+				t.Errorf("register %q = %d", name, status)
+			}
+			if messaging.ValidSessionName(name) {
+				t.Errorf("%q is a valid session name", name)
+			}
+		}
+		for _, name := range []string{"operator-tools", "operators", "cooperator"} {
+			if !messaging.ValidSessionName(name) {
+				t.Errorf("%q is refused as a session name", name)
+			}
 		}
 		if _, err := b.CreateRun(messaging.OperatorRunID, ""); err == nil {
 			t.Error("CreateRun minted the operator run")
@@ -142,7 +156,7 @@ func TestOnlyTheOperatorSpeaksAsTheOperator(t *testing.T) {
 		if _, err := b.CreateRun("mallory", messaging.OperatorRunID); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.SetHarnessName("bob", messaging.OperatorRunID); err != nil {
+		if err := b.SetHarnessName("bob", "Operator"); err != nil {
 			t.Fatal(err)
 		}
 		for _, runID := range []string{"mallory", "bob"} {

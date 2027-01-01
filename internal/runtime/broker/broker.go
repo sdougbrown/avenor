@@ -250,7 +250,7 @@ func (st *RunState) labelLocked() string {
 	if label == "" && st.Info != nil {
 		label = st.Info.Label
 	}
-	if label == "" || label == messaging.OperatorRunID {
+	if label == "" || messaging.ReadsAsOperator(label) {
 		return st.RunID
 	}
 	return label
