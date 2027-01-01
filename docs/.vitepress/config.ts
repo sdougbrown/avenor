@@ -23,9 +23,44 @@ function rewriteEscapedLinks(md: MarkdownIt) {
   })
 }
 
+const guides = [
+  {
+    text: 'Send work out',
+    items: [
+      { text: 'Loop', link: '/loop' },
+      { text: 'Team', link: '/team' },
+      { text: 'Keep a stable running', link: '/stable' },
+    ],
+  },
+  {
+    text: 'Coordinate existing sessions',
+    items: [
+      { text: 'Enroll a node', link: '/messaging#enrolling-a-node' },
+      { text: 'Peer groups and handoffs', link: '/groups' },
+    ],
+  },
+  {
+    text: 'Automate a review',
+    items: [
+      { text: 'Durable workflows', link: '/workflow' },
+      { text: 'Workflow controller', link: '/workflow-controller' },
+      { text: 'Trust model and controls', link: '/trust' },
+      { text: 'Ask a human', link: '/escalation' },
+    ],
+  },
+  {
+    text: 'Watch and steer',
+    items: [
+      { text: 'Follow an event log', link: '/watch' },
+      { text: 'Inspect a run', link: '/introspection' },
+      { text: 'Answer a tool permission', link: '/permission-handler' },
+    ],
+  },
+]
+
 export default defineConfig({
-  title: '🏇 Avenor',
-  description: 'Agent orchestration harness — dispatch across runtimes, monitor events, handle permissions.',
+  title: 'Avenor',
+  description: 'Send work to other coding agents and require evidence at each stage of a workflow.',
   base: '/',
   head: [
     ['link', { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' }],
@@ -35,54 +70,42 @@ export default defineConfig({
     config: rewriteEscapedLinks,
   },
   themeConfig: {
-    appearance: 'dark',
+    search: { provider: 'local' },
     nav: [
-      { text: 'CLI Reference', link: '/cli' },
+      { text: 'Start', link: '/start' },
+      { text: 'Guides', items: guides },
+      { text: 'Reference', link: '/cli' },
       { text: 'GitHub', link: 'https://github.com/sdougbrown/avenor' },
     ],
     sidebar: [
       {
-        text: 'Getting Started',
+        text: 'Start',
         items: [
-          { text: 'CLI Reference', link: '/cli' },
-          { text: 'Backends', link: '/backends' },
-          { text: 'Broker & Enrollment', link: '/messaging#enrolling-a-node' },
+          { text: 'Install and run one horse', link: '/start' },
+          { text: 'Choose a run type', link: '/choose' },
+          {
+            text: 'Connect your host',
+            items: [
+              { text: 'Claude Code', link: '/claude-plugin' },
+              { text: 'Codex', link: '/codex-plugin' },
+              { text: 'Antigravity', link: '/agy-plugin' },
+            ],
+          },
         ],
       },
+      { text: 'Guides', items: guides },
       {
-        text: 'Running',
+        text: 'Reference',
         items: [
-          { text: 'Loop', link: '/loop' },
-          { text: 'Team', link: '/team' },
-          { text: 'Workflow', link: '/workflow' },
-          { text: 'Workflow Controller', link: '/workflow-controller' },
-          { text: 'Trust Model', link: '/trust' },
-          { text: 'Events', link: '/events' },
-          { text: 'Watch', link: '/watch' },
-          { text: 'Permission Handler', link: '/permission-handler' },
+          { text: 'CLI', link: '/cli' },
+          { text: 'MCP tools and transports', link: '/mcp' },
+          { text: 'Backends and capabilities', link: '/backends' },
+          { text: 'Thinking level', link: '/thinking-level' },
+          { text: 'Event stream', link: '/events' },
+          { text: 'Control socket', link: '/control-protocol' },
+          { text: 'Messaging and hub transport', link: '/messaging' },
         ],
       },
-      {
-        text: 'Control',
-        items: [
-          { text: 'Control Protocol', link: '/control-protocol' },
-          { text: 'Messaging Transport', link: '/messaging' },
-          { text: 'Peer Groups', link: '/groups' },
-          { text: 'Run Introspection', link: '/introspection' },
-          { text: 'Stable', link: '/stable' },
-        ],
-      },
-      {
-        text: 'Integration',
-        items: [
-          { text: 'MCP', link: '/mcp' },
-          { text: 'Claude Code Plugin', link: '/claude-plugin' },
-          { text: 'Codex Plugin', link: '/codex-plugin' },
-        ],
-      },
-    ],
-    socialLinks: [
-      { icon: 'github', link: 'https://github.com/sdougbrown/avenor' },
     ],
     editLink: {
       pattern: 'https://github.com/sdougbrown/avenor/edit/main/docs/:path',

@@ -1,255 +1,99 @@
-/* ─── Royal Stables — The Avenor Theme ─── */
-
-/**
- * Design notes:
- * An avenor is the chief stablemaster of a king. This theme evokes
- * the royal stables — deep violet banners and warm brass fittings,
- * parchment warmth in the backgrounds, and enough retro character
- * to feel like a medieval court that runs on TypeScript.
- *
- * Horse emojis throughout are intentional 🐴
- */
-
-/* ─── Colors: Brand Palette ─── */
-
 :root {
-  /* Royal violet — the king's banner */
-  --vp-c-brand-1: #7C3AED;
-  --vp-c-brand-2: #8B5CF6;
-  --vp-c-brand-3: #A78BFA;
-  --vp-c-brand-soft: rgba(124, 58, 237, 0.14);
+  --vp-font-family-base: 'Adwaita Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --vp-font-family-mono: ui-monospace, 'Adwaita Mono', Menlo, Consolas, monospace;
 
-  /* Royal gold — brass fittings & harness buckles */
-  --avenor-gold: #B8860B;
-  --avenor-gold-light: #D4A017;
-  --avenor-gold-soft: rgba(184, 134, 11, 0.14);
+  --vp-c-bg: #fff;
+  --vp-c-bg-alt: #eff8f4;
+  --vp-c-bg-soft: var(--vp-c-bg-alt);
+  --vp-c-text-1: #112921;
+  --vp-c-text-2: #344d43;
+  --vp-c-text-3: #52675e;
+  --vp-c-border: #758b80;
+  --vp-c-divider: #c6d9cf;
+  --vp-c-gutter: var(--vp-c-divider);
+
+  --vp-c-brand-1: #b30848;
+  --vp-c-brand-2: #8f0036;
+  --vp-c-brand-3: #cd094f;
+  --vp-c-brand-soft: #d0005012;
+  --vp-button-brand-text: var(--vp-c-bg);
+  --vp-button-brand-hover-text: var(--vp-c-bg);
+  --vp-button-brand-active-text: var(--vp-c-bg);
 }
 
 .dark {
-  /* Deep violet that holds richness on dark backgrounds */
-  --vp-c-brand-1: #C4B5FD;
-  --vp-c-brand-2: #A78BFA;
-  --vp-c-brand-3: #8B5CF6;
-  --vp-c-brand-soft: rgba(167, 139, 250, 0.16);
+  --vp-c-bg: #0f1b17;
+  --vp-c-bg-alt: #192e26;
+  --vp-c-bg-soft: var(--vp-c-bg-alt);
+  --vp-c-bg-elv: #20382f;
+  --vp-c-text-1: #f6fff9;
+  --vp-c-text-2: #c3d9ce;
+  --vp-c-text-3: #a1b9ac;
+  --vp-c-border: #719585;
+  --vp-c-divider: #3b564a;
+  --vp-c-gutter: var(--vp-c-divider);
 
-  --avenor-gold: #F0D060;
-  --avenor-gold-light: #F7DC6F;
-  --avenor-gold-soft: rgba(240, 208, 96, 0.16);
+  --vp-c-brand-1: #ff91b6;
+  --vp-c-brand-2: #ffc3d8;
+  --vp-c-brand-3: #ff74a4;
+  --vp-c-brand-soft: #ff74a41c;
 }
 
-/* ─── Colors: Background ─── */
-/* Warm parchment whites instead of cold gray */
-
-:root {
-  --vp-c-bg: #FDFBF7;
-  --vp-c-bg-alt: #F5F0E8;
-  --vp-c-bg-elv: #FAF7F0;
-  --vp-c-bg-soft: #F5F0E8;
+.VPNavBarTitle .title span {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -.055em;
+  font-style: italic;
 }
 
-.dark {
-  --vp-c-bg: #141019;
-  --vp-c-bg-alt: #1A1520;
-  --vp-c-bg-elv: #1E182A;
-  --vp-c-bg-soft: #1E182A;
+:focus-visible,
+.vp-code-group input:focus-visible + label {
+  outline: 3px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
 }
 
-/* ─── Colors: Text ─── */
-/* Warm ink tones — like quill on parchment */
+.vp-code-group input:focus-visible + label { outline-offset: -4px; }
+.vp-code-group .tabs { flex-wrap: wrap; }
+.vp-code-group .tabs label { padding-inline: 9px; }
 
-:root {
-  --vp-c-text-1: #2D2640;
-  --vp-c-text-2: #5E5672;
-  --vp-c-text-3: #8E86A0;
+/* The same comparison sits in a full-width page and a guide with a sidebar. */
+.run-types { container-type: inline-size; }
+.run-types table {
+  display: table;
+  border-collapse: collapse;
+  text-align: left;
+  line-height: 1.45;
+  width: 100%;
 }
-
-.dark {
-  --vp-c-text-1: #E8E2F0;
-  --vp-c-text-2: #A89CB8;
-  --vp-c-text-3: #6E6480;
+.run-types table tr { background: none; }
+.run-types :is(th, td) {
+  padding: 18px 18px 18px 0;
+  font-size: inherit;
+  border: none;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: none;
 }
-
-/* ─── Colors: Borders ─── */
-
-:root {
-  --vp-c-border: #C9BFA0;
-  --vp-c-divider: #DDD4BC;
-  --vp-c-gutter: #DDD4BC;
+.run-types th { color: var(--vp-c-text-2); }
+@container (width > 720px) {
+  .run-types td:first-child { width: 16%; }
+  .run-types td:nth-child(2) { width: 25%; }
+  .run-types td:last-child { width: 27%; padding-right: 0; }
 }
+.run-types td a { font-size: 1.1em; font-weight: 700; }
 
-.dark {
-  --vp-c-border: #3A3050;
-  --vp-c-divider: #2A2038;
-  --vp-c-gutter: #0D0A12;
-}
-
-/* ─── Colors: Function ─── */
-
-:root {
-  --vp-c-default-1: #C9BFA0;
-  --vp-c-default-2: #DDD4BC;
-  --vp-c-default-3: #EDE7D5;
-  --vp-c-default-soft: rgba(139, 126, 100, 0.12);
-}
-
-.dark {
-  --vp-c-default-1: #5E5672;
-  --vp-c-default-2: #3A3048;
-  --vp-c-default-3: #2A2038;
-  --vp-c-default-soft: rgba(139, 126, 164, 0.16);
-}
-
-/* ─── Components: Button ─── */
-
-:root {
-  --vp-button-brand-border: transparent;
-  --vp-button-brand-text: #FFF8E7;
-  --vp-button-brand-bg: #6D28D9;
-  --vp-button-brand-hover-border: transparent;
-  --vp-button-brand-hover-text: #FFF8E7;
-  --vp-button-brand-hover-bg: #7C3AED;
-  --vp-button-brand-active-border: transparent;
-  --vp-button-brand-active-text: #FFF8E7;
-  --vp-button-brand-active-bg: #5B21B6;
-}
-
-.dark {
-  --vp-button-brand-text: #1A0A2E;
-  --vp-button-brand-bg: #A78BFA;
-  --vp-button-brand-hover-text: #1A0A2E;
-  --vp-button-brand-hover-bg: #C4B5FD;
-  --vp-button-brand-active-text: #1A0A2E;
-  --vp-button-brand-active-bg: #8B5CF6;
-}
-
-/* ─── Components: Home Hero ─── */
-
-:root {
-  --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: linear-gradient(
-    120deg,
-    #7C3AED 30%,
-    var(--avenor-gold) 100%
-  );
-
-  --vp-home-hero-image-background-image: linear-gradient(
-    -45deg,
-    #7C3AED 50%,
-    var(--avenor-gold) 50%
-  );
-  --vp-home-hero-image-filter: blur(44px);
-}
-
-@media (min-width: 640px) {
-  :root {
-    --vp-home-hero-image-filter: blur(56px);
+@container (max-width: 720px) {
+  .run-types table thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .run-types table tr {
+    display: grid;
+    padding-block: 16px;
+    gap: 6px;
+    border-top: 1px solid var(--vp-c-divider);
   }
-}
-
-@media (min-width: 960px) {
-  :root {
-    --vp-home-hero-image-filter: blur(68px);
+  .run-types table tr td {
+    border: none;
+    padding: 0;
   }
-}
-
-/* ─── Components: Custom Block (Tip) ─── */
-
-:root {
-  --vp-custom-block-tip-border: transparent;
-  --vp-custom-block-tip-text: var(--vp-c-text-1);
-  --vp-custom-block-tip-bg: var(--vp-c-brand-soft);
-  --vp-custom-block-tip-code-bg: var(--vp-c-brand-soft);
-}
-
-/* ─── Components: Code ─── */
-
-:root {
-  --vp-code-color: var(--vp-c-brand-1);
-  --vp-code-bg: rgba(124, 58, 237, 0.06);
-}
-
-.dark {
-  --vp-code-bg: rgba(167, 139, 250, 0.1);
-}
-
-/* ─── Components: Badge ─── */
-
-:root {
-  --vp-badge-tip-border: var(--avenor-gold);
-  --vp-badge-tip-text: #5E3A0A;
-  --vp-badge-tip-bg: var(--avenor-gold-soft);
-}
-
-.dark {
-  --vp-badge-tip-text: var(--avenor-gold);
-  --vp-badge-tip-bg: var(--avenor-gold-soft);
-}
-
-/* ─── Typography ─── */
-/* Serif headings for that royal decree feel, clean sans-serif body for legibility */
-
-:root {
-  --vp-font-family-base: 'Inter', ui-sans-serif, system-ui, sans-serif,
-    'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
-  --vp-font-family-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, 'Menlo',
-    'Monaco', 'Consolas', 'Liberation Mono', 'Courier New', monospace;
-}
-
-/* ─── Custom: Decorative Touches ─── */
-
-/* Subtle gold underline on active sidebar items — like a royal sash */
-.VPSidebarItem.is-active > .VPSidebarLink .link-text {
-  background-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--avenor-gold) 50%,
-    transparent 100%
-  );
-  background-size: 100% 1px;
-  background-repeat: no-repeat;
-  background-position: bottom;
-  padding-bottom: 1px;
-}
-
-/* Slightly warmer code blocks */
-.vp-code span,
-.VPDoc .vp-doc div[class*='language-'] {
-  border-radius: 6px;
-}
-
-/* Home hero subtitle gets a subtle warm tone */
-.VPHero .text {
-  color: var(--vp-c-text-2) !important;
-}
-
-/* Gold accent on the "action" buttons on the home page */
-.VPButton.brand {
-  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
-  transition: box-shadow 0.2s ease, transform 0.15s ease;
-}
-
-.VPButton.brand:hover {
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.4);
-  transform: translateY(-1px);
-}
-
-/* ─── Custom: Scrollbar (Chrome/Edge/Safari) ─── */
-/* Warm parchment scrollbar track, purple thumb */
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--vp-c-bg-alt);
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--vp-c-brand-3);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--vp-c-brand-2);
+  .run-types td:nth-child(2) { font-weight: 600; }
+  .run-types td:nth-child(3)::before { content: 'Avenor: '; font-weight: 600; }
+  .run-types td:last-child { color: var(--vp-c-text-2); }
 }
