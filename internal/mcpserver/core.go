@@ -1156,6 +1156,9 @@ func (c *Core) executeSpawn(ctx context.Context, args spawnArgs, binding peerBin
 		"supervisor_id": supervisorPath,
 		"wait_hint":     waitHint,
 	}
+	if runtimeID != "" {
+		response["runtime_id"] = runtimeID
+	}
 	if awaitCommand != "" {
 		response["await_command"] = awaitCommand
 	}

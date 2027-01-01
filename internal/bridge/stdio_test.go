@@ -56,6 +56,11 @@ func pipe(t *testing.T) (*os.File, *os.File) {
 }
 func start(t *testing.T, flag string) *host {
 	t.Helper()
+	return startWithClient(t, flag, nil)
+}
+
+func startWithClient(t *testing.T, flag string, client mcpserver.ControlClient) *host {
+	t.Helper()
 	t.Setenv("AVENOR_HOME", t.TempDir())
 	in, w := pipe(t)
 	r, out := pipe(t)
@@ -63,10 +68,13 @@ func start(t *testing.T, flag string) *host {
 	_ = r.SetReadDeadline(deadline)
 	_ = w.SetWriteDeadline(deadline)
 	cl := &control{spawned: make(chan map[string]any, 1), waiting: make(chan struct{})}
+	if client == nil {
+		client = cl
+	}
 	h := &host{t, w, json.NewDecoder(r), make(chan struct{}), cl}
 	go func() {
 		defer close(h.done)
-		Serve(t.Context(), in, out, flag, mcpserver.CoreOptions{ControlClient: cl, SupervisorSocket: "sock"})
+		Serve(t.Context(), in, out, flag, mcpserver.CoreOptions{ControlClient: client, SupervisorSocket: "sock"})
 	}()
 	t.Cleanup(func() { w.Close(); h.wait() })
 	return h

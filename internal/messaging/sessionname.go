@@ -7,6 +7,27 @@ import (
 	"unicode/utf8"
 )
 
+// SanitizeSessionLabel turns a derived label into one that can pass
+// ValidSessionName: runes no identifier may hold are dropped under
+// StripDisallowedIdentifierRunes, path separators and whitespace
+// runs become a single separator, leading and trailing separators are trimmed,
+// and the result is truncated to the 64-rune name limit without splitting a
+// rune.
+func SanitizeSessionLabel(label string) string {
+	label = StripDisallowedIdentifierRunes(label)
+	label = strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || unicode.IsSpace(r) {
+			return '-'
+		}
+		return r
+	}, label)
+	for strings.Contains(label, "--") {
+		label = strings.ReplaceAll(label, "--", "-")
+	}
+	runes := []rune(label)
+	return strings.Trim(string(runes[:min(len(runes), MaxSessionNameRunes)]), "-")
+}
+
 // disallowedIdentifierRune reports whether r is a rune no identifier may
 // hold: control, format, line- or paragraph-separator characters, so a stored
 // value cannot render as something it is not.

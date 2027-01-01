@@ -6,7 +6,7 @@ import {
   peersToolDefinition,
   sessionIdOf,
 } from './message-tools.js'
-import { createMessagingHost, type MessagingSurface } from './messaging.js'
+import { type MessagingSurface } from './messaging.js'
 
 function fakeSurface() {
   const calls: Array<{ tool: string; args: unknown; sessionId: string | undefined }> = []
@@ -17,10 +17,7 @@ function fakeSurface() {
     },
     async peers(args, sessionId) {
       calls.push({ tool: 'peers', args, sessionId })
-      // The real router returns an empty `text` for a successful listing
-      // (message.ts routes list results through renderPeerList on the surface
-      // side), so the fake mirrors that shape.
-      return { action: 'list', peers: [{ run_id: 'run-1', label: 'one', status: 'running' }], text: '' }
+      return { action: 'list', peers: [{ run_id: 'run-1', label: 'one', status: 'running' }], text: '**Active sessions:**\none (run-1)' }
     },
   }
   return { surface, calls }
@@ -73,7 +70,6 @@ describe('avenor_peers tool', () => {
 
     const result = await tool.execute({ action: 'list' }, exec)
     expect(calls).toEqual([{ tool: 'peers', args: { action: 'list' }, sessionId: 'sess-1' }])
-    // A listing renders through the shared renderPeerList, like the MCP surface.
     const rendered = tool.output.render({}, result)[0]
     expect(rendered.type).toBe('text')
     expect(rendered.text).toContain('run-1')
@@ -81,40 +77,9 @@ describe('avenor_peers tool', () => {
     expect(rendered.text).toContain('**Active sessions:**')
   })
 
-  it('renders a real router listing with the shared peer list, never a JSON dump', async () => {
-    // The fake client returns the wire shape the control client really hands
-    // back, so the result rendered here is what the router itself produced.
-    const client = {
-      async messagePreflight() {
-        return { protocol: 1, generation: 'gen-1' }
-      },
-      async messagePeers() {
-        return {
-          generation: 'gen-1',
-          peers: [{ run_id: 'run-1', session: { run_id: 'run-1', label: 'one', status: 'running' } }]
-        }
-      },
-    } as unknown as Parameters<typeof createMessagingHost>[0]['client']
-    const host = await createMessagingHost({ client, supervisorId: 'in-process' })
-    const tool = peersToolDefinition(host)
-
-    const result = (await tool.execute({ action: 'list' })) as {
-      action: string
-      text: string
-      peers: unknown[]
-    }
-    expect(result.action).toBe('list')
-    expect(result.text).toBe('')
-    const rendered = tool.output.render({}, result)[0]
-    expect(rendered.type).toBe('text')
-    expect(rendered.text).toContain('**Active sessions:**')
-    expect(rendered.text).toContain('one (run-1)')
-    expect(rendered.text).not.toContain('"action"')
-  })
-
   it('renders a lost listing like the MCP surface: outcome text plus the empty list block', () => {
     const tool = peersToolDefinition(fakeSurface().surface)
-    const result = { action: 'list', peers: [], text: 'peers_list lost: broker unreachable' }
+    const result = { action: 'list', peers: [], text: 'peers_list lost: broker unreachable\n\nNo other agent sessions connected.' }
     expect(tool.output.render({}, result)[0]).toEqual({
       type: 'text',
       text: 'peers_list lost: broker unreachable\n\nNo other agent sessions connected.',

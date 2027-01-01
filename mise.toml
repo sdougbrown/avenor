@@ -33,7 +33,7 @@ run = "bun run build"
 description = "Build @dougbots/avenor-dsh"
 dir = "packages/dsh"
 depends = ["js-core-build"]
-sources = ["src/**/*.ts", "tsdown.config.ts", "package.json"]
+sources = ["src/**/*.ts", "src/schemas/*.json", "tsdown.config.ts", "package.json"]
 outputs = ["dist/index.js"]
 run = "bun run build"
 
@@ -60,7 +60,7 @@ depends = ["js-peers-build", "js-opencode-build", "js-pi-build", "js-dsh-build",
 [tasks.bridge-integration-test]
 description = "Exercise BridgeClient against the Go binary"
 depends = ["go-build", "js-build"]
-run = 'AVENOR_BIN=$PWD/avenor bun test packages/core/test/bridge.integration.test.ts --timeout 30000'
+run = 'AVENOR_BIN=$PWD/avenor bun test packages/core/test/bridge.integration.test.ts packages/dsh/src/bridge.integration.test.ts --timeout 30000'
 
 [tasks.js-test]
 description = "Test all JS packages"

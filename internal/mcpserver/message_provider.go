@@ -154,6 +154,18 @@ func versionedRetry[T any](ctx context.Context, p *mcpMessageProvider, generatio
 	}
 	result, err := call(ctx)
 	if errors.Is(err, messaging.ErrGenerationMismatch) {
+		// A mutation may only be replayed if the authority explicitly
+		// reports it never committed. A stale read can always be repeated.
+		switch r := any(result).(type) {
+		case messaging.SendResult:
+			if r.Outcome != messaging.OutcomeNotSent {
+				return result, err
+			}
+		case messaging.WithdrawResult:
+			if r.Outcome != messaging.OutcomeNotSent {
+				return result, err
+			}
+		}
 		if fresh, preflightErr := p.refreshGeneration(ctx); preflightErr == nil {
 			if generation != nil {
 				*generation = fresh

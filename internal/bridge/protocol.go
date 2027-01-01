@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/sdougbrown/avenor/internal/mcpserver"
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -13,10 +14,10 @@ import (
 
 const protocolVersion = 1
 
-var surfaces = map[string]messaging.Surface{
-	"pi":       messaging.SurfacePiHost,
-	"opencode": messaging.SurfaceOpenCode,
-	"dsh":      messaging.SurfaceMCP,
+var surfaces = map[string]struct{ host, child messaging.Surface }{
+	"pi":       {messaging.SurfacePiHost, messaging.SurfacePiChild},
+	"opencode": {messaging.SurfaceOpenCode, messaging.SurfaceOpenCode},
+	"dsh":      {messaging.SurfaceDSHHost, messaging.SurfaceDSHChild},
 }
 
 func ValidHost(host string) bool { _, ok := surfaces[host]; return ok }
@@ -69,10 +70,13 @@ func (r request) reject(code int, msg string) response {
 }
 
 type session struct {
-	host string
-	opts mcpserver.CoreOptions
-	core *mcpserver.Core
-	call mcpserver.CallContext
+	ctx           context.Context
+	notifications chan notification
+	conversations sync.Map // session id -> *conversation
+	host          string
+	opts          mcpserver.CoreOptions
+	core          *mcpserver.Core
+	call          mcpserver.CallContext
 }
 
 func (s *session) init(r request) response {
@@ -111,27 +115,55 @@ func (s *session) init(r request) response {
 	if err != nil {
 		return r.reject(-32602, err.Error())
 	}
-	s.core = core
-	s.call = mcpserver.CallContext{Surface: surfaces[p.Host], SpawnExtra: mcpserver.SpawnExtra{DefaultDir: p.DefaultDir}}
+	s.core, s.host = core, p.Host
+	s.call = mcpserver.CallContext{Surface: surfaces[p.Host].host, SpawnExtra: mcpserver.SpawnExtra{DefaultDir: p.DefaultDir}}
 	return r.reply(map[string]any{"protocol_version": protocolVersion, "mode": "host", "host": p.Host})
 }
 
 func (s *session) tool(ctx context.Context, r request) response {
 	var p struct {
-		Tool string          `json:"tool"`
-		Args json.RawMessage `json:"args"`
+		SessionID string          `json:"session_id"`
+		Tool      string          `json:"tool"`
+		Args      json.RawMessage `json:"args"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil || p.Tool == "" || (len(p.Args) > 0 && p.Args[0] != '{') {
 		return r.reject(-32602, "expected tool name and optional args object")
 	}
 	call := s.call
-	call.DisableMessaging = true
+	var b *bindingState
+	if p.SessionID != "" {
+		b = s.bound(p.SessionID)
+		if b == nil {
+			return r.reject(-32602, "session "+p.SessionID+" is not bound")
+		}
+	}
+	// Only DSH supports host messaging without a session ID. Pi and
+	// OpenCode need a bound identity rather than the process provider.
+	call.DisableMessaging = b == nil && s.host != "dsh"
+	if b != nil {
+		call.Surface = b.provider.Surface()
+		call.MessageProviderFactory = b.messageProvider
+	}
+	if s.host == "dsh" && p.Tool == "message" {
+		// Only tracked delegations have an inbox in DSH. Keep asks blocking.
+		var args map[string]any
+		if json.Unmarshal(p.Args, &args) == nil && args["action"] == "ask" {
+			if _, ok := args["return_if_busy"].(bool); ok {
+				delete(args, "return_if_busy")
+				p.Args, _ = json.Marshal(args)
+			}
+		}
+	}
 	if p.Tool == "spawn" && len(p.Args) > 0 {
 		args, err := spawnArgs(p.Args, &call)
 		if err != nil {
 			return r.reject(-32602, err.Error())
 		}
 		p.Args = args
+		if b != nil && call.SpawnExtra.Messaging != nil && *call.SpawnExtra.Messaging {
+			call.ParentRunID, call.ParentSupervisorPath = b.identity.RunID, b.path
+		}
+
 	}
 	result, err := s.core.ExecuteTool(ctx, p.Tool, p.Args, call)
 	if errors.Is(err, mcpserver.ErrUnknownTool) {
@@ -157,6 +189,11 @@ func spawnArgs(raw json.RawMessage, call *mcpserver.CallContext) (json.RawMessag
 	}
 	if _, ok := args["parent_run_id"]; ok {
 		return nil, errors.New("parent_run_id requires a bound parent route")
+	}
+	if v := args["messaging"]; v != nil {
+		if err := json.Unmarshal(v, &call.SpawnExtra.Messaging); err != nil {
+			return nil, err
+		}
 	}
 	for name, dst := range map[string]any{"wait": &call.SpawnExtra.Wait, "agent_profile": &call.SpawnExtra.AgentProfile, "session_id": &call.SpawnExtra.SessionID} {
 		if v, ok := args[name]; ok {

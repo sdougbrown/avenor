@@ -181,6 +181,10 @@ func (p *MessageProvider) Resume(context.Context, messaging.ResumeRequest) (mess
 	}
 }
 
+func (p *MessageProvider) RenameDefault(ctx context.Context, name string) (messaging.RenameResult, error) {
+	return p.transport.RenameDefault(ctx, name)
+}
+
 // Rename renames one run through the transport's authenticated /rename path,
 // so it takes the same protocol gate as the ask verbs.
 func (p *MessageProvider) Rename(ctx context.Context, req messaging.RenameRequest) (messaging.RenameResult, error) {

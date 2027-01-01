@@ -24,6 +24,34 @@ export interface BridgeToolCallResult {
   error_code?: string
 }
 
+export interface BridgeSessionBindParams {
+  session_id: string
+  dir?: string
+  label?: string
+  start_inbound?: boolean
+}
+
+export interface BridgeSessionBindResult {
+  run_id: string
+  label: string
+}
+
+export type BridgeNotification = BridgeInboundAskNotification
+
+export interface BridgeInboundAskNotification {
+  jsonrpc: '2.0'
+  method: 'inbound.ask'
+  params: {
+    session_id: string
+    from_run_id: string
+    sender?: string
+    message_id: string
+    message: string
+    expects_reply: boolean
+    answerable: boolean
+  }
+}
+
 export interface BridgeClientOptions {
   host: BridgeHost
   binaryPath?: string

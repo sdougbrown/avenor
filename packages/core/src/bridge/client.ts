@@ -3,7 +3,8 @@ import { findAvenorBinary } from '../binary.js'
 import {
   BRIDGE_PROTOCOL_VERSION, BridgeError, BridgeProtocolMismatchError,
   type BridgeClientOptions, type BridgeClientState, type BridgeInitParams,
-  type BridgeInitResult, type BridgeToolCallResult,
+  type BridgeInitResult, type BridgeNotification, type BridgeToolCallResult,
+  type BridgeSessionBindParams, type BridgeSessionBindResult,
 } from './protocol.js'
 
 type Pending = {
@@ -11,6 +12,7 @@ type Pending = {
   reject: (error: unknown) => void
   cleanup: () => void
 }
+type Listener = (notification: BridgeNotification) => void
 type CallOptions = { signal?: AbortSignal }
 
 export class BridgeClient {
@@ -21,6 +23,7 @@ export class BridgeClient {
   private exited?: Promise<void>
   private nextId = 1
   private pending = new Map<number, Pending>()
+  private listeners = new Set<Listener>()
   private stderr = Buffer.alloc(0)
   private partial = ''
 
@@ -92,8 +95,25 @@ export class BridgeClient {
     return this.request(method, params, signal)
   }
 
-  toolCall(tool: string, args: object = {}, options?: CallOptions): Promise<BridgeToolCallResult> {
-    return this.call('tool.call', { tool, args }, options)
+  sessionBind(params: BridgeSessionBindParams, options?: CallOptions): Promise<BridgeSessionBindResult> {
+    return this.call('session.bind', params, options)
+  }
+
+  async sessionUnbind(sessionId: string, options?: CallOptions): Promise<void> {
+    await this.call('session.unbind', { session_id: sessionId }, options)
+  }
+
+  async sessionInbound(sessionId: string, active: boolean, options?: CallOptions): Promise<void> {
+    await this.call('session.inbound', { session_id: sessionId, active }, options)
+  }
+
+  toolCall(tool: string, args: object = {}, options?: CallOptions & { sessionId?: string }): Promise<BridgeToolCallResult> {
+    return this.call('tool.call', { tool, args, session_id: options?.sessionId }, options)
+  }
+
+  onNotification(listener: Listener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
   }
 
   private request<T>(method: string, params: object, signal?: AbortSignal): Promise<T> {
@@ -135,6 +155,12 @@ export class BridgeClient {
       let msg
       try { msg = JSON.parse(line) } catch { return this.fail('Invalid bridge JSON') }
       if (msg?.jsonrpc !== '2.0') return this.fail('Invalid bridge frame')
+      if (msg.method === 'inbound.ask' && !('id' in msg)) {
+        for (const listener of this.listeners) {
+          try { Promise.resolve(listener(msg)).catch(() => {}) } catch { /* isolate host listeners */ }
+        }
+        continue
+      }
       const { id, error } = msg
       if (!Number.isSafeInteger(id) || 'method' in msg || ('result' in msg) === ('error' in msg) ||
           ('error' in msg && (!Number.isInteger(error?.code) || typeof error.message !== 'string'))) {
@@ -150,6 +176,7 @@ export class BridgeClient {
 
   private rejectAll(error: BridgeError) {
     for (const id of this.pending.keys()) this.take(id)?.reject(error)
+    this.listeners.clear()
   }
 
   private fail(message: string) {

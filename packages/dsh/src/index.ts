@@ -1,11 +1,12 @@
 import {
-  answerPermissionTool,
+  BridgeClient,
   validateSpawnSelection,
 } from '@dougbots/avenor-core'
 import { answerToolDefinition, type AnswerDeps } from './answer-tool.js'
 import { controlToolDefinitions, type ControlTools } from './control-tools.js'
 import { messageToolDefinition, peersToolDefinition } from './message-tools.js'
-import { createMessagingRuntime, HOST_RUN_ID, type MessagingRuntime } from './messaging.js'
+import { createMessagingRuntime, type DshBridge, type MessagingRuntime } from './messaging.js'
+import { bridgeTools } from './tool-defaults.js'
 import {
   createAvenorProvider,
   createCoreSeam,
@@ -30,7 +31,7 @@ export type HostConfig = AvenorSelection & {
    * send-only.
    */
   readonly messaging?: boolean
-  /** The run id a messaging-enabled child addresses; defaults to `supervisor`. */
+  /** Parent hint for custom seams. The bridge derives parent routes from sessions. */
   readonly parentRunId?: string
 }
 
@@ -49,23 +50,14 @@ function selectionOf(config: HostConfig): AvenorSelection {
 export interface SeamRequest {
   readonly selection: AvenorSelection
   readonly messaging: boolean
-  readonly parentRunId: string
+  readonly parentRunId?: string
 }
 
 /** Builds the broker seam for one start; injectable for tests. */
 export type SeamFactory = (request: SeamRequest) => AvenorSeam
 
-const defaultAnswer: AnswerDeps = {
-  answer: (request) => answerPermissionTool(request),
-}
-
-const defaultSeamFactory: SeamFactory = ({ selection, messaging, parentRunId }) =>
-  createCoreSeam({
-    selection,
-    ...(messaging ? { messaging: true, parentRunId } : {}),
-  })
-
 export interface RegisterDeps {
+  readonly bridge?: DshBridge
   readonly answer?: AnswerDeps
   readonly makeSeam?: SeamFactory
   readonly runtime?: MessagingRuntime
@@ -82,19 +74,10 @@ export function register(
   config: HostConfig = {},
   deps: RegisterDeps = {},
 ): MessagingRuntime {
-  const answer = deps.answer ?? defaultAnswer
-  const makeSeam = deps.makeSeam ?? defaultSeamFactory
   // Messaging defaults on: each session binds its own conversation, so its
   // children are addressable without a bundle row opting in.
   const messaging = config.messaging !== false
-  const parentRunId = config.parentRunId || HOST_RUN_ID
-  const runtime =
-    deps.runtime ??
-    // The host context offers no logger, so delivery errors go to stderr.
-    createMessagingRuntime({
-      dirFor: (parent) => workingDirectoryOf(ctx, parent),
-      onError: (error) => console.error('[dsh-avenor] inbound delivery error:', error),
-    })
+  const parentRunId = config.parentRunId || undefined
 
   // Fail activation, not the first delegation: the same selection check core's
   // spawn tool runs, but a typo'd bundle row is rejected when the plugin loads.
@@ -105,19 +88,27 @@ export function register(
     roster_file: config.rosterFile,
     roster_entry: config.rosterEntry,
   })
+  const bridge = deps.bridge ?? new BridgeClient({ host: 'dsh', defaultDir: process.cwd() })
+  const tools = bridgeTools(bridge)
+  const runtime = deps.runtime ?? createMessagingRuntime({
+    bridge,
+    dirFor: (parent) => workingDirectoryOf(ctx, parent),
+    onError: (error) => console.error('[dsh-avenor] inbound delivery error:', error),
+  })
+  const makeSeam: SeamFactory = deps.makeSeam ?? (options => createCoreSeam({ ...options, tools }))
   ctx.subagents.registerProvider(
     createAvenorProvider(
-      makeSeam({ selection: selectionOf(config), messaging, parentRunId }),
+      makeSeam({ selection: selectionOf(config), messaging, ...(parentRunId ? { parentRunId } : {}) }),
       messaging ? runtime : undefined,
     ),
   )
-  ctx.tools.register(answerToolDefinition(answer))
+  ctx.tools.register(answerToolDefinition(deps.answer ?? tools))
 
   // The tools speak through the runtime, which routes each call by the
   // calling session: activation starts no broker work.
   ctx.tools.register(messageToolDefinition(runtime))
   ctx.tools.register(peersToolDefinition(runtime))
-  for (const definition of controlToolDefinitions(deps.control)) ctx.tools.register(definition)
+  for (const definition of controlToolDefinitions(deps.control ?? tools)) ctx.tools.register(definition)
   return runtime
 }
 
