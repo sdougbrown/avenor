@@ -526,7 +526,7 @@ A client reads `data.code` and falls back to the message, which a supervisor rel
 
 ### Workflow methods
 
-The `workflow.*` methods drive a [durable workflow](workflow.md). They are dispatched to an optional workflow handler; when the supervisor has no workflow support (no `--workflow-root` manager), they return `-32601` (`method not found`). They do not use the run-scoped ownership model.
+The `workflow.*` methods drive a [durable workflow](workflow.md). They are dispatched to an optional workflow handler; when the supervisor has no workflow support (no `--workflow-root` manager), they return `-32601` (`method not found`). They do not use the run-scoped ownership model. See [Trust model and control surfaces](/trust#controls) for the controls available to a client that can reach this socket.
 
 The `workflow.controller.create`, `workflow.controller.enable`, `workflow.controller.disable`, `workflow.controller.status`, `workflow.controller.list`, and `workflow.ready` methods route to an optional workflow-controller handler. When the supervisor has no controller support, they return `-32601` (`method not found`). Like the other `workflow.*` methods, they do not use the run-scoped ownership model. `workflow.ready` is advisory and grants no lease.
 
