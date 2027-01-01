@@ -56,6 +56,7 @@ export default defineConfig({
           { text: 'Team', link: '/team' },
           { text: 'Workflow', link: '/workflow' },
           { text: 'Workflow Controller', link: '/workflow-controller' },
+          { text: 'Trust Model', link: '/trust' },
           { text: 'Events', link: '/events' },
           { text: 'Watch', link: '/watch' },
           { text: 'Permission Handler', link: '/permission-handler' },

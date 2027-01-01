@@ -2,20 +2,23 @@
 //
 // # Contract boundary
 //
-// The contract boundary is owned by three cooperating layers. The JSON Schema
-// Composition Profile v1 (schemas/workflow.profile.json) owns nested template
-// structure (valueSchema): node, gate, output, loop, and child-workflow shapes,
-// the action discriminator (a tagged union that rejects unknown and
-// cross-variant fields), and additionalProperties rejection at every level. The
-// embedded Umpire availability document owns top-level presence and required
-// fields, plus the schema_version == 1 fairness rule. Typed Go owns the
-// cross-node/graph/context rules and retains the checks the closed Profile
-// vocabulary cannot express: the arbitrary-JSON leaves metadata, branches,
-// outcome_map, and input_bindings[*].value, whose structural issues are
-// suppressed by path so typed Go governs them; and the strict boundary
-// guarantees of duplicate-key rejection, the 4 MiB size cap, the 64-level depth
-// cap, and the 10,000-members-per-container cap, which the generated validator
-// does not cover.
+// Three layers share the contract boundary. The JSON Schema Composition
+// Profile v1 (schemas/workflow.profile.json) owns nested template structure
+// (valueSchema). It covers node, gate, output, loop, and child-workflow shapes,
+// the action discriminator, and additionalProperties rejection at every level.
+// The action discriminator is a tagged union that rejects unknown and
+// cross-variant fields. The embedded Umpire availability document owns
+// top-level presence, required fields, and the schema_version == 1 fairness
+// rule.
+//
+// Typed Go owns the cross-node, graph, and context rules. It also retains
+// checks the closed Profile vocabulary cannot express. Those checks cover the
+// arbitrary-JSON leaves metadata, branches, outcome_map, and
+// input_bindings[*].value. Structural issues in those leaves are suppressed by
+// path, so typed Go governs them. Typed Go also enforces duplicate-key
+// rejection, the 4 MiB size cap, the 64-level depth cap, and the
+// 10,000-members-per-container cap. The generated validator does not cover
+// those guarantees.
 //
 // A template pins a schema version, template ID and version, entry nodes,
 // declared nodes, and terminal outcomes. Nodes declare one of the action kinds
@@ -32,14 +35,11 @@
 // Runtime termination, submitted completion, gate decisions, activation
 // acceptance, and workflow completion remain distinct facts.
 //
-// The MVP persists instances on a local POSIX filesystem under one configured
-// workflow root. It uses a locked append-only event log, an atomically replaced
-// snapshot, immutable copied evidence, and deterministic generated projections.
-// Missing snapshots are not cataloged. The manager is hosted by the stable
-// supervisor and is driven through explicit claim/start commands; there is no
-// automatic scheduler or broker routing for workflow events.
-//
-// Stage 4 builds the file-backed durable store: a locked append-only events.ndjson log, an atomically replaced workflow.json snapshot, POSIX flock serialization, malformed-tail-safe event replay, and a recovery catalog that replays events beyond the snapshot revision and expires only stale leases. Projection regeneration (Stage 5) is a no-op placeholder here.
+// The stable supervisor hosts the workflow manager. Clients can claim and
+// start work explicitly. An enabled in-process controller dispatches eligible
+// nodes that opt in and polls configured external gates. Scheduling new
+// instances and coordinating campaigns belong to the caller. Workflow events
+// persist under the workflow root.
 package workflow
 
 //go:generate go run github.com/umpire-tools/umpire-go-gen@v0.2.1 -profile ../../schemas/workflow.profile.json -output-file workflow_schema.gen.go -pkg workflow

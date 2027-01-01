@@ -650,7 +650,9 @@ By default there is no automatic scheduler: a controller or agent explicitly
 claims a ready node and starts its declared action. Nodes that opt in with a
 declared `dispatch` policy are instead dispatched automatically by the
 optional [workflow controller](workflow-controller.md) — see the [workflow
-controller example](workflow-controller.md). The activation lifecycle:
+controller example](workflow-controller.md). See [trust model and control
+surfaces](/trust#controls) for which controls exist on each surface and what
+the socket boundary does not confine. The activation lifecycle:
 
 ```text
 pending → ready → leased → running

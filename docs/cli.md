@@ -1109,7 +1109,7 @@ See [mcp.md](mcp.md) for protocol details and client configuration.
 
 ## avenor workflow
 
-Drive a [durable workflow](workflow.md) through a stable supervisor's control socket. All subcommands take `--socket` (before or after the subcommand). `claim`, `start`, and `heartbeat` are control-plane commands sent through the `workflow.command` control method, not CLI subcommands.
+Drive a [durable workflow](workflow.md) through a stable supervisor's control socket. All subcommands take `--socket` (before or after the subcommand). `claim`, `start`, and `heartbeat` are control-plane commands sent through the `workflow.command` control method, not CLI subcommands. See [trust model and control surfaces](/trust#controls) for which workflow controls exist on each surface and what the socket boundary does not confine.
 
 ```
 avenor workflow <command> [args] [flags]
