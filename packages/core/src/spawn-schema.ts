@@ -10,6 +10,19 @@ import spawnInputSchema from '../../../schemas/spawn.input.json'
 
 export type SpawnSurface = 'go' | 'pi' | 'opencode'
 
+/** The canonical thinking-level tuple published by the spawn schema. */
+export const THINKING_LEVELS = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number]
+
 type SpawnSchemaProperty = {
   type: string
   description?: string

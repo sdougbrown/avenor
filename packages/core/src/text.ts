@@ -1,7 +1,5 @@
-// The one JSON-quoting rule and the one template substituter for every
-// TypeScript tool router, the twin of internal/tooladmission's quote.go. A leaf
-// module on purpose: the admission engine and the per-tool text renderers both
-// import it, so neither imports the other.
+// The one JSON-quoting rule and template substituter shared by the retained
+// peer and group renderers, matching internal/tooladmission's quote.go.
 
 /** Render a value for a template fact as one JSON string literal. Control,
  * format, line- and paragraph-separator characters are escaped, so a label a
@@ -15,11 +13,6 @@ export function quote(value: string): string {
 /** Escape the same characters as quote without adding the surrounding quotes. */
 export function sanitize(value: string): string {
   return escapeNonPrintable(value)
-}
-
-/** Render every value with quote and join them with ", ". */
-export function quoteList(values: string[]): string {
-  return values.map(quote).join(', ')
 }
 
 /** Substitute `{fact}` placeholders, leaving an unfilled placeholder intact. */

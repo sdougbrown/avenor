@@ -1,23 +1,7 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
-import * as nodeChildProcess from 'node:child_process'
+import { describe, expect, test } from 'bun:test'
 import { tool } from '@opencode-ai/plugin'
 
 import plugin, { createV2EventHandler, evaluatePermissionAsk, permissionAskFromEvent, setupAvenor, stepEndedInfo, toV2ToolResult, v2Host, v2ToolEntry } from './index.js'
-import { gitToplevel, sanitizeSessionLabel } from '@dougbots/avenor-core'
-
-// The git reader's contract — resolve '' on any error or timeout, never
-// reject — is what makes the once-per-session attempt mark safe, so the real
-// reader is exercised through a mocked execFile: a callback invoked with an
-// error must land as an empty answer, not a rejection.
-const execFileMock = mock((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string) => void) => {
-  callback(new Error('git missing'), '')
-})
-const realExecFile = nodeChildProcess.execFile
-mock.module('node:child_process', () => ({
-  ...nodeChildProcess,
-  execFile: (file: string, args: string[], options: nodeChildProcess.ExecFileOptionsWithStringEncoding, callback: (error: Error | null, stdout: string) => void) =>
-    args.includes('--show-toplevel') ? execFileMock(file, args, options, callback) : realExecFile(file, args, options, callback),
-}))
 
 function makeV2Ctx() {
   const added: Array<Record<string, any>> = []
@@ -574,48 +558,5 @@ describe('toV2ToolResult', () => {
       { type: 'text', text: 'ok' },
       { type: 'file', uri: 'data:image/png;base64,AAA', mime: 'image/png', name: 'pic.png' },
     ])
-  })
-})
-
-describe('sanitizeSessionLabel', () => {
-  test('sanitizes separators and collapsing whitespace', async () => {
-    expect(sanitizeSessionLabel('my repo\\dir name')).toBe('my-repo-dir-name')
-    expect(sanitizeSessionLabel('--dashes--in--a--row--')).toBe('dashes-in-a-row')
-    expect(sanitizeSessionLabel('a\u0000b')).toBe('ab')
-  })
-
-  test('truncates to 64 runes without splitting a surrogate pair', async () => {
-    // 63 BMP runes plus one supplementary rune: 64 runes but 65 code units, so
-    // a code-unit slice would cut the pair in two.
-    const label = sanitizeSessionLabel('a'.repeat(63) + '𝄞' + '-tail')
-    expect(label).toBe('a'.repeat(63) + '𝄞')
-  })
-})
-
-describe('gitToplevel', () => {
-  beforeEach(() => {
-    execFileMock.mockImplementation((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string) => void) => {
-      callback(new Error('git missing'), '')
-    })
-  })
-
-  afterEach(() => {
-    execFileMock.mockClear()
-  })
-
-  test('resolves an empty top-level when git errors, never rejecting', async () => {
-    // An error must land as an empty answer rather than a rejection, or the
-    // once-per-session attempt would leave a bound conversation unnamed
-    // forever: the caller names the directory instead of the repository.
-    await expect(gitToplevel('/repo/avenor')).resolves.toBe('')
-  })
-
-  test('resolves an empty top-level when git is killed by its timeout', async () => {
-    execFileMock.mockImplementation((_file: string, _args: string[], options: unknown, callback: (error: Error | null, stdout: string) => void) => {
-      // The reader bounds each git call at five seconds.
-      expect((options as { timeout?: number }).timeout).toBe(5000)
-      callback(Object.assign(new Error('command failed'), { killed: true, signal: 'SIGTERM' }), '')
-    })
-    await expect(gitToplevel('/repo/avenor')).resolves.toBe('')
   })
 })

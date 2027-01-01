@@ -1,9 +1,8 @@
 // The default display label for a session that no person has named:
 // "<agent>-<repo>", with a short run-id tail where the name alone
 // cannot be trusted to be unique. The sanitizing mirrors
-// internal/stable/sessiondefault.go and packages/core/src/session-label.ts;
-// schemas/session-name-rule.json pins them to the same answers, and its
-// hostLabelCases pin this derivation to the TypeScript one.
+// internal/stable/sessiondefault.go; schemas/session-name-rule.json pins it
+// to the same answers, and its hostLabelCases pin this derivation.
 
 const MAX_NAME_RUNES = 64
 

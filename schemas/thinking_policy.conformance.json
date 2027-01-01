@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Shared portable thinking-policy conformance fixture. Consumed verbatim by internal/thinkingpolicy (Go) and packages/core/src/thinking-policy.test.ts (TypeScript) so generated Go evaluation and the TS evaluator accept and reject the same canonical values and static backend policies. Backend start and explicit-resume support are represented as separate cases.",
+  "description": "internal/thinkingpolicy tests canonical values and static backend policies for start and explicit resume. packages/core/src/spawn-schema.test.ts checks the published thinking levels against the nonempty canonical cases.",
   "canonicalCases": [
     { "name": "empty value", "value": "", "valid": true },
     { "name": "off", "value": "off", "valid": true },

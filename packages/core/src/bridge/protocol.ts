@@ -1,5 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import type { RunSnapshotView, RunReducerLimits } from '../run-reducer.js'
+import type { RunSnapshotView, RunReducerLimits } from '../types.js'
 
 export const BRIDGE_PROTOCOL_VERSION = 1
 export type BridgeHost = 'pi' | 'opencode' | 'dsh'

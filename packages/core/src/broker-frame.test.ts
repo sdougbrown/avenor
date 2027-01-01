@@ -1,7 +1,14 @@
 import { describe, it, expect } from 'bun:test'
 import { PEER_MESSAGE_NOTICE } from './messaging-text.js'
-import { formatInboundAskBody, inboundAskDisplay, parseControlMessage } from './broker-frame.js'
+import { formatInboundAskBody, inboundAskDisplay, isValidBrokerSessionId, parseControlMessage } from './broker-frame.js'
 import type { PeerAsk } from './broker-frame.js'
+
+it('accepts well-formed session IDs up to 200 UTF-8 bytes, excluding path and control characters', () => {
+  for (const id of ['abc-123', 'é'.repeat(100)]) expect(isValidBrokerSessionId(id)).toBe(true)
+  for (const id of ['', '.', '..', 'a/b', 'a\\b', 'é'.repeat(100) + 'x', 'a\0', 'a\u200b', '\ud800', '\udc00']) {
+    expect(isValidBrokerSessionId(id)).toBe(false)
+  }
+})
 
 const ask = (overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> => ({
   type: 'agent_message',

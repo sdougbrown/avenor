@@ -2,7 +2,8 @@
 // surface. The parse rule and the header segments live here so pi and dsh
 // compose one implementation instead of two copies that can drift.
 
-import { PEER_MESSAGE_NOTICE, sanitize } from './messaging-text.js'
+import { PEER_MESSAGE_NOTICE } from './messaging-text.js'
+import { sanitize } from './text.js'
 
 /** One inbound peer ask, normalized away from the broker's wire shape. */
 export interface PeerAsk {
@@ -112,4 +113,15 @@ export interface InboundAskDisplay {
 export function inboundAskDisplay(ask: PeerAsk, options: InboundAskBodyOptions): InboundAskDisplay {
   const { from, idSegment } = inboundAskSegments(ask)
   return { header: `📨 ${options.heading}${from}${idSegment}`, body: ask.message }
+}
+
+const MAX_BROKER_SESSION_ID_BYTES = 200
+const DISALLOWED_SESSION_ID_RUNES = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
+
+/** Mirrors internal/messaging.ValidSessionID: 1-200 UTF-8 bytes, single path component, no disallowed runes. */
+export function isValidBrokerSessionId(id: string): boolean {
+  if (id === '' || id === '.' || id === '..' || /[/\\]/.test(id)) return false
+  if (Buffer.byteLength(id, 'utf8') > MAX_BROKER_SESSION_ID_BYTES) return false
+  if (typeof id.isWellFormed === 'function' && !id.isWellFormed()) return false
+  return !DISALLOWED_SESSION_ID_RUNES.test(id)
 }

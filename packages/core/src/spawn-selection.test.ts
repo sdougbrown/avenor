@@ -24,4 +24,10 @@ describe('validateSpawnSelection conformance', () => {
       }
     })
   }
+
+  it('reports disabled direct identity before missing roster_file on mixed invalid input', () => {
+    expect(() => validateSpawnSelection({ agent: 'a', roster_entry: 'r' }, false)).toThrow(
+      'agent is a direct identity field, disabled in roster mode',
+    )
+  })
 })

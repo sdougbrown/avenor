@@ -1,17 +1,15 @@
 // Pure wire helpers for the avenor broker's messaging contract
 // (docs/messaging.md): the message-id minter, the /send envelope, the queued
 // agent_message payload, the reply extraction and the ask failure sentences.
-// The shapes mirror packages/core/src/messaging-text.ts (newMsgID,
-// extractReplyMessage, renderAskFailure, quote),
-// packages/core/src/broker-http.ts (buildAgentMessage) and
-// packages/pi/src/subagent-broker.ts (parseControlMessage),
+// The shapes mirror the Go messaging wire contract and
+// packages/core/src/broker-frame.ts (parseControlMessage),
 // so a mod, a pi child and a Go child all put the same bytes on the wire. The
 // parsed row's `expectsReply` field mirrors pi's `InboundAsk.expects_reply`,
 // and it alone decides whether a frame invites a reply.
 // A hooks module imports its own files and "claude-code", nothing else, so the
 // ask, reply and tell templates and their escaping are copied from the schemas
-// rather than imported; change schemas/message.outcome.json and
-// messaging-text.ts first. Nothing here touches the engine call object.
+// rather than imported; change schemas/message.outcome.json and the Go
+// renderers first. Nothing here touches the engine call object.
 
 export const MAX_WAIT_MS = 600000
 
@@ -172,7 +170,7 @@ export function extractReplyMessage(result) {
 }
 
 /**
- * Escape a value the way messaging-text.ts `escapeNonPrintable` does, so a
+ * Escape a value the way core's `escapeNonPrintable` does, so a
  * label or run id a peer controls cannot carry a bidi override or a zero-width
  * character into tool text. Byte-identical to internal/messaging.Quote.
  */
@@ -222,7 +220,7 @@ export function escapeNonPrintable(value) {
   return out
 }
 
-/** A value as one quoted template fact, as messaging-text.ts `quote`. */
+/** A value as one quoted template fact, as core's `quote`. */
 export function quote(value) {
   return '"' + escapeNonPrintable(typeof value === "string" ? value : String(value)) + '"'
 }
@@ -247,8 +245,8 @@ function substitute(template, facts) {
 }
 
 /**
- * The shared ask failure sentence, as messaging-text.ts `renderAskFailure`
- * renders it, so a Claude peer reads the same sentence and the same withdraw
+ * The shared ask failure sentence, as schemas/message.outcome.json renders it,
+ * so a Claude peer reads the same sentence and the same withdraw
  * guidance every other surface gives instead of raw wire text. An outcome with
  * no ask template renders the possibly-pending sentence, the contract's own
  * fallback for an unclassified failure.
