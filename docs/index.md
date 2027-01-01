@@ -1,66 +1,106 @@
 ---
-layout: home
-
-hero:
-  name: 🏇 Avenor
-  tagline: Agent orchestration harness — dispatch across runtimes, monitor events, handle permissions.
-  actions:
-    - theme: brand
-      text: CLI Reference
-      link: /cli
-    - theme: alt
-      text: GitHub
-      link: https://github.com/sdougbrown/avenor
-
-features:
-  - icon: 🐎
-    title: Cross-runtime dispatch
-    details: Run OpenCode, Claude Code, Codex, Gemini, Cursor, pi, or a poo binary from any top-level agent. Avenor brokers the boundary so your sub-agents can spawn sub-agents.
-  - icon: 🪵
-    title: Structured event log
-    details: Every run writes typed NDJSON events. Tail them live with avenor watch, classify by severity, drive permission responses and downstream triggers.
-  - icon: 🥕
-    title: Permission brokering
-    details: File handler, control socket, or auto-approve. Backends forward tool approval requests; avenor answer writes the response atomically without blocking the run.
-  - icon: 🪣
-    title: Long-lived supervision
-    details: avenor stable manages multiple child runtimes under one socket. Spawn, cancel, tail, and prompt individual runs without restarting the supervisor.
+layout: page
+sidebar: false
 ---
 
-## Install
+<script setup>
+import HandoffMap from './.vitepress/components/HandoffMap.vue'
+import './.vitepress/theme/home.css'
+</script>
 
-```bash
-# Homebrew (macOS)
-brew install sdougbrown/tap/avenor
+<main class="avenor-home">
+<section class="intro home-width">
 
-# mise (macOS & Linux)
-mise use -g github:sdougbrown/avenor
+# Flexible Agent Coordination
 
-# Install script (macOS & Linux)
-curl -fsSL https://avenor.douggo.com/install.sh | sh
+<div>
+
+Avenor lets your coding agent send work to other agents across machines and harnesses. Give it a [workflow](#workflows) and tell it what each stage owes you. If the horse comes back without the review you required, the stage doesn’t pass.
+
+<div class="actions">
+
+[Install Avenor ↓](#install) [Compare run types](#choose)
+
+</div>
+</div>
+</section>
+
+<HandoffMap>
+
+## How three issues changed hands {#handoff}
+
+I gave a coordinator three [poo issues](https://github.com/sdougbrown/poo/issues/865) and went to bed. It hit a provider limit. A relief session joined the [group](groups.md), read the campaign files and took over. It handled 117 of the 136 runs.
+
+The coordinator came back to a rather full inbox. It checked the files and agreed to leave the writing to the relief session. Each supervisor kept its own runs. The coordinator became my liaison so I could answer questions from my phone.
+
+</HandoffMap>
+
+<div class="home-width">
+<section class="home-section split">
+
+## What a workflow checks {#workflows}
+
+<div>
+
+An agent can skip a review and tell you it went well. Declare the report as [required evidence](workflow.md#evidence) in a workflow template. Avenor keeps a copy and checks that the report exists. You still have to decide whether it’s any good.
+
+An enabled [workflow controller](workflow-controller.md) dispatches ready stages that opt in. It can’t approve a human gate. A replacement supervisor can pick up progress from the same store. The [trust model](trust.md) covers who can change that state.
+
+</div>
+</section>
+<section class="home-section">
+
+## Which run type do you need? {#choose}
+
+<!--@include: ./.vitepress/partials/chooser.md-->
+
+[Compare run types and try a team](choose.md)
+
+</section>
+<section class="home-section split">
+<div>
+
+## Install Avenor {#install}
+
+The CLI is mostly for your agent. You can give it this instruction:
+
+<div class="vp-doc">
+
+```text
+Read https://avenor.douggo.com/start.html and check my host and installed backends. Show me the install commands before changing anything. After I approve, run the read-only example and report the result.
 ```
 
-Or with Go: `go install github.com/sdougbrown/avenor/cmd/avenor@latest`
+</div>
 
-Archives, `.deb`, and `.rpm` packages on [GitHub Releases](https://github.com/sdougbrown/avenor/releases/latest).
+[Run your first horse](start.md)
 
-## Join a hub
+</div>
+<div class="setup vp-doc">
 
-Use [peer groups](groups.md) to share a plan and hand off work across nodes.
+### Install the CLI
 
-A hub broker connects top-level sessions on different machines and includes local supervisors in the same peer view.
+On macOS or Linux, use mise or [read the script](https://avenor.douggo.com/install.sh) before running it. You can also [download a binary](https://github.com/sdougbrown/avenor/releases/latest).
 
-On the hub host:
+<!--@include: ./.vitepress/partials/install.md-->
 
-```bash
-avenor broker init --addr 127.0.0.1:8787 --advertise-url https://hub.example.com
-avenor broker run
-```
+### Add the plugin
 
-On each additional node, request pairing. On the hub, accept the printed code with `avenor broker accept <CODE>`:
+Start a new session or task to load the MCP server and skills, including `avenor-workflow`.
 
-```bash
-avenor broker enroll --url https://hub.example.com
-```
+<!--@include: ./.vitepress/partials/plugin.md-->
 
-After enrollment, `avenor stable` and the Pi, OpenCode, Claude Code, Codex, and Antigravity integrations read the node client config automatically. See [Broker profiles](messaging.md#broker-profiles-and-node-client-config) and [Enrolling a node](messaging.md#enrolling-a-node).
+<div class="home-links">
+
+[Claude Code](claude-plugin.md) [Codex](codex-plugin.md) [Antigravity](agy-plugin.md) [Other MCP clients](mcp.md#stdio)
+
+</div>
+
+</div>
+</section>
+<footer class="home-links" id="join-a-hub">
+
+[CLI reference](cli.md) [Backends](backends.md) [Join a hub](messaging.md#enrolling-a-node)
+
+</footer>
+</div>
+</main>
