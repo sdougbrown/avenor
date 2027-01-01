@@ -57,6 +57,11 @@ run = "bun run build"
 description = "Build all JS packages"
 depends = ["js-peers-build", "js-opencode-build", "js-pi-build", "js-dsh-build", "js-escalation-bridge-build", "js-board-build"]
 
+[tasks.bridge-integration-test]
+description = "Exercise BridgeClient against the Go binary"
+depends = ["go-build", "js-build"]
+run = 'AVENOR_BIN=$PWD/avenor bun test packages/core/test/bridge.integration.test.ts --timeout 30000'
+
 [tasks.js-test]
 description = "Test all JS packages"
 depends = ["js-build"]

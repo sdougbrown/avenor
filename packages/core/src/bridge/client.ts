@@ -1,0 +1,196 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { findAvenorBinary } from '../binary.js'
+import {
+  BRIDGE_PROTOCOL_VERSION, BridgeError, BridgeProtocolMismatchError,
+  type BridgeClientOptions, type BridgeClientState, type BridgeInitParams,
+  type BridgeInitResult, type BridgeToolCallResult,
+} from './protocol.js'
+
+type Pending = {
+  resolve: (value: unknown) => void
+  reject: (error: unknown) => void
+  cleanup: () => void
+}
+type CallOptions = { signal?: AbortSignal }
+
+export class BridgeClient {
+  private phase: BridgeClientState = 'new'
+  private child?: ChildProcessWithoutNullStreams
+  private startup?: Promise<BridgeInitResult>
+  private closing?: Promise<void>
+  private exited?: Promise<void>
+  private nextId = 1
+  private pending = new Map<number, Pending>()
+  private stderr = Buffer.alloc(0)
+  private partial = ''
+
+  constructor(private readonly options: BridgeClientOptions) {}
+
+  get state(): BridgeClientState { return this.phase }
+
+  start(): Promise<BridgeInitResult> {
+    if (this.phase === 'new') {
+      this.phase = 'starting'
+      this.startup = this.initialize()
+      return this.startup
+    }
+    if (this.startup && (this.phase === 'starting' || this.phase === 'ready')) return this.startup
+    return Promise.reject(new BridgeError(`Bridge is ${this.phase}`))
+  }
+
+  private async initialize(): Promise<BridgeInitResult> {
+    const o = this.options
+    const args = ['bridge', '--host', o.host]
+    if (o.supervisorSocket) args.push('--supervisor-socket', o.supervisorSocket)
+    if (o.noAutostart) args.push('--no-autostart')
+    if (o.idleTimeout) args.push('--idle-timeout', o.idleTimeout)
+    if (o.maxWait) args.push('--max-wait', o.maxWait)
+    if (o.launchWrapperPolicy) args.push('--mcp-launch-wrapper-policy', o.launchWrapperPolicy)
+    const timer = setTimeout(() => this.fail('bridge.init timed out'), 10_000)
+    try {
+      const child = this.child = (o.spawn ?? spawn)(o.binaryPath ?? findAvenorBinary(), args)
+      this.exited = new Promise(resolve => {
+        child.once('close', (code, signal) => {
+          this.child = undefined
+          if (this.phase !== 'closing' || code !== 0 || this.partial) this.fail(`Bridge exited (${signal ?? code})`)
+          else this.rejectAll(new BridgeError('Bridge closed'))
+          resolve()
+        })
+      })
+      const onError = (error: Error) => this.fail(error.message)
+      child.on('error', onError)
+      child.stdin.on('error', (error: Error) => {
+        if (this.phase === 'closing' || this.phase === 'closed') return
+        this.fail(error.message)
+      })
+      for (const stream of [child.stdout, child.stderr]) stream.on('error', onError)
+      child.stderr.on('data', (chunk: Buffer) => {
+        this.stderr = Buffer.from(Buffer.concat([this.stderr, chunk]).subarray(-8192))
+      })
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => this.read(chunk))
+      const params: BridgeInitParams = {
+        protocol_version: BRIDGE_PROTOCOL_VERSION, host: o.host,
+        supervisor_socket: o.supervisorSocket, default_dir: o.defaultDir,
+      }
+      const result = await this.request<BridgeInitResult>('bridge.init', params)
+      if (result?.protocol_version !== BRIDGE_PROTOCOL_VERSION) throw new BridgeProtocolMismatchError(result)
+      if (result.mode !== 'host' || result.host !== o.host) throw new BridgeError('Invalid bridge.init response')
+      if (this.phase !== 'starting') throw new BridgeError(`Bridge is ${this.phase}`)
+      this.phase = 'ready'
+      return result
+    } catch (err) {
+      if (this.phase === 'starting') this.fail(String(err))
+      throw err
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  call<T = unknown>(method: string, params: object = {}, { signal }: CallOptions = {}): Promise<T> {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    if (this.phase !== 'ready') return Promise.reject(new BridgeError(`Bridge is ${this.phase}`))
+    return this.request(method, params, signal)
+  }
+
+  toolCall(tool: string, args: object = {}, options?: CallOptions): Promise<BridgeToolCallResult> {
+    return this.call('tool.call', { tool, args }, options)
+  }
+
+  private request<T>(method: string, params: object, signal?: AbortSignal): Promise<T> {
+    const id = this.nextId++
+    return new Promise<T>((resolve, reject) => {
+      const line = JSON.stringify({ jsonrpc: '2.0', id, method, params })
+      const abort = () => {
+        this.take(id)?.reject(signal?.reason)
+        if (this.phase === 'ready' || this.phase === 'starting') {
+          this.write(JSON.stringify({ jsonrpc: '2.0', method: '$/cancelRequest', params: { id } }))
+        }
+      }
+      this.pending.set(id, {
+        resolve: value => resolve(value as T), reject,
+        cleanup: () => signal?.removeEventListener('abort', abort),
+      })
+      signal?.addEventListener('abort', abort, { once: true })
+      this.write(line)
+    })
+  }
+
+  private write(line: string) {
+    try { this.child!.stdin.write(line + '\n') }
+    catch (err) { this.fail(String(err)) }
+  }
+
+  private take(id: number) {
+    const call = this.pending.get(id)
+    this.pending.delete(id)
+    call?.cleanup()
+    return call
+  }
+
+  private read(chunk: string) {
+    const lines = (this.partial + chunk).split('\n')
+    this.partial = lines.pop()!
+    for (const line of lines) {
+      if (this.phase === 'failed') return
+      let msg
+      try { msg = JSON.parse(line) } catch { return this.fail('Invalid bridge JSON') }
+      if (msg?.jsonrpc !== '2.0') return this.fail('Invalid bridge frame')
+      const { id, error } = msg
+      if (!Number.isSafeInteger(id) || 'method' in msg || ('result' in msg) === ('error' in msg) ||
+          ('error' in msg && (!Number.isInteger(error?.code) || typeof error.message !== 'string'))) {
+        return this.fail('Invalid bridge response')
+      }
+      const call = this.take(id)
+      if (!call) continue // A response can race local cancellation.
+      if (!error) call.resolve(msg.result)
+      else if (error.code === -32001) call.reject(new BridgeProtocolMismatchError(error.data))
+      else call.reject(new BridgeError(error.message, error.code, error.data))
+    }
+  }
+
+  private rejectAll(error: BridgeError) {
+    for (const id of this.pending.keys()) this.take(id)?.reject(error)
+  }
+
+  private fail(message: string) {
+    if (this.phase === 'failed' || this.phase === 'closed') return
+    this.phase = 'failed'
+    this.rejectAll(new BridgeError(this.stderr.length ? `${message}\n${this.stderr.toString()}` : message))
+    this.child?.kill('SIGKILL')
+  }
+
+  shutdown(): Promise<void> { return this.close() }
+
+  close(): Promise<void> { return this.closing ??= this.finish() }
+
+  private async finish() {
+    const ready = this.phase === 'ready'
+    if (this.phase !== 'failed') this.phase = 'closing'
+    if (this.child) {
+      let timer: ReturnType<typeof setTimeout>
+      const timeout = new Promise<void>(resolve => {
+        timer = setTimeout(() => {
+          this.fail('Bridge shutdown timed out')
+          resolve()
+        }, this.options.closeTimeoutMs ?? 5000)
+      })
+      try {
+        if (ready) {
+          const ack = await this.request<{ ok: true }>('bridge.shutdown', {})
+          if (!ack?.ok) this.fail('Invalid bridge.shutdown response')
+        }
+        this.child?.stdin.end()
+      } catch (err) {
+        if (this.phase === 'closing' && !this.child) {
+          // A clean exit-0 close raced the shutdown response; treat as clean close.
+        } else {
+          this.fail(String(err))
+        }
+      }
+      await Promise.race([this.exited, timeout])
+      clearTimeout(timer!)
+    }
+    this.rejectAll(new BridgeError('Bridge closed'))
+    if (this.phase !== 'failed') this.phase = 'closed'
+  }
+}

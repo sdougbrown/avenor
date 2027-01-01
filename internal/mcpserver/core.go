@@ -60,7 +60,9 @@ type ToolResult struct {
 type MessageProviderFactory func(ctx context.Context, raw json.RawMessage) (router.Provider, string, func(), error)
 
 // SpawnExtra holds trusted surface-only spawn options that are not part of the
-// MCP spawn schema. Never decode these overrides from tool request data.
+// MCP spawn schema. Never decode them from MCP tool requests. The host that
+// owns the private bridge stdio pipes supplies wait, agent_profile and
+// session_id per call; parent routing still requires a separate binding.
 type SpawnExtra struct {
 	AgentProfile string `json:"agent_profile,omitempty"`
 	SessionID    string `json:"session_id,omitempty"`
@@ -73,6 +75,7 @@ type SpawnExtra struct {
 // CallContext is the immutable per-call identity and policy a surface supplies
 // alongside a tool invocation. Core never retains any of it between calls.
 type CallContext struct {
+	DisableMessaging       bool
 	Surface                messaging.Surface
 	DefaultCancelActor     string
 	ParentRunID            string
@@ -204,6 +207,8 @@ func (c *Core) isStdio() bool {
 	return c.opts.TransportMode == "" || c.opts.TransportMode == "stdio"
 }
 
+var ErrUnknownTool = errors.New("unknown tool")
+
 // ExecuteTool runs one named transport-neutral tool call. Typed tool failures
 // are normalized into a ToolResult with IsError set; transport and internal
 // failures stay Go errors.
@@ -304,12 +309,6 @@ func (c *Core) executeTool(ctx context.Context, name string, rawArgs json.RawMes
 			return ToolResult{}, err
 		}
 		return ToolResult{Structured: out}, nil
-	case "message":
-		return c.executeMessage(ctx, rawArgs, call)
-	case "peers":
-		return c.executePeers(ctx, rawArgs, call)
-	case "group":
-		return c.executeGroup(ctx, rawArgs, call)
 	case "workflow":
 		return c.executeWorkflow(ctx, rawArgs, call)
 	case "inspect":
@@ -326,9 +325,18 @@ func (c *Core) executeTool(ctx context.Context, name string, rawArgs json.RawMes
 			return ToolResult{}, err
 		}
 		return ToolResult{Text: string(encoded), Structured: out}, nil
-	default:
-		return ToolResult{}, fmt.Errorf("unknown tool: %s", name)
 	}
+	if !call.DisableMessaging {
+		switch name {
+		case "message":
+			return c.executeMessage(ctx, rawArgs, call)
+		case "peers":
+			return c.executePeers(ctx, rawArgs, call)
+		case "group":
+			return c.executeGroup(ctx, rawArgs, call)
+		}
+	}
+	return ToolResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 }
 
 type inspectArgs struct {

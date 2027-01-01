@@ -167,6 +167,22 @@ func app() *clicontract.App {
 				Handle: handleAnswer,
 			},
 			{
+				Name:  "bridge",
+				Short: "serve host tools over stdio JSON-RPC",
+				Flags: []clicontract.Flag{
+					{Name: "host", Kind: clicontract.String, Usage: "host (pi, opencode or dsh); must match bridge.init"},
+					{Name: "supervisor-socket", Kind: clicontract.String, Usage: "unix socket path for the supervisor"},
+					{Name: "no-autostart", Kind: clicontract.Bool, Usage: "disable automatic supervisor start"},
+					{Name: "idle-timeout", Kind: clicontract.Duration, Usage: "idle timeout for an autostarted supervisor", Default: 30 * time.Minute},
+					{Name: "max-wait", Kind: clicontract.Duration, Usage: "polling budget for blocking tools that name no timeout (0 disables)", Default: 25 * time.Second},
+					{Name: "mcp-launch-wrapper-policy", Kind: clicontract.String, Usage: "launch wrapper policy file forwarded to an autostarted supervisor"},
+				},
+				InputRules: []*clicontract.Rule{
+					clicontract.EnabledOn("no-autostart", clicontract.Or(clicontract.Not(clicontract.Truthy("no-autostart")), clicontract.Truthy("supervisor-socket")), "--no-autostart requires --supervisor-socket"),
+				},
+				Handle: handleBridge,
+			},
+			{
 				Name:  "mcp",
 				Short: "serve the Model Context Protocol interface",
 				Flags: []clicontract.Flag{

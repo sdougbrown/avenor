@@ -114,7 +114,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           go build -o "$PWD\avenor.exe" ./cmd/avenor
           $env:AVENOR_BINARY = "$PWD\avenor.exe"
-          go test -count=1 ./client ./internal/durablefile ./internal/commandrunner ./internal/admission ./internal/workflowcontroller ./internal/brokeradmin ./internal/cli ./internal/control ./internal/supervisor ./internal/mcpserver ./internal/stable ./internal/peeridentity ./internal/askclaim ./internal/appdir ./internal/providerconfig ./internal/digest ./internal/looprunner ./internal/teamrunner ./internal/board ./internal/feed
+          go test -count=1 ./client ./internal/durablefile ./internal/commandrunner ./internal/admission ./internal/workflowcontroller ./internal/brokeradmin ./internal/cli ./internal/control ./internal/supervisor ./internal/mcpserver ./internal/bridge ./internal/stable ./internal/peeridentity ./internal/askclaim ./internal/appdir ./internal/providerconfig ./internal/digest ./internal/looprunner ./internal/teamrunner ./internal/board ./internal/feed
 
   go-race:
     strategy:
@@ -135,7 +135,7 @@ jobs:
           - { name: supervisor-1, packages: ./internal/stable, shard: 1 }
           - { name: supervisor-2, packages: ./internal/stable, shard: 2 }
           - { name: supervisor-3, packages: ./internal/stable, shard: 3 }
-          - { name: control-plane, packages: "./client ./internal/control ./internal/cli ./internal/runtime/broker ./internal/messaging/... ./internal/workflow ./internal/workflowcontroller" }
+          - { name: control-plane, packages: "./client ./internal/control ./internal/cli ./internal/bridge ./internal/runtime/broker ./internal/messaging/... ./internal/workflow ./internal/workflowcontroller" }
     env:
       RACE_SHARDS: 4
     runs-on: ubuntu-latest
@@ -238,6 +238,20 @@ jobs:
             esac
           done <<< "$urls"
           exit "$status"
+
+  bridge-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - uses: jdx/mise-action@v2
+      - run: go build -o avenor ./cmd/avenor
+      - run: bun install --frozen-lockfile
+      - run: mise run js-build
+      - run: mise run bridge-integration-test
 
   js:
     runs-on: ubuntu-latest
