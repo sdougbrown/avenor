@@ -146,6 +146,7 @@ func TestLazyInitAndRefusals(t *testing.T) {
 	}
 }
 func TestFrameRecovery(t *testing.T) {
+	clearPiEnv(t)
 	h := start(t, "")
 	h.send("{")
 	h.expect("null", -32700)
@@ -162,6 +163,7 @@ func TestSpawnRejectsParentRoute(t *testing.T) {
 }
 
 func TestConcurrentCallsAndCancelSpawnWait(t *testing.T) {
+	clearPiEnv(t)
 	h := start(t, "")
 	h.send(initLine)
 	h.expect("1", 0)
@@ -196,6 +198,7 @@ func TestConcurrentCallsAndCancelSpawnWait(t *testing.T) {
 	}
 }
 func TestBlockedStdoutStopsBridge(t *testing.T) {
+	clearPiEnv(t)
 	h := start(t, "")
 	h.send(initLine)
 	h.expect("1", 0)
