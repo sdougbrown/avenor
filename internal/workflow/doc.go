@@ -38,8 +38,11 @@
 // The stable supervisor hosts the workflow manager. Clients can claim and
 // start work explicitly. An enabled in-process controller dispatches eligible
 // nodes that opt in and polls configured external gates. Scheduling new
-// instances and coordinating campaigns belong to the caller. Workflow events
-// persist under the workflow root.
+// instances and coordinating campaigns belong to the caller. The store
+// serializes updates to each instance's append-only `events.ndjson` log and
+// atomically replaces `workflow.json`. Recovery replays durable events beyond
+// the snapshot, rebuilds missing snapshots from recoverable logs and expires
+// stale leases.
 package workflow
 
 //go:generate go run github.com/umpire-tools/umpire-go-gen@v0.2.1 -profile ../../schemas/workflow.profile.json -output-file workflow_schema.gen.go -pkg workflow
