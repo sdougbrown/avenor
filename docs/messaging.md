@@ -697,8 +697,9 @@ which rewrites the profile from the flags given and rotates the admin and
 observer credentials). It
 authenticates reads like the observer and adds group writes: `POST
 /groups/{name}/posts`, `summary`, and `close` with `Authorization: Bearer
-<operator_token>`. The operator never appears in the peer listing,
-holds no lease, and is never added to a group roster. `join` and `leave` stay
+<operator_token>`. The operator holds no lease and is never
+added to a group roster. `GET /sessions` omits it from `conversations` and, like
+`supervisor`, lists it in the raw `sessions` rows. `join` and `leave` stay
 run-only and answer the operator with `403 caller-required`. An optional
 `X-Avenor-Operator-Label` header (1–64 runes, default `operator`) names it on
 posts and summary updates, and `notify_members: true` on an operator post wakes

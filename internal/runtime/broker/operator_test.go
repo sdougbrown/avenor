@@ -206,3 +206,57 @@ func TestABranchCannotClaimTheOperatorRun(t *testing.T) {
 		}
 	}
 }
+
+func TestOneClientReadsTheOperatorInbox(t *testing.T) {
+	b := operatorGroupBroker(t, GroupRoleStandalone)
+	poll := fmt.Sprintf(`{"run_id":"operator","token":%q}`, operatorCredential(t, b))
+	st := b.GetRun(messaging.OperatorRunID)
+	first := make(chan int, 1)
+	go func() {
+		resp, err := http.Post(b.URL()+"/poll-control", "application/json", strings.NewReader(poll))
+		if err != nil {
+			first <- 0
+			return
+		}
+		defer resp.Body.Close()
+		first <- resp.StatusCode
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for waiting := false; !waiting; time.Sleep(time.Millisecond) {
+		st.Lock()
+		waiting = st.inboxConsumers > 0
+		st.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("the first poll never waited")
+		}
+	}
+	if status, body := postBroker(t, b.Addr(), "poll-control", poll); status != http.StatusConflict || body["code"] != "duplicate-consumer" {
+		t.Errorf("second poll = %d %v", status, body)
+	}
+	if status := <-first; status != http.StatusOK {
+		t.Errorf("first poll = %d", status)
+	}
+}
+
+func TestPeerListingOmitsTheOperator(t *testing.T) {
+	b := operatorGroupBroker(t, GroupRoleStandalone)
+	req, err := http.NewRequest(http.MethodGet, b.URL()+"/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testOperatorToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var listing struct {
+		Conversations []messaging.Conversation `json:"conversations"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Conversations) != 2 {
+		t.Errorf("conversations = %+v, want alice and bob", listing.Conversations)
+	}
+}
