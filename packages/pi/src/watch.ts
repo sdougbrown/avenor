@@ -16,17 +16,20 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
-import { isTerminalStatus, sanitizeNoticeText } from '@dougbots/avenor-core'
+import { isTerminalStatus, openRunWatch, sanitizeNoticeText } from '@dougbots/avenor-core'
 import type {
+  BridgeNotification,
+  BridgeRunClosedNotification,
+  BridgeRunWatchParams,
+  BridgeRunWatchResult,
   InspectResult,
   PromptMode,
-  RunObserver,
-  RunSnapshot,
   RunSnapshotView,
   RunToolState,
   RunTranscriptEntry,
   StatusResult,
 } from '@dougbots/avenor-core'
+import { normalizePendingPermission } from './types.js'
 
 const TRANSCRIPT_SCROLL_STEP = 4
 const ACTION_STATUS_CHARS = 180
@@ -44,13 +47,25 @@ export interface WatchRunRef {
   supervisorId?: string
 }
 
+export interface WatchBridge {
+  runWatch(params: BridgeRunWatchParams): Promise<BridgeRunWatchResult>
+  runUnwatch(watchId: string): Promise<{ ok: true }>
+  onNotification(listener: (notification: BridgeNotification) => void): () => void
+}
+
+export interface RunWatchHandle {
+  readonly watchId: string
+  readonly closed: boolean
+  snapshot(): RunSnapshotView
+  subscribe(listener: (snapshot: RunSnapshotView) => void): () => void
+  onClose(listener: (params: BridgeRunClosedNotification['params']) => void): () => void
+  close(): Promise<void>
+}
+
 export interface WatchDeps {
   inspectRun(run: WatchRunRef): Promise<InspectResult>
-  observeRun(
-    run: WatchRunRef,
-    afterSeq?: number,
-    initialSnapshot?: InspectResult['snapshot'],
-  ): Promise<RunObserver | null>
+  /** The bridge used to watch live snapshots; tests may omit it in pure render tests. */
+  bridge?: WatchBridge
   cancelRun(run: WatchRunRef, runtimeId: string): Promise<void>
   promptRun(run: WatchRunRef, runtimeId: string, text: string, mode: PromptMode): Promise<void>
   resumeRun(run: WatchRunRef, text: string): Promise<{ run_id: string; label: string }>
@@ -72,7 +87,7 @@ export interface WatchViewState {
   actionMessage?: string
 }
 
-function emptySnapshot(): RunSnapshot {
+function emptySnapshot(): RunSnapshotView {
   return {
     identity: {},
     limits: {
@@ -91,8 +106,84 @@ function emptySnapshot(): RunSnapshot {
     tools: [],
     live_tools: [],
     permissions: [],
-    _seen_seq_by_scope: {},
-    _recent_legacy_keys: [],
+  }
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+/** Coerce a partial snapshot from the wire into a renderable view. */
+export function normalizeSnapshotView(raw: unknown, fallback?: RunSnapshotView): RunSnapshotView {
+  const base = fallback ?? emptySnapshot()
+  const record = recordOf(raw)
+  if (!record) return base
+  const identity = { ...base.identity, ...(recordOf(record.identity) ?? {}) }
+  const limits = { ...base.limits, ...(recordOf(record.limits) ?? {}) }
+  const normalizedPending = normalizePendingPermission(record)
+  const pending = normalizedPending
+    ?? (record.pending_permission !== undefined ? record.pending_permission : base.pending_permission)
+  return {
+    ...base,
+    ...record,
+    identity,
+    limits,
+    ended: typeof record.ended === 'boolean' ? record.ended : base.ended,
+    assistant_text: typeof record.assistant_text === 'string' ? record.assistant_text : base.assistant_text,
+    thought_text: typeof record.thought_text === 'string' ? record.thought_text : base.thought_text,
+    user_text: typeof record.user_text === 'string' ? record.user_text : base.user_text,
+    transcript: Array.isArray(record.transcript) ? record.transcript as RunTranscriptEntry[] : base.transcript,
+    tools: Array.isArray(record.tools) ? record.tools as RunSnapshotView['tools'] : base.tools,
+    live_tools: Array.isArray(record.live_tools) ? record.live_tools as RunToolState[] : base.live_tools,
+    permissions: Array.isArray(record.permissions) ? record.permissions as RunSnapshotView['permissions'] : base.permissions,
+    ...(pending !== undefined ? { pending_permission: pending as RunSnapshotView['pending_permission'] } : {}),
+  } as RunSnapshotView
+}
+
+/**
+ * Watch one run through BridgeClient.runWatch. Notifications carrying a
+ * different watch_id belong to an older watch on the same run and are ignored.
+ */
+export async function openBridgeRunWatch(
+  bridge: WatchBridge,
+  run: WatchRunRef,
+  options: { initialSnapshot?: RunSnapshotView } = {},
+): Promise<RunWatchHandle> {
+  const snapshotListeners = new Set<(snapshot: RunSnapshotView) => void>()
+  const closeListeners = new Set<(params: BridgeRunClosedNotification['params']) => void>()
+  let snapshot = normalizeSnapshotView(options.initialSnapshot)
+  const watch = await openRunWatch(bridge, {
+    run_id: run.runId,
+    ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
+  }, {
+    latestSeq: snapshot.latest_seq,
+    snapshot(raw) {
+      snapshot = normalizeSnapshotView(raw, snapshot)
+      for (const listener of [...snapshotListeners]) {
+        try { listener(snapshot) } catch { /* isolate listeners */ }
+      }
+    },
+    closed(params) {
+      for (const listener of [...closeListeners]) {
+        try { listener(params) } catch { /* isolate listeners */ }
+      }
+    },
+  })
+  return {
+    watchId: watch.watchId,
+    get closed() { return watch.closed },
+    snapshot: () => snapshot,
+    subscribe(listener) {
+      snapshotListeners.add(listener)
+      return () => { snapshotListeners.delete(listener) }
+    },
+    onClose(listener) {
+      closeListeners.add(listener)
+      return () => { closeListeners.delete(listener) }
+    },
+    close: watch.close,
   }
 }
 
@@ -268,8 +359,9 @@ export class RunInspectorOverlay implements Component, Focusable {
 
   private input = new Input()
   private state: WatchViewState
-  private observer: RunObserver | null = null
+  private observer: RunWatchHandle | null = null
   private observerUnsubscribe: (() => void) | null = null
+  private observerCloseUnsubscribe: (() => void) | null = null
   private refreshPending = false
   private scrollOffset = 0
   private closed = false
@@ -338,6 +430,8 @@ export class RunInspectorOverlay implements Component, Focusable {
   private async cleanup(): Promise<void> {
     this.observerUnsubscribe?.()
     this.observerUnsubscribe = null
+    this.observerCloseUnsubscribe?.()
+    this.observerCloseUnsubscribe = null
     if (this.observer) {
       const observer = this.observer
       this.observer = null
@@ -374,29 +468,32 @@ export class RunInspectorOverlay implements Component, Focusable {
 
       if (!withObserver) return
       if (isTerminalStatus(currentStatusWord(result.status, result.snapshot))) return
-      const runtimeId = nextRun.runtimeId ?? result.snapshot.identity.runtime_id
-      if (!runtimeId) return
+      if (!this.deps.bridge) return
 
-      const observer = await this.deps.observeRun(
-        nextRun,
-        result.snapshot.latest_seq,
-        result.snapshot,
-      )
-      if (this.closed || !observer) {
-        await observer?.close().catch(() => {})
+      let observer: RunWatchHandle
+      try {
+        observer = await openBridgeRunWatch(this.deps.bridge, nextRun, {
+          initialSnapshot: result.snapshot,
+        })
+      } catch {
+        // The inspection already rendered; a failed watch degrades to static.
+        return
+      }
+      if (this.closed) {
+        await observer.close().catch(() => {})
         return
       }
 
       const applySnapshot = (snapshot: RunSnapshotView) => {
         this.state = {
           ...this.state,
-          snapshot: {
+          snapshot: normalizeSnapshotView({
             ...snapshot,
             identity: {
               ...snapshot.identity,
               run_id: snapshot.identity.run_id ?? this.state.status?.run_id ?? this.state.run.runId,
             },
-          },
+          }, this.state.snapshot),
         }
         if (snapshot.ended && !this.refreshPending) {
           this.refreshPending = true
@@ -410,6 +507,13 @@ export class RunInspectorOverlay implements Component, Focusable {
       this.observer = observer
       this.observerUnsubscribe = observer.subscribe((snapshot) => {
         applySnapshot(snapshot)
+      })
+      this.observerCloseUnsubscribe = observer.onClose(() => {
+        if (this.closed || this.refreshPending) return
+        this.refreshPending = true
+        void this.reload(false).finally(() => {
+          this.refreshPending = false
+        })
       })
       const current = observer.snapshot()
       if (current.last_event || current.transcript.length > 0 || current.pending_permission || current.ended) {

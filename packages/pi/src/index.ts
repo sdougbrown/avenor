@@ -1,101 +1,64 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from '@earendil-works/pi-coding-agent'
 import { randomUUID } from 'node:crypto'
-import { combinePeerProviders } from './peer-provider.js'
 import { Box, Text } from '@earendil-works/pi-tui'
 import groupFlat from '../../../schemas/group.input.flat.json'
 import { Type } from 'typebox'
 import {
-  BrokerHttpError,
-  createBrokerChildBroker,
-  createTopLevelPeerEnv,
-  readClientConfig,
-  registerTopLevelPeer,
-  formatInboundAskBody,
-  inboundAskDisplay,
-  isInvalidNameRefusal,
-  isValidBrokerSessionId,
-  parseControlMessage,
-  PEER_MESSAGE_CUSTOM_TYPE,
-  postBroker,
-  createActivityPublisher,
-  publishHarnessName,
-  publishLastTurn,
-  readSubAgentEnv,
-  type InboundAsk,
-  type InboundAskBodyOptions,
-  type InboundAskDisplay,
-  type SubAgentEnv,
-} from './subagent-broker.js'
-import {
-  answerPermissionTool,
-  attachOwner,
-  brokerReceiveTool,
+  BridgeClient,
   boundFinalOutput,
   codeFence,
-  createChildMessageProvider,
-  createHostMessageProvider,
-  dial,
-  eventsTool,
   extractTurnText,
-  getSupervisorClient,
-  parseLifecycleNotice,
-  defaultHostLabel,
-  gitToplevel,
-  inspectTool,
-  installAskClaims,
-  isClosedSocketError,
+  formatInboundAskBody,
+  inboundAskDisplay,
   isTerminalStatus,
-  isGenerationMismatchError,
-  killTool,
-  messageTool,
+  isValidBrokerSessionId,
   normalizeTurnStopReason,
   noticeOutput,
+  parseLifecycleNotice,
   parsePromptMode,
-  observeRun,
-  peersDetails,
-  peersTool,
-  groupTool,
   prepareGroupArguments,
-  promptTool,
-  renderPeerList,
-  renderPeerMatches,
-  resultOutput,
-  resultTool,
-  shutdownTool,
-  spawnTool,
-  statusTool,
-  Supervisor,
-  SUPERVISOR_RUN_ID,
-  THINKING_LEVELS,
+  sanitizeNoticeText,
   spawnFieldDescription,
   spawnFieldEnum,
+  THINKING_LEVELS,
   validateSpawnSelection,
-  runWorkflowTool,
-  takenLabelsFromListing,
-  type AskClaims,
-  type Client,
+  type BridgeClientOptions,
+  type BridgeInboundAskNotification,
+  type BridgeInitParams,
+  type BridgeInitResult,
+  type BridgeLifecycleNoticeNotification,
+  type BridgeNoticeNotification,
+  type BridgeNotification,
+  type BridgePublishResult,
+  type BridgeRunClosedNotification,
+  type BridgeRunSnapshotNotification,
+  type BridgeSessionBindResult,
+  type BridgeToolCallResult,
+  type InboundAskBodyOptions,
+  type InboundAskDisplay,
   type InspectResult,
   type LifecycleNotice,
-  type MessageProvider,
-  type ProviderResult,
+  type PeerAsk as InboundAsk,
   type ResultResult,
-  type RunObserver,
-  type RunSnapshot,
+  type RunSnapshotView,
   type StatusListResult,
   type StatusResult,
 } from '@dougbots/avenor-core'
 import {
   clipText,
   finalOutputPreview,
+  normalizeSnapshotView,
+  openBridgeRunWatch,
   openRunInspector,
   renderTranscriptLines,
   sanitizeText,
+  type RunWatchHandle,
+  type WatchBridge,
   type WatchDeps,
   type WatchRunRef,
 } from './watch.js'
 import type { TrackedRun, RunStatusEntry, CompletionNotice } from './types.js'
-import { findLiveStatusForTrackedRun, formatRunLine, statusEmoji } from './types.js'
-import { countNestedRuns } from './nested-count.js'
+import { findLiveStatusForTrackedRun, formatRunLine, normalizePendingPermission, normalizePermissionRecord, normalizeStatusPayload, statusEmoji } from './types.js'
 import { resolveAgentProfile } from './agent-profile.js'
 import {
   CHANNEL_DELIVERY_ERROR,
@@ -126,7 +89,6 @@ import {
   renderResultResult,
   renderShutdownCall,
   renderShutdownResult,
-  formatGroupOutput,
   renderGroupCall,
   renderGroupResult,
   renderStatusCall,
@@ -134,6 +96,7 @@ import {
   renderWorkflowCall,
   renderWorkflowResult,
 } from './render.js'
+import { PEER_MESSAGE_CUSTOM_TYPE, PI_SESSION_ID, type PiBridge } from './bridge.js'
 
 // statusTool returns a single StatusResult whenever the call passes runId; the
 // { runs, count } list form is only possible without one.
@@ -176,55 +139,12 @@ const INSPECT_JSON_OBJECT_KEYS = 24
 const INSPECT_JSON_DEPTH = 8
 const MAX_POLL_ERRORS = 100
 
+/** Injectable seams for tests; production uses a real BridgeClient. */
 export interface ExtensionDeps {
-  spawnTool: typeof spawnTool
-  statusTool: typeof statusTool
-  eventsTool: typeof eventsTool
-  answerPermissionTool: typeof answerPermissionTool
-  messageTool: typeof messageTool
-  promptTool: typeof promptTool
-  inspectTool: typeof inspectTool
-  resultTool: typeof resultTool
-  brokerReceiveTool: typeof brokerReceiveTool
-  shutdownTool: typeof shutdownTool
-  killTool: typeof killTool
-  runWorkflowTool: typeof runWorkflowTool
-  /** Resolve the bound provider for one supervisor, creating it on demand. */
-  hostProviderFor?: (supervisorId: string | undefined) => Promise<MessageProvider>
-  /** Dial a supervisor for the default host provider; tests inject a fake client. */
-  getSupervisorClient?: typeof getSupervisorClient
-  /** A watch transport may decline to observe (no runtime id yet), so a test
-   * double that only asserts the call can answer null. */
-  observeRun: (
-    client: Parameters<typeof observeRun>[0],
-    options?: Parameters<typeof observeRun>[1],
-  ) => RunObserver | null
-  dial: typeof dial
-  attachOwner: typeof attachOwner
-  Supervisor: typeof Supervisor
+  bridge?: PiBridge
 }
 
-const defaultDeps: ExtensionDeps = {
-  spawnTool,
-  statusTool,
-  eventsTool,
-  answerPermissionTool,
-  messageTool,
-  promptTool,
-  inspectTool,
-  resultTool,
-  brokerReceiveTool,
-  shutdownTool,
-  killTool,
-  runWorkflowTool,
-  // A surface that supplies its own provider sets hostProviderFor; the default
-  // is the provider cache below, bound to the singleton.
-  getSupervisorClient,
-  observeRun,
-  dial,
-  attachOwner,
-  Supervisor,
-}
+const defaultDeps: ExtensionDeps = {}
 
 export function statusSupervisorId(
   requestedSupervisorId: string | undefined,
@@ -274,7 +194,7 @@ function resultStatus(details: unknown): string {
 }
 
 /** Close an observer a concurrent watch assigned, ignoring a close failure. */
-async function closeObserverQuietly(observer: RunObserver | null): Promise<void> {
+async function closeObserverQuietly(observer: RunWatchHandle | null): Promise<void> {
   await observer?.close().catch(() => {})
 }
 
@@ -378,7 +298,7 @@ export function compactWhitespace(text: string | undefined, limit = 100): string
   return clipped ? clipped.replace(/\s+/g, ' ').trim() : undefined
 }
 
-function snapshotProgressText(label: string, snapshot: RunSnapshot): string {
+function snapshotProgressText(label: string, snapshot: RunSnapshotView): string {
   if (snapshot.pending_permission) {
     return `[blocked] ${label} — permission: ${snapshot.pending_permission.description}`
   }
@@ -482,10 +402,24 @@ export interface ExtensionOptions {
   /** How long a blocking wait holds the turn before it backgrounds;
    * injectable so tests can exercise the boundary without fixed sleeps. */
   backgroundAfterMs?: number
-  /** Overrides broker-credential autodetection for sub-agent broker mode (tests). */
-  subAgentEnv?: SubAgentEnv | null
+  /** Injectable bridge; tests pass a fake implementing the same contract. */
+  bridge?: PiBridge
+  /** Bridge init mode override; production derives it from env and options. */
+  mode?: BridgeClientOptions['mode']
+  /** Overrides broker-credential autodetection for child mode (tests). */
+  subAgentEnv?: BridgeInitParams['subagent_env'] | { brokerUrl: string; runId: string; token: string } | null
   /** Explicit central broker configuration; null disables top-level participation. */
   topLevelBrokerUrl?: string | null
+  topLevelNodeToken?: string
+  disableTopLevel?: boolean
+}
+
+function normalizeSubAgentEnv(
+  env: ExtensionOptions['subAgentEnv'],
+): BridgeInitParams['subagent_env'] | undefined {
+  if (!env) return undefined
+  if ('broker_url' in env) return env
+  return { broker_url: env.brokerUrl, run_id: env.runId, broker_token: env.token }
 }
 
 export function createExtension(deps: ExtensionDeps = defaultDeps, options: ExtensionOptions = {}) {
@@ -628,11 +562,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
      * cannot answer. A tell has no reply edge: expects_reply alone decides, so
      * a tell is delivered unregistered, uninterrupting, and without the reply
      * instruction — the same decision the hooks' frames make. */
-    async function surfaceInboundAsk(
-      pending: Map<string, { from_run_id: string; message_id: string }>,
-      ask: InboundAsk,
-      heading: string,
-    ): Promise<void> {
+    async function surfaceInboundAsk(ask: InboundAsk, heading: string): Promise<void> {
       // No role: the wire carries none the broker stamps, so a payload's claim to
       // one is the sender's to make up.
       if (!ask.expects_reply) {
@@ -645,7 +575,6 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       // A frame that never landed opened no edge: nothing was read, so nothing
       // is registered to answer and no wait is woken for an unreadable question.
       if (!await deliverPeerFrame(ask, { heading })) return
-      pending.set(ask.message_id, { from_run_id: ask.from_run_id, message_id: ask.message_id })
       interruptWaitsForAsk(ask)
     }
 
@@ -824,7 +753,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       const supervisorId = params.supervisor_id ?? tracked?.supervisorId
       let current: StatusResult | undefined
       try {
-        const raw = await deps.statusTool({ runId, supervisorId, view: 'full' })
+        const raw = await toolStatus({ runId, supervisorId, view: 'full' })
         current = asStatusResult(raw)
       } catch {
         // Status unavailable; report the interruption without run state.
@@ -835,7 +764,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         try {
           // Fresh signal: the wait's own controller is already aborted. The
           // caller's timeout still bounds the redelivery.
-          const fresh = await deps.resultTool({ runId, supervisorId, wait: true, timeout: params.timeout, signal: params.signal })
+          const fresh = await toolResult({ runId, supervisorId, wait: true, timeout: params.timeout, signal: params.signal })
           return { ...fresh, interrupted_by: { run_id: stop.runId, label: stop.label, status: stop.status } }
         } catch {
           // Fall through to the minimal shape below.
@@ -876,69 +805,212 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       }
     }
 
-    // Sub-agent broker mode: when the avenor pi provider launches a pi
-    // sub-process it injects broker credentials via AVENOR_BROKER_URL /
-    // AVENOR_RUN_ID / AVENOR_BROKER_TOKEN. In that mode this extension polls
-    // its own run for inbound asks (a host calling the merged message tool on
-    // it) and lets the sub-agent answer through the child broker, instead of
-    // acting as a top-level host.
-    const subAgentEnv = options.subAgentEnv !== undefined ? options.subAgentEnv : readSubAgentEnv()
-    const isSubAgentBrokerMode = subAgentEnv !== null
-    const hasChildBrokerEnv = Boolean(process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN || process.env.AVENOR_RUNTIME_ID)
-    const clientConfig = options.subAgentEnv !== undefined || hasChildBrokerEnv ? null : readClientConfig(process.env)
-    const topLevelBrokerUrl = options.topLevelBrokerUrl !== undefined ? options.topLevelBrokerUrl
-      : options.subAgentEnv !== undefined ? null
-        : process.env.AVENOR_BROKER_URL || clientConfig?.broker_url || null
-    const sameBrokerURL = (a: string | null, b: string) => {
-      if (typeof a !== 'string') return false
-      try {
-        const ua = new URL(a)
-        const ub = new URL(b)
-        if (ua.protocol !== ub.protocol) return false
-        const norm = (u: URL) => {
-          let host = u.hostname.toLowerCase()
-          if (host === 'localhost' || host === '::1' || host === '[::1]' || host === '127.0.0.1') host = '127.0.0.1'
-          let port = u.port
-          if (port === '') port = u.protocol === 'https:' ? '443' : u.protocol === 'http:' ? '80' : ''
-          return host + ':' + port
-        }
-        return norm(ua) === norm(ub)
-      } catch {
-        return false
+    const subAgentEnv = normalizeSubAgentEnv(options.subAgentEnv)
+    const bridge: PiBridge = options.bridge ?? deps.bridge ?? new BridgeClient({
+      host: 'pi',
+      ...(options.mode
+        ? { mode: options.mode }
+        : options.subAgentEnv === null
+          ? { mode: 'host' as const }
+          : subAgentEnv
+            ? { mode: 'child' as const }
+            : {}),
+      ...(subAgentEnv ? { subagentEnv: subAgentEnv } : {}),
+      ...(options.topLevelBrokerUrl
+        ? { topLevelBrokerUrl: options.topLevelBrokerUrl }
+        : options.topLevelBrokerUrl === null
+          ? { disableTopLevel: true }
+          : {}),
+      ...(options.topLevelNodeToken ? { topLevelNodeToken: options.topLevelNodeToken } : {}),
+      ...(options.disableTopLevel !== undefined ? { disableTopLevel: options.disableTopLevel } : {}),
+    })
+    let bridgeInit: Promise<BridgeInitResult> | undefined
+    let bridgeMode: 'host' | 'child' | undefined
+    function ensureBridgeStarted(): Promise<BridgeInitResult> {
+      if (!bridgeInit) {
+        bridgeInit = bridge.start().then(result => {
+          bridgeMode = result.mode
+          return result
+        }).catch(error => {
+          bridgeInit = undefined
+          throw error
+        })
+      }
+      return bridgeInit
+    }
+
+    let boundSession: BridgeSessionBindResult | null = null
+    let bindEpoch = 0
+    let bindChain: Promise<void> = Promise.resolve()
+    let sessionBindPending = false
+    let bridgeClosed = false
+
+    async function callBridgeRaw(
+      tool: string,
+      args: object = {},
+      callOptions: { signal?: AbortSignal; sessionId?: string | null } = {},
+    ): Promise<BridgeToolCallResult> {
+      if (callOptions.signal?.aborted) {
+        throw callOptions.signal.reason ?? new Error('aborted')
+      }
+      await ensureBridgeStarted()
+      if (callOptions.signal?.aborted) {
+        throw callOptions.signal.reason ?? new Error('aborted')
+      }
+      const sessionId = callOptions.sessionId !== undefined
+        ? callOptions.sessionId
+        : boundSession ? PI_SESSION_ID : null
+      const result = await bridge.toolCall(tool, args, {
+        ...(sessionId ? { sessionId } : {}),
+        ...(callOptions.signal ? { signal: callOptions.signal } : {}),
+      })
+      if (result.is_error) {
+        const error = new Error(result.text || result.error_code || 'the call was refused') as Error & { code?: string }
+        if (result.error_code) error.code = result.error_code
+        throw error
+      }
+      return result
+    }
+
+    async function callBridgeTool<T = unknown>(
+      tool: string,
+      args: object = {},
+      callOptions: { signal?: AbortSignal; sessionId?: string | null } = {},
+    ): Promise<T> {
+      const result = await callBridgeRaw(tool, args, callOptions)
+      return result.structured as T
+    }
+
+    function normalizeInspectPayload(raw: InspectResult): InspectResult {
+      const status = normalizePermissionRecord((raw.status ?? {}) as unknown as Record<string, unknown>) as unknown as StatusResult
+      const snapshot = normalizePermissionRecord((raw.snapshot ?? {}) as unknown as Record<string, unknown>) as unknown as RunSnapshotView
+      const pending = normalizePendingPermission(raw)
+        ?? normalizePendingPermission(raw.status)
+        ?? normalizePendingPermission(raw.snapshot)
+      return {
+        ...raw,
+        status,
+        snapshot,
+        ...(pending ? { pending_permission: pending } : {}),
       }
     }
-    const topLevelNodeToken = process.env.AVENOR_NODE_TOKEN
-      || (clientConfig !== null && sameBrokerURL(topLevelBrokerUrl, clientConfig.broker_url) ? clientConfig.node_token : '')
-    let topLevelEnv: SubAgentEnv | null = null
-    let topLevelSessionId = ''
-    let topLevelStatus: 'idle' | 'running' = 'idle'
-    let activityWrites = Promise.resolve()
-    let centralSessionAbort: AbortController | null = null
-    let centralTurnWrites: Promise<void> = Promise.resolve()
-    let centralTurnSequence = 0
-    let centralPendingTurn: { sequence: number; generation: number; final_output: string; stop_reason: string; truncated: boolean } | null = null
-    let topLevelRegistered = false
-    let defaultLabelPosted = false
-    let topLevelError: Error | null = null
-    let topLevelTerminal = false
-    let peerPollAbort: AbortController | null = null
-    /** Peer operations that have already raised their one notice this episode. */
-    const peerFailureReported = new Set<string>()
-    let subAgentPollTimer: ReturnType<typeof setTimeout> | null = null
-    // Bumped on every start/stop so an in-flight tick cannot reschedule
-    // itself after the poll was stopped.
-    let subAgentPollGeneration = 0
-    // pending inbound asks keyed by broker message_id so a reply can reach the asker.
-    const subAgentPendingAsks = new Map<string, { from_run_id: string; message_id: string }>()
 
-    function stopSubAgentPoll(): void {
-      subAgentPollGeneration++
-      peerPollAbort?.abort()
-      peerPollAbort = null
-      if (subAgentPollTimer) {
-        clearTimeout(subAgentPollTimer)
-        subAgentPollTimer = null
-      }
+    async function toolStatus(
+      args: { runId?: string; supervisorId?: string; view?: string; waitFor?: string; timeout?: string } = {},
+      signal?: AbortSignal,
+    ): Promise<StatusResult | StatusListResult> {
+      const params: Record<string, unknown> = {}
+      if (args.runId !== undefined) params.run_id = args.runId
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      if (args.view !== undefined) params.view = args.view
+      if (args.waitFor !== undefined) params.wait_for = args.waitFor
+      if (args.timeout !== undefined) params.timeout = args.timeout
+      const raw = await callBridgeTool('status', params, { signal })
+      return normalizeStatusPayload(raw)
+    }
+
+    async function toolResult(
+      args: { runId: string; supervisorId?: string; wait?: boolean; timeout?: string; signal?: AbortSignal },
+    ): Promise<ResultResult> {
+      const params: Record<string, unknown> = { run_id: args.runId }
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      if (args.wait !== undefined) params.wait = args.wait
+      if (args.timeout !== undefined) params.timeout = args.timeout
+      const raw = await callBridgeTool<ResultResult>('result', params, { signal: args.signal })
+      return normalizePermissionRecord((raw ?? {}) as unknown as Record<string, unknown>) as unknown as ResultResult
+    }
+
+    async function toolInspect(args: {
+      runId: string
+      supervisorId?: string
+      limit?: number
+      after_seq?: number
+    }): Promise<InspectResult> {
+      const params: Record<string, unknown> = { run_id: args.runId }
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      if (args.limit !== undefined) params.limit = args.limit
+      if (args.after_seq !== undefined) params.after_seq = args.after_seq
+      const raw = await callBridgeTool<InspectResult>('inspect', params)
+      return normalizeInspectPayload(raw ?? {} as InspectResult)
+    }
+
+    async function toolEvents(args: {
+      runId: string
+      types?: string[]
+      limit?: number
+      supervisorId?: string
+      after_seq?: number
+    }): Promise<{ events: Array<Record<string, unknown>>; latest_seq?: number }> {
+      const params: Record<string, unknown> = { run_id: args.runId }
+      if (args.types !== undefined) params.types = args.types
+      if (args.limit !== undefined) params.limit = args.limit
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      if (args.after_seq !== undefined) params.after_seq = args.after_seq
+      return callBridgeTool('events', params)
+    }
+
+    async function toolAnswerPermission(args: {
+      runId: string
+      optionId: string
+      requestId?: string
+      supervisorId?: string
+      message?: string
+    }): Promise<{ ok: boolean }> {
+      const params: Record<string, unknown> = { run_id: args.runId, option_id: args.optionId }
+      if (args.requestId !== undefined) params.request_id = args.requestId
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      if (args.message !== undefined) params.message = args.message
+      const raw = await callBridgeTool<{ ok: boolean }>('answer_permission', params)
+      return raw ?? { ok: true }
+    }
+
+    async function toolPrompt(args: {
+      runId: string
+      prompt: string
+      mode?: string
+      supervisorId?: string
+    }): Promise<Record<string, unknown>> {
+      const params: Record<string, unknown> = { run_id: args.runId, prompt: args.prompt }
+      if (args.mode !== undefined) params.mode = args.mode
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      return callBridgeTool('prompt', params)
+    }
+
+    async function toolKill(args: { runId: string; supervisorId?: string }): Promise<Record<string, unknown>> {
+      const params: Record<string, unknown> = { run_id: args.runId }
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      return callBridgeTool('kill', params)
+    }
+
+    async function toolShutdown(args: { supervisorId?: string; force?: boolean }): Promise<{ ok: boolean; cleaned_up?: string[] }> {
+      const params: Record<string, unknown> = {}
+      if (args.supervisorId !== undefined) params.supervisor_id = args.supervisorId
+      if (args.force !== undefined) params.force = args.force
+      const raw = await callBridgeTool<{ ok: boolean; cleaned_up?: string[] }>('shutdown', params)
+      return raw ?? { ok: true }
+    }
+
+    async function toolSpawn(args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+      const {
+        promptFile, agentProfile, rosterFile, rosterEntry, serverUrl, persistSessions, supervisorId,
+        wait: _wait, parent_run_id: _parentRunId, ...rest
+      } = args
+      const params: Record<string, unknown> = { ...rest }
+      if (promptFile !== undefined) params.prompt_file = promptFile
+      if (agentProfile !== undefined) params.agent_profile = agentProfile
+      if (rosterFile !== undefined) params.roster_file = rosterFile
+      if (rosterEntry !== undefined) params.roster_entry = rosterEntry
+      if (serverUrl !== undefined) params.server_url = serverUrl
+      if (persistSessions !== undefined) params.persist_sessions = persistSessions
+      if (supervisorId !== undefined) params.supervisor_id = supervisorId
+      return callBridgeTool('spawn', params, { signal })
+    }
+
+    function harnessSessionName(manager: { getSessionName?: () => string | undefined }): string | undefined {
+      const own = manager.getSessionName?.()
+      if (own !== undefined) return own
+      if (bridgeMode === 'child') return undefined
+      return process.env.AVENOR_SESSION_NAME || process.env.AVENOR_LABEL || undefined
     }
 
     // The harness owns the session's user-defined name, and the broker lets it
@@ -948,23 +1020,15 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     // read before every turn. An unchanged name is not republished. `null`
     // means nothing has been published yet, so a failed publish is retried.
     let publishedSessionName: { name: string | undefined } | null = null
-
     // Publishes are serialized: the broker applies last-writer-wins, so an
-    // older POST landing after a newer one would leave it holding a stale name.
+    // older request landing after a newer one would leave it holding a stale name.
     let publishChain: Promise<void> = Promise.resolve()
     // A name the broker refused as invalid can never be accepted, so it is
     // remembered and not republished; a different name is still sent.
     let refusedSessionName: string | null = null
 
-    // The name the harness gives this session: Pi's own session name, then the
-    // environment's for a top-level session.
-    function harnessSessionName(manager: { getSessionName?: () => string | undefined }): string | undefined {
-      return manager.getSessionName?.() ?? (topLevelEnv ? process.env.AVENOR_SESSION_NAME ?? process.env.AVENOR_LABEL : undefined)
-    }
-
     function publishSessionName(ctx: ExtensionContext): Promise<void> {
-      const env = subAgentEnv ?? (topLevelRegistered ? topLevelEnv : null)
-      if (!env) return publishChain
+      if (!boundSession) return publishChain
       // The event context does not always carry a session manager. A manager
       // that is missing is not the same as a cleared name: with nothing to read
       // the publish is skipped, because sending an empty name would clobber the
@@ -975,24 +1039,35 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       const name = harnessSessionName(manager)
       if (publishedSessionName && publishedSessionName.name === name) return publishChain
       if (refusedSessionName === name) return publishChain
+      const generation = sessionGeneration
+      const epoch = bindEpoch
       // Record the attempt before it lands so a second read of the same name
       // while the first is in flight does not publish twice; a failed publish
       // forgets the attempt so the next turn retries.
       const attempt = { name }
       publishedSessionName = attempt
       publishChain = publishChain.then(async () => {
+        if (generation !== sessionGeneration || epoch !== bindEpoch) return
         try {
-          await publishHarnessName(env, name)
+          await ensureBridgeStarted()
+          if (generation !== sessionGeneration || epoch !== bindEpoch) return
+          const result = await bridge.sessionHarnessName({
+            session_id: PI_SESSION_ID,
+            title: name ?? '',
+          })
+          if (generation !== sessionGeneration || epoch !== bindEpoch) return
+          if (result?.refused) {
+            refusedSessionName = name ?? null
+            reportPeerFailure('session-name', new Error(result.message ?? result.error ?? 'the broker refused the session title'), {
+              message: '[avenor] session_name_set refused',
+            })
+            return
+          }
+          if (!result?.ok) throw new Error(result?.error ?? result?.message ?? 'session_name_set failed')
           refusedSessionName = null
           clearPeerFailure('session-name')
         } catch (error) {
-          if (isInvalidNameRefusal(error)) {
-            // Retrying a name the broker refuses only costs a failed POST every
-            // turn; a name that changes to a different value is sent again.
-            refusedSessionName = name ?? null
-            reportPeerFailure('session-name', error, { message: '[avenor] session_name_set refused' })
-            return
-          }
+          if (generation !== sessionGeneration || epoch !== bindEpoch) return
           // A later publish may already hold a newer record; only forget this
           // attempt's own record so that newer name is not re-published twice.
           if (publishedSessionName === attempt) publishedSessionName = null
@@ -1002,228 +1077,199 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       return publishChain
     }
 
-    async function startSubAgentPoll(): Promise<void> {
-      const env = subAgentEnv ?? topLevelEnv
-      if (!env) return
-      stopSubAgentPoll()
-      const abort = new AbortController()
-      peerPollAbort = abort
-      const generation = subAgentPollGeneration
-      const intervalMs = options.pollIntervalMs ?? 2000
-      let consecutiveFailures = 0
-      // Whether this episode has already reported a refusal. A class flip
-      // mid-episode reports immediately and once: transient failures spend
-      // the 1/3 gate, but the refusal the broker will keep repeating must be
-      // heard even when it arrives at tick four or later.
-      let episodeReportedRefusal = false
-      const queuedMessages: Array<Record<string, unknown>> = []
-      async function deliverQueuedMessages(): Promise<void> {
-        while (queuedMessages.length > 0) {
-          const msg = queuedMessages[0]
-          const ask = parseControlMessage(msg)
-          if (ask) {
-            // The tell branch lives inside surfaceInboundAsk: expects_reply
-            // alone decides, in every mode. A delivery failure stops this
-            // pass with the failed frame still queued — the next tick
-            // retries it ahead of the frames that follow, and the failure
-            // never touches the broker-health machinery in the tick's catch.
-            try {
-              await surfaceInboundAsk(subAgentPendingAsks, ask, 'Inbound ask')
-            } catch (error) {
-              reportPeerFailure('deliver', error, { deliver: notifyOrLog })
-              return
-            }
-          }
-          queuedMessages.shift()
-        }
+    // --- Bridge notifications and inbound delivery ---------------------------
+
+    interface QueuedDelivery {
+      messageId?: string
+      retryable: boolean
+      deliver: () => Promise<boolean | void>
+    }
+    let inboundDeliveryQueue: QueuedDelivery[] = []
+    let inboundDeliveryActive = false
+    let inboundDeliveryTimer: ReturnType<typeof setTimeout> | null = null
+    let inboundDeliveryGeneration = 0
+
+    function clearInboundDelivery(): void {
+      inboundDeliveryGeneration++
+      inboundDeliveryQueue = []
+      if (inboundDeliveryTimer) {
+        clearTimeout(inboundDeliveryTimer)
+        inboundDeliveryTimer = null
       }
-      // Recursive setTimeout (not setInterval): a slow poll must not overlap
-      // the next tick and surface asks out of order.
-      // Which step the tick is on, so a failure is reported as the operation that
-      // failed. A registration retried from here is still a registration, and a
-      // companion keying on `operation` must not see it as a poll failure.
-      let attemptedRegistration = false
-      const tick = async (): Promise<void> => {
-        try {
-          if (topLevelEnv && !topLevelRegistered) {
-            if (topLevelTerminal) return
-            attemptedRegistration = true
-            await registerCentralPeer(abort.signal)
-            attemptedRegistration = false
-          }
-          await deliverQueuedMessages()
-          // The broker encodes an empty queue as JSON null.
-          const msgs = ((await postBroker(env, '/poll-control', {}, fetch, AbortSignal.any([abort.signal, AbortSignal.timeout(15000)]))) ?? []) as Array<Record<string, unknown>>
-          if (generation !== subAgentPollGeneration) return
-          if (consecutiveFailures >= 3) {
-            if (topLevelEnv) sessionCtx?.ui.notify('[avenor] central broker poll recovered', 'info')
-          }
-          // Any clean poll ends the failure episode — a brief one-tick outage
-          // clears the latch too, so the next episode still reports.
-          if (consecutiveFailures > 0) clearPeerFailure('poll')
-          episodeReportedRefusal = false
-          consecutiveFailures = 0
-          queuedMessages.push(...msgs)
-          await deliverQueuedMessages()
-          await publishCentralTurn()
-        } catch (error) {
-          // Broker unreachable while it is starting up is expected; persistent
-          // failure (e.g. a rejected token) must not stay silent.
-          if (generation !== subAgentPollGeneration) return
-          const operation: PeerErrorOperation = attemptedRegistration ? 'register' : 'poll'
-          attemptedRegistration = false
-          if (topLevelEnv && peerFailureTerminal(operation, error)) {
-            topLevelError = new Error('the central peer identity was refused; start a new session to register again')
-            topLevelTerminal = true
-            reportPeerFailure(operation, error, {
-              terminal: true,
-              message: '[avenor] the central peer identity is no longer accepted; start a new session',
-            })
+    }
+
+    function scheduleInboundRetry(): void {
+      if (inboundDeliveryTimer || inboundDeliveryQueue.length === 0) return
+      const generation = inboundDeliveryGeneration
+      inboundDeliveryTimer = setTimeout(() => {
+        inboundDeliveryTimer = null
+        if (generation !== inboundDeliveryGeneration) return
+        void drainInboundDelivery()
+      }, options.pollIntervalMs ?? 2000)
+      inboundDeliveryTimer.unref?.()
+    }
+
+    async function drainInboundDelivery(): Promise<void> {
+      if (inboundDeliveryActive) return
+      inboundDeliveryActive = true
+      const generation = inboundDeliveryGeneration
+      try {
+        while (inboundDeliveryQueue.length > 0 && sessionCtx && generation === inboundDeliveryGeneration) {
+          const task = inboundDeliveryQueue[0]
+          let outcome: boolean | void
+          try {
+            outcome = await task.deliver()
+          } catch (error) {
+            if (generation !== inboundDeliveryGeneration) return
+            reportPeerFailure('deliver', error, { deliver: notifyOrLog })
+            if (!task.retryable) {
+              inboundDeliveryQueue.shift()
+              continue
+            }
+            scheduleInboundRetry()
             return
           }
-          consecutiveFailures++
-          const refusal = peerFailureTerminal(operation, error)
-          if (refusal && !episodeReportedRefusal) {
-            episodeReportedRefusal = true
-            reportPeerFailure(operation, error)
-          } else if (consecutiveFailures === 1 || consecutiveFailures === 3) {
-            reportPeerFailure(operation, error)
+          if (generation !== inboundDeliveryGeneration) return
+          if (outcome === false && task.retryable) {
+            scheduleInboundRetry()
+            return
           }
+          inboundDeliveryQueue.shift()
         }
-        if (generation !== subAgentPollGeneration) return
-        subAgentPollTimer = setTimeout(() => void tick(), intervalMs)
-        subAgentPollTimer.unref?.()
-      }
-      subAgentPollTimer = setTimeout(() => void tick(), intervalMs)
-      subAgentPollTimer.unref?.()
-    }
-
-    // Host asks belong to this extension instance, not to other Pi sessions.
-    let hostPollTimer: ReturnType<typeof setTimeout> | null = null
-    // Bumped on every start/stop so an in-flight tick cannot deliver or
-    // reschedule itself after the poll was invalidated.
-    let hostPollGeneration = 0
-    // The broker generation this poll is bound to. The first tick preflights
-    // once, and a generation mismatch rebinds once instead of retrying the
-    // dead binding forever.
-    let hostReceiveGeneration: string | undefined
-    // pending inbound asks keyed by broker message_id so a reply can reach the asker.
-    const hostPendingAsks = new Map<string, { from_run_id: string; message_id: string }>()
-    // Drained asks awaiting delivery. The receive consumes the broker queue,
-    // so a failed delivery parks the ask here — the same redelivery contract
-    // the sub-agent path honors with queuedMessages — instead of losing it.
-    const hostDeliveryQueue: InboundAsk[] = []
-
-    function stopHostAskPoll(): void {
-      hostPollGeneration++
-      if (hostPollTimer) {
-        clearTimeout(hostPollTimer)
-        hostPollTimer = null
-      }
-    }
-
-    function startHostAskPoll(): void {
-      stopHostAskPoll()
-      const generation = hostPollGeneration
-      const intervalMs = options.pollIntervalMs ?? 2000
-      // Recursive setTimeout (not setInterval): a slow receive must not overlap
-      // the next tick and surface asks out of order. The receive itself is
-      // bounded by the interval, and the elapsed wait is subtracted from the
-      // next delay so the cadence stays the same.
-      const tick = async (): Promise<void> => {
-        const startedAt = Date.now()
-        try {
-          const receive = () => {
-            if (topLevelBrokerUrl && !deps.Supervisor.currentInstance?.()) {
-              hostReceiveGeneration = undefined
-              return Promise.resolve({ asks: [], generation: undefined })
-            }
-            return hostReceiveGeneration
-              ? deps.brokerReceiveTool({ generation: hostReceiveGeneration, timeout_ms: intervalMs })
-              : deps.brokerReceiveTool({ timeout_ms: intervalMs })
-          }
-          let received
-          try {
-            received = await receive()
-          } catch (error) {
-            if (!hostReceiveGeneration || !isGenerationMismatchError(error)) throw error
-            // One rebind: the next call preflights and binds the new broker.
-            hostReceiveGeneration = undefined
-            // The cached providers carry the old generation, so a send through
-            // them would be refused as not-sent; drop them and redial instead.
-            disposeHostProviders()
-            received = await receive()
-          }
-          if (generation !== hostPollGeneration) return
-          if (received.generation) hostReceiveGeneration = received.generation
-          for (const ask of received.asks) {
-            // New asks line up behind the redeliveries they must not overtake.
-            hostDeliveryQueue.push(ask)
-          }
-          while (hostDeliveryQueue.length > 0) {
-            const ask = hostDeliveryQueue[0]
-            // A lifecycle notice for a run this session tracks is the push
-            // path's notification: it renders here with this host's own text
-            // and never reaches the model as a peer frame. The notice's
-            // header names the child run, and the lookup is scoped to the
-            // supervisor the ask poll serves — a same-id run tracked from
-            // another supervisor must never bind the push, and an ambiguous
-            // id resolves to nothing rather than to a first hit. A notice
-            // for an untracked run (a foreign child, or tracking the session
-            // lost) falls through and is delivered verbatim, so the
-            // transition is still heard.
-            const notice = parseLifecycleNotice(ask.message)
-            const pushRun = notice !== undefined ? resolveLifecyclePushRun(notice.childId) : undefined
-            if (notice !== undefined) {
-              if (pushRun) {
-                try {
-                  const handled = await deliverLifecyclePush(pushRun, notice)
-                  if (!handled) {
-                    // A blocking call owns this run's delivery right now; the
-                    // notice stays queued and the next tick retries it after
-                    // that call has rendered the transition itself.
-                    break
-                  }
-                } catch (error) {
-                  // Same redelivery contract as a failed ask: the notice stays
-                  // queued ahead of the frames that follow.
-                  reportPeerFailure('deliver', error, { deliver: notifyOrLog })
-                  break
-                }
-                hostDeliveryQueue.shift()
-                continue
-              }
-              if (suppressedLifecycle.has(ask.from_run_id) || suppressedLifecycle.has(notice.childId)) {
-                // The transition was already reported by a blocking result or
-                // spawn whose run has left tracking: the record is dropped
-                // rather than delivered as a raw duplicate frame.
-                suppressedLifecycle.delete(ask.from_run_id)
-                suppressedLifecycle.delete(notice.childId)
-                hostDeliveryQueue.shift()
-                continue
-              }
-            }
-            try {
-              await surfaceInboundAsk(hostPendingAsks, ask, 'Ask from sub-agent')
-            } catch (error) {
-              // The failed ask stays queued — the next tick retries it ahead
-              // of the asks that follow — and the loss reports under its own
-              // operation rather than the broker's health.
-              reportPeerFailure('deliver', error, { deliver: notifyOrLog })
-              break
-            }
-            hostDeliveryQueue.shift()
-          }
-        } catch {
-          // No supervisor/broker yet — this is expected until a supervisor starts a broker.
+      } finally {
+        inboundDeliveryActive = false
+        if (inboundDeliveryQueue.length > 0 && sessionCtx && generation === inboundDeliveryGeneration) {
+          scheduleInboundRetry()
         }
-        if (generation !== hostPollGeneration) return
-        hostPollTimer = setTimeout(() => void tick(), Math.max(0, intervalMs - (Date.now() - startedAt)))
-        hostPollTimer.unref?.()
       }
-      hostPollTimer = setTimeout(() => void tick(), intervalMs)
-      hostPollTimer.unref?.()
     }
+
+    function enqueueInboundDelivery(task: QueuedDelivery): void {
+      inboundDeliveryQueue.push(task)
+      void drainInboundDelivery()
+    }
+
+    function handleInboundAsk(params: BridgeInboundAskNotification['params']): void {
+      if (params.session_id && params.session_id !== PI_SESSION_ID) return
+      const expectsReply = params.expects_reply === true
+      const answerable = params.answerable !== false
+      let message = params.message ?? ''
+      let askExpectsReply = expectsReply
+      if (expectsReply && !answerable) {
+        message = `${message}\n\nThis message is an ask from ${JSON.stringify(params.from_run_id)}, but it cannot be answered here.`
+        askExpectsReply = false
+      }
+      const ask: InboundAsk = {
+        from_run_id: params.from_run_id ?? '',
+        message_id: params.message_id ?? '',
+        message,
+        expects_reply: askExpectsReply,
+      }
+      const heading = bridgeMode === 'child' ? 'Inbound ask' : 'Ask from sub-agent'
+      enqueueInboundDelivery({
+        messageId: ask.message_id,
+        retryable: true,
+        deliver: () => surfaceInboundAsk(ask, heading),
+      })
+    }
+
+    function handleLifecycleNotice(params: BridgeLifecycleNoticeNotification['params']): void {
+      if (params.session_id && params.session_id !== PI_SESSION_ID) return
+      const notice: LifecycleNotice = {
+        status: params.notice.status,
+        childId: params.notice.child_id,
+        body: params.notice.body,
+      }
+      const pushRun = resolveLifecyclePushRun(notice.childId)
+      if (pushRun) {
+        enqueueInboundDelivery({
+          messageId: params.message_id,
+          retryable: true,
+          deliver: () => deliverLifecyclePush(pushRun, notice),
+        })
+        return
+      }
+      if (suppressedLifecycle.has(notice.childId)) {
+        suppressedLifecycle.delete(notice.childId)
+        return
+      }
+      const rawText = params.raw_text ?? `[avenor lifecycle: ${notice.status}]`
+      const ask: InboundAsk = {
+        from_run_id: notice.childId,
+        message_id: params.message_id ?? '',
+        message: rawText,
+        expects_reply: false,
+      }
+      const heading = bridgeMode === 'child' ? 'Inbound ask' : 'Ask from sub-agent'
+      enqueueInboundDelivery({
+        messageId: params.message_id,
+        retryable: true,
+        deliver: () => surfaceInboundAsk(ask, heading),
+      })
+    }
+
+    function noticeOperation(params: BridgeNoticeNotification['params']): PeerErrorOperation {
+      const code = params.code || ''
+      const message = params.message || ''
+      if (code === 'registration_failed' || /registr/i.test(code) || /registr/i.test(message)) return 'register'
+      if (code === 'inbox_refused' || code === 'inbox_retry' || /poll|inbox/i.test(message)) return 'poll'
+      if (code === 'retire_unconfirmed' || code === 'cleanup_failed' || /retire/i.test(message)) return 'retire'
+      if (code === 'publication_failed' || /publish|heartbeat|activity|session_name|harness_name/i.test(message)) {
+        if (/session_name|harness_name/i.test(message)) return 'session-name'
+        if (/activity|heartbeat/i.test(message)) return 'activity'
+        return 'publish-turn'
+      }
+      return 'poll'
+    }
+
+    function noticeTerminal(operation: PeerErrorOperation, code: string | undefined): boolean {
+      if (!code) return false
+      const normalized = code.toLowerCase()
+      const statusMatch = /^http_(\d{3})$/.exec(normalized) ?? /^(\d{3})$/.exec(normalized)
+      const status = statusMatch ? Number(statusMatch[1]) : undefined
+      if (status === 401 || status === 403 || status === 410) return true
+      if (status === 409) {
+        return operation === 'register' || normalized === 'peer-retired' || normalized === 'registration-mismatch'
+      }
+      if (status !== undefined && operation === 'register') return status < 500
+      if (['peer-expired', 'peer_expired', 'not-permitted', 'not_permitted', 'auth-rejected', 'unauthorized', 'forbidden', 'peer-retired', 'registration-mismatch'].includes(normalized)) {
+        return true
+      }
+      return false
+    }
+
+    function handleBridgeNotice(params: BridgeNoticeNotification['params']): void {
+      if (params.session_id && params.session_id !== PI_SESSION_ID) return
+      const operation = noticeOperation(params)
+      const terminal = params.terminal === true || noticeTerminal(operation, params.code)
+      reportPeerFailure(operation, new Error(params.message || 'bridge notice'), {
+        code: params.code,
+        terminal,
+        message: `[avenor] ${peerOperationLabel(operation)} failed`,
+      })
+    }
+
+    function handleNotification(notification: BridgeNotification): void {
+      switch (notification.method) {
+        case 'inbound.ask':
+          handleInboundAsk(notification.params)
+          return
+        case 'lifecycle.notice':
+          handleLifecycleNotice(notification.params)
+          return
+        case 'bridge.notice':
+          handleBridgeNotice(notification.params)
+          return
+        case 'run.snapshot':
+        case 'run.closed':
+          return
+      }
+    }
+
+    const unsubscribeNotifications = bridge.onNotification(handleNotification)
+
+    /** Peer operations that have already raised their one notice this episode. */
+    const peerFailureReported = new Set<string>()
 
     function recordPollingError(
       source: PollErrorPayload['source'],
@@ -1386,7 +1432,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       const preview = finalOutputPreview(status)
       if (preview) return preview
       try {
-        const inspected = await deps.inspectTool({
+        const inspected = await toolInspect({
           runId: run.runId,
           supervisorId: run.supervisorId,
           limit: INSPECT_LIMIT,
@@ -1501,12 +1547,9 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
      * never bound to the wrong supervisor's run.
      */
     function resolveLifecyclePushRun(childId: string): TrackedRun | undefined {
-      const singletonScope = (run: TrackedRun): boolean =>
-        !run.supervisorId || Boolean(deps.Supervisor.isCurrentInstance?.(run.supervisorId))
       const matches: TrackedRun[] = []
       for (const run of trackedRuns.values()) {
         if (run.runId !== childId && run.runtimeId !== childId) continue
-        if (!singletonScope(run)) continue
         matches.push(run)
       }
       return matches.length === 1 ? matches[0] : undefined
@@ -1542,7 +1585,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         if (run.permissionNotified) return true
         let refreshed: StatusResult | undefined
         try {
-          const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
+          const raw = await toolStatus({ runId: run.runId, supervisorId: run.supervisorId })
           refreshed = asStatusResult(raw)
         } catch {
           refreshed = run.lastStatus
@@ -1566,7 +1609,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       }
       let refreshed: StatusResult | undefined
       try {
-        const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
+        const raw = await toolStatus({ runId: run.runId, supervisorId: run.supervisorId })
         refreshed = asStatusResult(raw)
       } catch {
         refreshed = run.lastStatus
@@ -1632,7 +1675,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       const errorCountAtPollStart = pollingErrorCount
       const liveMap = new Map<string, StatusResult>()
       try {
-        const allLive = await deps.statusTool({})
+        const allLive = await toolStatus({})
         const liveList = 'runs' in allLive ? allLive.runs : [allLive]
         for (const result of liveList) {
           liveMap.set(result.run_id, result)
@@ -1648,7 +1691,6 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         // own supervisor; matching them against this list could correlate a run
         // with a colliding id (e.g. a shared rt_1) from another supervisor.
         const singletonScope = !run.supervisorId
-          || Boolean(deps.Supervisor.isCurrentInstance?.(run.supervisorId))
         const live = singletonScope
           ? findLiveStatusForTrackedRun(run, liveMap.values(), singletonScope)
           : undefined
@@ -1673,7 +1715,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           continue
         }
         try {
-          const raw = await deps.statusTool({
+          const raw = await toolStatus({
             runId: run.runId,
             supervisorId: run.supervisorId,
           })
@@ -1733,20 +1775,29 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         })
       }
 
-      // Recursively query descendant supervisors for nested run counts. Only
-      // pi-backend runs with a known PID can have child supervisors.
-      const nestedPids = entries
-        .filter(e => e.backend === 'pi' && e.pid && !isTerminalStatus(e.status))
-        .map(e => e.pid!)
-      if (nestedPids.length > 0) {
-        const nestedCounts = await Promise.all(nestedPids.map(pid => countNestedRuns(pid, deps.dial)))
-        let idx = 0
-        for (const entry of entries) {
-          if (entry.backend === 'pi' && entry.pid && !isTerminalStatus(entry.status)) {
-            entry.nestedCount = nestedCounts[idx++] ?? 0
-            const tracked = trackedRuns.get(trackedRunKey(entry.supervisorId, entry.runId))
-            if (tracked) tracked.nestedCount = entry.nestedCount
-          }
+      // Ask the bridge for descendant counts, scoped per supervisor. The
+      // bridge keys counts by each active root's run/runtime identifier.
+      const activeEntries = entries.filter(entry => !isTerminalStatus(entry.status))
+      const entriesBySupervisor = new Map<string | undefined, RunStatusEntry[]>()
+      for (const entry of activeEntries) {
+        const group = entriesBySupervisor.get(entry.supervisorId) ?? []
+        group.push(entry)
+        entriesBySupervisor.set(entry.supervisorId, group)
+      }
+      for (const [supervisorId, group] of entriesBySupervisor) {
+        let counts: Record<string, number> = {}
+        try {
+          await ensureBridgeStarted()
+          counts = await bridge.nestedCounts(supervisorId) ?? {}
+        } catch {
+          // Descendant counts are decorative; a failed walk leaves them unset.
+        }
+        for (const entry of group) {
+          const count = counts[entry.runId] ?? (entry.runtimeId ? counts[entry.runtimeId] : undefined)
+          if (count === undefined) continue
+          entry.nestedCount = count
+          const tracked = trackedRuns.get(trackedRunKey(entry.supervisorId, entry.runId))
+          if (tracked) tracked.nestedCount = count
         }
       }
 
@@ -1983,55 +2034,24 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     }
 
     function createWatchDeps(): WatchDeps {
-      async function resolveSupervisorSocket(run: WatchRunRef): Promise<string> {
-        if (run.supervisorId) return run.supervisorId
-        const sup = await deps.Supervisor.get()
-        return sup.supervisorId
-      }
-
-      async function withClient<T>(run: WatchRunRef, work: (client: Client) => Promise<T>): Promise<T> {
-        if (!run.supervisorId || deps.Supervisor.isCurrentInstance(run.supervisorId)) {
-          const supervisor = await deps.Supervisor.get()
-          return work(supervisor.getClient())
-        }
-
-        const client = await deps.attachOwner(run.supervisorId)
-        try {
-          return await work(client)
-        } finally {
-          client.close()
-        }
-      }
-
       return {
+        bridge,
         inspectRun(run) {
-          return deps.inspectTool({
+          return toolInspect({
             runId: run.runId,
             supervisorId: run.supervisorId,
             limit: INSPECT_LIMIT,
           })
         },
-        async observeRun(run, afterSeq, initialSnapshot) {
-          const runtimeId = run.runtimeId
-          if (!runtimeId) return null
-          const socket = await resolveSupervisorSocket(run)
-          const client = await deps.dial(socket)
-          return deps.observeRun(client, {
-            runtime_id: runtimeId,
-            replay: true,
-            after_seq: afterSeq,
-            initial_snapshot: initialSnapshot,
-            close_client: true,
-          })
+        async cancelRun(run, _runtimeId) {
+          await toolKill({ runId: run.runId, supervisorId: run.supervisorId })
         },
-        cancelRun(run, runtimeId) {
-          return withClient(run, async client => {
-            await client.cancel(runtimeId)
-          })
-        },
-        promptRun(run, runtimeId, text, mode) {
-          return withClient(run, async client => {
-            await client.prompt(runtimeId, text, mode)
+        async promptRun(run, _runtimeId, text, mode) {
+          await toolPrompt({
+            runId: run.runId,
+            prompt: text,
+            mode,
+            supervisorId: run.supervisorId,
           })
         },
         resumeRun(run, text) {
@@ -2040,16 +2060,43 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       }
     }
 
+    async function trackResumed(supervisorId: string | undefined, result: { runId?: string; label?: string }): Promise<void> {
+      const run = {
+        runId: result.runId ?? '',
+        label: result.label ?? result.runId ?? '',
+        supervisorId,
+      }
+      try {
+        const rawStatus = await toolStatus({ runId: run.runId, supervisorId })
+        const status = asStatusResult(rawStatus)
+        upsertTrackedRun({
+          runId: run.runId,
+          label: run.label,
+          agent: status?.agent,
+          runtimeId: status?.runtime_id,
+          supervisorId,
+        }, status, false)
+      } catch {
+        upsertTrackedRun(run, undefined, false)
+      }
+      startPolling()
+    }
+
     async function resumeTrackedRun(run: WatchRunRef, text: string): Promise<{ run_id: string; label: string }> {
-      // Resume authority is the host/supervisor side, and the router denies a
-      // child surface resume outright, so a child session asks for the host
-      // binding here too. The resumed run is still tracked by this extension.
-      const provider = await hostMessageProvider(run.supervisorId)
-      const result = await deps.messageTool(
-        { action: 'resume', target: run.runId, message: text },
-        provider,
-      )
-      return { run_id: result.runId ?? run.runId, label: result.label ?? run.runId }
+      const raw = await callBridgeRaw('message', {
+        action: 'resume',
+        target: run.runId,
+        message: text,
+      }, {})
+      const structured = (raw.structured && typeof raw.structured === 'object'
+        ? raw.structured as Record<string, unknown>
+        : {}) as Record<string, unknown>
+      const next = {
+        run_id: typeof structured.run_id === 'string' ? structured.run_id : run.runId,
+        label: typeof structured.label === 'string' ? structured.label : run.runId,
+      }
+      await trackResumed(run.supervisorId, { runId: next.run_id, label: next.label })
+      return next
     }
 
     async function waitForRunWithObserver(
@@ -2057,12 +2104,13 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       signal: AbortSignal | undefined,
       onUpdate: ((update: { content: Array<{ type: 'text'; text: string }>; details: Record<string, unknown> }) => void) | undefined,
     ): Promise<{ status?: StatusResult; aborted: boolean }> {
-      let observer: RunObserver | null = null
+      let observer: RunWatchHandle | null = null
       let unsubscribe: (() => void) | undefined
+      let closeUnsubscribe: (() => void) | undefined
       let lastUpdate = ''
       let abortListener: (() => void) | undefined
 
-      const emit = (snapshot: RunSnapshot) => {
+      const emit = (snapshot: RunSnapshotView) => {
         const text = snapshotProgressText(run.label ?? run.runId, snapshot)
         if (text === lastUpdate) return
         lastUpdate = text
@@ -2079,12 +2127,13 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         const complete = () => resolve('settled')
         void (async () => {
           try {
-            observer = await createWatchDeps().observeRun(run)
+            await ensureBridgeStarted()
+            observer = await openBridgeRunWatch(bridge, run)
             if (!observer) {
               complete()
               return
             }
-            const maybeComplete = (snapshot: RunSnapshot) => {
+            const maybeComplete = (snapshot: RunSnapshotView) => {
               emit(snapshot)
               if (snapshot.pending_permission || snapshot.ended) {
                 complete()
@@ -2093,6 +2142,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             unsubscribe = observer.subscribe((snapshot) => {
               maybeComplete(snapshot)
             })
+            closeUnsubscribe = observer.onClose(() => complete())
             const current = observer.snapshot()
             if (current.last_event || current.transcript.length > 0 || current.pending_permission || current.ended) {
               maybeComplete(current)
@@ -2121,8 +2171,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         signal.removeEventListener('abort', abortListener)
       }
       unsubscribe?.()
-      // The observer is assigned inside the concurrent watch below, so the
-      // declared union — not control-flow narrowing — is what describes it here.
+      closeUnsubscribe?.()
       await closeObserverQuietly(observer)
 
       if (outcome === 'aborted') {
@@ -2130,7 +2179,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       }
 
       try {
-        const raw = await deps.statusTool({ runId: run.runId, supervisorId: run.supervisorId })
+        const raw = await toolStatus({ runId: run.runId, supervisorId: run.supervisorId })
         const status = asStatusResult(raw)
         return { status, aborted: false }
       } catch {
@@ -2149,7 +2198,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         firstPoll = false
 
         try {
-          const raw = await deps.statusTool({
+          const raw = await toolStatus({
             runId: run.runId,
             supervisorId: run.supervisorId,
           })
@@ -2185,125 +2234,6 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       return waitForRunByPolling(run, signal, onUpdate)
     }
 
-    // One bound host provider per supervisor, created on first use and kept
-    // until the supervisor behind it goes away. A response carrying a
-    // generation mismatch is reported as the not-sent outcome it maps to; the
-    // caller must not silently retarget this binding to another supervisor.
-    const hostProviders = new Map<string, {
-      provider: MessageProvider
-      client: Client | null
-      isSingleton: boolean
-    }>()
-    // The reply-claim map of each host binding, so an ask claimed through one
-    // supervisor stays restorable while another supervisor is disposed. This is
-    // the only place claims are installed for a host provider.
-    const hostAskClaims = new Map<string, AskClaims>()
-
-    // Drop one cached binding before its supervisor stops answering, so the
-    // next call redials and preflights instead of reusing a closed socket. The
-    // client is closed only when this extension dialled it: the default binding
-    // holds the process-shared singleton client, and closing that reports the
-    // supervisor as crashed, so a singleton binding is evicted and its client
-    // is left open for the rest of the process.
-    function disposeHostProvider(supervisorId: string | undefined): void {
-      const key = supervisorId ?? ''
-      const binding = hostProviders.get(key)
-      hostProviders.delete(key)
-      // A disposed provider's claims belong to a dead session.
-      hostAskClaims.delete(key)
-      if (!binding || binding.isSingleton || !binding.client) return
-      try {
-        binding.client.close()
-      } catch {
-        // A socket that is already gone needs no further cleanup.
-      }
-    }
-
-    // Drop every cached binding for a session that is going away. Singleton
-    // bindings are only evicted; their shared client stays open.
-    function disposeHostProviders(): void {
-      for (const key of [...hostProviders.keys()]) disposeHostProvider(key)
-      hostAskClaims.clear()
-      lastTurnFailureReportedFor = null
-    }
-
-    async function defaultHostProviderFor(supervisorId: string | undefined): Promise<MessageProvider> {
-      const key = supervisorId ?? ''
-      const existing = hostProviders.get(key)
-      if (existing) return existing.provider
-      const { client, isSingleton } = await (deps.getSupervisorClient ?? getSupervisorClient)(supervisorId, { owner: true })
-      const preflight = await client.messagePreflight()
-      const provider = createHostMessageProvider({
-        surface: 'pi-host',
-        supervisorId: supervisorId ?? Supervisor.currentInstance()?.supervisorId ?? '',
-        generation: preflight.generation,
-        client,
-        onResumed: result => trackResumed(supervisorId, result),
-      })
-      hostProviders.set(key, { provider, client, isSingleton })
-      return provider
-    }
-
-    async function trackResumed(supervisorId: string | undefined, result: ProviderResult): Promise<void> {
-      const run = {
-        runId: result.runId ?? '',
-        label: result.label ?? result.runId ?? '',
-        supervisorId,
-      }
-      try {
-        const rawStatus = await deps.statusTool({ runId: run.runId, supervisorId })
-        const status = asStatusResult(rawStatus)
-        upsertTrackedRun({
-          runId: run.runId,
-          label: run.label,
-          agent: status?.agent,
-          runtimeId: status?.runtime_id,
-          supervisorId,
-        }, status, false)
-      } catch {
-        upsertTrackedRun(run, undefined, false)
-      }
-      startPolling()
-    }
-
-    const hostProviderFor: (supervisorId: string | undefined) => Promise<MessageProvider> =
-      deps.hostProviderFor ?? defaultHostProviderFor
-
-    let centralProvider: MessageProvider | null = null
-    let combinedProvider: MessageProvider | null = null
-    let combinedLocalProvider: MessageProvider | null = null
-
-    /**
-     * A top-level session that neither Pi nor the environment named registers
-     * under its minted run id. It takes `pi-<repo>` from its
-     * working directory instead, through the replaceable /rename route: a Pi
-     * session name published later through /session_name still outranks it.
-     * The request marks the name as Pi's own default, so a broker that checks
-     * names follows a taken one with the run's tail instead of refusing it.
-     */
-    async function publishDefaultLabel(ctx: ExtensionContext, signal: AbortSignal): Promise<void> {
-      const env = topLevelEnv
-      const provider = centralProvider
-      if (!env || !provider || defaultLabelPosted) return
-      const manager = (ctx as { sessionManager?: { getSessionName?: () => string | undefined } }).sessionManager
-      if (!manager || typeof manager.getSessionName !== 'function') return
-      const named = () => (harnessSessionName(manager) ?? '') !== ''
-      if (named()) return
-      try {
-        const toplevel = await gitToplevel(ctx.cwd)
-        const taken = takenLabelsFromListing(await provider.peers(), env.runId) ?? null
-        // A name landing during the reads is the person's and wins.
-        if (signal.aborted || env !== topLevelEnv || named()) return
-        const name = defaultHostLabel({ host: 'pi', dir: ctx.cwd, toplevel, runId: env.runId, taken })
-        if (name === '') return
-        await provider.rename({ name, default: true })
-        defaultLabelPosted = true
-      } catch {
-        // The label is cosmetic: the run stays reachable under its minted id,
-        // and the next session start tries again.
-      }
-    }
-
     function harnessSessionId(ctx: ExtensionContext): string {
       const id = ctx.sessionManager?.getSessionId?.()
       if (typeof id !== 'string') return ''
@@ -2311,115 +2241,153 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       return isValidBrokerSessionId(trimmed) ? trimmed : ''
     }
 
-    const publishActivity = createActivityPublisher()
+    let lastNativeSessionId = ''
+    let centralTurnSequence = 0
+    let pendingTurn: { sequence: number; generation: number; final_output: string; stop_reason: string; truncated: boolean } | null = null
+    let turnDraining = false
+    let turnRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let activitySequence = 0
+    let pendingActivity: { sequence: number; status: 'idle' | 'running'; dir?: string } | null = null
+    let lastPublishedActivityKey: string | null = null
+    let activityDraining = false
+    let activityRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let retiringSessionCtx: ExtensionContext | null = null
+
+    function clearPublishTimers(): void {
+      if (turnRetryTimer) {
+        clearTimeout(turnRetryTimer)
+        turnRetryTimer = null
+      }
+      if (activityRetryTimer) {
+        clearTimeout(activityRetryTimer)
+        activityRetryTimer = null
+      }
+    }
+
     function publishTopLevelActivity(status: 'idle' | 'running', dir?: string): void {
-      const env = topLevelEnv
-      const sessionId = topLevelSessionId
-      const signal = centralSessionAbort?.signal
-      if (!env || !sessionId || !signal || signal.aborted || topLevelTerminal) return
-      topLevelStatus = status
-      if (!topLevelRegistered || !dir) return
-      activityWrites = activityWrites.then(async () => {
-        if (env !== topLevelEnv || signal.aborted) return
-        await publishActivity(env, {
-          backend: 'pi', session_id: sessionId, dir, status, pending_permission: false,
-        }, fetch, signal)
-      }).catch(() => {})
+      if (bridgeMode === 'child' || !boundSession) return
+      const key = `${status}\0${dir ?? ''}`
+      if (lastPublishedActivityKey === key && !pendingActivity) return
+      pendingActivity = { sequence: ++activitySequence, status, dir }
+      void drainActivity()
     }
 
-    async function registerCentralPeer(signal: AbortSignal): Promise<void> {
-      if (!topLevelEnv) return
-      try {
-        const identity = topLevelSessionId ? { backend: 'pi', sessionId: topLevelSessionId } : undefined
-        await registerTopLevelPeer(topLevelEnv, fetch, AbortSignal.any([signal, AbortSignal.timeout(5000)]), identity)
-        if (signal.aborted) return
-        topLevelRegistered = true
-        topLevelError = null
-        clearPeerFailure('register')
-        publishTopLevelActivity(topLevelStatus, sessionCtx?.cwd)
-        if (sessionCtx) {
-          await publishSessionName(sessionCtx)
-          await publishDefaultLabel(sessionCtx, signal)
-        }
-        await publishCentralTurn()
-      } catch (error) {
-        if (signal.aborted) return
-        topLevelError = error instanceof Error ? error : new Error('central peer registration failed')
-        if (peerFailureTerminal('register', error)) topLevelTerminal = true
-        throw error
-      }
-    }
-
-    const childProvider = isSubAgentBrokerMode && subAgentEnv
-      ? createChildMessageProvider({
-        surface: 'pi-child',
-        runId: subAgentEnv.runId,
-        broker: createBrokerChildBroker(subAgentEnv),
-        pendingAsks: subAgentPendingAsks,
-        pollGeneration: () => subAgentPollGeneration,
-      })
-      : null
-
-    // The host binding: the supervisor's provider carrying this extension's
-    // claim map and resumed-run tracking. Production and injected providers
-    // both get the pair installed here, which keeps one claim map per
-    // supervisor key.
-    async function hostMessageProvider(supervisorId: string | undefined): Promise<MessageProvider> {
-      const provider = await hostProviderFor(supervisorId)
-      const key = supervisorId ?? ''
-      let claims = hostAskClaims.get(key)
-      if (!claims) {
-        claims = new Map()
-        hostAskClaims.set(key, claims)
-      }
-      // The claim/restore pair is core's, and the generation scope is this
-      // poll's, so a restart cannot resurrect an ask.
-      installAskClaims(provider, claims, hostPendingAsks, () => hostPollGeneration)
-      // Resume tracking belongs to this extension, not to the provider, so an
-      // injected provider gets the same status + poll + tracked-run behaviour.
-      if (!provider.onResumed) provider.onResumed = result => trackResumed(supervisorId, result)
-      return provider
-    }
-
-    // The tool path: child tools route through the child provider, whose claims
-    // live with the child transport; host tools use the host binding.
-    async function messageProvider(supervisorId: string | undefined): Promise<MessageProvider> {
-      if (childProvider) return childProvider
-      if (topLevelBrokerUrl) {
-        if (!topLevelRegistered || topLevelError || !combinedProvider) {
-          throw new Error(topLevelTerminal ? 'the central peer identity is unavailable; start a new session' : 'central peer registration has not succeeded; retry after the broker reconnects')
-        }
-        if (deps.Supervisor.currentInstance?.() || deps.hostProviderFor) {
-          combinedLocalProvider = await hostMessageProvider(supervisorId)
-        } else {
-          combinedLocalProvider = null
-        }
-        return combinedProvider
-      }
-      return hostMessageProvider(supervisorId)
-    }
-
-    function publishCentralTurn(): Promise<void> {
-      const env = topLevelEnv
+    function scheduleActivityRetry(): void {
+      if (activityRetryTimer || !pendingActivity) return
       const generation = sessionGeneration
-      const signal = centralSessionAbort?.signal
-      if (!env || !topLevelRegistered || topLevelTerminal || !centralPendingTurn) return Promise.resolve()
-      centralTurnWrites = centralTurnWrites.then(async () => {
-        while (env === topLevelEnv && generation === sessionGeneration && topLevelRegistered && !topLevelTerminal && !signal?.aborted) {
-          const record = centralPendingTurn
-          if (!record || record.generation !== generation) return
+      activityRetryTimer = setTimeout(() => {
+        activityRetryTimer = null
+        if (generation === sessionGeneration && pendingActivity) void drainActivity()
+      }, options.pollIntervalMs ?? 2000)
+      activityRetryTimer.unref?.()
+    }
+
+    async function drainActivity(): Promise<void> {
+      if (activityDraining) return
+      activityDraining = true
+      try {
+        while (pendingActivity && boundSession && bridgeMode !== 'child' && sessionCtx) {
+          const generation = sessionGeneration
+          const epoch = bindEpoch
+          const next = pendingActivity
+          pendingActivity = null
+          const key = `${next.status}\0${next.dir ?? ''}`
+          if (lastPublishedActivityKey === key) continue
           try {
-            await publishLastTurn(env, record, fetch, signal)
-            if (centralPendingTurn === record) centralPendingTurn = null
-            clearPeerFailure('publish-turn')
+            await ensureBridgeStarted()
+            if (generation !== sessionGeneration || epoch !== bindEpoch) return
+            const result = await bridge.sessionActivity({
+              session_id: PI_SESSION_ID,
+              status: next.status,
+              pending_permission: false,
+              ...(next.dir ? { dir: next.dir } : {}),
+            })
+            if (generation !== sessionGeneration || epoch !== bindEpoch) return
+            if (result?.refused) {
+              reportPeerFailure('activity', new Error(result.message ?? result.error ?? 'session activity refused'), {
+                message: '[avenor] session activity publish failed',
+              })
+            } else if (result?.ok) {
+              lastPublishedActivityKey = key
+              clearPeerFailure('activity')
+            } else {
+              if (!pendingActivity) pendingActivity = next
+              reportPeerFailure('activity', new Error(result?.error ?? result?.message ?? 'session activity publish failed'))
+              scheduleActivityRetry()
+              return
+            }
           } catch (error) {
-            if (signal?.aborted) return
-            reportPeerFailure('publish-turn', error)
+            if (generation !== sessionGeneration || epoch !== bindEpoch) return
+            if (!pendingActivity) pendingActivity = next
+            reportPeerFailure('activity', error)
+            scheduleActivityRetry()
             return
           }
         }
-      })
-      return centralTurnWrites
+      } finally {
+        activityDraining = false
+        if (pendingActivity && boundSession && sessionCtx) scheduleActivityRetry()
+      }
+    }
+
+    function queueLastTurn(finalOutput: string, stopReason: string, truncated: boolean): void {
+      pendingTurn = {
+        sequence: ++centralTurnSequence,
+        generation: sessionGeneration,
+        final_output: finalOutput,
+        stop_reason: stopReason,
+        truncated,
+      }
+    }
+
+    function scheduleTurnRetry(): void {
+      if (turnRetryTimer || !pendingTurn) return
+      const generation = sessionGeneration
+      turnRetryTimer = setTimeout(() => {
+        turnRetryTimer = null
+        if (generation === sessionGeneration && pendingTurn) void drainPendingTurn()
+      }, options.pollIntervalMs ?? 2000)
+      turnRetryTimer.unref?.()
+    }
+
+    async function drainPendingTurn(): Promise<void> {
+      if (turnDraining) return
+      turnDraining = true
+      try {
+        while (pendingTurn && pendingTurn.generation === sessionGeneration && boundSession && bridgeMode !== 'child' && sessionCtx) {
+          const record = pendingTurn
+          try {
+            await ensureBridgeStarted()
+            const result = await bridge.sessionLastTurn({
+              session_id: PI_SESSION_ID,
+              sequence: record.sequence,
+              final_output: record.final_output,
+              stop_reason: record.stop_reason,
+              truncated: record.truncated,
+            })
+            if (result?.ok) {
+              if (pendingTurn === record) pendingTurn = null
+              lastTurnFailureReportedFor = null
+              clearPeerFailure('publish-turn')
+            } else if (result?.refused) {
+              reportLastTurnFailure(result.message ?? result.error ?? 'the broker refused the last turn')
+              if (pendingTurn === record) pendingTurn = null
+            } else {
+              reportLastTurnFailure(result?.error ?? result?.message ?? 'session_last_set failed')
+              if (!pendingTurn) pendingTurn = record
+              scheduleTurnRetry()
+              return
+            }
+          } catch (error) {
+            reportLastTurnFailure(error instanceof Error ? error.message : String(error))
+            if (!pendingTurn) pendingTurn = record
+            scheduleTurnRetry()
+            return
+          }
+        }
+      } finally {
+        turnDraining = false
+      }
     }
 
     // Report a failed last-turn record without disrupting the interactive
@@ -2427,10 +2395,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
     // suppressed repeat stays observable. The first failure in an episode
     // additionally raises ui.notify — Pi's TUI-safe channel in every mode;
     // console.error is the fallback for a session that has no UI context
-    // yet. The episode latches until a record succeeds again, the instance is
-    // replaced, the providers rebind wholesale, or a new session starts, so a
-    // persistently failing record cannot raise a toast on every turn end.
-    function reportLastTurnFailure(message: string, instance: unknown): void {
+    // yet. The episode latches until a record succeeds again or a new session
+    // starts, so a persistently failing record cannot raise a toast on every
+    // turn end.
+    function reportLastTurnFailure(message: string): void {
       reportFailure({
         emit: () => emitAvenorEvent(pi.events, CHANNEL_LAST_TURN_ERROR, createLastTurnErrorPayload({
           message: 'session_last_set failed',
@@ -2439,13 +2407,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         })),
         firstInEpisode: () => {
           if (lastTurnFailureReportedFor !== null) return false
-          lastTurnFailureReportedFor = instance
+          lastTurnFailureReportedFor = bridge
           return true
         },
         text: `[avenor] session_last_set failed: ${message}`,
-        // The last-turn notice has always gone to any session with a UI. Peer
-        // notices are narrower (a host, not a child), and each policy stays at its
-        // own call site rather than one being quietly changed to match the other.
         deliver: text => {
           if (sessionCtx) sessionCtx.ui.notify(text, 'warning')
           else console.error(text)
@@ -2458,11 +2423,6 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
      * bus, then deliver exactly one human-facing line per episode. The bus call
      * runs every time so a session that drops the notice keeps a record; the
      * notice is what must not repeat.
-     *
-     * `deliver` names the channel, because that is the caller's policy rather than
-     * a shared rule: a host has a person reading its UI, and a child's stderr is
-     * its supervisor's record. Keeping it a lambda means a call site that picks the
-     * wrong channel is visible here rather than buried in a copy.
      */
     function reportFailure(options: {
       emit: () => void
@@ -2477,35 +2437,24 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
 
     /** Deliver one line to whoever is reading: a host's UI, else the log stream. */
     function notifyOrLog(text: string): void {
-      if (topLevelEnv && sessionCtx) sessionCtx.ui.notify(text, 'warning')
+      const ctx = sessionCtx ?? retiringSessionCtx
+      if (bridgeMode === 'host' && ctx) ctx.ui.notify(text, 'warning')
       else console.error(text)
     }
 
-    // Report a central-broker failure without disrupting the interactive TUI.
-    // Peer operations fail for ordinary reasons — a broker restart, a partition,
-    // an expired lease, a name the broker refuses — and a session reads that
-    // output while composing its next message, so console.error is wrong here.
-    //
-    // This is the one boundary every peer failure crosses: the event bus for
-    // observers, then at most one human-facing line. A host has a person reading
-    // its UI, so every episode delivers there. A child's stderr is the
-    // supervisor's record, not a person's terminal, and an outage an ordinary
-    // poll retried is noise in that record — so a child delivers a line only for
-    // a refusal the broker will keep repeating, and a transient failure stays
-    // bus-only. The notice latches per episode for the same reason the last-turn
-    // notice does: a two-second poll must not raise a toast every time it fails.
     function reportPeerFailure(
       operation: PeerErrorOperation,
       error: unknown,
-      options: { terminal?: boolean; message?: string; deliver?: (text: string) => void } = {},
+      options: { terminal?: boolean; code?: string; message?: string; deliver?: (text: string) => void } = {},
     ): void {
-      const code = error instanceof BrokerHttpError ? error.code || undefined : undefined
+      const errRecord = error && typeof error === 'object' ? error as Record<string, unknown> : undefined
+      const code = options.code ?? (typeof errRecord?.code === 'string' ? errRecord.code : undefined)
       const detail = error instanceof Error ? error.message : String(error)
       const message = options.message ?? `[avenor] ${peerOperationLabel(operation)} failed`
       const terminal = options.terminal ?? false
       // A refusal the broker will keep repeating is worth a line everywhere; a
       // transient failure is worth one only where a person is actually reading.
-      const refusal = terminal || peerFailureTerminal(operation, error)
+      const refusal = terminal || peerFailureTerminal(operation, error, code)
       reportFailure({
         emit: () => emitAvenorEvent(pi.events, CHANNEL_PEER_ERROR, createPeerErrorPayload({
           operation,
@@ -2526,7 +2475,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         text: `${message}: ${detail}`,
         // A shutdown report outlives the session state it would read, so it
         // carries its own target rather than asking whether a host is still set.
-        deliver: options.deliver ?? (topLevelEnv || refusal ? notifyOrLog : deliverNowhere),
+        deliver: options.deliver ?? (bridgeMode === 'host' || refusal ? notifyOrLog : deliverNowhere),
       })
     }
 
@@ -2535,42 +2484,31 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
      * recovers from the outage on its own. */
     const deliverNowhere = (_text: string): void => {}
 
-    // One decision, asked once per failure: does this refusal end the session?
-    // Everything that latches terminal and everything that reports `terminal` on
-    // the bus reads this, so the event cannot claim a retry for a failure the
-    // session gave up on.
-    //
-    // Statuses that mean the broker will keep saying no are terminal on both
-    // operations, with or without a code: 401, 403 and 410 are the broker refusing
-    // this identity, and something in front of the broker answering 40x is the same
-    // refusal one hop out.
-    //
-    // A 409 is the one status that carries both meanings. On `/register` it is
-    // `registration-mismatch` or `peer-retired`; on `/poll-control` it is
-    // `duplicate-consumer` — another poll still in flight, which the next tick
-    // retries — so a 409 ends the session only when the broker named an identity
-    // code with it. A codeless 409 is read as the concurrent poll it usually is.
-    function peerFailureTerminal(operation: PeerErrorOperation, error: unknown): boolean {
-      switch (operation) {
-        case 'poll':
-          if (!(error instanceof BrokerHttpError)) return false
-          if (error.status === 401 || error.status === 403 || error.status === 410) return true
-          // A 409 carries an identity code on /register and `duplicate-consumer`
-          // on the poll, so only the identity codes end the session here.
-          // `not-permitted` is a 403 code and is already terminal above.
-          return error.status === 409
-            ? error.code === 'peer-retired' || error.code === 'registration-mismatch'
-            : false
-        case 'register': {
-          // The broker answered and will answer the same way again: a malformed
-          // request, a refusal, or a registration it accepted without confirming
-          // the identity this session holds.
-          if (error instanceof BrokerHttpError) return error.status < 500
-          return error instanceof Error && error.message === 'the broker did not confirm the chosen peer identity'
-        }
-        default:
-          return false
+    function statusFromCode(code: string | undefined): number | undefined {
+      if (!code) return undefined
+      const match = /^http_(\d{3})$/.exec(code.toLowerCase()) ?? /^(\d{3})$/.exec(code.toLowerCase())
+      return match ? Number(match[1]) : undefined
+    }
+
+    function peerFailureTerminal(operation: PeerErrorOperation, error: unknown, explicitCode?: string): boolean {
+      const record = error && typeof error === 'object' ? error as Record<string, unknown> : undefined
+      const code = explicitCode ?? (typeof record?.code === 'string' ? record.code : undefined)
+      const normalized = code?.toLowerCase()
+      const status = typeof record?.status === 'number' ? record.status : statusFromCode(code)
+      const terminalCode = normalized !== undefined && [
+        'peer-expired', 'peer_expired', 'not-permitted', 'not_permitted',
+        'auth-rejected', 'unauthorized', 'forbidden', 'peer-retired', 'registration-mismatch',
+      ].includes(normalized)
+      if (status === 401 || status === 403 || status === 410) return true
+      if (status === 409) {
+        return operation === 'register' || normalized === 'peer-retired' || normalized === 'registration-mismatch'
       }
+      if (terminalCode) return true
+      if (operation === 'register') {
+        if (status !== undefined) return status < 500
+        return error instanceof Error && error.message === 'the broker did not confirm the chosen peer identity'
+      }
+      return false
     }
 
     function peerOperationLabel(operation: PeerErrorOperation): string {
@@ -2579,6 +2517,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         case 'poll': return 'central broker poll'
         case 'register': return 'central peer registration'
         case 'publish-turn': return 'central last-turn publication'
+        case 'activity': return 'session activity publication'
         case 'retire': return 'central peer retirement confirmation'
         case 'deliver': return 'inbound peer delivery'
       }
@@ -2592,162 +2531,118 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       peerFailureReported.delete(`${operation}:refusal`)
     }
 
+    async function bindSessionForSession(ctx: ExtensionContext, generation: number, epoch: number): Promise<void> {
+      try {
+        const started = await ensureBridgeStarted()
+        if (epoch !== bindEpoch || generation !== sessionGeneration) return
+        if (started.mode === 'child') bridgeMode = 'child'
+        const nativeSessionId = harnessSessionId(ctx)
+        const manager = (ctx as { sessionManager?: { getSessionName?: () => string | undefined } }).sessionManager
+        const name = manager && typeof manager.getSessionName === 'function' ? harnessSessionName(manager) : undefined
+        const dir = typeof ctx.cwd === 'string' && ctx.cwd ? ctx.cwd : undefined
+        sessionBindPending = true
+        const bound = await bridge.sessionBind({
+          session_id: PI_SESSION_ID,
+          ...(nativeSessionId ? { native_session_id: nativeSessionId } : {}),
+          ...(dir ? { dir } : {}),
+          ...(name ? { label: name } : {}),
+          start_inbound: true,
+        })
+        sessionBindPending = false
+        if (epoch !== bindEpoch || generation !== sessionGeneration) return
+        const previousRunId = boundSession?.run_id ?? lastBoundRunId
+        boundSession = bound
+        lastBoundRunId = bound.run_id
+        if (previousRunId !== bound.run_id) {
+          centralTurnSequence = 0
+          pendingTurn = null
+          lastPublishedActivityKey = null
+          pendingActivity = null
+          lastTurnFailureReportedFor = null
+        }
+        clearPeerFailure('register')
+        clearPeerFailure('poll')
+        publishTopLevelActivity('idle', ctx.cwd)
+        void publishSessionName(ctx)
+        void drainPendingTurn()
+      } catch (error) {
+        sessionBindPending = false
+        if (epoch !== bindEpoch || generation !== sessionGeneration) return
+        reportPeerFailure('register', error, { terminal: peerFailureTerminal('register', error) })
+      }
+    }
+    let lastBoundRunId: string | undefined
+
     // The host's own last-turn producer. Every turn's end is recorded, including
     // cancelled and error turns; a run-level end is not a turn (DS-1). A child's
     // turn is recorded by the broker recorder, so child mode publishes nothing
     // from here.
     pi.on('turn_end', async event => {
-      if (isSubAgentBrokerMode) return
       const turn = extractTurnText([event.message])
       const bounded = boundFinalOutput(turn.text)
       const stopReason = normalizeTurnStopReason(turn.stopReason)
       const truncated = turn.text.length > bounded.length
-      if (topLevelBrokerUrl) {
-        centralPendingTurn = { sequence: ++centralTurnSequence, generation: sessionGeneration, final_output: bounded, stop_reason: stopReason, truncated }
-      }
-      const centralWrite = publishCentralTurn()
-      // Nobody can read a last-turn record while no supervisor exists, and
-      // recording one must not start a supervisor (plus its broker) in a
-      // session that never delegates. A supervisor whose connection is already
-      // dead is reported once and its stale binding evicted. The next turn
-      // redials only once a healthy supervisor exists again.
-      const instance = deps.Supervisor.currentInstance?.()
-      if (!instance) return centralWrite
-      // A replacement supervisor starts a new report episode: a latch left by
-      // a dead predecessor must not suppress this instance's first failure.
-      // The key is the instance object: supervisorId is the socket path, which
-      // is constant across replacements within one process.
-      if (instance !== lastTurnFailureReportedFor) lastTurnFailureReportedFor = null
+      if (bridgeMode === 'child') return
+      queueLastTurn(bounded, stopReason, truncated)
       try {
-        instance.getClient()
+        await ensureBridgeStarted()
       } catch (error) {
-        disposeHostProvider(undefined)
-        reportLastTurnFailure(error instanceof Error ? error.message : String(error), instance)
-        return centralWrite
+        reportLastTurnFailure(error instanceof Error ? error.message : String(error))
+        return
       }
-      let provider: MessageProvider | undefined
-      try {
-        provider = await hostProviderFor(undefined)
-        if (!provider.recordLastTurn) return centralWrite
-        await provider.recordLastTurn(bounded, stopReason, truncated)
-        lastTurnFailureReportedFor = null
-      } catch (error) {
-        if (isClosedSocketError(error)) {
-          // Evict only the binding whose record failed: a concurrent tool call
-          // may have re-dialled and cached a fresh binding, whose claims must
-          // survive. With nothing cached there is nothing to preserve.
-          const cached = hostProviders.get('')
-          if (!cached || cached.provider === provider) disposeHostProvider(undefined)
-        }
-        reportLastTurnFailure(error instanceof Error ? error.message : String(error), instance)
+      const startedMode: string | undefined = bridgeMode
+      if (startedMode === 'child') {
+        pendingTurn = null
+        return
       }
-      await centralWrite
+      await drainPendingTurn()
     })
 
     pi.on('session_start', async (_event, ctx) => {
       sessionCtx = ctx
       sessionGeneration++
-      const startingSessionGeneration = sessionGeneration
-      centralPendingTurn = null
+      const generation = sessionGeneration
+      const epoch = ++bindEpoch
+      const nativeSessionId = harnessSessionId(ctx)
+      if (lastNativeSessionId && nativeSessionId && lastNativeSessionId !== nativeSessionId) {
+        pendingTurn = null
+      }
+      if (nativeSessionId) lastNativeSessionId = nativeSessionId
       compacting = false
       clearPendingNotices()
       // Frames belong to the session that surfaced them: a replacement session
       // has not seen any of them.
       peerFrames.clear()
-      // The replaced session may have stopped polling with terminal runs still
-      // tracked; their cleared notices are rebuilt by a poll tick, so restart
-      // polling the same way resumeAfterCompaction does.
+      clearInboundDelivery()
       if (trackedRuns.size > 0) startPolling()
       lastStatusEntries = []
       lastTurnFailureReportedFor = null
       pollingErrorCount = 0
       pollingErrors.length = 0
       publishedSessionName = null
+      refusedSessionName = null
       peerFailureReported.clear()
-      if (!isSubAgentBrokerMode && topLevelBrokerUrl) {
-        try {
-          if (options.topLevelBrokerUrl === undefined && (process.env.AVENOR_RUN_ID || process.env.AVENOR_BROKER_TOKEN)) {
-            throw new Error('incomplete broker credentials; provide run ID and token together for child mode')
-          }
-          const nextSessionId = harnessSessionId(ctx)
-          if (topLevelEnv && topLevelSessionId && nextSessionId && nextSessionId !== topLevelSessionId) {
-            await retireCentralPeer()
-            if (startingSessionGeneration !== sessionGeneration) return
-          }
-          topLevelSessionId = nextSessionId || topLevelSessionId
-          topLevelEnv ??= createTopLevelPeerEnv(topLevelBrokerUrl, topLevelNodeToken || undefined)
-          if (!centralProvider) {
-            centralTurnWrites = Promise.resolve()
-            centralTurnSequence = 0
-            centralSessionAbort = new AbortController()
-            const sessionAbort = centralSessionAbort
-            centralProvider = createChildMessageProvider({
-              surface: 'pi-child', runId: topLevelEnv.runId,
-              broker: createBrokerChildBroker(topLevelEnv, fetch, { strictPeers: true, requestTimeoutMs: 5000 }), pendingAsks: subAgentPendingAsks,
-              pollGeneration: () => subAgentPollGeneration,
-            })
-            const ask = centralProvider.ask
-            centralProvider.ask = (target, message, options) => ask(target, message, {
-              ...options,
-              signal: options?.signal ? AbortSignal.any([options.signal, sessionAbort.signal]) : sessionAbort.signal,
-            })
-          }
-          combinedProvider ??= combinePeerProviders(() => combinedLocalProvider, centralProvider)
-          await registerCentralPeer(centralSessionAbort!.signal)
-        } catch (error) {
-          reportPeerFailure('register', error, { terminal: peerFailureTerminal('register', error) })
-        }
-      }
-      if (startingSessionGeneration !== sessionGeneration) return
-      void publishSessionName(ctx)
-      if (!isSubAgentBrokerMode) startHostAskPoll()
-      void startSubAgentPoll()
+      boundSession = null
+      lastPublishedActivityKey = null
+      pendingActivity = null
+      clearPublishTimers()
+      const bindPromise = bindChain.then(async () => {
+        if (epoch !== bindEpoch || generation !== sessionGeneration) return
+        await bindSessionForSession(ctx, generation, epoch)
+      })
+      bindChain = bindPromise.catch(() => {})
+      await bindPromise.catch(() => {})
     })
 
-    async function retireCentralPeer(): Promise<void> {
-      stopSubAgentPoll()
-      centralSessionAbort?.abort()
-      centralSessionAbort = null
-      centralPendingTurn = null
-      const retiredEnv = topLevelEnv
-      // Who reads this session's notices is decided while the session still
-      // exists: the retirement report below runs after `sessionCtx` is cleared.
-      const shutdownNotices = topLevelEnv && sessionCtx ? sessionCtx : null
-      peerFailureReported.clear()
-      topLevelEnv = null
-      topLevelSessionId = ''
-      topLevelStatus = 'idle'
-      activityWrites = Promise.resolve()
-      topLevelRegistered = false
-      defaultLabelPosted = false
-      topLevelTerminal = false
-      topLevelError = null
-      centralProvider = null
-      combinedProvider = null
-      subAgentPendingAsks.clear()
-      if (retiredEnv) {
-        try { await postBroker(retiredEnv, '/retire', {}, fetch, AbortSignal.timeout(5000)) }
-        catch (error) {
-          reportPeerFailure('retire', error, {
-            message: '[avenor] central peer retirement could not be confirmed; its lease will expire',
-            deliver: shutdownNotices
-              ? text => shutdownNotices.ui.notify(text, 'warning')
-              : text => console.error(text),
-          })
-        }
-      }
-    }
-
     pi.on('session_shutdown', async () => {
-      // Invalidate broker work before the first await so late receives and failed replies cannot repopulate a closed session.
-      stopHostAskPoll()
-      const retirement = retireCentralPeer()
-      combinedLocalProvider = null
-      disposeHostProviders()
-      hostPendingAsks.clear()
+      clearInboundDelivery()
       peerFrames.clear()
       sessionGeneration++
+      bindEpoch++
       clearPendingNotices()
+      pendingTurn = null
+      pendingActivity = null
+      clearPublishTimers()
       const stoppedPolling = stopPolling()
       // Release any still-blocking waiters so their tool calls return instead
       // of parking on a session that no longer exists.
@@ -2755,8 +2650,27 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         pendingWaits.delete(wait)
         wait.interrupt({ runId: '', status: 'shutdown', synthetic: true })
       }
+      retiringSessionCtx = sessionCtx
       sessionCtx = null
-      await Promise.all([retirement, stoppedPolling])
+      boundSession = null
+      publishedSessionName = null
+      refusedSessionName = null
+      const unbind = bindChain.then(async () => {
+        try {
+          await ensureBridgeStarted()
+          await bridge.sessionUnbind(PI_SESSION_ID)
+        } catch {
+          // A bridge that failed to start has no session to unbind.
+        }
+      })
+      bindChain = unbind.catch(() => {})
+      await Promise.all([stoppedPolling, unbind.catch(() => {})])
+      if (!bridgeClosed) {
+        bridgeClosed = true
+        unsubscribeNotifications()
+        await bridge.close().catch(() => {})
+      }
+      retiringSessionCtx = null
     })
 
     // Delivery confirmation for idle completions. A send is only proven to
@@ -2983,23 +2897,8 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         const agentProfile = rosterMode || backend === 'pi' ? resolveAgentProfile(entries) : undefined
         const hostParams = { ...params, backend }
 
-        // The host drains the supervisor's own inbox through the ask poll, so a
-        // child with this parent route has its lifecycle transitions delivered
-        // here. Naming another supervisor would hand it a parent run nothing
-        // serves; the spawn warns instead of advertising pushes no consumer
-        // reads.
-        const parentRunId = isSubAgentBrokerMode
-          ? undefined
-          : !params.supervisor_id || Boolean(deps.Supervisor.isCurrentInstance?.(params.supervisor_id))
-            ? SUPERVISOR_RUN_ID
-            : undefined
-        const parentWarning = parentRunId !== undefined ? undefined
-          : isSubAgentBrokerMode
-            ? 'Lifecycle pushes are unavailable for this run: this session\'s own broker identity has no parent route. Supervise it with avenor_result or avenor_status.'
-            : `Lifecycle pushes are disabled for this run: the target supervisor ${params.supervisor_id} cannot reach this session's peer. Supervise it with avenor_result or avenor_status.`
-
         const spawningSessionGeneration = sessionGeneration
-        const result = await deps.spawnTool({
+        const spawned = await toolSpawn({
           ...(params.agent !== undefined ? { agent: params.agent } : {}),
           ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
           ...(params.prompt_file !== undefined ? { promptFile: params.prompt_file } : {}),
@@ -3017,8 +2916,23 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           ...(params.messaging !== undefined ? { messaging: params.messaging } : {}),
           ...(params.delegation !== undefined ? { delegation: params.delegation } : {}),
           ...(params.supervisor_id !== undefined ? { supervisorId: params.supervisor_id } : {}),
-          ...(parentRunId !== undefined ? { parent_run_id: parentRunId } : {}),
         })
+        const result = spawned as unknown as {
+          run_id: string
+          label?: string
+          supervisor_id: string
+          runtime_id?: string
+          parent_route?: boolean
+          parent_warning?: string
+        }
+        const parentRoute = result.parent_route === true
+        const parentWarning = typeof result.parent_warning === 'string' && result.parent_warning !== ''
+          ? result.parent_warning
+          : undefined
+        const parentMeta = {
+          ...(result.parent_route !== undefined ? { parent_route: parentRoute } : {}),
+          ...(parentWarning !== undefined ? { parent_warning: parentWarning } : {}),
+        }
 
         if (spawningSessionGeneration !== sessionGeneration) {
           return {
@@ -3048,7 +2962,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               run_id: result.run_id,
               label,
               ...spawnIdentityMetadata(hostParams),
-              ...(parentWarning !== undefined ? { parent_warning: parentWarning } : {}),
+              ...parentMeta,
             },
           }
         }
@@ -3081,6 +2995,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
                   run_id: result.run_id,
                   backgrounded: true,
                   ...spawnIdentityMetadata(hostParams),
+              ...parentMeta,
                 },
               }
             }
@@ -3088,7 +3003,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             // run may have reached a stopping point in the same tick. Probe
             // before delegating to the tick: its synchronous skip path can
             // leave this run undelivered when it was the last active one.
-            const raw = await deps.statusTool({ runId: result.run_id, supervisorId })
+            const raw = await toolStatus({ runId: result.run_id, supervisorId })
               .catch(() => undefined)
             const probed = raw ? asStatusResult(raw) : undefined
             if (probed && (isTerminalStatus(probed.status) || probed.status === 'waiting')) {
@@ -3105,6 +3020,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
                   run_id: result.run_id,
                   interrupted_by: { run_id: stop.runId, label: stop.label, status: stop.status },
                   ...spawnIdentityMetadata(hostParams),
+              ...parentMeta,
                 },
               }
             }
@@ -3116,6 +3032,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               details: {
                 run_id: result.run_id,
                 ...spawnIdentityMetadata(hostParams),
+              ...parentMeta,
               },
             }
           }
@@ -3129,6 +3046,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               status: 'running',
               run_id: result.run_id,
               ...spawnIdentityMetadata(hostParams),
+              ...parentMeta,
             },
           }
         }
@@ -3155,6 +3073,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               session_id: status.session_id,
               ...(status.pending_permission && { pending_permission: status.pending_permission }),
               ...spawnIdentityMetadata(hostParams, status),
+              ...parentMeta,
             },
           }
         }
@@ -3186,6 +3105,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
               session_id: status.session_id,
               final_output: finalOutput,
               ...spawnIdentityMetadata(hostParams, status),
+              ...parentMeta,
             },
           }
         }
@@ -3198,6 +3118,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
             status: status.status,
             run_id: result.run_id,
             ...spawnIdentityMetadata(hostParams, status),
+              ...parentMeta,
           },
         }
       },
@@ -3242,7 +3163,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         supervisor_id: Type.Optional(Type.String({ description: 'Reuse an existing supervisor by socket path' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.statusTool({
+        const result = await toolStatus({
           runId: params.run_id,
           supervisorId: params.supervisor_id,
           view: params.view,
@@ -3302,7 +3223,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         try {
           let result: InterruptedResult | BackgroundedResult
           try {
-            result = await deps.resultTool({
+            result = await toolResult({
               runId: params.run_id,
               supervisorId: params.supervisor_id,
               wait: params.wait,
@@ -3424,7 +3345,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         after_seq: Type.Optional(Type.Number({ description: 'Only include events after this sequence number' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.inspectTool({
+        const result = await toolInspect({
           runId: params.run_id,
           supervisorId: params.supervisor_id,
           limit: params.limit,
@@ -3457,7 +3378,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         message: Type.Optional(Type.String({ description: 'Optional write-in response text. Required only when the selected option declares requiresMessage: true.' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.answerPermissionTool({
+        const result = await toolAnswerPermission({
           runId: params.run_id,
           optionId: params.option_id,
           requestId: params.request_id,
@@ -3493,7 +3414,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         supervisor_id: Type.Optional(Type.String({ description: 'Reuse an existing supervisor by socket path' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.promptTool({
+        const result = await toolPrompt({
           runId: params.run_id,
           prompt: params.prompt,
           mode: parsePromptMode(params.mode),
@@ -3532,11 +3453,14 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         payload: Type.Optional(Type.Unknown({ description: 'Control reply body (control_reply)' })),
       }),
       async execute(_toolCallId, params, signal) {
-        const provider = await messageProvider(undefined)
-        const result = await deps.messageTool(params, provider, { signal })
+        const raw = await callBridgeRaw('message', params, { signal })
+        const structured = raw.structured && typeof raw.structured === 'object'
+          ? raw.structured as Record<string, unknown>
+          : {}
+        const text = typeof structured.text === 'string' ? structured.text : (raw.text ?? '')
         return {
-          content: [{ type: 'text', text: result.text ?? '' }],
-          details: resultOutput(result),
+          content: [{ type: 'text', text }],
+          details: structured,
         }
       },
       renderCall(args, theme) {
@@ -3556,7 +3480,11 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
       renderCall: renderGroupCall,
       renderResult: renderGroupResult,
       async execute(_toolCallId, params) {
-        return formatGroupOutput(await groupTool(params, await messageProvider(undefined)))
+        const raw = await callBridgeRaw('group', params, {})
+        return {
+          content: [{ type: 'text', text: raw.text ?? '' }],
+          details: raw.structured && typeof raw.structured === 'object' ? raw.structured : {},
+        }
       },
     })
 
@@ -3583,16 +3511,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         harness: Type.Optional(Type.String({ description: 'Harness filter matched against each peer\'s backend (search)' })),
       }),
       async execute(_toolCallId, params) {
-        const provider = await messageProvider(undefined)
-        const result = await peersTool(params, provider)
-        const text = result.action === 'list'
-          ? [result.text, renderPeerList(result.peers)].filter(part => part !== '').join('\n\n')
-          : result.action === 'search'
-            ? [result.text, renderPeerMatches(result.peers, result.matched_on ?? {}, result.search?.query ?? '', result.search?.repo ?? '', result.search?.harness ?? '', result.search?.node)].filter(part => part !== '').join('\n\n')
-            : result.text
+        const raw = await callBridgeRaw('peers', params, {})
         return {
-          content: [{ type: 'text', text }],
-          details: peersDetails(result),
+          content: [{ type: 'text', text: raw.text ?? '' }],
+          details: raw.structured && typeof raw.structured === 'object' ? raw.structured : {},
         }
       },
     })
@@ -3647,10 +3569,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         supervisor_id: Type.Optional(Type.String({ description: 'Supervisor ID for multi-supervisor mode' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.runWorkflowTool(params)
+        const value = await callBridgeTool('workflow', params)
         return {
-          content: [{ type: 'text', text: JSON.stringify(result.value, null, 2) }],
-          details: result.value,
+          content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+          details: value,
         }
       },
       renderCall(args, theme) {
@@ -3672,7 +3594,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         supervisor_id: Type.Optional(Type.String({ description: 'Reuse an existing supervisor by socket path' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.eventsTool({
+        const result = await toolEvents({
           runId: params.run_id,
           types: params.types,
           limit: params.limit,
@@ -3706,11 +3628,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         // singleton namespace and are removed together.
         const target = params.supervisor_id
         const targetIsSingleton = target === undefined
-          || Boolean(deps.Supervisor.isCurrentInstance?.(target))
         let removed = 0
         for (const [key, run] of trackedRuns) {
           const matches = targetIsSingleton
-            ? !run.supervisorId || Boolean(deps.Supervisor.isCurrentInstance?.(run.supervisorId))
+            ? !run.supervisorId
             : run.supervisorId === target
           if (matches) {
             trackedRuns.delete(key)
@@ -3728,16 +3649,10 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
           await pollInFlight?.catch(() => {})
           startPolling()
         }
-        const result = await deps.shutdownTool({
+        const result = await toolShutdown({
           supervisorId: params.supervisor_id,
           force: params.force,
         })
-        // The supervisor behind this client just stopped; drop its binding so
-        // the next call dials a fresh one. Other supervisors stay bound. The
-        // in-process singleton is reachable through both the default binding
-        // and its own id, so a stopped singleton drops both.
-        disposeHostProvider(params.supervisor_id)
-        if (targetIsSingleton && target !== undefined) disposeHostProvider(undefined)
         return {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
           details: result,
@@ -3760,7 +3675,7 @@ export function createExtension(deps: ExtensionDeps = defaultDeps, options: Exte
         supervisor_id: Type.Optional(Type.String({ description: 'Reuse an existing supervisor by socket path' })),
       }),
       async execute(_toolCallId, params) {
-        const result = await deps.killTool({ runId: params.run_id, supervisorId: params.supervisor_id })
+        const result = await toolKill({ runId: params.run_id, supervisorId: params.supervisor_id })
         return {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
           details: result,

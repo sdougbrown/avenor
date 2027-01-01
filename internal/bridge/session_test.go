@@ -163,6 +163,34 @@ func checkLock(t *testing.T, c *bindingClient, want bool) {
 		t.Fatalf("held=%t, err=%v", held, err)
 	}
 }
+func TestSessionConcurrentInboundToggle(t *testing.T) {
+	h, cl := startDSH(t, nil)
+	h.call("session.bind", bindA)
+	unlock, held, err := feed.AcquireLock(feed.DefaultLockDir(appdir.StateHome()), cl.broker.URL(), "alice")
+	if err != nil || held {
+		t.Fatal(err)
+	}
+	for i := 2; i < 32; i++ {
+		h.rpc(i, "session.inbound", fmt.Sprintf(`{"session_id":"alice","active":%t}`, i%3 != 0))
+	}
+	for range 30 {
+		var r response
+		if err := h.out.Decode(&r); err != nil {
+			t.Fatal(err)
+		}
+		if string(r.ID) == "" || r.Error == nil {
+			var id int
+			json.Unmarshal(r.ID, &id)
+			if id%3 != 0 {
+				t.Error("start succeeded while locked", id)
+			}
+		}
+	}
+	unlock()
+	h.call("session.inbound", `{"session_id":"alice","active":true}`)
+	h.call("session.inbound", `{"session_id":"alice","active":false}`)
+	checkLock(t, cl, false)
+}
 func TestSessionInboundToggleAndShutdown(t *testing.T) {
 	h, c := startDSH(t, nil)
 	h.call("session.bind", bindA)

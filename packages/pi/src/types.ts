@@ -1,4 +1,39 @@
-import type { StatusResult, TerminalStatus } from '@dougbots/avenor-core'
+import { extractPendingPermission } from '@dougbots/avenor-core'
+import type { RunPermissionSummary, StatusListResult, StatusResult, TerminalStatus } from '@dougbots/avenor-core'
+
+function recordValue(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+export function normalizePendingPermission(source: unknown): RunPermissionSummary | undefined {
+  const record = recordValue(source)
+  if (!record || record.pending_permission === false) return undefined
+  return extractPendingPermission(record)
+}
+
+/** Return a status/view record with its pending permission normalized. */
+export function normalizePermissionRecord<T extends Record<string, unknown>>(record: T): T {
+  const permission = normalizePendingPermission(record)
+  if (permission) return { ...record, pending_permission: permission }
+  return record
+}
+
+export function normalizeStatusPayload(raw: unknown): StatusResult | StatusListResult {
+  if (Array.isArray(raw)) {
+    return raw.map(item => normalizePermissionRecord(recordValue(item) ?? {})) as unknown as StatusListResult
+  }
+  const record = recordValue(raw)
+  if (!record) return raw as StatusResult
+  if (Array.isArray(record.runs)) {
+    return {
+      ...record,
+      runs: record.runs.map(item => normalizePermissionRecord(recordValue(item) ?? {})),
+    } as unknown as StatusListResult
+  }
+  return normalizePermissionRecord(record) as unknown as StatusResult
+}
 
 export interface TrackedRun {
   runId: string

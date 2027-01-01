@@ -81,6 +81,8 @@ type session struct {
 	notifications chan notification
 	conversations sync.Map // session id -> *conversation
 	host          string
+	mode          string
+	child         *messaging.MessageBindResult
 	opts          mcpserver.CoreOptions
 	core          *mcpserver.Core
 	call          mcpserver.CallContext
@@ -91,6 +93,7 @@ func (s *session) init(r request) response {
 		return r.reject(-32600, "bridge already initialized")
 	}
 	var p struct {
+		piOptions
 		Version    json.RawMessage `json:"protocol_version"`
 		Host       string          `json:"host"`
 		Socket     string          `json:"supervisor_socket"`
@@ -123,16 +126,15 @@ func (s *session) init(r request) response {
 	if err != nil {
 		return r.reject(-32602, err.Error())
 	}
-	previousHost := s.host
-	s.host = p.Host
-	if err := s.configureCentral(p.Central); err != nil {
-		s.host = previousHost
+	candidate := session{host: p.Host}
+	if err := candidate.configure(p.piOptions, p.Central); err != nil {
 		_ = core.Close()
 		return r.reject(-32602, err.Error())
 	}
+	s.host, s.mode, s.central, s.child = p.Host, candidate.mode, candidate.central, candidate.child
 	s.core = core
 	s.call = mcpserver.CallContext{Surface: surfaces[p.Host].host, SpawnExtra: mcpserver.SpawnExtra{DefaultDir: p.DefaultDir}}
-	return r.reply(map[string]any{"protocol_version": protocolVersion, "mode": "host", "host": p.Host})
+	return r.reply(map[string]any{"protocol_version": protocolVersion, "mode": s.mode, "host": p.Host})
 }
 
 func (s *session) tool(ctx context.Context, r request) response {
@@ -150,6 +152,25 @@ func (s *session) tool(ctx context.Context, r request) response {
 		b = s.bound(p.SessionID)
 		if b == nil {
 			return r.reject(-32602, "session "+p.SessionID+" is not bound")
+		}
+	}
+	messagingTool := p.Tool == "message" || p.Tool == "peers" || p.Tool == "group"
+	if b != nil && s.host == "pi" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(b.ctx, cancel)
+		defer stop()
+	}
+	if s.child != nil && (b == nil || !messagingTool) {
+		return r.reject(-32602, "child mode requires a bound messaging tool")
+	}
+	if s.host == "pi" && s.central != nil && messagingTool && b == nil {
+		return r.reject(-32602, "central messaging requires a bound session")
+	}
+	if b != nil && s.host == "pi" && b.central != nil && b.owner.Load() == nil && p.Tool == "spawn" {
+		if err := b.attachOwner(ctx); err != nil {
+			return r.reject(-32603, err.Error())
 		}
 	}
 	var parentWarning, shutdownPath string
@@ -178,8 +199,8 @@ func (s *session) tool(ctx context.Context, r request) response {
 				return r.reject(-32602, err.Error())
 			}
 			p.Args = args
-			if b != nil && b.local != nil && call.SpawnExtra.Messaging != nil && *call.SpawnExtra.Messaging {
-				call.ParentRunID, call.ParentSupervisorPath = b.local.identity.RunID, b.local.path
+			if b != nil && b.owner.Load() != nil && call.SpawnExtra.Messaging != nil && *call.SpawnExtra.Messaging {
+				call.ParentRunID, call.ParentSupervisorPath = b.owner.Load().identity.RunID, b.owner.Load().path
 			}
 			boundRun, boundPath := call.ParentRunID, call.ParentSupervisorPath
 			call.OnUnboundParent = func(supervisorPath string) {

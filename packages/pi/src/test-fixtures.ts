@@ -1,17 +1,187 @@
 // Shared test fixtures for the pi extension test suites. Kept out of the
-// *.test.ts files so every suite builds its ExtensionDeps mock from one set.
+// *.test.ts files so every suite builds its harness from one set.
 import { mock } from 'bun:test'
-import { getSupervisorClient, type InspectResult, type MessageProvider, type RunPermissionSummary, type RunSnapshot, type StatusResult, type WorkflowResult } from '@dougbots/avenor-core'
 import { RunReducer } from '@dougbots/avenor-core'
+import type { InspectResult, RunPermissionSummary, RunSnapshotView, StatusResult } from '@dougbots/avenor-core'
 import type { ExtensionDeps, ExtensionOptions } from './index.js'
+import type { PiBridge } from './bridge.js'
 import { createExtension } from './index.js'
-import type { SubAgentEnv } from './subagent-broker.js'
+import { fakeBridge, type ToolCallOptions } from './fake-bridge.js'
+import { normalizeSnapshotView } from './watch.js'
+
+/** Legacy tool/seam fields accepted by older suites; adapted onto the fake bridge. */
+export interface LegacyTestDeps {
+  spawnTool?: any
+  statusTool?: any
+  eventsTool?: any
+  answerPermissionTool?: any
+  messageTool?: any
+  promptTool?: any
+  inspectTool?: any
+  resultTool?: any
+  brokerReceiveTool?: any
+  shutdownTool?: any
+  killTool?: any
+  runWorkflowTool?: any
+  hostProviderFor?: any
+  getSupervisorClient?: any
+  observeRun?: any
+  dial?: any
+  attachOwner?: any
+  Supervisor?: any
+}
+
+function mapSpawnArgs(args: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = {}
+  if (args.agent !== undefined) out.agent = args.agent
+  if (args.prompt !== undefined) out.prompt = args.prompt
+  if (args.prompt_file !== undefined) out.promptFile = args.prompt_file
+  if (args.label !== undefined) out.label = args.label
+  if (args.dir !== undefined) out.dir = args.dir
+  if (args.timeout !== undefined) out.timeout = args.timeout
+  if (args.model !== undefined) out.model = args.model
+  if (args.thinking !== undefined) out.thinking = args.thinking
+  if (args.agent_profile !== undefined) out.agentProfile = args.agent_profile
+  if (args.backend !== undefined) out.backend = args.backend
+  if (args.roster_file !== undefined) out.rosterFile = args.roster_file
+  if (args.roster_entry !== undefined) out.rosterEntry = args.roster_entry
+  if (args.server_url !== undefined) out.serverUrl = args.server_url
+  if (args.persist_sessions !== undefined) out.persistSessions = args.persist_sessions
+  if (args.messaging !== undefined) out.messaging = args.messaging
+  if (args.delegation !== undefined) out.delegation = args.delegation
+  if (args.supervisor_id !== undefined) out.supervisorId = args.supervisor_id
+  if (args.parent_run_id !== undefined) out.parent_run_id = args.parent_run_id
+  return out
+}
+
+function legacyArgsFor(tool: string, args: Record<string, any>, options?: ToolCallOptions): any {
+  switch (tool) {
+    case 'spawn': return mapSpawnArgs(args)
+    case 'status':
+      return {
+        ...(args.run_id !== undefined ? { runId: args.run_id } : {}),
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+        ...(args.view !== undefined ? { view: args.view } : {}),
+      }
+    case 'result':
+      return {
+        runId: args.run_id,
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+        ...(args.wait !== undefined ? { wait: args.wait } : {}),
+        ...(args.timeout !== undefined ? { timeout: args.timeout } : {}),
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }
+    case 'inspect':
+      return {
+        runId: args.run_id,
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+        ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        ...(args.after_seq !== undefined ? { after_seq: args.after_seq } : {}),
+      }
+    case 'events':
+      return {
+        runId: args.run_id,
+        ...(args.types !== undefined ? { types: args.types } : {}),
+        ...(args.limit !== undefined ? { limit: args.limit } : {}),
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+        ...(args.after_seq !== undefined ? { after_seq: args.after_seq } : {}),
+      }
+    case 'answer_permission':
+      return {
+        runId: args.run_id,
+        optionId: args.option_id,
+        ...(args.request_id !== undefined ? { requestId: args.request_id } : {}),
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+        ...(args.message !== undefined ? { message: args.message } : {}),
+      }
+    case 'prompt':
+      return {
+        runId: args.run_id,
+        prompt: args.prompt,
+        ...(args.mode !== undefined ? { mode: args.mode } : {}),
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+      }
+    case 'shutdown':
+      return {
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+        ...(args.force !== undefined ? { force: args.force } : {}),
+      }
+    case 'kill':
+      return {
+        runId: args.run_id,
+        ...(args.supervisor_id !== undefined ? { supervisorId: args.supervisor_id } : {}),
+      }
+    case 'message':
+      return args
+    case 'workflow':
+      return args
+    default:
+      return args
+  }
+}
+
+function toMessageStructured(result: any): Record<string, unknown> {
+  if (!result || typeof result !== 'object') return {}
+  const aliases: Record<string, string> = {
+    messageId: 'message_id', runId: 'run_id', pickedUp: 'picked_up',
+    targetStatus: 'target_status', replyId: 'reply_id', sentinelFile: 'sentinel_file',
+    onEvent: 'on_event',
+  }
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(result)) {
+    if (value === undefined) continue
+    out[aliases[key] ?? key] = value
+  }
+  return out
+}
+
+function defaultLegacyTools(): Record<string, (args: any) => any> {
+  return {
+    spawn: () => ({ run_id: 'run-1', label: 'demo', supervisor_id: '/tmp/sock', runtime_id: 'rt-1' }),
+    status: () => ({ runs: [], count: 0 }),
+    events: () => ({ events: [] }),
+    answer_permission: () => ({ ok: true }),
+    prompt: (args: any) => ({
+      accepted: true,
+      run_id: args.runId,
+      runtime_id: args.runId === 'run-1' ? 'rt-1' : `rt-${args.runId}`,
+      mode: args.mode ?? 'follow-up',
+    }),
+    message: () => ({
+      action: 'resume',
+      outcome: 'resumed',
+      runId: 'run-2',
+      label: 'follow-up',
+      text: 'resumed "follow-up" as run "run-2"',
+    }),
+    inspect: () => makeInspectResult({ status: 'running' }),
+    result: () => ({ run_id: 'run-1', label: 'demo', status: 'done', ready: true }),
+    shutdown: () => ({ ok: true, cleaned_up: [] }),
+    kill: () => ({ killed: true, run_id: 'run-1' }),
+    workflow: () => ({ action: 'status', value: {} }),
+  }
+}
+
+function legacyMockFor(deps: LegacyTestDeps, tool: string): any {
+  switch (tool) {
+    case 'spawn': return deps.spawnTool
+    case 'status': return deps.statusTool
+    case 'events': return deps.eventsTool
+    case 'answer_permission': return deps.answerPermissionTool
+    case 'prompt': return deps.promptTool
+    case 'inspect': return deps.inspectTool
+    case 'result': return deps.resultTool
+    case 'shutdown': return deps.shutdownTool
+    case 'kill': return deps.killTool
+    case 'message': return deps.messageTool
+    case 'workflow': return deps.runWorkflowTool
+    default: return undefined
+  }
+}
 
 /** Keep message delivery on Pi so context mocks cannot hide API misuse. */
-const harnessSupervisorInstance = { supervisorId: 'sup', getClient: () => ({}) }
-
 export async function startExtensionHarness(options: {
-  deps?: Partial<ExtensionDeps>
+  deps?: Partial<ExtensionDeps> & LegacyTestDeps
   extOptions?: ExtensionOptions
   ui?: Record<string, any>
   /** The harness's user-defined session name, as pi's session manager reports it. */
@@ -25,6 +195,10 @@ export async function startExtensionHarness(options: {
   onEmit?: (channel: string, payload: unknown) => void
   sendUserMessage?: (text: string, options: { deliverAs: string }) => void
   sendMessage?: (message: Record<string, unknown>, options?: Record<string, unknown>) => void
+  /** Fake bridge override for tests that drive the bridge directly. */
+  fake?: ReturnType<typeof fakeBridge>
+  /** Real or custom bridge override instead of the fake. */
+  bridge?: PiBridge
 } = {}) {
   const registeredTools: Record<string, any> = {}
   const registeredCommands: Record<string, any> = {}
@@ -35,10 +209,6 @@ export async function startExtensionHarness(options: {
   const sendUserMessage = mock<(text: string, options: { deliverAs: string }) => void>(
     options.sendUserMessage ?? (() => {}),
   )
-  // The default simulates the pinned runtime: sendMessage is void, and a
-  // delivered frame lands in the transcript, which the extension observes as
-  // message_end. Tests stub failures by throwing synchronously — the runtime
-  // itself never does, but the executor's throw is the delivery failure.
   const sendMessage = mock<(message: Record<string, unknown>, options?: Record<string, unknown>) => void>(
     options.sendMessage ?? ((message: Record<string, unknown>) => {
       eventHandlers['message_end']?.({
@@ -54,8 +224,6 @@ export async function startExtensionHarness(options: {
   )
   const emitted: Array<[string, unknown]> = []
   const mockPi = {
-    // Pi supports several handlers per event; the composition keeps the
-    // callable shape, so direct-call sites run every handler in load order.
     on: (event: string, handler: any) => {
       const previous = eventHandlers[event]
       eventHandlers[event] = (...args: any[]) => {
@@ -76,96 +244,101 @@ export async function startExtensionHarness(options: {
       on: mock(() => () => {}),
     },
   }
-  const baseDeps: ExtensionDeps = {
-    spawnTool: mock(async () => ({ run_id: 'run-1', label: 'demo', supervisor_id: '/tmp/sock', runtime_id: 'rt-1' })),
-    statusTool: mock(async () => ({ runs: [], count: 0 })),
-    eventsTool: mock(async () => ({ events: [] })),
-    answerPermissionTool: mock(async () => ({ ok: true })),
-    promptTool: mock(async (args: { runId: string; prompt: string; mode?: 'steer' | 'follow-up' | 'interrupt' }) => ({
-      accepted: true,
-      run_id: args.runId,
-      runtime_id: args.runId === 'run-1' ? 'rt-1' : `rt-${args.runId}`,
-      mode: args.mode ?? 'follow-up' as const,
-    })),
-    messageTool: mock(async () => ({
-      action: 'resume',
-      outcome: 'resumed',
-      runId: 'run-2',
-      label: 'follow-up',
-      text: 'resumed "follow-up" as run "run-2"',
-    })),
-    inspectTool: mock(async () => makeInspectResult({ status: 'running' })),
-    resultTool: mock(async () => ({ run_id: 'run-1', label: 'demo', status: 'done', ready: true })),
-    brokerReceiveTool: mock(async () => ({ asks: [] })),
-    shutdownTool: mock(async () => ({ ok: true, cleaned_up: [] })),
-    killTool: mock(async () => ({ killed: true, run_id: 'run-1' })),
-    runWorkflowTool: mock(async (args: unknown) => ({ action: 'status', value: {} } as WorkflowResult)),
-    hostProviderFor: mock(async () => makeMessageProvider()),
-    getSupervisorClient: getSupervisorClient as any,
-    observeRun: mock(() => null),
-    dial: mock(async () => ({ close() {} })) as unknown as ExtensionDeps['dial'],
-    attachOwner: mock(async () => ({ close() {} })) as unknown as ExtensionDeps['attachOwner'],
-    // A started session shares an in-process supervisor unless a test says
-    // otherwise. The instance object is stable: the last-turn report latch
-    // keys an episode on the instance identity.
-    Supervisor: class {
-      static currentInstance() {
-        return harnessSupervisorInstance
+
+  const legacyDeps: LegacyTestDeps = options.deps ?? {}
+  const extOptions = options.extOptions ?? {}
+  const fake = options.fake ?? fakeBridge({
+    mode: extOptions.mode === 'child' || (extOptions.subAgentEnv !== undefined && extOptions.subAgentEnv !== null)
+      ? 'child'
+      : 'host',
+  })
+  const bridge = options.bridge ?? fake.bridge
+  if (!options.bridge) {
+    const defaults = defaultLegacyTools()
+    for (const tool of Object.keys(defaults)) {
+      const legacy = legacyMockFor(legacyDeps, tool)
+      const fallback = defaults[tool]!
+      fake.setTool(tool, async (goArgs, callOptions) => {
+        const legacyMock = legacy ?? fallback
+        const args = legacyArgsFor(tool, goArgs, callOptions)
+        const result = await (legacy ? legacyMock(args, ...(tool === 'message' ? [undefined, { signal: callOptions?.signal }] : [])) : fallback(args))
+        if (result && typeof result === 'object' && 'is_error' in result && 'structured' in result) {
+          return result as any
+        }
+        if (tool === 'message') {
+          const structured = toMessageStructured(result)
+          const text = typeof structured.text === 'string' ? structured.text : String((result as any)?.text ?? '')
+          return { text, structured, is_error: false }
+        }
+        if (tool === 'workflow') {
+          const value = result && typeof result === 'object' && 'value' in result ? result.value : result
+          return { text: '', structured: value, is_error: false }
+        }
+        return { text: '', structured: result, is_error: false }
+      })
+    }
+
+    // Legacy observeRun mocks drive a fake run.watch stream; without one the
+    // bridge refuses watches so waits fall back to status polling.
+    if (!legacyDeps.observeRun) {
+      fake.setWatch(async () => { throw new Error('no observer') })
+    } else {
+      const observers = new Map<string, any>()
+      fake.setWatch(async params => {
+        const watchId = fake.nextWatchId()
+        const observer = await legacyDeps.observeRun(
+          { events: async function* () {}, close() {} },
+          { runtime_id: params.run_id, replay: true },
+        )
+        if (!observer) throw new Error('no observer')
+        observers.set(watchId, observer)
+        const initial = normalizeSnapshotView(observer.snapshot())
+        observer.subscribe?.((snapshot: unknown) => {
+          fake.snapshot({ watchId, runId: params.run_id, snapshot: normalizeSnapshotView(snapshot) })
+        })
+        return { watch_id: watchId, snapshot: initial }
+      })
+      const originalUnwatch = fake.bridge.runUnwatch
+      fake.bridge.runUnwatch = async watchId => {
+        const observer = observers.get(watchId)
+        observers.delete(watchId)
+        await observer?.close?.().catch?.(() => {})
+        return originalUnwatch(watchId)
       }
-    } as any,
+    }
   }
-  await createExtension({ ...baseDeps, ...options.deps }, { pollIntervalMs: 5, subAgentEnv: null, ...options.extOptions })(mockPi as any)
+
+  await createExtension({ bridge }, {
+    pollIntervalMs: 5,
+    ...extOptions,
+    bridge,
+  })(mockPi as any)
 
   const ctx = {
     cwd: options.cwd ?? '/tmp',
     sessionManager: options.sessionManager ?? { getSessionName: options.sessionName ?? (() => undefined) },
     ui: { setStatus, setWidget, notify, ...(options.ui ?? {}) },
-    // Pi 1.4 ExtensionContext always exposes idle state; idle delivery reads it.
     isIdle: options.isIdle ?? (() => true),
   }
   await eventHandlers.session_start({}, ctx)
-  return { ctx, emitted, eventHandlers, notify, registeredCommands, registeredTools, sendUserMessage, sendMessage, setStatus, setWidget }
-}
-
-/** A bound provider fake; host-mode tools pass one to the core handlers. */
-export function makeMessageProvider(overrides: Partial<MessageProvider> = {}): MessageProvider {
-  const provider: MessageProvider = {
-    caller: () => ({ kind: 'owner', runId: 'supervisor' }),
-    surface: () => 'pi-host',
-    role: () => 'host',
-    resolve: async ref => ({ runId: ref, label: ref, match: 'unique' }),
-    state: async () => ({ live: false, resumable: true, status: 'done' }),
-    tell: async () => ({ outcome: 'sent', messageId: 'msg-1' }),
-    ask: async () => ({ outcome: 'replied', messageId: 'msg-1', reply: 'OK' }),
-    reply: async () => ({ outcome: 'replied', messageId: 'msg-1' }),
-    withdraw: async () => ({ outcome: 'withdrawn', messageId: 'msg-1' }),
-    resume: async () => ({
-      outcome: 'resumed',
-      runId: 'run-2',
-      runtimeId: 'rt-2',
-      label: 'follow-up',
-      sentinelFile: '/runs/run-2/sentinel.done',
-      onEvent: '/runs/run-2/events.log',
-    }),
-    rename: async () => ({ outcome: 'renamed', runId: 'rt-1', label: 'renamed', previousLabel: 'demo' }),
-    updateWorkingOn: async () => { throw new Error('unexpected updateWorkingOn call') },
-    last: async () => ({ outcome: 'sent', hasRecord: false }),
-    peers: async () => ({ peers: [] }),
-    ...overrides,
+  return {
+    ctx,
+    emitted,
+    eventHandlers,
+    notify,
+    registeredCommands,
+    registeredTools,
+    sendUserMessage,
+    sendMessage,
+    setStatus,
+    setWidget,
+    fake,
+    state: fake.state,
   }
-  return provider
 }
 
-// Test budgets scale under CI: runner load can starve the async turn
-// callbacks and poll timers these conditions wait on. A longer budget cannot
-// turn a failing predicate green — the predicate still has to become true
-// for the test to pass — so a masked flake costs a full CI round-trip while
-// a longer budget only slows genuine failures. Wait budgets in this fixture
-// derive from scaleMs; bun:test's default per-test cap rides along via the
-// --timeout 30000 flag in mise.toml's js-test task (unscaled — it clears the
-// largest scaled budget with headroom at either factor).
 export function scaleMs(base: number): number {
-	return process.env.CI ? base * 5 : base
+  return process.env.CI ? base * 5 : base
 }
 
 const WAIT_BUDGET_MS = scaleMs(2_000)
@@ -178,11 +351,6 @@ export async function waitFor(predicate: () => boolean, timeoutMs: number = WAIT
   }
 }
 
-/** Fail fast on a blocking tool call that never returns: resolves the promise
- * or rejects with `message` after `timeoutMs`, so a missing interrupt surfaces
- * as a test failure instead of hanging the suite. The default budget scales
- * under CI — runner load can starve the async callbacks a settling promise
- * depends on, and the bound keeps the suite from hanging either way. */
 export async function settleWithin<T>(promise: Promise<T>, message: string, timeoutMs = scaleMs(1_000)): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -198,7 +366,6 @@ export async function settleWithin<T>(promise: Promise<T>, message: string, time
   }
 }
 
-/** Reject the way fetch does when its signal aborts, so abort paths are real. */
 export function waitUntilAborted(init: RequestInit | undefined): Promise<Response> {
   return new Promise((_resolve, reject) => {
     const signal = init?.signal
@@ -208,15 +375,14 @@ export function waitUntilAborted(init: RequestInit | undefined): Promise<Respons
   })
 }
 
-/** The status tool normalises a pending permission to its required fields. */
 export function statusPermission(
   permission: RunPermissionSummary | undefined,
 ): StatusResult['pending_permission'] | undefined {
   if (!permission) return undefined
   return {
     request_id: permission.request_id ?? '',
-    description: permission.description ?? permission.question ?? permission.tool ?? '',
-    options: permission.options.map(option => ({
+    description: permission.description ?? (permission as { question?: string }).question ?? (permission as { tool?: string }).tool ?? '',
+    options: (permission.options ?? []).map(option => ({
       option_id: option.option_id,
       label: option.label,
       kind: option.kind,
@@ -225,13 +391,22 @@ export function statusPermission(
   }
 }
 
-export function buildSnapshot(): RunSnapshot {
-  const reducer = new RunReducer()
-  reducer.apply({ event: 'session.start', runtime_id: 'rt-1', run_id: 'run-1', run_label: 'demo', backend: 'pi', agent: 'horse', model: 'model-1', dir: '/tmp/demo' })
-  reducer.apply({ event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 1, delta: 'hello ' })
-  reducer.apply({ event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 2, delta: 'world' })
-  reducer.apply({ event: 'session.end', runtime_id: 'rt-1', seq: 3, final_output: 'hello world', stop_reason: 'end_turn' })
-  return reducer.snapshot()
+export function snapshotFromEvents(
+  events: readonly Record<string, any>[],
+  limits?: Partial<RunSnapshotView['limits']>,
+): RunSnapshotView {
+  const reducer = new RunReducer(limits)
+  for (const event of events) reducer.apply(event)
+  return normalizeSnapshotView(reducer.snapshot())
+}
+
+export function buildSnapshot(): RunSnapshotView {
+  return snapshotFromEvents([
+    { event: 'session.start', runtime_id: 'rt-1', run_id: 'run-1', run_label: 'demo', backend: 'pi', agent: 'horse', model: 'model-1', dir: '/tmp/demo' },
+    { event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 1, delta: 'hello ' },
+    { event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 2, delta: 'world' },
+    { event: 'session.end', runtime_id: 'rt-1', seq: 3, final_output: 'hello world', stop_reason: 'end_turn' },
+  ])
 }
 
 export function makeInspectResult(statusOverrides: Partial<StatusResult> = {}): InspectResult {

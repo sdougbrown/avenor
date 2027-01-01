@@ -36,6 +36,7 @@ export type PeerErrorOperation =
   | 'poll'
   | 'register'
   | 'publish-turn'
+  | 'activity'
   | 'retire'
   | 'deliver'
 

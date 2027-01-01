@@ -40,7 +40,7 @@ import {
   type BridgeNotification,
   type BridgeNoticeNotification,
   type BridgeRunClosedNotification,
-  type BridgeRunSnapshotNotification,
+  openRunWatch,
   type BridgeToolCallResult,
   type GroupResult,
   type InspectResult,
@@ -487,7 +487,7 @@ export type AvenorCore = Hooks & {
 
 type WatchState = {
   run: TrackedRun
-  watchId?: string
+  closeWatch?: () => Promise<void>
   snapshot?: RunSnapshotView
   closed?: { reason: string; retryable: boolean }
   listeners: Set<() => void>
@@ -670,7 +670,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
   // --- Run watches -----------------------------------------------------------
 
   const watchesByRun = new Map<string, WatchState>()
-  const watchesById = new Map<string, WatchState>()
 
   function notifyWatch(state: WatchState): void {
     for (const listener of [...state.listeners]) {
@@ -678,50 +677,10 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     }
   }
 
-  function applyWatchSnapshot(state: WatchState, snapshot: RunSnapshotView): void {
-    const current = state.snapshot ?? state.run.lastSnapshot
-    if (
-      current?.latest_seq !== undefined &&
-      snapshot.latest_seq !== undefined &&
-      snapshot.latest_seq < current.latest_seq &&
-      !snapshot.ended
-    ) {
-      return
-    }
-    state.snapshot = snapshot
-    syncRunSnapshot(state.run, snapshot)
-    notifyWatch(state)
-  }
-
-  function notificationWatch({ watch_id, run_id }: { watch_id: string; run_id: string }): WatchState | undefined {
-    const state = watchesById.get(watch_id) ?? watchesByRun.get(run_id)
-    return watch_id && state?.watchId && state.watchId !== watch_id ? undefined : state
-  }
-
-  function handleRunSnapshot(params: BridgeRunSnapshotNotification['params']): void {
-    const state = notificationWatch(params)
-    if (!state) return
-    applyWatchSnapshot(state, params.snapshot as RunSnapshotView)
-  }
-
-  function handleRunClosed(params: BridgeRunClosedNotification['params']): void {
-    const state = notificationWatch(params)
-    if (!state) return
-    if (params.final_snapshot) applyWatchSnapshot(state, params.final_snapshot as RunSnapshotView)
-    state.closed = { reason: params.reason, retryable: params.retryable }
-    watchesById.delete(params.watch_id)
-    if (state.watchId) watchesById.delete(state.watchId)
-    if (watchesByRun.get(state.run.runId) === state) watchesByRun.delete(state.run.runId)
-    notifyWatch(state)
-  }
-
   async function releaseWatch(state: WatchState | undefined): Promise<void> {
     if (!state) return
     if (watchesByRun.get(state.run.runId) === state) watchesByRun.delete(state.run.runId)
-    if (state.watchId) {
-      if (watchesById.get(state.watchId) === state) watchesById.delete(state.watchId)
-      if (!state.closed) await bridge.runUnwatch(state.watchId).catch(() => {})
-    }
+    await state.closeWatch?.()
   }
 
   async function ensureWatch(run: TrackedRun): Promise<WatchState> {
@@ -731,13 +690,26 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
     watchesByRun.set(run.runId, state)
     try {
       await ensureStarted()
-      const result = await bridge.runWatch({
+      const opening = openRunWatch(bridge, {
         run_id: run.runId,
         ...(run.supervisorId ? { supervisor_id: run.supervisorId } : {}),
+      }, {
+        latestSeq: run.lastSnapshot?.latest_seq,
+        snapshot(value) {
+          state.snapshot = value
+          syncRunSnapshot(run, value)
+          notifyWatch(state)
+        },
+        closed({ reason, retryable }) {
+          state.closed = { reason, retryable }
+          if (watchesByRun.get(run.runId) === state) watchesByRun.delete(run.runId)
+          notifyWatch(state)
+        },
       })
-      state.watchId = result.watch_id
-      watchesById.set(result.watch_id, state)
-      if (result.snapshot) applyWatchSnapshot(state, result.snapshot as RunSnapshotView)
+      state.closeWatch = () => opening.then(watch => watch.close(), () => {})
+      const watch = await opening
+      state.closeWatch = watch.close
+      if (watchesByRun.get(run.runId) !== state) await watch.close()
       return state
     } catch (error) {
       if (watchesByRun.get(run.runId) === state) watchesByRun.delete(run.runId)
@@ -1262,12 +1234,6 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
 
   function handleNotification(notification: BridgeNotification): void {
     switch (notification.method) {
-      case 'run.snapshot':
-        handleRunSnapshot(notification.params)
-        return
-      case 'run.closed':
-        handleRunClosed(notification.params)
-        return
       case 'inbound.ask':
         handleInboundAsk(notification.params)
         return
@@ -2316,13 +2282,13 @@ export function createAvenorCore(host: PluginHost, options: AvenorCoreOptions = 
         active.stopReason = active.stopReason ?? 'shutdown'
         active.wake?.()
       }
-      for (const state of [...watchesByRun.values()]) void releaseWatch(state)
+      const releases = [...watchesByRun.values()].map(releaseWatch)
       activeMonitors.clear()
       for (const queue of inboundQueues.values()) {
         queue.active = false
         queue.tasks.length = 0
       }
-      void bridge.close().catch(() => {})
+      void Promise.allSettled(releases).then(() => bridge.close()).catch(() => {})
     },
     panelSnapshot,
     // Handlers the V2 adapter registers through its own domains. The hooks

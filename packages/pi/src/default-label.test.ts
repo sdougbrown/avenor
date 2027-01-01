@@ -1,220 +1,102 @@
-import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { startExtensionHarness, waitFor } from './test-fixtures.js'
 
-let root = ''
-let repo = ''
-let plain = ''
-
-beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'avenor-default-label-'))
-  repo = join(root, 'demo-repo')
-  mkdirSync(repo)
-  execFileSync('git', ['init', '-q', '-b', 'feat-x', repo])
-  plain = join(root, 'plain-dir')
-  mkdirSync(plain)
-})
-
-afterAll(() => rmSync(root, { recursive: true }))
-
-const previousFetch = globalThis.fetch
 const previousEnv = { name: process.env.AVENOR_SESSION_NAME, label: process.env.AVENOR_LABEL }
 afterEach(() => {
-  globalThis.fetch = previousFetch
   for (const [key, value] of [['AVENOR_SESSION_NAME', previousEnv.name], ['AVENOR_LABEL', previousEnv.label]] as const) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
 })
 
-function broker(heldLabels: string[] = [], sessions?: () => Response | Promise<Response>) {
-  const calls: Array<{ path: string; body: Record<string, unknown> }> = []
-  globalThis.fetch = Object.assign(async (url: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(url)).pathname
-    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
-    calls.push({ path, body })
-    if (path === '/register') return Response.json(body)
-    if (path === '/sessions') {
-      if (sessions) return sessions()
-      return Response.json({
-        generation: 'gen',
-        sessions: [
-          { run_id: 'other', label: heldLabels[0] ?? 'unrelated', status: 'running' },
-          ...heldLabels.slice(1).map((label, index) => ({ run_id: `other-${index}`, label, status: 'running' })),
-        ],
-      })
-    }
-    if (path === '/poll-control') return Response.json([])
-    if (path === '/rename') return Response.json({ run_id: body.run_id, label: body.name, previous_label: '' })
-    return Response.json({})
-  }, { preconnect() {} }) as typeof fetch
-  return calls
-}
-
-async function startTopLevel(sessionName?: () => string | undefined, cwd = repo) {
-  return startExtensionHarness({ cwd, sessionName, extOptions: { topLevelBrokerUrl: 'http://127.0.0.1:8787' } })
-}
-
-// The run id every top-level session in these tests registers under.
-async function ownTail(calls: ReturnType<typeof broker>): Promise<string> {
-  await waitFor(() => calls.some(call => call.path === '/register'))
-  return String(calls.find(call => call.path === '/register')!.body.run_id).replace(/[^A-Za-z0-9]/g, '').slice(-6)
-}
-
-test('an unnamed top-level session registers under its repository through /rename', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker()
-  const h = await startTopLevel()
-  try {
-    await waitFor(() => calls.some(call => call.path === '/rename'))
-    const rename = calls.find(call => call.path === '/rename')!
-    // The harness-derived label says so, so a broker that checks names makes it
-    // unique instead of refusing it; run_id/token are the ordinary credentials.
-    expect(rename.body).toEqual({
-      session_id: '',
-      name: 'pi-demo-repo',
-      default: true,
-      run_id: expect.any(String),
-      token: expect.any(String),
+describe('Pi session binding and naming', () => {
+  test('binds the stable pi session with the native session id, directory, and inbound enabled', async () => {
+    const h = await startExtensionHarness({
+      cwd: '/work/repo',
+      sessionManager: { getSessionId: () => 'native-1' },
     })
-    // /session_name is the human-name slot and would outrank a later rename.
-    expect(calls.filter(call => call.path === '/session_name').map(call => call.body.name)).not.toContain('pi-demo-repo')
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a label another peer holds gains the run id tail', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker(['pi-demo-repo'])
-  const h = await startTopLevel()
-  try {
-    await waitFor(() => calls.some(call => call.path === '/rename'))
-    expect(calls.find(call => call.path === '/rename')!.body.name).toBe(`pi-demo-repo-${await ownTail(calls)}`)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a directory outside any repository stands in for the repo and gains the run id tail', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker()
-  const h = await startTopLevel(undefined, plain)
-  try {
-    await waitFor(() => calls.some(call => call.path === '/rename'))
-    expect(calls.find(call => call.path === '/rename')!.body.name).toBe(`pi-plain-dir-${await ownTail(calls)}`)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a remote broker receives the Pi repository label', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker()
-  const h = await startExtensionHarness({
-    cwd: repo,
-    extOptions: { topLevelBrokerUrl: 'https://broker.test' },
+    try {
+      expect(h.state.bindCalls.length).toBeGreaterThan(0)
+      expect(h.state.bindCalls.at(-1)).toEqual({
+        session_id: 'pi',
+        native_session_id: 'native-1',
+        dir: '/work/repo',
+        start_inbound: true,
+      })
+      expect(h.fake.bridge.sessionBind).toBeDefined()
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
+    }
   })
-  try {
-    await waitFor(() => calls.some(call => call.path === '/rename'))
-    expect(calls.find(call => call.path === '/rename')!.body.name).toBe('pi-demo-repo')
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
 
-test('a Pi session name is published as the human name and no default label is derived', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker()
-  const h = await startTopLevel(() => 'my-session')
-  try {
-    await waitFor(() => calls.some(call => call.path === '/session_name' && call.body.name === 'my-session'))
-    await waitFor(() => calls.some(call => call.path === '/poll-control'))
-    expect(calls.some(call => call.path === '/rename')).toBe(false)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('an environment name is published as before and no default label is derived', async () => {
-  process.env.AVENOR_SESSION_NAME = 'from-env'
-  const calls = broker()
-  const h = await startTopLevel()
-  try {
-    await waitFor(() => calls.some(call => call.path === '/session_name' && call.body.name === 'from-env'))
-    await waitFor(() => calls.some(call => call.path === '/poll-control'))
-    expect(calls.some(call => call.path === '/rename')).toBe(false)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('an AVENOR_LABEL environment name derives no default label', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  process.env.AVENOR_LABEL = 'label-from-env'
-  const calls = broker()
-  const h = await startTopLevel()
-  try {
-    await waitFor(() => calls.some(call => call.path === '/poll-control'))
-    expect(calls.some(call => call.path === '/rename')).toBe(false)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a peers read that fails leaves registration intact and the label unset', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  let sessionReads = 0
-  const calls = broker([], () => (++sessionReads === 1 ? new Response('boom', { status: 500 }) : Response.json({ generation: 'gen', sessions: [] })))
-  const h = await startTopLevel()
-  try {
-    await waitFor(() => calls.some(call => call.path === '/poll-control'))
-    expect(calls.some(call => call.path === '/register')).toBe(true)
-    expect(calls.some(call => call.path === '/rename')).toBe(false)
-    // A registration marked failed would reject every tool call.
-    expect((await h.registeredTools.avenor_peers.execute('p', {})).details.peers).toEqual([])
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('an incomplete peers listing gains the run id tail', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker([], () => Response.json({
-    generation: 'gen',
-    sessions: [{ run_id: 'other', label: 'unrelated', status: 'running' }],
-    peers_error: 'one host did not answer',
-  }))
-  const h = await startTopLevel()
-  try {
-    await waitFor(() => calls.some(call => call.path === '/rename'))
-    expect(calls.find(call => call.path === '/rename')!.body.name).toBe(`pi-demo-repo-${await ownTail(calls)}`)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a Pi session name arriving during the peers read wins over the derived label', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  let name: string | undefined
-  let release: (response: Response) => void = () => {}
-  const pending = new Promise<Response>(resolve => { release = resolve })
-  const calls = broker([], () => pending)
-  // session_start awaits registration, which is parked on the peers read.
-  const started = startTopLevel(() => name)
-  await waitFor(() => calls.some(call => call.path === '/sessions'))
-  name = 'chosen-late'
-  release(Response.json({ generation: 'gen', sessions: [] }))
-  const h = await started
-  try {
-    await waitFor(() => calls.some(call => call.path === '/poll-control'))
-    expect(calls.some(call => call.path === '/rename')).toBe(false)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
-})
-
-test('a sub-agent child derives no default label', async () => {
-  delete process.env.AVENOR_SESSION_NAME
-  delete process.env.AVENOR_LABEL
-  const calls = broker()
-  const h = await startExtensionHarness({
-    cwd: repo,
-    extOptions: { subAgentEnv: { brokerUrl: 'https://broker.test', runId: 'rt_child', token: 'tok' } },
+  test('omits unusable native session ids instead of sending an invalid identity', async () => {
+    for (const bad of ['', 'bad\u200bid', 'dir/ses', '😀'.repeat(51)]) {
+      const h = await startExtensionHarness({
+        cwd: '/work/repo',
+        sessionManager: { getSessionId: () => bad },
+      })
+      try {
+        const bind = h.state.bindCalls.at(-1)
+        expect(bind).toBeDefined()
+        expect(bind).not.toHaveProperty('native_session_id')
+      } finally {
+        await h.eventHandlers.session_shutdown({}, {})
+      }
+    }
   })
-  try {
-    await waitFor(() => calls.some(call => call.path === '/poll-control'))
-    expect(calls.some(call => call.path === '/rename' || call.path === '/register')).toBe(false)
-  } finally { await h.eventHandlers.session_shutdown({}, {}) }
+
+  test('publishes a Pi session name through session.harness_name and passes it as the bind label', async () => {
+    const h = await startExtensionHarness({
+      sessionName: () => 'my-session',
+      sessionManager: { getSessionId: () => 'native-1', getSessionName: () => 'my-session' },
+    })
+    try {
+      await waitFor(() => h.state.harnessNameCalls.length > 0)
+      expect(h.state.bindCalls.at(-1)).toMatchObject({ label: 'my-session', dir: '/tmp' })
+      expect(h.state.harnessNameCalls.at(-1)).toEqual({ session_id: 'pi', title: 'my-session' })
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
+  test('an environment session name is published in host mode when Pi has none', async () => {
+    process.env.AVENOR_SESSION_NAME = 'from-env'
+    const h = await startExtensionHarness()
+    try {
+      await waitFor(() => h.state.harnessNameCalls.some(call => call.title === 'from-env'))
+      expect(h.state.harnessNameCalls.at(-1)).toEqual({ session_id: 'pi', title: 'from-env' })
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
+  test('an AVENOR_LABEL environment name is published in host mode', async () => {
+    delete process.env.AVENOR_SESSION_NAME
+    process.env.AVENOR_LABEL = 'label-from-env'
+    const h = await startExtensionHarness()
+    try {
+      await waitFor(() => h.state.harnessNameCalls.some(call => call.title === 'label-from-env'))
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
+    }
+  })
+
+  test('cleared session manager name publishes an empty title', async () => {
+    delete process.env.AVENOR_SESSION_NAME
+    delete process.env.AVENOR_LABEL
+    let name: string | undefined = 'named'
+    const h = await startExtensionHarness({
+      sessionName: () => name,
+      sessionManager: { getSessionId: () => 'native-1', getSessionName: () => name },
+    })
+    try {
+      await waitFor(() => h.state.harnessNameCalls.length === 1)
+      name = undefined
+      void h.eventHandlers.session_info_changed({ type: 'session_info_changed', name: undefined }, h.ctx)
+      await waitFor(() => h.state.harnessNameCalls.length === 2)
+      expect(h.state.harnessNameCalls[1]).toEqual({ session_id: 'pi', title: '' })
+    } finally {
+      await h.eventHandlers.session_shutdown({}, {})
+    }
+  })
 })

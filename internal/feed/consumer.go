@@ -69,6 +69,8 @@ func AcquireLock(lockDir, brokerURL, runID string) (unlock func() error, held bo
 // broker surface the messages are read as; every other field either defaults or
 // is optional, so a caller states only what its surface adds.
 type ConsumerConfig struct {
+	// Receive overrides broker polling for a supervisor owner connection.
+	Receive func(context.Context, messaging.ReceiveRequest) (messaging.ReceiveResult, error)
 	// Surface is the messaging surface the provider speaks as.
 	Surface messaging.Surface
 	// RunID, Token and BrokerURL are the receiving run's broker credentials.
@@ -180,7 +182,11 @@ func Consume(ctx context.Context, cfg ConsumerConfig) error {
 			return ErrInvalidProviderConfig
 		}
 		requestCtx, cancel := cfg.requestContext(ctx)
-		err = p.Prepare(requestCtx)
+		receive := cfg.Receive
+		if receive == nil {
+			err = p.Prepare(requestCtx)
+			receive = p.Receive
+		}
 		cancel()
 		if !alive() || ctx.Err() != nil {
 			_ = p.Close()
@@ -195,7 +201,7 @@ func Consume(ctx context.Context, cfg ConsumerConfig) error {
 			}
 			requestCtx, cancel = cfg.requestContext(ctx)
 			var result messaging.ReceiveResult
-			result, err = p.Receive(requestCtx, messaging.ReceiveRequest{Generation: p.Generation(), Timeout: cfg.RequestTimeout, Limit: limit})
+			result, err = receive(requestCtx, messaging.ReceiveRequest{Generation: p.Generation(), Timeout: cfg.RequestTimeout, Limit: limit})
 			cancel()
 			if errors.Is(err, localhttp.ErrResponseTooLarge) {
 				fmt.Fprintf(cfg.Log, "%s: drained batch exceeded response cap; rows lost (ids unknown)\n", cfg.LogPrefix)

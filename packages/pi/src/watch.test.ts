@@ -1,12 +1,15 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { RunReducer, type InspectResult, type RunObserver, type RunSnapshot, type StatusResult } from '@dougbots/avenor-core'
+import type { InspectResult, RunSnapshot, StatusResult } from '@dougbots/avenor-core'
 import { visibleWidth } from '@earendil-works/pi-tui'
-import { statusPermission } from './test-fixtures.js'
+import { snapshotFromEvents, statusPermission } from './test-fixtures.js'
+import { fakeBridge } from './fake-bridge.js'
 import {
   RunInspectorOverlay,
   clipText,
+  openBridgeRunWatch,
   sanitizeText,
   openRunInspector,
+  type WatchBridge,
   type WatchDeps,
   type WatchRunRef,
 } from './watch.js'
@@ -31,11 +34,12 @@ const tui = {
 const keybindings = {}
 
 function buildSnapshot(events: unknown[]): RunSnapshot {
-  const reducer = new RunReducer({ transcript_entries: 32, text_chars: 2000, tools: 8, tool_preview_chars: 200 })
-  for (const event of events) {
-    reducer.apply(event)
-  }
-  return reducer.snapshot()
+  return snapshotFromEvents(events as Array<Record<string, unknown>>, {
+    transcript_entries: 32,
+    text_chars: 2000,
+    tools: 8,
+    tool_preview_chars: 200,
+  }) as unknown as RunSnapshot
 }
 
 function makeInspectResult(snapshot: RunSnapshot, status: Partial<StatusResult> = {}): InspectResult {
@@ -73,12 +77,13 @@ function makeInspectResult(snapshot: RunSnapshot, status: Partial<StatusResult> 
   }
 }
 
-class FakeObserver implements RunObserver {
+class FakeObserver {
   closed = false
   private listeners = new Set<(snapshot: RunSnapshot, event: any) => void>()
   closeMock = mock(async () => {
     this.closed = true
   })
+  onEmit?: (snapshot: RunSnapshot) => void
 
   constructor(private current: RunSnapshot) {}
 
@@ -103,10 +108,29 @@ class FakeObserver implements RunObserver {
 
   emit(snapshot: RunSnapshot): void {
     this.current = snapshot
+    this.onEmit?.(snapshot)
     for (const listener of this.listeners) {
       listener(snapshot, { event: snapshot.last_event ?? 'event' })
     }
   }
+}
+
+function observerBridge(observer: FakeObserver): WatchBridge {
+  const fake = fakeBridge()
+  let watchId = ''
+  fake.setWatch(async params => {
+    watchId = fake.nextWatchId()
+    return { watch_id: watchId, snapshot: observer.snapshot() }
+  })
+  const originalUnwatch = fake.bridge.runUnwatch
+  fake.bridge.runUnwatch = async id => {
+    await observer.closeMock()
+    return originalUnwatch(id)
+  }
+  observer.onEmit = snapshot => {
+    fake.snapshot({ watchId, runId: snapshot.identity.run_id ?? 'run-1', snapshot })
+  }
+  return fake.bridge
 }
 
 function makeDeps(overrides: Partial<WatchDeps> = {}): WatchDeps {
@@ -115,7 +139,7 @@ function makeDeps(overrides: Partial<WatchDeps> = {}): WatchDeps {
       { event: 'session.start', runtime_id: run.runtimeId ?? 'rt-1', run_id: run.runId, run_label: run.label ?? run.runId, agent: run.agent ?? 'horse', model: 'test-model', backend: 'pi' },
       { event: 'agent.message_chunk', runtime_id: run.runtimeId ?? 'rt-1', seq: 1, delta: 'hello world' },
     ]), { status: 'running' })),
-    observeRun: overrides.observeRun ?? mock(async () => null),
+    ...(overrides.bridge ? { bridge: overrides.bridge } : {}),
     cancelRun: overrides.cancelRun ?? mock(async () => {}),
     promptRun: overrides.promptRun ?? mock(async () => {}),
     resumeRun: overrides.resumeRun ?? mock(async () => ({ run_id: 'run-2', label: 'follow-up' })),
@@ -213,7 +237,7 @@ describe('RunInspectorOverlay', () => {
       keybindings as any,
       makeDeps({
         inspectRun: mock(async () => makeInspectResult(initial, { status: 'running' })),
-        observeRun: mock(async () => observer),
+        bridge: observerBridge(observer),
       }),
       { runId: 'run-1', runtimeId: 'rt-1' },
       () => {},
@@ -381,6 +405,130 @@ describe('RunInspectorOverlay for a finished run whose status is unknown', () =>
     expect(resumeRun).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-6' }), 'more detail')
     expect(promptRun).not.toHaveBeenCalled()
     overlay.dispose()
+  })
+})
+
+describe('bridge run watch', () => {
+  it('ignores stale watch_id notifications from an earlier watch on the same run', async () => {
+    const fake = fakeBridge()
+    const seen: string[] = []
+    fake.setWatch(async params => ({
+      watch_id: 'watch-active',
+      snapshot: { ...snapshotFromEvents([]), identity: { run_id: params.run_id }, assistant_text: 'initial' },
+    }))
+    const handle = await openBridgeRunWatch(fake.bridge, { runId: 'run-1' })
+    handle.subscribe(snapshot => seen.push(snapshot.assistant_text))
+    fake.snapshot({
+      watchId: 'watch-stale',
+      runId: 'run-1',
+      snapshot: { ...snapshotFromEvents([]), identity: { run_id: 'run-1' }, assistant_text: 'stale' },
+    })
+    fake.snapshot({
+      watchId: 'watch-active',
+      runId: 'run-1',
+      snapshot: { ...snapshotFromEvents([]), identity: { run_id: 'run-1' }, assistant_text: 'fresh' },
+    })
+    expect(seen).toEqual(['fresh'])
+    let closed = false
+    handle.onClose(() => { closed = true })
+    fake.closed({ watchId: 'watch-stale', runId: 'run-1', reason: 'terminal' })
+    expect(closed).toBe(false)
+    fake.closed({ watchId: 'watch-active', runId: 'run-1', reason: 'terminal' })
+    expect(closed).toBe(true)
+    expect(handle.closed).toBe(true)
+  })
+
+  it('ignores notifications with missing or mismatched watch_id or run_id', async () => {
+    const fake = fakeBridge()
+    const snap = (text: string) => ({
+      ...snapshotFromEvents([]),
+      identity: { run_id: 'run-1' },
+      assistant_text: text,
+    })
+    fake.setWatch(async params => ({
+      watch_id: 'watch-strict',
+      snapshot: { ...snapshotFromEvents([]), identity: { run_id: params.run_id }, assistant_text: 'initial' },
+    }))
+    const handle = await openBridgeRunWatch(fake.bridge, { runId: 'run-1' })
+    const seen: string[] = []
+    let closed = false
+    handle.subscribe(snapshot => seen.push(snapshot.assistant_text))
+    handle.onClose(() => { closed = true })
+
+    const snapshot = (params: Record<string, unknown>) => fake.emit({
+      jsonrpc: '2.0',
+      method: 'run.snapshot',
+      params,
+    } as any)
+    const closedFrame = (params: Record<string, unknown>) => fake.emit({
+      jsonrpc: '2.0',
+      method: 'run.closed',
+      params,
+    } as any)
+
+    snapshot({ run_id: 'run-1', snapshot: snap('missing-watch') })
+    snapshot({ watch_id: 'watch-other', run_id: 'run-1', snapshot: snap('mismatched-watch') })
+    snapshot({ watch_id: 'watch-strict', snapshot: snap('missing-run') })
+    snapshot({ watch_id: 'watch-strict', run_id: 'run-other', snapshot: snap('mismatched-run') })
+    snapshot({ watch_id: 'watch-strict', run_id: 'run-1', snapshot: snap('fresh') })
+    expect(seen).toEqual(['fresh'])
+
+    closedFrame({ watch_id: 'watch-other', run_id: 'run-1', reason: 'terminal', retryable: false })
+    closedFrame({ watch_id: 'watch-strict', run_id: 'run-other', reason: 'terminal', retryable: false })
+    closedFrame({ run_id: 'run-1', reason: 'terminal', retryable: false })
+    expect(closed).toBe(false)
+    closedFrame({ watch_id: 'watch-strict', run_id: 'run-1', reason: 'terminal', retryable: false })
+    expect(closed).toBe(true)
+  })
+
+  it('drops buffered pre-registration notifications without an exact watch_id and run_id match', async () => {
+    const fake = fakeBridge()
+    const snap = (text: string) => ({
+      ...snapshotFromEvents([]),
+      identity: { run_id: 'run-1' },
+      assistant_text: text,
+    })
+    fake.setWatch(async params => {
+      const watchId = 'watch-buffered'
+      fake.emit({
+        jsonrpc: '2.0',
+        method: 'run.snapshot',
+        params: { watch_id: watchId, run_id: params.run_id, snapshot: snap('matched') },
+      })
+      fake.emit({
+        jsonrpc: '2.0',
+        method: 'run.snapshot',
+        params: { run_id: params.run_id, snapshot: snap('missing-watch') },
+      } as any)
+      fake.emit({
+        jsonrpc: '2.0',
+        method: 'run.snapshot',
+        params: { watch_id: 'watch-other', run_id: params.run_id, snapshot: snap('mismatched-watch') },
+      })
+      return { watch_id: watchId, snapshot: { ...snapshotFromEvents([]), identity: { run_id: params.run_id } } }
+    })
+    const handle = await openBridgeRunWatch(fake.bridge, { runId: 'run-1' })
+    expect(handle.snapshot().assistant_text).toBe('matched')
+    for (const seq of [9, 3]) {
+      fake.snapshot({ watchId: handle.watchId, runId: 'run-1', snapshot: { ...snapshotFromEvents([]), latest_seq: seq } })
+    }
+    expect(handle.snapshot().latest_seq).toBe(9)
+  })
+
+  it('unwatches the active watch on dispose and normalizes Go permission payloads', async () => {
+    const fake = fakeBridge()
+    fake.setWatch(async params => ({
+      watch_id: 'watch-dispose',
+      snapshot: {
+        ...snapshotFromEvents([]),
+        identity: { run_id: params.run_id },
+        pending_permission: { request_id: 'req-1', description: 'Allow?', options: [] },
+      },
+    }))
+    const handle = await openBridgeRunWatch(fake.bridge, { runId: 'run-1' })
+    expect(handle.snapshot().pending_permission?.description).toBe('Allow?')
+    await handle.close()
+    expect(fake.state.unwatchCalls).toEqual(['watch-dispose'])
   })
 })
 

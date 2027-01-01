@@ -89,7 +89,8 @@ export {
   translate,
 } from './run-state.js'
 export type { Phase, RuntimeStatus, TerminalStatus, Translation } from './run-state.js'
-export { statusTool } from './tools/status.js'
+export { openRunWatch } from './bridge/watch.js'
+export { extractPendingPermission, statusTool } from './tools/status.js'
 export type { StatusResult, StatusListResult, StatusToolArgs, StatusView } from './tools/status.js'
 export { resultTool } from './tools/result.js'
 export type { ResultResult, ResultToolArgs } from './tools/result.js'

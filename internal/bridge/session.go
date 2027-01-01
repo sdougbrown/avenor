@@ -29,6 +29,7 @@ const (
 
 type conversation struct {
 	cleanup     sync.Mutex
+	native      string
 	mu          sync.Mutex
 	state       sessionState
 	generation  uint64
@@ -47,6 +48,7 @@ type bindAttempt struct {
 }
 
 type bindingState struct {
+	receive  func(context.Context, messaging.ReceiveRequest) (messaging.ReceiveResult, error)
 	invalid  atomic.Bool
 	identity messaging.MessageBindResult
 	path     string
@@ -103,6 +105,7 @@ func (s *session) bound(id string) *generation {
 }
 
 type sessionParams struct {
+	Native       string `json:"native_session_id"`
 	MessageID    string `json:"message_id"`
 	Reason       string `json:"reason"`
 	ID           string `json:"session_id"`
@@ -113,7 +116,12 @@ type sessionParams struct {
 }
 
 func (s *session) handle(ctx context.Context, r request) response {
+	if s.child != nil && (r.Method == "run.watch" || r.Method == "supervisor.nested_counts") {
+		return r.reject(-32602, "child mode has no supervisor")
+	}
 	switch r.Method {
+	case "supervisor.nested_counts":
+		return s.nestedCounts(ctx, r)
 	case "tool.call":
 		return s.tool(ctx, r)
 	case "run.watch", "run.unwatch":
@@ -134,10 +142,13 @@ func (s *session) handle(ctx context.Context, r request) response {
 		c.unbind()
 		return r.reply(map[string]bool{"ok": true})
 	}
-	var generation uint64
+	var epoch uint64
 	if r.Method == "session.bind" {
 		var err error
-		generation, err = c.bind(ctx, s, p.ID)
+		if p.Native != "" && !messaging.ValidSessionID(p.Native) {
+			return r.reject(-32602, "invalid native session id")
+		}
+		epoch, err = c.bind(ctx, s, p.ID, p.Native)
 		if err != nil {
 			return r.reject(-32603, err.Error())
 		}
@@ -163,13 +174,13 @@ func (s *session) handle(ctx context.Context, r request) response {
 		return r.reply(map[string]bool{"ok": true})
 	}
 	c.mu.Lock()
-	if c.generation != generation || c.state != bound {
+	if c.generation != epoch || c.state != bound {
 		c.mu.Unlock()
 		return r.reject(-32603, "session unbound")
 	}
 	g := c.current
 	b := g.primary()
-	if !b.named && !b.naming && (p.Dir != "" || p.Label != "") {
+	if s.child == nil && !b.named && !b.naming && (p.Dir != "" || p.Label != "") {
 		b.naming = true
 		c.mu.Unlock()
 		label, named := b.resolveDefaultName(ctx, s, p)
@@ -182,15 +193,22 @@ func (s *session) handle(ctx context.Context, r request) response {
 			b.label, b.named = label, true
 		}
 	}
-	if c.generation != generation || c.state != bound || c.current != g {
+	if c.generation != epoch || c.state != bound || c.current != g {
 		c.mu.Unlock()
 		return r.reject(-32603, "session unbound")
 	}
 	if p.StartInbound {
 		if err := c.startInbound(s, p.ID); err != nil {
 			c.mu.Unlock()
+			if s.host == "pi" {
+				c.unbindMatching("", func(cur *generation) bool { return cur == g })
+			}
 			return r.reject(-32603, err.Error())
 		}
+	}
+	if c.current != g || c.generation != epoch {
+		c.mu.Unlock()
+		return r.reject(-32603, "session unbound")
 	}
 	runID, label := b.identity.RunID, b.label
 	supervisorSocket := b.path
@@ -199,8 +217,13 @@ func (s *session) handle(ctx context.Context, r request) response {
 }
 
 // The in-flight RPC belongs to this generation, not to the first waiter.
-func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64, error) {
+func (c *conversation) bind(ctx context.Context, s *session, id, native string) (uint64, error) {
 	c.mu.Lock()
+	for s.host == "pi" && native != "" && c.state != unbound && c.native != native {
+		c.mu.Unlock()
+		c.unbind()
+		c.mu.Lock()
+	}
 	if c.state == stopping || s.ctx.Err() != nil {
 		c.mu.Unlock()
 		return 0, errors.New("session stopping")
@@ -210,6 +233,7 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 		return c.generation, nil
 	}
 	if c.state == unbound {
+		c.native = native
 		c.state = binding
 		c.generation++
 		bindCtx, cancel := context.WithCancel(s.ctx)
@@ -218,7 +242,7 @@ func (c *conversation) bind(ctx context.Context, s *session, id string) (uint64,
 		go func() {
 			defer close(a.finished)
 			defer cancel()
-			b, err := s.startGeneration(bindCtx, id)
+			b, err := s.startGeneration(bindCtx, id, native)
 			c.mu.Lock()
 			_, pathUnbound := a.unbindPaths[localPath(b)]
 			if c.attempt != a || (err == nil && pathUnbound) {
@@ -266,26 +290,28 @@ func (s *session) bindOwner(ctx context.Context, id string) (*bindingState, erro
 	if err != nil {
 		return nil, err
 	}
-	binder, ok := cl.(interface {
-		MessageBindContext(context.Context, messaging.MessageBindRequest) (messaging.MessageBindResult, error)
-	})
-	if !ok {
-		return nil, errors.New("supervisor does not support conversation binding")
-	}
 	bindCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	identity, err := binder.MessageBindContext(bindCtx, messaging.MessageBindRequest{Host: s.host, SessionID: id})
+	identity, err := s.ownerIdentity(bindCtx, cl, id)
 	if err != nil {
 		return nil, err
 	}
-	return s.newBinding(identity, path)
+	b, err := s.newBinding(identity, path)
+	if err == nil && s.host == "pi" {
+		b.receive = s.supervisorInbox(id, cl, identity.Generation)
+	}
+	return b, err
 }
 func (s *session) newBinding(identity messaging.MessageBindResult, path string) (*bindingState, error) {
 	dir, err := askclaim.DefaultDir(appdir.StateHome(), identity.BrokerURL, identity.RunID)
 	if err != nil {
 		return nil, err
 	}
-	provider, err := childmessaging.NewMessageProvider(surfaces[s.host].child, childmessaging.Options{RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL})
+	surface := surfaces[s.host].child
+	if s.host == "pi" && s.child == nil {
+		surface = surfaces[s.host].host
+	}
+	provider, err := childmessaging.NewMessageProvider(surface, childmessaging.Options{RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL})
 	if err != nil {
 		return nil, err
 	}
@@ -293,6 +319,8 @@ func (s *session) newBinding(identity messaging.MessageBindResult, path string) 
 }
 
 func (c *conversation) stopInboundWorker() {
+	c.cleanup.Lock()
+	defer c.cleanup.Unlock()
 	c.mu.Lock()
 	stop := c.stopInbound
 	c.stopInbound = nil
@@ -303,10 +331,10 @@ func (c *conversation) stopInboundWorker() {
 }
 
 func localPath(g *generation) string {
-	if g == nil || g.local == nil {
+	if g == nil || g.owner.Load() == nil {
 		return ""
 	}
-	return g.local.path
+	return g.owner.Load().path
 }
 
 func (c *conversation) unbind() { c.unbindMatching("", nil) }
@@ -401,17 +429,23 @@ func (c *conversation) startInbound(s *session, id string) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(context.WithoutCancel(c.current.ctx))
+	g := c.current
+	ctx, cancel := context.WithCancel(context.WithoutCancel(g.ctx))
 	var workers sync.WaitGroup
 	stop := func() { cancel(); workers.Wait() }
-	for _, b := range []*bindingState{c.current.local, c.current.central} {
+	bindings := [...]*bindingState{g.owner.Load(), g.central}
+	for _, b := range bindings {
 		if b == nil || b.invalid.Load() {
 			continue
 		}
-		if err := b.listen(ctx, s, id, b == c.current.central, &workers); err != nil {
+		if err := b.listen(ctx, s, id, b == g.central, &workers); err != nil {
 			stop()
 			return err
 		}
+	}
+	if err := g.ctx.Err(); err != nil {
+		stop()
+		return err
 	}
 	done := make(chan struct{})
 	c.inboundDone = done
@@ -421,6 +455,11 @@ func (c *conversation) startInbound(s *session, id string) error {
 }
 
 func (b *bindingState) listen(ctx context.Context, s *session, id string, central bool, workers *sync.WaitGroup) error {
+	stopOnTerminal := central || s.child != nil
+	scope, refusal := "central", "central peer refused; local supervisor tools remain available"
+	if s.child != nil {
+		scope, refusal = "child", "broker peer refused; inbound messages unavailable"
+	}
 	identity := b.identity
 	unlock, held, err := feed.AcquireLock(feed.DefaultLockDir(appdir.StateHome()), identity.BrokerURL, identity.RunID)
 	if err != nil {
@@ -434,12 +473,12 @@ func (b *bindingState) listen(ctx context.Context, s *session, id string, centra
 		defer workers.Done()
 		var terminal error
 		_ = feed.Consume(ctx, feed.ConsumerConfig{
-			Surface: b.provider.Surface(), RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL, AsksDir: b.provider.Dir,
+			Receive: b.receive, Surface: b.provider.Surface(), RunID: identity.RunID, Token: identity.RunToken, BrokerURL: identity.BrokerURL, AsksDir: b.provider.Dir,
 			// Shutdown stops new polls but lets a destructive read finish.
 			Alive:          func() bool { return s.ctx.Err() == nil },
 			CancelInFlight: true, Log: s.opts.Stderr, LogPrefix: "avenor bridge",
-			StopOnTerminal: true, OnError: func(err error, fatal bool) {
-				if !central {
+			StopOnTerminal: stopOnTerminal, OnError: func(err error, fatal bool) {
+				if !stopOnTerminal {
 					return
 				}
 				if fatal {
@@ -447,7 +486,7 @@ func (b *bindingState) listen(ctx context.Context, s *session, id string, centra
 					b.invalid.Store(true)
 					return
 				}
-				s.notice(ctx, id, "central", err, "inbox_retry", "inbox temporarily unavailable; retrying", false)
+				s.notice(ctx, id, scope, err, "inbox_retry", "inbox temporarily unavailable; retrying", false)
 			},
 			OnRow: func(msg feed.Message) error {
 				if ctx.Err() != nil {
@@ -466,7 +505,7 @@ func (b *bindingState) listen(ctx context.Context, s *session, id string, centra
 		_ = unlock()
 		if terminal != nil {
 			_ = b.provider.Close()
-			s.notice(ctx, id, "central", terminal, "inbox_refused", "central peer refused; local supervisor tools remain available", true)
+			s.notice(ctx, id, scope, terminal, "inbox_refused", refusal, true)
 		}
 	}()
 	return nil
