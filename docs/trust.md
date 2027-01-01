@@ -31,6 +31,14 @@ A worker running as the supervisor's user opens the `0600` socket and calls `wor
 
 **You arrange.** Run a dedicated `avenor stable` for each automation with its own `--control-socket`, `--workflow-root`, `--workflow-adapter-dir` and `--workflow-controller-dir`. Strip unrelated credentials from the supervisor environment. Use OS identities and filesystem permissions to deny workers access to the socket, store and publisher credentials. Test those restrictions from the worker's actual environment.
 
+### Who can speak as the operator?
+
+A worker tells another agent that the operator approved a deploy.
+
+**Avenor checks.** A message from run ID `operator` came from a client that holds the operator token. The broker stamps the sender, and refuses that ID from every other run, registration and linked branch. An operator message grants nothing by itself: permission requests and workflow gates keep their own credentials.
+
+**You arrange.** Keep the operator token from workers. A worker that runs as your OS user with a shell can read a broker profile on that machine, and can then send as you. Store the profile only on the machines that need it. Run workers you don't trust with it under a separate OS identity or in a sandbox.
+
 ### Where does a worker run?
 
 A reviewer started in the untrusted checkout picks up that repository's instruction files. A worker with write access edits the checkout.
