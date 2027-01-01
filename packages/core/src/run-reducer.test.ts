@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import replay from '../../../internal/runview/testdata/replay.json'
 import {
   createRunSnapshot,
   reduceRunSnapshot,
@@ -6,6 +7,18 @@ import {
 } from './run-reducer.js'
 
 describe('RunReducer', () => {
+  for (const { name, limits, events } of replay) {
+    it(`matches the Go runview replay: ${name}`, async () => {
+      const reducer = new RunReducer(limits)
+      for (const event of events) reducer.apply(event)
+      const golden = new URL(`../../../internal/runview/testdata/${name}.golden.json`, import.meta.url)
+      const snapshot = Object.fromEntries(
+        Object.entries(reducer.snapshot()).filter(([key]) => !key.startsWith('_')),
+      )
+      expect(JSON.parse(JSON.stringify(snapshot))).toEqual(await Bun.file(golden).json())
+    })
+  }
+
   it('accumulates mixed backend chunks without duplicating pi aliases', () => {
     const reducer = new RunReducer()
     reducer.apply({ event: 'agent.message_chunk', runtime_id: 'rt-1', seq: 1, delta: 'Hel' })

@@ -1,0 +1,13 @@
+{
+  "run_id": "public",
+  "label": "worker",
+  "status": {"run_id":"public", "runtime_id":"rt", "label":"worker", "status":"done", "latest_seq":0, "final_output":"answer"},
+  "snapshot": {
+    "identity": {"runtime_id":"rt", "run_id":"public", "run_label":"worker"},
+    "limits": {"transcript_entries":64,"text_chars":4000,"tool_preview_chars":1000,"tools":24,"permissions":16,"legacy_keys":128},
+    "latest_seq":0, "ended":true, "final_output":"answer",
+    "assistant_text":"", "thought_text":"", "user_text":"",
+    "transcript":[], "tools":[], "live_tools":[], "permissions":[]
+  },
+  "transcript":[], "tools":[], "live_tools":[], "permissions":[], "final_output":"answer"
+}

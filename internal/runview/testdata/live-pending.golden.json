@@ -1,0 +1,87 @@
+{
+  "identity": {},
+  "limits": {
+    "transcript_entries": 64,
+    "text_chars": 4000,
+    "tool_preview_chars": 3,
+    "tools": 24,
+    "permissions": 16,
+    "legacy_keys": 128
+  },
+  "ended": false,
+  "assistant_text": "",
+  "thought_text": "",
+  "user_text": "",
+  "transcript": [
+    {
+      "kind": "tool",
+      "event": "tool.call",
+      "source_event": "avenor.tool.start",
+      "title": "bash",
+      "status": "running",
+      "text": "abc",
+      "ts": 0
+    },
+    {
+      "kind": "permission",
+      "event": "permission.request",
+      "source_event": "permission.request",
+      "request_id": "p",
+      "text": "Allow?"
+    }
+  ],
+  "tools": [
+    {
+      "key": "t",
+      "id": "t",
+      "title": "bash",
+      "status": "running",
+      "preview": "abc",
+      "started_at": 0,
+      "updated_at": 0,
+      "live": true
+    }
+  ],
+  "live_tools": [
+    {
+      "key": "t",
+      "id": "t",
+      "title": "bash",
+      "status": "running",
+      "preview": "abc",
+      "started_at": 0,
+      "updated_at": 0,
+      "live": true
+    }
+  ],
+  "permissions": [
+    {
+      "request_id": "p",
+      "question": "Allow?",
+      "options": [
+        {
+          "option_id": "write_in",
+          "label": "Other",
+          "kind": "allow",
+          "requires_message": true
+        }
+      ]
+    }
+  ],
+  "last_event": "permission.request",
+  "last_ts": 0,
+  "phase": "waiting",
+  "phase_label": "Allow?",
+  "pending_permission": {
+    "request_id": "p",
+    "question": "Allow?",
+    "options": [
+      {
+        "option_id": "write_in",
+        "label": "Other",
+        "kind": "allow",
+        "requires_message": true
+      }
+    ]
+  }
+}

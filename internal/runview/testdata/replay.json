@@ -1,0 +1,45 @@
+[
+  {
+    "name":"scopes-legacy-and-aliases",
+    "limits":{"text_chars":4, "legacy_keys":2},
+    "events":[
+      null, {}, {"event":7},
+      {"type":"session.start","runtimeID":"rt1","sessionID":"s","seq":"1","backend":"pi","children":["child",null],"usage":{"in":1}},
+      {"event":"agent.message_chunk","seq":2,"runtime_id":"rt1","content":[{"text":"discard"},"界"]},
+      {"event":"agent.message_chunk","seq":2,"runtime_id":"rt1","text":"replay"},
+      {"event":"agent.message_chunk","seq":2,"runtime_id":"rt2","delta":"abc"},
+      {"event":"avenor.message.delta","seq":3,"runtime_id":"rt2","text":"abc"},
+      {"event":"avenor.message.update","assistantMessageEvent":{"type":"thinking_delta","text":"a"}},
+      {"event":"agent.thought_chunk","text":"b"},
+      {"event":"agent.thought_chunk","text":"b"},
+      {"event":"user.message_chunk","timestamp":"0","text":"x"},
+      {"event":"user.message_chunk","ts":1.5,"message":"y","usage":{"out":2}}
+    ]
+  },
+  {
+    "name":"live-pending",
+    "limits":{"tool_preview_chars":3},
+    "events":[
+      {"event":"avenor.tool.start","id":"t","toolName":"bash","input":"echo abc","ts":0},
+      {"event":"permission.request","requestID":"p","question":"Allow?","options":[null,{"optionId":"write_in","name":"Other","kind":"allow","requiresMessage":true}]}
+    ]
+  },
+  {
+    "name":"output-tail",
+    "limits":{"text_chars":4},
+    "events":[{"event":"session.end","final_output":"head-tail"}]
+  },
+  {
+    "name":"resolved-ended",
+    "limits":{"tool_preview_chars":3,"transcript_entries":5},
+    "events":[
+      {"event":"tool.call","id":"t","toolName":"bash","input":"echo abc","ts":1},
+      {"event":"permission.request","request_id":"p","question":"Allow?"},
+      {"event":"permission.response","request_id":"p","kind":"allow_once"},
+      {"event":"avenor.message.update","assistantMessageEvent":{"type":"toolcall_end","callId":"t","output":"stdout"},"ts":4},
+      {"event":"agent.status","phase":"working","phase_label":"writing"},
+      {"event":"agent.message_chunk","delta":"answer"},
+      {"event":"session.end","stopReason":"end_turn"}
+    ]
+  }
+]

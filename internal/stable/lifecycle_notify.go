@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/sdougbrown/avenor/internal/events"
 	"github.com/sdougbrown/avenor/internal/messaging"
@@ -117,7 +116,7 @@ func doneNoticeOutputLocked(child *childRuntime) (string, bool) {
 	}
 	if full := strings.TrimSpace(child.fullFinalOutput); full != "" {
 		if events.FinalOutputTruncated(full) {
-			return tailRunes(full, parentNotifyOutputTailRunes), true
+			return events.TailRunes(full, parentNotifyOutputTailRunes), true
 		}
 		return full, false
 	}
@@ -126,19 +125,9 @@ func doneNoticeOutputLocked(child *childRuntime) (string, bool) {
 		return "", false
 	}
 	if child.finalOutputTruncated {
-		return tailRunes(preview, parentNotifyOutputTailRunes), true
+		return events.TailRunes(preview, parentNotifyOutputTailRunes), true
 	}
 	return preview, false
-}
-
-// tailRunes returns the last limit runes of text, never splitting one.
-func tailRunes(text string, limit int) string {
-	start := len(text)
-	for count := 0; count < limit && start > 0; count++ {
-		_, size := utf8.DecodeLastRuneInString(text[:start])
-		start -= size
-	}
-	return text[start:]
 }
 
 func captureTerminalFallbackNoticeLocked(child *childRuntime) *parentLifecycleNotice {
@@ -227,7 +216,7 @@ func permissionOptionsSummary(perm map[string]any) []string {
 
 func formatParentLifecycleNotice(n *parentLifecycleNotice) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[avenor lifecycle: %s] run %q (%s)", n.status, n.label, n.childID)
+	fmt.Fprintf(&b, lifecyclePrefix+"%s] run %q (%s)", n.status, n.label, n.childID)
 	if n.stopReason != "" {
 		fmt.Fprintf(&b, " (stop_reason=%s)", n.stopReason)
 	}

@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	eventHistoryLimit   = 256
+	// EventHistoryLimit is the maximum retained window for one runtime.
+	EventHistoryLimit   = 256
 	historyDefaultLimit = 64
-	historyMaxLimit     = eventHistoryLimit
+	historyMaxLimit     = EventHistoryLimit
 )
 
 type runtimeEventState struct {
@@ -300,8 +301,8 @@ func (s *ControlServer) PublishCanonicalEvent(event events.Event) {
 			st.latestSeq = seq
 		}
 		st.history = append(st.history, events.Clone(event))
-		if len(st.history) > eventHistoryLimit {
-			st.history = append([]events.Event(nil), st.history[len(st.history)-eventHistoryLimit:]...)
+		if len(st.history) > EventHistoryLimit {
+			st.history = append([]events.Event(nil), st.history[len(st.history)-EventHistoryLimit:]...)
 		}
 	}
 	subs := make([]*subscriber, 0, len(s.subs))

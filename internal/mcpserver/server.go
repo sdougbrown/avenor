@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -264,7 +265,7 @@ type eventsArgs struct {
 	RunID        string   `json:"run_id" jsonschema:"required run ID or label"`
 	Types        []string `json:"types,omitempty" jsonschema:"optional event types to filter by"`
 	Limit        int      `json:"limit,omitempty" jsonschema:"optional max events to return (default 50)"`
-	AfterSeq     *int64   `json:"after_seq,omitempty" jsonschema:"optional sequence cursor: return only events with seq > after_seq, oldest-first"`
+	AfterSeq     *int64   `json:"after_seq,omitempty" jsonschema:"optional sequence cursor: return only events with seq > after_seq, oldest-first. On bounded history oldest_seq gives the first available sequence after the cursor before type filtering"`
 	SupervisorID string   `json:"supervisor_id,omitempty" jsonschema:"optional supervisor socket path"`
 }
 
@@ -892,7 +893,7 @@ func (s *Server) runInfoFromListEntry(entry map[string]any, supervisorPath strin
 		SessionID:    stringField(entry, "session_id"),
 		SupervisorID: supervisorPath,
 		SentinelPath: sentinelFile,
-		EventLogPath: stringField(entry, "on_event"),
+		EventLogPath: cmp.Or(stringField(entry, "on_event"), stringField(entry, "event_path")),
 		Identity:     identity,
 	})
 	info.Dir = stringField(entry, "dir")
@@ -912,6 +913,18 @@ func stringField(entry map[string]any, key string) string {
 	return value
 }
 
+// Missing status paths cannot establish a turn change. Without a sentinel of
+// our own, only a path registered to another turn proves a mismatch.
+func (s *Server) otherTurnOwnsSentinel(ri *RunInfo, path string) bool {
+	if path == "" {
+		return false
+	}
+	if ri.SentinelPath != "" {
+		return path != ri.SentinelPath
+	}
+	return s.registry.OtherTurnOwnsSentinel(ri.SupervisorID, ri.RuntimeID, ri.RunID, path)
+}
+
 func (s *Server) queryRunStatus(cl ControlClient, supervisorPath, runID string) (map[string]any, error) {
 	ri := s.registry.Lookup(supervisorPath, runID)
 	if ri != nil {
@@ -925,13 +938,7 @@ func (s *Server) queryRunStatus(cl ControlClient, supervisorPath, runID string) 
 			}
 			return nil, fmt.Errorf("status: %w", err)
 		}
-		// A run with no sentinel of its own is historical only when another
-		// registered turn owns the runtime's current sentinel; an unknown
-		// sentinel belongs to no turn this server knows, so the live status
-		// still answers for it.
-		if path := stringField(result, "sentinel_file"); path != "" &&
-			((ri.SentinelPath != "" && path != ri.SentinelPath) ||
-				(ri.SentinelPath == "" && s.registry.OtherTurnOwnsSentinel(supervisorPath, ri.RuntimeID, ri.RunID, path))) {
+		if s.otherTurnOwnsSentinel(ri, stringField(result, "sentinel_file")) {
 			if ts, ok := terminalStatusFromRunInfo(ri); ok {
 				ts["_historical_turn"] = true
 				return ts, nil
@@ -1036,7 +1043,8 @@ func (s *Server) retrieveFinalOutput(cl ControlClient, supervisorPath, runID str
 	// Status provides a bounded preview only. Call Result for full output when
 	// the control plane supports it.
 	fullResultRetrieved := false
-	if output, found := s.recoverFinalOutput(supervisorPath, runID); found {
+	output, found := s.recoverFinalOutput(supervisorPath, runID)
+	if found {
 		status["final_output"] = output
 		status["final_output_truncated"] = false
 		fullResultRetrieved = true
@@ -1055,7 +1063,7 @@ func (s *Server) retrieveFinalOutput(cl ControlClient, supervisorPath, runID str
 				path = info.SentinelPath
 			}
 			matchesTurn := (info == nil && path == "") || (path != "" && stringField(result, "sentinel_file") == path)
-			if output, ok := result["final_output"].(string); ok && matchesTurn {
+			if output := stringField(result, "final_output"); output != "" && matchesTurn {
 				status["final_output"] = output
 				status["final_output_truncated"] = false
 				fullResultRetrieved = true
@@ -1065,6 +1073,9 @@ func (s *Server) retrieveFinalOutput(cl ControlClient, supervisorPath, runID str
 	// Older supervisors lack Result and do not specify whether previews are
 	// bounded. Do not present a preview as complete without a full source.
 	if !fullResultRetrieved {
+		if output != "" && stringField(status, "final_output") == "" {
+			status["final_output"] = output
+		}
 		if _, ok := status["final_output"].(string); ok {
 			status["final_output_truncated"] = true
 		}
@@ -1121,6 +1132,22 @@ func (s *Server) handleAvenorResult(ctx context.Context, req *mcp.CallToolReques
 
 	if isTerminalStatus(status) && !hasPendingPermission(status) {
 		s.retrieveFinalOutput(cl, supervisorPath, key, status)
+		if stringField(status, "final_output") == "" && status["_historical_turn"] != true {
+			turn := RunInfo{SupervisorID: supervisorPath, RunID: key, RuntimeID: cmp.Or(stringField(status, "runtime_id"), key)}
+			if ri != nil {
+				turn = *ri
+			}
+			turn.SentinelPath = cmp.Or(turn.SentinelPath, stringField(status, "sentinel_file"))
+			history, ok, err := s.runHistory(ctx, cl, &turn, nil, control.EventHistoryLimit)
+			if err != nil {
+				return nil, nil, fmt.Errorf("read history: %w", err)
+			}
+			if ok {
+				if preview := historyResultPreview(status, history.Events); preview != "" {
+					status["final_output"], status["final_output_truncated"] = preview, true
+				}
+			}
+		}
 	}
 	result := resultFromStatus(status, timedOut)
 	if clamped && timedOut {
@@ -1736,6 +1763,7 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 	// The registry fast path only covers a run ID that resolves to a unique
 	// cached entry; any other key needs the supervisor to establish a match
 	// before the event log can be read locally.
+	var cl ControlClient
 	ri := s.registry.LookupUnique(args.RunID)
 	if ri != nil && args.SupervisorID != "" && ri.SupervisorID != args.SupervisorID {
 		ri = nil
@@ -1744,7 +1772,9 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		// Acquire the client before resolving the supervisor path: the
 		// acquisition may autostart the default supervisor, and a rehydrated
 		// entry must be scoped to the path it was found on.
-		cl, cleanup, err := s.getReadClientForSupervisor(args.SupervisorID)
+		var cleanup func()
+		var err error
+		cl, cleanup, err = s.getReadClientForSupervisor(args.SupervisorID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1770,7 +1800,40 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		limit = 50
 	}
 
+	result := map[string]any{}
 	events, latestSeq, err := readEvents(ri.EventLogPath, args.Types, limit, args.AfterSeq)
+	if events == nil && ri.RuntimeID != "" {
+		if cl == nil {
+			var cleanup func()
+			var dialErr error
+			cl, cleanup, _, dialErr = s.acquireSupervisor(ri.SupervisorID, historyAccess)
+			if dialErr != nil {
+				return nil, nil, dialErr
+			}
+			defer cleanup()
+		}
+		// History takes the newest N before filtering. Cursor and filtered
+		// pages need the retained window, not just its tail.
+		window := limit
+		if args.AfterSeq != nil || len(args.Types) > 0 {
+			window = control.EventHistoryLimit
+		}
+		history, ok, historyErr := s.runHistory(ctx, cl, ri, args.AfterSeq, window)
+		if historyErr != nil {
+			return nil, nil, fmt.Errorf("read history: %w", historyErr)
+		}
+		if ok {
+			page := eventPage{types: args.Types, afterSeq: args.AfterSeq, maxSeq: history.LatestSeq}
+			for _, event := range history.Events {
+				page.add(event)
+			}
+			events, latestSeq = page.page(limit)
+			if page.oldestSeq != nil {
+				result["oldest_seq"] = *page.oldestSeq
+			}
+			err = nil
+		}
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("read events: %w", err)
 	}
@@ -1778,7 +1841,8 @@ func (s *Server) handleAvenorEvents(ctx context.Context, req *mcp.CallToolReques
 		events = []map[string]any{}
 	}
 
-	return nil, map[string]any{"events": events, "latest_seq": latestSeq}, nil
+	result["events"], result["latest_seq"] = events, latestSeq
+	return nil, result, nil
 }
 
 // registerResumed records the run a resume produced in the same registry the
@@ -1912,6 +1976,8 @@ type supervisorAccess int
 const (
 	// readAccess acquires a credential-free connection.
 	readAccess supervisorAccess = iota
+	// historyAccess is an optional read that must never launch a supervisor.
+	historyAccess
 	// ownerAccess authenticates as the socket's published owner.
 	ownerAccess
 )
@@ -1994,7 +2060,7 @@ func (s *Server) acquireSupervisor(supervisorID string, access supervisorAccess)
 				s.controlClient = nil
 				return nil, nil, "", fmt.Errorf("supervisor unavailable at %s: %w", s.opts.SupervisorSocket, err)
 			}
-			if access == readAccess {
+			if access != ownerAccess {
 				// The persistent client is the owner connection, so a read-only
 				// call closes its own connection instead of caching it.
 				return cl, func() { cl.Close() }, s.defaultSupervisorPath, nil
@@ -2005,6 +2071,9 @@ func (s *Server) acquireSupervisor(supervisorID string, access supervisorAccess)
 	}
 
 	if s.controlClient == nil || s.controlClient.Closed() {
+		if access == historyAccess {
+			return nil, func() {}, "", nil
+		}
 		if s.opts.NoAutostart {
 			return nil, nil, "", fmt.Errorf("no supervisor running: autostart disabled")
 		}

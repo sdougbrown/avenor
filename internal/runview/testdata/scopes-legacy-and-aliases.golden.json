@@ -1,0 +1,61 @@
+{
+  "identity": {
+    "runtime_id": "rt2",
+    "session_id": "s",
+    "backend": "pi",
+    "children": [
+      "child"
+    ]
+  },
+  "limits": {
+    "transcript_entries": 64,
+    "text_chars": 4,
+    "tool_preview_chars": 1000,
+    "tools": 24,
+    "permissions": 16,
+    "legacy_keys": 2
+  },
+  "ended": false,
+  "assistant_text": "界abc",
+  "thought_text": "ab",
+  "user_text": "xy",
+  "transcript": [
+    {
+      "kind": "session",
+      "event": "session.start",
+      "source_event": "session.start",
+      "text": "pi",
+      "seq": 1
+    },
+    {
+      "kind": "assistant",
+      "event": "agent.message_chunk",
+      "source_event": "agent.message_chunk",
+      "text": "界abc",
+      "seq": 2
+    },
+    {
+      "kind": "thought",
+      "event": "agent.thought_chunk",
+      "source_event": "avenor.message.update",
+      "text": "ab"
+    },
+    {
+      "kind": "user",
+      "event": "user.message_chunk",
+      "source_event": "user.message_chunk",
+      "text": "xy",
+      "ts": 1.5
+    }
+  ],
+  "tools": [],
+  "live_tools": [],
+  "permissions": [],
+  "latest_seq": 3,
+  "last_event": "user.message_chunk",
+  "last_ts": 1.5,
+  "usage": {
+    "in": 1,
+    "out": 2
+  }
+}

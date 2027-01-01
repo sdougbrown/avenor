@@ -1,0 +1,29 @@
+{
+  "identity": {},
+  "limits": {
+    "transcript_entries": 64,
+    "text_chars": 4,
+    "tool_preview_chars": 1000,
+    "tools": 24,
+    "permissions": 16,
+    "legacy_keys": 128
+  },
+  "ended": true,
+  "assistant_text": "",
+  "thought_text": "",
+  "user_text": "",
+  "transcript": [
+    {
+      "kind": "session",
+      "event": "session.end",
+      "source_event": "session.end",
+      "text": "tail"
+    }
+  ],
+  "tools": [],
+  "live_tools": [],
+  "permissions": [],
+  "last_event": "session.end",
+  "phase": "done",
+  "final_output": "tail"
+}
