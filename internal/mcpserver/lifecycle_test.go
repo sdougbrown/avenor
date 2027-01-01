@@ -399,7 +399,10 @@ func TestStartSupervisorZeroIdleTimeoutOmitsFlag(t *testing.T) {
 	}
 	defer func() { supervisor.ExecCommand = origExec }()
 
-	_, _ = startSupervisorFunc(socketPath, 0, "")
+	_, err := startSupervisorFunc(socketPath, 0, "")
+	if len(capturedArgs) == 0 {
+		t.Fatalf("no supervisor arguments captured: %v", err)
+	}
 
 	for _, a := range capturedArgs {
 		if a == "--idle-timeout" {
@@ -411,8 +414,6 @@ func TestStartSupervisorZeroIdleTimeoutOmitsFlag(t *testing.T) {
 func TestStartSupervisorNonZeroIdleTimeoutIncludesFlag(t *testing.T) {
 	tmpDir := shortSocketDir(t)
 	socketPath := filepath.Join(tmpDir, "test-idle.sock")
-	os.WriteFile(socketPath, []byte("fake"), 0600)
-	defer os.Remove(socketPath)
 
 	var capturedArgs []string
 	origExec := supervisor.ExecCommand

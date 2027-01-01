@@ -110,6 +110,7 @@ const initLine = `{"jsonrpc":"2.0","id":1,"method":"bridge.init","params":{"prot
 const shutdownLine = `{"jsonrpc":"2.0","id":9,"method":"bridge.shutdown","params":{}}`
 
 func TestLazyInitAndRefusals(t *testing.T) {
+	clearPiEnv(t)
 	h := start(t, "pi")
 	h.send(`{"jsonrpc":"2.0","id":0,"method":"tool.call"}`)
 	h.expect("0", -32002)
