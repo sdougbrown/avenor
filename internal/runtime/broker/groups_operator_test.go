@@ -246,12 +246,12 @@ func TestOperatorRejectsOversizedMutation(t *testing.T) {
 	}
 }
 
-func TestOperatorPostDoesNotCollideWithLiveOperatorRun(t *testing.T) {
+func TestOperatorPostNotifiesMembersAsTheOperator(t *testing.T) {
 	b := operatorGroupBroker(t, GroupRoleStandalone)
-	if _, err := b.CreateRun("operator", "live-operator"); err != nil {
-		t.Fatalf("create live operator run: %v", err)
+	if _, err := b.CreateRun("member", "member"); err != nil {
+		t.Fatalf("create member run: %v", err)
 	}
-	groupCall(t, b, "operator", "/Team/join", `"role":"dev"`, 200)
+	groupCall(t, b, "member", "/Team/join", `"role":"dev"`, 200)
 	raw := operatorGroupCall(t, b, http.MethodPost, "/Team/posts", `{"body":"ping","notify_members":true}`, "Derby UI", 200)
 	var result struct {
 		NotifyResults []messaging.GroupNotifyResult `json:"notify_results"`
@@ -259,12 +259,12 @@ func TestOperatorPostDoesNotCollideWithLiveOperatorRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.NotifyResults) != 1 || result.NotifyResults[0].RunID != "operator" || result.NotifyResults[0].Outcome != "sent" {
-		t.Fatalf("operator notification to live run = %+v, want sent", result.NotifyResults)
+	if len(result.NotifyResults) != 1 || result.NotifyResults[0].RunID != "member" || result.NotifyResults[0].Outcome != "sent" {
+		t.Fatalf("operator notification = %+v, want sent", result.NotifyResults)
 	}
-	msgs, err := b.DrainAgentMessages("operator", 10)
+	msgs, err := b.DrainAgentMessages("member", 10)
 	if err != nil || len(msgs) != 1 {
-		t.Fatalf("live operator run messages = %v, %v", msgs, err)
+		t.Fatalf("member messages = %v, %v", msgs, err)
 	}
 	if msgs[0].FromRunID != operatorSenderID || msgs[0].Sender != operatorSenderID {
 		t.Fatalf("message sender = (%q, %q), want sender identity %q", msgs[0].FromRunID, msgs[0].Sender, operatorSenderID)

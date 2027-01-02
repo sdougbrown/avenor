@@ -16,6 +16,11 @@ const (
 // supervisor-only path matches this value.
 const SupervisorRunID = "supervisor"
 
+// OperatorRunID is the broker run id of the human operator. Only a broker
+// holding an operator credential mints it, so a message from this run is the
+// operator's own.
+const OperatorRunID = "operator"
+
 // Caller names who invoked a tool. RunID is the broker/runtime id the caller
 // acts as; the Go host's owner caller passes the literal "supervisor", which is
 // the supervisor session's broker run id.

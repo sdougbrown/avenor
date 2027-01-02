@@ -60,7 +60,7 @@ root's base name and omits the branch on `main`, `master` or detached HEAD.
 The supervisor sanitizes the label, truncates it to 64 runes and adds `-2`…`-9`
 if another run already holds it. If the repo name is unusable, it tries the
 directory's base name, then the literal label `session`; the reserved
-references (the empty reference, `self`, `parent`, `supervisor`) are never used as
+references (the empty reference, `self`, `parent`, `supervisor`, `operator`) are never used as
 labels. The supervisor's resolved label follows one precedence: the
 harness's session name, then an explicit label, then the work-derived
 default, then the run id.
@@ -697,8 +697,9 @@ which rewrites the profile from the flags given and rotates the admin and
 observer credentials). It
 authenticates reads like the observer and adds group writes: `POST
 /groups/{name}/posts`, `summary`, and `close` with `Authorization: Bearer
-<operator_token>`. It is not a run: it never appears in the peer listing,
-holds no lease, and is never added to a group roster. `join` and `leave` stay
+<operator_token>`. The operator holds no lease and is never
+added to a group roster. `GET /sessions` omits it from `conversations` and, like
+`supervisor`, lists it in the raw `sessions` rows. `join` and `leave` stay
 run-only and answer the operator with `403 caller-required`. An optional
 `X-Avenor-Operator-Label` header (1–64 runes, default `operator`) names it on
 posts and summary updates, and `notify_members: true` on an operator post wakes
@@ -707,6 +708,25 @@ to `hub` (explicit `hub`, or an empty scope for a group not reserved locally)
 answers `400 invalid-scope`; send it to the hub. A `scope: "local"` write (or
 an empty scope for a locally reserved group) still applies to branch-local
 groups.
+
+The same credential lets a client send and receive messages as the operator.
+`POST /operator/attach` with the operator bearer token returns `run_id`
+(`operator`), `token` and `generation`. Use them on `/send`, `/wait_reply`,
+`/cancel_message` and `/poll-control` as any run does. A second attach returns
+the same credential until the broker restarts.
+
+- A message sent this way carries `from_run_id: "operator"`. Only the broker
+  mints that run. It refuses the ID on `/register` and in branch claims, and no
+  other run can show `operator` as its label.
+- A run reaches the operator by sending to run ID `operator`. Without an
+  operator token on the broker, the send fails with `target-unavailable`.
+- Messages wait in the inbox while no client polls it. The inbox holds 200
+  messages. A send to a full inbox fails with `fence-capacity`. A broker restart
+  clears the inbox.
+- One client polls the inbox at a time. A concurrent poll gets
+  `409 duplicate-consumer`.
+- The hub owns the inbox. A linked branch answers an attach with
+  `unsupported-operation`.
 
 ### Conversation discovery
 

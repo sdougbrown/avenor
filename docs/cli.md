@@ -320,7 +320,7 @@ avenor stable --control-socket /tmp/avenor.sock
 | `--broker-parent-url` | `$AVENOR_PARENT_BROKER_URL` | `http://` address of the parent broker to join; a non-empty flag overrides the environment. The credential comes from the `AVENOR_PARENT_BROKER_TOKEN` environment variable (required whenever the effective URL is non-empty); a credential without a URL runs this broker as the tree's parent broker |
 | `--broker-parent-token` | (none) | Explicit parent-link credential overriding `AVENOR_PARENT_BROKER_TOKEN`; prefer the env var, since argv is world-readable via `/proc/<pid>/cmdline` |
 | `--broker-observer-token` | `$AVENOR_BROKER_OBSERVER_TOKEN` | Read-only observer credential authorizing `GET /sessions` and `GET /last_message` without a run identity; prefer the environment or a broker profile |
-| `--broker-operator-token` | `$AVENOR_BROKER_OPERATOR_TOKEN` | Operator credential authorizing group reads plus `posts`, `summary` and `close` without a run identity; prefer the environment or a broker profile |
+| `--broker-operator-token` | `$AVENOR_BROKER_OPERATOR_TOKEN` | Operator credential authorizing group reads, `posts`, `summary` and `close`, and [messages sent as the operator](messaging.md#operator); prefer the environment or a broker profile |
 
 ### Example
 

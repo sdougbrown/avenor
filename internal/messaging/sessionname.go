@@ -70,10 +70,29 @@ const ReservedSelfAlias = "self"
 // ReservedParentAlias addresses the caller's immediate spawn parent.
 const ReservedParentAlias = "parent"
 
+// ReadsAsOperator reports whether name is the operator's run id or differs from
+// it only in case, spacing, punctuation, invisible characters or an "@"
+// suffix. A reader takes that name as the operator speaking, so no other run
+// can use a close copy of it. Letters from other scripts that look alike are
+// not detected.
+//
+// The supervisor's run id is matched exactly instead: it is a routing address,
+// peers normally see the supervisor under its session label, and its name
+// carries no claim that a human is speaking.
+func ReadsAsOperator(name string) bool {
+	name, _, _ = strings.Cut(strings.TrimLeft(name, "@"), "@")
+	return strings.EqualFold(OperatorRunID, strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, name))
+}
+
 // ValidSessionName applies the one session display-name rule: 1-64 runes with
 // no control, format, line- or paragraph-separator characters, and not a
 // reserved reference — the empty reference, self, parent, or the supervisor
-// run id — because resolution answers those before it ever reads a label. The
+// or operator run id — because resolution answers those before it ever reads a label. The
 // rename authority and the broker's /rename and /session_name writers share
 // it, so no path can store a name the others reject.
 func ValidSessionName(name string) bool {
@@ -81,7 +100,7 @@ func ValidSessionName(name string) bool {
 	if len(runes) == 0 || len(runes) > MaxSessionNameRunes {
 		return false
 	}
-	if name == ReservedSelfAlias || name == ReservedParentAlias || name == SupervisorRunID {
+	if name == ReservedSelfAlias || name == ReservedParentAlias || name == SupervisorRunID || ReadsAsOperator(name) {
 		return false
 	}
 	return !disallowedIdentifierRunes(name)
@@ -91,7 +110,7 @@ func ValidSessionName(name string) bool {
 // rejects, naming every part of the rule so a caller can tell which one the
 // name broke.
 func SessionNameRuleMessage(name string) string {
-	return fmt.Sprintf("name must be 1-64 characters with no control or formatting characters, and must not be a reserved reference (%s, %s or %s): %q", ReservedSelfAlias, ReservedParentAlias, SupervisorRunID, name)
+	return fmt.Sprintf("name must be 1-64 characters with no control or formatting characters, and must not be a reserved reference (%s, %s, %s or %s): %q", ReservedSelfAlias, ReservedParentAlias, SupervisorRunID, OperatorRunID, name)
 }
 
 // MaxSessionIDBytes bounds a native session id's byte size. The id names a

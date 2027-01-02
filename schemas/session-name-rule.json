@@ -23,7 +23,8 @@
   "reservedReferences": [
     "self",
     "parent",
-    "supervisor"
+    "supervisor",
+    "operator"
   ],
   "cases": [
     {
@@ -87,7 +88,55 @@
       "disallowedRunes": false
     },
     {
-      "name": "reserved match is exact",
+      "name": "operator run id is reserved",
+      "input": "operator",
+      "valid": false,
+      "disallowedRunes": false
+    },
+    {
+      "name": "operator match ignores case",
+      "input": "Operator",
+      "valid": false,
+      "disallowedRunes": false
+    },
+    {
+      "name": "operator match ignores a leading at sign",
+      "input": "@operator",
+      "valid": false,
+      "disallowedRunes": false
+    },
+    {
+      "name": "operator match ignores an at suffix",
+      "input": "operator@hub",
+      "valid": false,
+      "disallowedRunes": false
+    },
+    {
+      "name": "operator match ignores spacing and punctuation",
+      "input": "O-p e_r.a t o r!",
+      "valid": false,
+      "disallowedRunes": false
+    },
+    {
+      "name": "operator match ignores format runes",
+      "input": "oper\u200bator",
+      "valid": false,
+      "disallowedRunes": true
+    },
+    {
+      "name": "a name that only contains operator",
+      "input": "operator-2",
+      "valid": true,
+      "disallowedRunes": false
+    },
+    {
+      "name": "a longer word than operator",
+      "input": "operators",
+      "valid": true,
+      "disallowedRunes": false
+    },
+    {
+      "name": "other reserved matches are exact",
       "input": "Self",
       "valid": true,
       "disallowedRunes": false

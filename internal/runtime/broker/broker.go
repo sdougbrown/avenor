@@ -243,15 +243,17 @@ func (st *RunState) setLabelLocked(runID, name string) {
 // labelLocked resolves the one display name peers see. A harness's own session
 // name wins whenever the harness supplied one, because the human chose it; the
 // model-set (or launch) name is the fallback, and a run with neither carries its
-// run ID.
+// run ID. The operator's name is never another run's label, because a reader
+// takes it as proof of who is speaking; that run shows its run ID instead.
 func (st *RunState) labelLocked() string {
-	if st.HarnessName != "" {
-		return st.HarnessName
+	label := st.HarnessName
+	if label == "" && st.Info != nil {
+		label = st.Info.Label
 	}
-	if st.Info != nil && st.Info.Label != "" {
-		return st.Info.Label
+	if label == "" || messaging.ReadsAsOperator(label) {
+		return st.RunID
 	}
-	return st.RunID
+	return label
 }
 
 // displayName reports the registered name of runID, or the run ID when no run
@@ -278,7 +280,7 @@ func (b *Broker) PushControl(runID string, msg ControlMessage) error {
 	st.Mu.Lock()
 	defer st.Mu.Unlock()
 	if code := enqueueControlLocked(st, &msg, time.Now()); code != "" {
-		return fmt.Errorf("%w: %s", messaging.ErrTargetUnavailable, runID)
+		return fmt.Errorf("%w: %s", enqueueError(code), runID)
 	}
 	return nil
 }
@@ -294,10 +296,21 @@ func enqueueControlLocked(st *RunState, msg *ControlMessage, now time.Time) stri
 	if code := st.peerUnavailableLocked(now); code != "" {
 		return code
 	}
+	if st.RunID == messaging.OperatorRunID && len(st.ControlQueue) >= operatorInboxLimit {
+		return "fence-capacity"
+	}
 	msg.CreatedAt = now
 	st.ControlQueue = append(st.ControlQueue, msg)
 	st.signalLocked()
 	return ""
+}
+
+// enqueueError is the typed refusal behind a code enqueueControlLocked reports.
+func enqueueError(code string) error {
+	if code == messaging.WireCodeFor(messaging.ErrFenceCapacity) {
+		return messaging.ErrFenceCapacity
+	}
+	return messaging.ErrTargetUnavailable
 }
 
 // Send enqueues a control message for the given run using raw fields.
@@ -448,8 +461,7 @@ type Broker struct {
 	observerToken string
 
 	// operatorToken is a credential for group reads plus posts, summary updates
-	// and closes. It authenticates no run, so an operator never appears in the
-	// roster, holds a peer lease, or becomes a message target.
+	// and closes. It also attaches a client to the operator run.
 	operatorToken string
 
 	// nodeTokenVerify authorizes top-level peer self-registration on the
@@ -630,15 +642,6 @@ func (b *Broker) SetObserverToken(token string) {
 	b.observerToken = token
 }
 
-// SetOperatorToken sets the operator credential. It authorizes reads like an
-// observer plus group posts, summaries and closes; it is not a run credential
-// and creates no roster record or peer lease.
-func (b *Broker) SetOperatorToken(token string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.operatorToken = token
-}
-
 // SetNodeTokenVerifier requires a valid node enrollment credential on POST
 // /register. A nil verifier leaves /register open, which is the standalone
 // broker behavior.
@@ -807,6 +810,7 @@ func (b *Broker) StartOn(addr string) error {
 	router.HandleFunc("/register", b.withMethod("POST", b.handleRegister))
 	router.HandleFunc("/retire", b.withMethod("POST", b.withAuth(b.handleRetirePeer)))
 	router.HandleFunc("/attach", b.withMethod("POST", b.handleAttach))
+	router.HandleFunc("/operator/attach", b.withMethod("POST", b.handleOperatorAttach))
 	router.HandleFunc("/heartbeat", b.withMethod("POST", b.withAuth(b.handleHeartbeat)))
 	router.HandleFunc("/push-control", b.withMethod("POST", b.withAuth(b.handlePushControl)))
 	router.HandleFunc("/poll-control", b.withMethod("POST", b.withAuth(b.handlePollControl)))
@@ -1105,7 +1109,7 @@ func (b *Broker) handleRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing run_id", http.StatusBadRequest)
 		return
 	}
-	if body.RunID == operatorSenderID {
+	if reservedRunID(body.RunID) {
 		writeCodedError(w, http.StatusBadRequest, "run_id is reserved", "invalid-request")
 		return
 	}
@@ -1376,6 +1380,10 @@ func (b *Broker) handlePushControl(w http.ResponseWriter, r *http.Request) {
 	st.Mu.Lock()
 	if code := enqueueControlLocked(st, &msg, time.Now()); code != "" {
 		st.Mu.Unlock()
+		if err := enqueueError(code); errors.Is(err, messaging.ErrFenceCapacity) {
+			writeSendError(w, err)
+			return
+		}
 		writePeerGone(w, code)
 		return
 	}
@@ -1423,6 +1431,9 @@ func (b *Broker) handlePollControl(w http.ResponseWriter, r *http.Request) {
 			writePeerGone(w, code)
 			return
 		}
+	}
+	// Two clients on one inbox would each take some of its messages.
+	if st.peer || st.RunID == messaging.OperatorRunID {
 		if st.peerPolling {
 			st.Mu.Unlock()
 			writeCodedError(w, http.StatusConflict, "another peer poll is active", "duplicate-consumer")
@@ -2147,6 +2158,9 @@ func (b *Broker) handleParentRegister(w http.ResponseWriter, r *http.Request) {
 		case claim.RunID == "":
 			writeCodedError(w, http.StatusBadRequest, "every claimed run needs a run_id", "invalid-request")
 			return
+		case reservedRunID(claim.RunID):
+			writeCodedError(w, http.StatusBadRequest, "a claimed run_id is reserved", "invalid-request")
+			return
 		case claim.SummaryOnly && claim.Token != "":
 			writeCodedError(w, http.StatusBadRequest, "summary-only claim cannot carry a token", "invalid-request")
 			return
@@ -2846,7 +2860,7 @@ func (st *RunState) kindLocked() string {
 	if st.conversationKind != "" {
 		return st.conversationKind
 	}
-	if st.RunID == messaging.SupervisorRunID {
+	if st.RunID == messaging.SupervisorRunID || st.RunID == messaging.OperatorRunID {
 		return "infrastructure"
 	}
 	if st.peer || (!st.descendant && st.owner == "") {
@@ -3150,7 +3164,7 @@ func (b *Broker) LastPolled(runID string) (time.Time, bool) {
 // CreateRun registers a new run under name, the display label its peers see.
 // An empty name registers the run under its run ID. It returns the run token.
 func (b *Broker) CreateRun(runID, name string) (string, error) {
-	if runID == operatorSenderID {
+	if reservedRunID(runID) {
 		return "", fmt.Errorf("run id %q is reserved", runID)
 	}
 	b.mu.Lock()
@@ -3200,7 +3214,7 @@ func (b *Broker) EnsurePeerRun(runID string) (string, bool, error) {
 // caller names the record kind, and the adoption rule and the broker lock are
 // written once.
 func (b *Broker) ensureRun(runID, name string, peer bool) (string, bool, error) {
-	if runID == operatorSenderID {
+	if reservedRunID(runID) {
 		return "", false, fmt.Errorf("run id %q is reserved", runID)
 	}
 	b.mu.Lock()
@@ -3793,7 +3807,7 @@ func (x brokerBackend) Publish(target string, msg messaging.InboundMessage) (fun
 	st.Mu.Lock()
 	if code := enqueueControlLocked(st, queued, time.Now()); code != "" {
 		st.Mu.Unlock()
-		return nil, messaging.ErrTargetUnavailable
+		return nil, enqueueError(code)
 	}
 	st.Mu.Unlock()
 	return func() {
