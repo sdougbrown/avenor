@@ -232,6 +232,18 @@ describe('runBridge', () => {
     expect(process.listeners('SIGINT').filter((listener) => !beforeInt.has(listener))).toHaveLength(0)
   })
 
+  test('forwards SIGINT received before spawn returns', async () => {
+    const child = new FakeChild()
+    const spawn: BridgeSpawn = () => {
+      process.emit('SIGINT', 'SIGINT')
+      return child
+    }
+    const promise = runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn })
+    child.close(130)
+    expect(await promise).toBe(130)
+    expect(child.kills).toEqual(['SIGINT'])
+  })
+
   test('forwards SIGINT to the child and resolves 130', async () => {
     const beforeInt = new Set(process.listeners('SIGINT'))
     const child = new FakeChild()
