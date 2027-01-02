@@ -5157,18 +5157,6 @@ func (s *Supervisor) shutdown(mode string) int {
 	}
 
 	timeout := s.config.ShutdownTimeout
-	if mode == "kill" || timeout == 0 {
-		var wg sync.WaitGroup
-		for _, rt := range runtimes {
-			wg.Add(1)
-			go func(r *childRuntime) {
-				defer wg.Done()
-				<-r.done
-			}(rt)
-		}
-		wg.Wait()
-		return 0
-	}
 
 	var wg sync.WaitGroup
 	for _, rt := range runtimes {
@@ -5176,10 +5164,14 @@ func (s *Supervisor) shutdown(mode string) int {
 		go func(r *childRuntime) {
 			defer wg.Done()
 			<-r.done
-			if r.runDone != nil {
+			if mode != "kill" && r.runDone != nil {
 				<-r.runDone
 			}
 		}(rt)
+	}
+	if mode == "kill" || timeout == 0 {
+		wg.Wait()
+		return 0
 	}
 	allDone := make(chan struct{})
 	go func() {
