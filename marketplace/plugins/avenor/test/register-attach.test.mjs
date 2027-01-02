@@ -6,7 +6,7 @@ import test from "node:test";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url));
 
-async function attach(listing, wait) {
+async function attach(listing, wait, send) {
   const posts = [];
   const logs = []
   const hooks = {}
@@ -34,10 +34,11 @@ async function attach(listing, wait) {
         if (path === "/attach") {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ run_id: "rt_child", token: "run-own" }) }
         }
-        if ((path === "/sessions" || path === "/sessions?target=lead") && listing) {
+        if ((path === "/sessions" || path === "/sessions?target=lead" || path === "/sessions?preflight=1") && listing) {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify(listing) }
         }
         if (path === "/wait_reply" && wait) return wait()
+        if (path === "/send" && send) return send()
         if (path === "/send" && listing) {
           return { status: 200, ok: true, headers: {}, text: JSON.stringify({ queued: true }) }
         }
@@ -49,7 +50,7 @@ async function attach(listing, wait) {
 
   // A query string gives the fixture its own module instance: the layer's
   // state (broker, armed flag, poll loop) is module-scoped.
-  const mod = await import(PLUGIN + "/hooks/register.js?attach-fixture=" + Boolean(listing) + Boolean(wait))
+  const mod = await import(PLUGIN + "/hooks/register.js?attach-fixture=" + Boolean(listing) + Boolean(wait) + Boolean(send))
   await mod.register((event, matcher, hook) => {
     if (matcher?.tool === "mcp__avenor__message") hooks.message = hook
     hooks[event] = typeof matcher === "function" ? matcher : hook
@@ -116,4 +117,31 @@ test("parent uses the attached run's own edge and refuses missing and hidden par
   caller.spawn_parents.rt_child.local = true
   assert.equal((await tell()).outcome, "sent")
   assert.deepEqual(posts.filter(p => p.path === "/send").map(p => p.body.to_run_id), ["hub", "hub"])
+})
+
+test("operator is sent without a listing row and names why it was refused", async () => {
+  let response
+  // The listing is a linked branch's: partial, with no operator row.
+  const { hooks, posts, d } = await attach({ generation: "g", sessions: [], peers_error: "hub offline" }, undefined, () => response)
+  const call = async (action, extra) =>
+    JSON.parse((await hooks.message(d, { action, target: "operator", message: "hi", ...extra })).result)
+  response = { status: 200, ok: true, headers: {}, text: JSON.stringify({ queued: true }) }
+  assert.equal((await call("tell")).outcome, "sent")
+  assert.equal(posts.at(-1).body.to_run_id, "operator")
+  assert.equal(posts.at(-1).body.generation, "g")
+  assert.deepEqual(await hooks["session.send"](d, { to: "avenor:operator", text: "hi" }), { isDelivered: true })
+
+  const sends = posts.length
+  assert.equal((await call("tell", { node: "here" })).code, "invalid_request")
+  assert.equal(posts.length, sends)
+
+  for (const [code, status, want] of [["target-unavailable", 404, /no operator inbox is reachable/], ["fence-capacity", 503, /is full/]]) {
+    response = { status, ok: false, headers: {}, text: JSON.stringify({ code, outcome: "not-sent" }) }
+    for (const action of ["tell", "ask"]) {
+      const refused = await call(action)
+      assert.equal(refused.code, "target_unavailable")
+      assert.match(refused.text, want)
+    }
+    assert.match((await hooks["session.send"](d, { to: "avenor:operator", text: "hi" })).reason, want)
+  }
 })
