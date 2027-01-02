@@ -25,7 +25,7 @@ export function repoNameFromGitCommonDir(dir, commonDir) {
   return encodeURIComponent(name).replace(/%../g, "x").length <= 256 ? name : ""
 }
 const TAIL_RUNES = 6
-const RESERVED = ["self", "parent", "supervisor", "operator"]
+const RESERVED = ["self", "parent", "supervisor"]
 const DISALLOWED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
 
 function boundedRunes(text, limit) {
@@ -38,10 +38,15 @@ export function sanitizeSessionLabel(label) {
   return boundedRunes(separated, MAX_NAME_RUNES).replace(/^-+|-+$/g, "")
 }
 
+/** Whether a name reads as the operator's, as Go's messaging.ReadsAsOperator decides. */
+function readsAsOperator(name) {
+  return /^operator$/iu.test(name.replace(/^@+/, "").split("@")[0].replace(/[^\p{L}\p{Nd}]/gu, ""))
+}
+
 /** Whether a sanitized label may stand as a display name. */
 export function labelUsable(label) {
   const runes = Array.from(label).length
-  return runes > 0 && runes <= MAX_NAME_RUNES && !RESERVED.includes(label) && label.replace(DISALLOWED, "") === label
+  return runes > 0 && runes <= MAX_NAME_RUNES && !RESERVED.includes(label) && !readsAsOperator(label) && label.replace(DISALLOWED, "") === label
 }
 
 /** The base name of a path, ignoring trailing separators. */
