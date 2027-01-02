@@ -22,6 +22,9 @@ import (
 	"github.com/sdougbrown/avenor/internal/runtime/launcher"
 )
 
+// exitCauseWait bounds how long a failed write waits for the read loop to end.
+const exitCauseWait = 2 * time.Second
+
 type ClientConfig struct {
 	Bin  string
 	Args []string
@@ -253,7 +256,7 @@ func (c *Client) request(ctx context.Context, method string, params any) (json.R
 		Method:  method,
 		Params:  mustRaw(params),
 	}); err != nil {
-		return nil, err
+		return nil, c.exitCause(ctx, err)
 	}
 
 	select {
@@ -270,6 +273,22 @@ func (c *Client) request(ctx context.Context, method string, params any) (json.R
 		}
 		return nil, errors.New("acp client exited")
 	}
+}
+
+// exitCause returns the read loop's error in place of a failed write's. A write
+// usually fails because the process ended or the read loop stopped it, and only
+// the read loop knows why. The wait is bounded because a process can close its
+// stdin and keep running.
+func (c *Client) exitCause(ctx context.Context, writeErr error) error {
+	select {
+	case <-c.done:
+		if c.readErr != nil {
+			return c.readErr
+		}
+	case <-ctx.Done():
+	case <-time.After(exitCauseWait):
+	}
+	return writeErr
 }
 
 func (c *Client) notify(method string, params any) error {

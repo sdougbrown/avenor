@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,5 +233,27 @@ exec sleep 30
 				t.Fatalf("error %q does not contain %q", err, want)
 			}
 		}
+	}
+}
+
+// closedStdin fails every write, then ends the client as its read loop does.
+type closedStdin struct{ client *Client }
+
+func (w closedStdin) Write([]byte) (int, error) {
+	go func() {
+		w.client.readErr = errors.New("the real cause")
+		close(w.client.done)
+	}()
+	return 0, os.ErrClosed
+}
+
+func (closedStdin) Close() error { return nil }
+
+func TestRequestReportsWhyTheClientEndedWhenItsWriteFails(t *testing.T) {
+	client := &Client{pending: map[string]chan rpcEnvelope{}, done: make(chan struct{})}
+	client.stdin = closedStdin{client}
+	_, err := client.request(t.Context(), "initialize", nil)
+	if err == nil || err.Error() != "the real cause" {
+		t.Fatalf("request error = %v, want the read loop's error", err)
 	}
 }
