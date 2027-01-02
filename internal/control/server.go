@@ -34,9 +34,8 @@ const subscriberBuffer = 256
 // subscriber already had queued, so a stuck reader cannot hold up shutdown.
 const subscriberFlushTimeout = 250 * time.Millisecond
 
-// cancelAckTimeout bounds how long a cancel waits for its acknowledgement to be
-// written before the run is cancelled anyway.
-const cancelAckTimeout = time.Second
+// teardownAckTimeout bounds how long cancel and shutdown wait for a blocked writer.
+const teardownAckTimeout = time.Second
 
 // settledConnGrace bounds how long a settled one-shot server serves its
 // subscribers after the socket is removed: the flush that delivers the terminal event and the hold that keeps its subscribed
@@ -1695,7 +1694,7 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		// The acknowledgement is written before the run is cancelled. Cancelling
 		// starts the run's teardown, which stops this server and closes the
 		// connection, so a response written after the cancel can lose that race.
-		return c.answerAsyncThenRun(success(req.ID, map[string]any{"ok": true}), s.cancelFn, cancelAckTimeout)
+		return c.answerAsyncThenRun(success(req.ID, map[string]any{"ok": true}), s.cancelFn, teardownAckTimeout)
 	case "cancel_child":
 		// The proof is the cancel token the child's spawn result carried, not
 		// owner authority: a nested run cancels the children it spawned, and
@@ -2276,10 +2275,17 @@ func (s *ControlServer) dispatch(c *connState, req Request) Response {
 		if sd.Mode == "" {
 			sd.Mode = "graceful"
 		}
-		if err := s.stableHandler.Shutdown(sd.Mode); err != nil {
+		var finish func()
+		var err error
+		if h, ok := s.stableHandler.(interface{ PrepareShutdown(string) (func(), error) }); ok {
+			finish, err = h.PrepareShutdown(sd.Mode)
+		} else {
+			err = s.stableHandler.Shutdown(sd.Mode)
+		}
+		if err != nil {
 			return failure(req.ID, -32000, err.Error(), nil)
 		}
-		return success(req.ID, map[string]any{"shutting_down": true})
+		return c.answerAsyncThenRun(success(req.ID, map[string]any{"shutting_down": true}), finish, teardownAckTimeout)
 	case "send_to_parent":
 		if rtID := runtimeIDFromParams(req.Params); rtID != "" {
 			if s.stableHandler == nil {
