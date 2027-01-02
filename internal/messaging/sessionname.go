@@ -75,6 +75,10 @@ const ReservedParentAlias = "parent"
 // suffix. A reader takes that name as the operator speaking, so no other run
 // can use a close copy of it. Letters from other scripts that look alike are
 // not detected.
+//
+// The supervisor's run id is matched exactly instead: it is a routing address,
+// peers normally see the supervisor under its session label, and its name
+// carries no claim that a human is speaking.
 func ReadsAsOperator(name string) bool {
 	name, _, _ = strings.Cut(strings.TrimLeft(name, "@"), "@")
 	return strings.EqualFold(OperatorRunID, strings.Map(func(r rune) rune {
