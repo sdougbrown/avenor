@@ -1380,6 +1380,10 @@ func (b *Broker) handlePushControl(w http.ResponseWriter, r *http.Request) {
 	st.Mu.Lock()
 	if code := enqueueControlLocked(st, &msg, time.Now()); code != "" {
 		st.Mu.Unlock()
+		if err := enqueueError(code); errors.Is(err, messaging.ErrFenceCapacity) {
+			writeSendError(w, err)
+			return
+		}
 		writePeerGone(w, code)
 		return
 	}

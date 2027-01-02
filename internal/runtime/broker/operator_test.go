@@ -195,6 +195,10 @@ func TestAFullOperatorInboxRefusesUntilItIsRead(t *testing.T) {
 	if status, body := send(); status != http.StatusServiceUnavailable || body["code"] != "fence-capacity" {
 		t.Fatalf("send to a full inbox = %d %v", status, body)
 	}
+	push := fmt.Sprintf(`{"run_id":"operator","token":%q,"id":"p1","type":"agent_message"}`, operatorCredential(t, b))
+	if status, body := postBroker(t, b.Addr(), "push-control", push); status != http.StatusServiceUnavailable || body["code"] != "fence-capacity" {
+		t.Fatalf("push to a full inbox = %d %v", status, body)
+	}
 	if got := len(drain(t, b, messaging.OperatorRunID)); got != operatorInboxLimit {
 		t.Fatalf("inbox held %d messages, want %d", got, operatorInboxLimit)
 	}
