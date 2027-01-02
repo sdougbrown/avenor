@@ -116,7 +116,7 @@ func Dial(socketPath string) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dial control socket: %w", err)
 	}
-	c := newClient(conn)
+	c := newClient(wrapReadConn(conn))
 	// Start reading immediately so an idle EOF (a supervisor that exited
 	// right after the dial) is observable via Closed() before the first RPC.
 	c.eventOnce.Do(func() {
@@ -190,7 +190,7 @@ const OwnerAttachTimeout = 5 * time.Second
 // place a credential is written to the wire, so it binds the connected peer to
 // this euid first.
 func (c *Client) AuthenticateOwner(cap OwnerCapability) error {
-	unixConn, ok := c.conn.(*net.UnixConn)
+	unixConn, ok := controlUnixConn(c.conn)
 	if !ok {
 		return errors.New("owner authentication requires a unix control socket")
 	}
@@ -253,7 +253,7 @@ func AttachOwner(socketPath string) (*Client, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	c := newClient(conn)
+	c := newClient(wrapReadConn(conn))
 	if err := c.authenticateOwnerUntil(control.OwnerCapability{ID: record.CapabilityID, Secret: record.Secret}, deadline); err != nil {
 		_ = c.Close()
 		return nil, err
