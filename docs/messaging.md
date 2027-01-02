@@ -718,7 +718,7 @@ the same credential until the broker restarts.
 - A message sent this way carries `from_run_id: "operator"`. Only the broker
   mints that run. It refuses the ID on `/register` and in branch claims, and no
   other run can show `operator` as its label.
-- A run reaches the operator by sending to run ID `operator`. Without an
+- A run [messages the operator](#message-the-operator) as `operator`. Without an
   operator token on the broker, the send fails with `target-unavailable`.
 - Messages wait in the inbox while no client polls it. The inbox holds 200
   messages. A send to a full inbox fails with `fence-capacity`. A broker restart
@@ -809,6 +809,19 @@ a newer client can fall back to `sessions`. An empty array is authoritative.
 A branch listing sends the `Avenor-Branch-Listing: 1` header, and the parent
 answers with a `last_message_times` map of run ID to Unix seconds beside
 `conversations`.
+
+### Message the operator
+
+To reach the person who runs the agents, call
+`avenor_message({action:"tell", target:"operator", message:"..."})`
+or `avenor message --action tell --target operator --message "..."`.
+Use `ask` when you need an answer. If the wait times out, the answer arrives
+later in your inbox with the sender `operator`. Omit `node`. The message goes
+to the hub when your broker is linked to one.
+
+If the broker has no [operator token](#operator), its hub is unreachable or the
+inbox or message store is full, the tool returns `target_unavailable` with the reason.
+A sent message waits until the operator's client reads it.
 
 ## Linking a branch
 

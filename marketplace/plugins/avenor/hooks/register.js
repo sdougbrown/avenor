@@ -373,7 +373,8 @@ async function deliverOutbound(d, ref, text) {
     response = await brokerPost(d, "/send", body)
   } catch (err) {
     await logLayer(d, "send to " + target.runId + " failed: " + errorText(err))
-    return undelivered("the avenor broker refused the send: " + errorText(err))
+    const unavailable = operatorRefusal(target.runId, httpBody(err))
+    return undelivered(unavailable !== null ? unavailable.text : "the avenor broker refused the send: " + errorText(err))
   }
   const queued = response.queued === true
   if (!queued) {
@@ -794,8 +795,9 @@ async function serveMessageHook(d, e) {
   if (isReply) {
     return serveReply(d, e)
   }
-  if (e.node && parseTellTarget(e.target) === "parent") {
-    return toolError({ code: "invalid_request", text: 'target "parent" cannot be combined with node' })
+  const reserved = parseTellTarget(e.target)
+  if (e.node && (reserved === "parent" || reserved === "operator")) {
+    return toolError({ code: "invalid_request", text: "target " + quote(reserved) + " cannot be combined with node" })
   }
   if (isTell) {
     // A tell's target and text are canonically admitted as strings: labels may
@@ -811,7 +813,7 @@ async function serveMessageHook(d, e) {
   }
   const ref = parseMessageTarget(e.target)
   if (ref === null) {
-    return askOutcome("not-sent", null, "ask target must be a run id, label, self or parent without whitespace")
+    return askOutcome("not-sent", null, "ask target must be a run id, label, self, parent or operator without whitespace")
   }
   const message = typeof e.message === "string" ? e.message : ""
   if (message === "") {
@@ -852,6 +854,8 @@ async function serveTell(d, ref, message) {
   } catch (err) {
     const outcome = tellFailureOutcome(httpBody(err))
     await logLayer(d, "tell " + messageId + " was not sent: " + errorText(err))
+    const unavailable = operatorRefusal(target.runId, httpBody(err))
+    if (unavailable !== null) return toolError(unavailable)
     return tellOutcome(outcome, messageId, target.label)
   }
   if (response.queued !== true) {
@@ -899,6 +903,8 @@ async function runAsk(d, target, ref, message, input) {
     }))
   } catch (err) {
     await logLayer(d, "ask " + messageId + " was not queued: " + errorText(err))
+    const unavailable = operatorRefusal(target.runId, httpBody(err))
+    if (unavailable !== null) return toolError(unavailable)
     return askOutcome("not-sent", messageId, renderAskFailure(messageId, ref, "not-sent"))
   }
   let result
@@ -1041,6 +1047,13 @@ function toolError(refusal) {
  * TS resolvers apply the same rule to the same field.
  */
 async function resolveTarget(d, ref, allowSelf = false) {
+  if (ref === "operator") {
+    // A linked branch does not list the hub's operator run, so the send itself
+    // decides whether an operator inbox exists.
+    const answer = await brokerGet(d, "/sessions?preflight=1")
+    const generation = typeof answer?.generation === "string" ? answer.generation : ""
+    return { match: "unique", runId: ref, label: ref, generation }
+  }
   const targetRef = allowSelf && ref === "self" && broker !== null ? broker.runID : ref
   const excludeRunId = allowSelf || broker === null ? "" : broker.runID
   const toParent = allowSelf && ref === "parent"
@@ -1128,6 +1141,21 @@ function targetRefusal(target, ref) {
     return { code: "refused", text: listingIncomplete(target.incomplete, ref) }
   }
   return { code: "refused", text: quote(ref) + " was not sent: the target did not resolve to exactly one run" }
+}
+
+/**
+ * Why the operator's inbox refused a send, in the Go router's words. Null for
+ * any other target, and for a failure that does not prove the message was
+ * refused.
+ */
+function operatorRefusal(runId, body) {
+  if (runId !== "operator") return null
+  const text = body.code === "fence-capacity"
+    ? "the operator's inbox or the broker's message store is full; the message was not sent"
+    : body.code === "target-unavailable"
+      ? "no operator inbox is reachable: the broker has no operator token, or its hub is unreachable"
+      : ""
+  return text === "" ? null : { code: "target_unavailable", text }
 }
 
 /** A resolution that never reached the listing, in the same error shape. */

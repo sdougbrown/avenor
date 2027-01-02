@@ -41,8 +41,8 @@ const (
 // messaging.ValidSessionName. When the derivation yields nothing usable, the
 // sanitized base name of dir is used, and when even that fails the label is
 // empty: the caller keeps its fallback label. No reserved reference — the
-// empty reference, self, parent, the supervisor run id — is ever returned,
-// so a derived label is always reachable by name.
+// empty reference, self, parent, the supervisor or operator run id — is ever
+// returned, so a derived label is always reachable by name.
 func DefaultSessionLabel(dir string) string {
 	if label := messaging.SanitizeSessionLabel(derivedWorkLabel(dir)); labelUsable(label) {
 		return label

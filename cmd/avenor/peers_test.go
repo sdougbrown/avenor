@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -349,4 +351,54 @@ func TestSelectTargetProviderRoutesLocalOnlyAndLegacyTargets(t *testing.T) {
 			t.Fatalf("last = %s (%v), want legacy-local-output", &out, err)
 		}
 	})
+}
+
+// TestMessageOperatorUsesTheHubIdentity covers a session with both a local
+// binding and a hub peer record. The hub owns the operator's inbox, so a hub
+// peer listing that fails must not divert the message to the local broker.
+func TestMessageOperatorUsesTheHubIdentity(t *testing.T) {
+	t.Setenv("AVENOR_HOME", t.TempDir())
+	start := func(runID string) (*broker.Broker, string) {
+		b := broker.New("")
+		if err := b.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = b.Stop() })
+		b.SetOperatorToken("operator-token")
+		token, _, err := b.EnsureRun(runID, runID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b, token
+	}
+	local, localToken := start(boundRunID)
+	hub, hubToken := start("hub-run")
+	hubURL, err := url.Parse(hub.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(hubURL)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sessions" && r.URL.Query().Get("preflight") == "" {
+			http.Error(w, "listing failed", http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	socket := startOwnerControlServer(t, &boundHandler{bound: messaging.MessageBindResult{BrokerURL: local.URL(), RunID: boundRunID, RunToken: localToken}})
+	if err := peeridentity.Write("poo", peeridentity.Record{SessionID: "ses_configured", BrokerURL: front.URL, RunID: "hub-run", RunToken: hubToken}); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	if code := runDeclared(boundCommandArgs("message", socket, "--action=tell", "--target=operator", "--message=hello"), &out, &stderr); code != 0 {
+		t.Fatalf("tell failed (exit %d): stdout=%s stderr=%s", code, &out, &stderr)
+	}
+	got, err := hub.DrainAgentMessages(messaging.OperatorRunID, 0)
+	if err != nil || len(got) != 1 || got[0].FromRunID != "hub-run" {
+		t.Fatalf("hub operator inbox = %+v, %v", got, err)
+	}
+	if got, err := local.DrainAgentMessages(messaging.OperatorRunID, 0); err != nil || len(got) != 0 {
+		t.Fatalf("local operator inbox = %+v, %v", got, err)
+	}
 }

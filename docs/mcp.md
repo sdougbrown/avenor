@@ -443,7 +443,7 @@ One tool for every message between runs, with an explicit `action`. The shared r
 
 `node` restricts the target to a node name, ignoring case. If you omit it and several peers share a label, the sole peer with that label on your own node wins. To reach another node's peer, pass `node` or its conversation or run ID. This rule also applies to `peers` with `action: "last"`.
 
-`target` is a conversation ID, a run ID, a peer label, or `"self"`. For `tell` and `ask` only, `"parent"` addresses the run that spawned you. Omit `node` with `"parent"`. `timeout_ms` is an integer no larger than the shared ask cap (ten minutes). The tool takes no `supervisor_id`: it is bound to the supervisor this server knows the addressed run on.
+`target` is a conversation ID, a run ID, a peer label, or `"self"`. For `tell` and `ask` only, `"parent"` addresses the run that spawned you. `"operator"` addresses [the person who runs the agents](messaging.md#message-the-operator). Omit `node` with either. `timeout_ms` is an integer no larger than the shared ask cap (ten minutes). The tool takes no `supervisor_id`: it is bound to the supervisor this server knows the addressed run on.
 
 `resume` is the follow-up: it spawns a new runtime that continues the prior session instead of prompting the old one. The default label is `<prior-label>-followup`, an `auto_approve` policy is inherited, and the result carries `run_id`, `label`, `sentinel_file` and `on_event` for the new run. A keyed `resume` whose key already produced a run replays that run rather than spawning a second one.
 
