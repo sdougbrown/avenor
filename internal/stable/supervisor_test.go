@@ -5981,6 +5981,32 @@ func TestTombstoneOnIdleTimeout(t *testing.T) {
 	awaitIdleRunExit(t, done, tombstonePath, 2*time.Second)
 }
 
+func TestPreparedShutdownHoldsRunUntilItIsFinished(t *testing.T) {
+	t.Parallel()
+	socketPath := newStableSocketPath(t, "prepared")
+	sup := newTestSupervisor(t, Config{ControlSocket: socketPath, MaxRuntimes: 1})
+	done := startStableRun(t, sup, socketPath)
+
+	finish, err := sup.PrepareShutdown("graceful")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sup.shutdownCh:
+		t.Fatal("PrepareShutdown signalled Run before finish was called")
+	default:
+	}
+	finish()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("Run() = %d, want 0", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run() did not return after finish")
+	}
+}
+
 // startStableRun starts Run in the background and blocks until the control
 // socket answers, so a test can spawn into a live supervisor.
 func startStableRun(t *testing.T, sup *Supervisor, socketPath string) <-chan int {

@@ -40,6 +40,43 @@ func TestCancelAcknowledgesBeforeTheRunStopsTheServer(t *testing.T) {
 	}
 }
 
+// preparedShutdownHandler defers the end of a shutdown to finish.
+type preparedShutdownHandler struct {
+	mockStableHandler
+	finish func()
+}
+
+func (h *preparedShutdownHandler) PrepareShutdown(string) (func(), error) { return h.finish, nil }
+
+// TestShutdownAcknowledgesBeforeTheSupervisorExits pins the same order for
+// shutdown: finish lets the supervisor exit, which closes the connection.
+func TestShutdownAcknowledgesBeforeTheSupervisorExits(t *testing.T) {
+	s, cap := NewTestServer(NewState("run_1", "", 0))
+	finished := make(chan struct{})
+	s.SetStableHandler(&preparedShutdownHandler{finish: func() {
+		_ = s.Stop()
+		close(finished)
+	}})
+	if err := s.Start(testSocketPath(t)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Stop()
+
+	owner := dialOwner(t, s, cap)
+	defer owner.Close()
+	if err := writeReq(t, owner, Request{JSONRPC: "2.0", ID: 1, Method: "shutdown"}); err != nil {
+		t.Fatalf("write shutdown: %v", err)
+	}
+	if resp := readResp(t, owner); resp.Error != nil {
+		t.Fatalf("shutdown answered %+v, want an acknowledgement", resp.Error)
+	}
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shutdown never let the supervisor exit")
+	}
+}
+
 // TestRunLevelCancelAnswersOnce pins the observable half of the async response
 // contract: a run-level cancel writes one response, not two. The helper that
 // acknowledges and returns the dispatch sentinel exists so the write and the

@@ -123,30 +123,23 @@ function spawnBridge(
 ): Promise<number> {
   const spawn = options.spawn ?? spawnAdapter()
   return new Promise<number>((resolve, reject) => {
-    let child: BridgeChild
-    try {
-      child = spawn(binary, args, { stdio: 'inherit' })
-    } catch (err) {
-      reject(actionableSpawnError(binary, err))
-      return
-    }
+    let child: BridgeChild | undefined
     let settled = false
     let forwarded: NodeJS.Signals | null = null
+    let pending: NodeJS.Signals | null = null
     const forward = (signal: NodeJS.Signals) => {
-      if (forwarded !== null) {
-        if (child.exitCode === null) child.kill('SIGKILL')
-        return
-      }
-      forwarded = signal
-      if (child.exitCode === null) child.kill(signal)
+      const next = forwarded ? 'SIGKILL' : signal
+      forwarded ??= signal
+      if (!child) pending = next
+      else if (child.exitCode === null) child.kill(next)
     }
     const onSigint = () => forward('SIGINT')
     const onSigterm = () => forward('SIGTERM')
     const onProcessExit = () => {
-      if (child.exitCode === null) child.kill('SIGTERM')
+      if (child?.exitCode === null) child.kill('SIGTERM')
     }
     const onAbort = () => {
-      if (child.exitCode === null) child.kill('SIGTERM')
+      if (child?.exitCode === null) child.kill('SIGTERM')
     }
     const cleanup = () => {
       process.removeListener('exit', onProcessExit)
@@ -154,12 +147,16 @@ function spawnBridge(
       process.removeListener('SIGTERM', onSigterm)
       options.signal?.removeEventListener('abort', onAbort)
     }
+    // The child can announce readiness on inherited stdout before spawn returns.
     process.once('exit', onProcessExit)
     process.on('SIGINT', onSigint)
     process.on('SIGTERM', onSigterm)
-    if (options.signal) {
-      if (options.signal.aborted) onAbort()
-      else options.signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      child = spawn(binary, args, { stdio: 'inherit' })
+    } catch (err) {
+      cleanup()
+      reject(actionableSpawnError(binary, err))
+      return
     }
     child.once('error', (err: Error) => {
       if (settled) return
@@ -181,6 +178,11 @@ function spawnBridge(
       }
       resolve(exitSignal ? signalExitCode(exitSignal) : 1)
     })
+    if (pending && child.exitCode === null) child.kill(pending)
+    if (options.signal) {
+      if (options.signal.aborted) onAbort()
+      else options.signal.addEventListener('abort', onAbort, { once: true })
+    }
   })
 }
 

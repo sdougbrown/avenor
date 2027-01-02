@@ -6514,12 +6514,21 @@ func (s *Supervisor) List() any {
 }
 
 func (s *Supervisor) Shutdown(mode string) error {
+	finish, err := s.PrepareShutdown(mode)
+	if err != nil {
+		return err
+	}
+	finish()
+	return nil
+}
+
+// PrepareShutdown stops the children and returns the signal that lets Run exit.
+func (s *Supervisor) PrepareShutdown(mode string) (func(), error) {
 	if mode != "graceful" && mode != "kill" {
-		return fmt.Errorf("shutdown mode must be graceful or kill")
+		return nil, fmt.Errorf("shutdown mode must be graceful or kill")
 	}
 	s.shutdown(mode)
-	s.shutdownChOnce.Do(func() { close(s.shutdownCh) })
-	return nil
+	return func() { s.shutdownChOnce.Do(func() { close(s.shutdownCh) }) }, nil
 }
 
 func (s *Supervisor) RuntimeStatus(rtID string) (any, error) {

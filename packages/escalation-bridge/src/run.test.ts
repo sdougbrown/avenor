@@ -232,6 +232,41 @@ describe('runBridge', () => {
     expect(process.listeners('SIGINT').filter((listener) => !beforeInt.has(listener))).toHaveLength(0)
   })
 
+  test('forwards SIGINT received before spawn returns', async () => {
+    const child = new FakeChild()
+    const spawn: BridgeSpawn = () => {
+      process.emit('SIGINT', 'SIGINT')
+      return child
+    }
+    const promise = runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn })
+    child.close(130)
+    expect(await promise).toBe(130)
+    expect(child.kills).toEqual(['SIGINT'])
+  })
+
+  test('kills the child on a second signal', async () => {
+    const child = new FakeChild()
+    const { spawn } = recordSpawn(child)
+    const promise = runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn })
+    process.emit('SIGINT', 'SIGINT')
+    process.emit('SIGINT', 'SIGINT')
+    expect(child.kills).toEqual(['SIGINT', 'SIGKILL'])
+    child.close(null, 'SIGKILL')
+    await promise
+  })
+
+  test('removes its listeners when spawn throws', async () => {
+    const events = ['exit', 'SIGINT', 'SIGTERM']
+    const before = events.map((event) => process.listenerCount(event))
+    const spawn: BridgeSpawn = () => {
+      throw new Error('EACCES')
+    }
+    await expect(
+      runBridge({ ...baseOptions(), binaryPath: '/fake/avenor', spawn }),
+    ).rejects.toThrow(/Install avenor/)
+    expect(events.map((event) => process.listenerCount(event))).toEqual(before)
+  })
+
   test('forwards SIGINT to the child and resolves 130', async () => {
     const beforeInt = new Set(process.listeners('SIGINT'))
     const child = new FakeChild()
